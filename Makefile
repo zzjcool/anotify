@@ -573,10 +573,10 @@ lint-go: lint-go-core ## Go 静态检查：gofmt + 包注释 + vet + staticcheck
 agent-gate: ## 智能体推前自检（约 2 分钟，implement 跳内自测用）：gofmt/vet/staticcheck/死导出 + 变更包测试 + 自测 + 注释纪律
 	@$(MAKE) --no-print-directory lint-go-core
 	@node scripts/e2e/affected.mjs --run-go --base "origin/$${BASE_BRANCH:-main}"
-	@node scripts/lib/guards.mjs --run=check-guard-selftest
-	@node scripts/lib/guards.mjs --run=check-guard-manifest
-	@node scripts/check-module-capabilities.mjs
-	@node scripts/check-agents.mjs
+	@$(MAKE) --no-print-directory check-guard-selftest
+	@$(MAKE) --no-print-directory check-guard-manifest
+	@$(MAKE) --no-print-directory check-module-capabilities
+	@$(MAKE) --no-print-directory check-agents
 	@node scripts/check-pr-comments.mjs
 	@node scripts/check-comment-density.mjs
 	@echo "✅ agent-gate 通过"
