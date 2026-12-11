@@ -434,7 +434,10 @@ func (d *DB) AcceptSourceEvent(ctx context.Context, in SourceEventInputs) (json.
 			})
 		}
 		for i, f := range in.Failures {
-			norm, _ := normalizeDispatchFailure(f)
+			norm, nerr := normalizeDispatchFailure(f)
+			if nerr != nil {
+				return fmt.Errorf("accept source event: 归一失败任务 %d: %w", i, nerr)
+			}
 			receipt.FailedTasks = append(receipt.FailedTasks, SourceEventReceiptFailure{
 				TaskID: failureRows[i].ID, Capability: norm.Capability, Version: norm.Version,
 				Reason: norm.Reason, Message: norm.Detail,

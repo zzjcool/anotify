@@ -40,10 +40,13 @@ func run(args []string, out, errOut io.Writer) int {
 		return 2
 	}
 	if len(args) == 1 && args[0] == "--version" {
-		_ = json.NewEncoder(out).Encode(struct {
+		if err := json.NewEncoder(out).Encode(struct {
 			Version string `json:"version"`
 			Commit  string `json:"commit"`
-		}{version, commit})
+		}{version, commit}); err != nil {
+			fmt.Fprintf(errOut, "anode --version: %v\n", err)
+			return 2
+		}
 		return 0
 	}
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {

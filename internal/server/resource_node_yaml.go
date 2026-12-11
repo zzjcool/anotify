@@ -25,6 +25,7 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -180,11 +181,8 @@ func nodeYAMLText(n *store.Node, cfg *store.NodeConfig) ([]byte, error) {
 	// 2 空格缩进：YAML 的惯例，也让页面上的文本与 docs 里的样例逐字一致（yaml.v3 的
 	// 默认是 4）。缩进只是排版，不影响语义。
 	enc.SetIndent(2)
-	if err := enc.Encode(doc); err != nil {
-		_ = enc.Close()
-		return nil, fmt.Errorf("node yaml: marshal: %w", err)
-	}
-	if err := enc.Close(); err != nil {
+	encErr := enc.Encode(doc)
+	if err := errors.Join(encErr, enc.Close()); err != nil {
 		return nil, fmt.Errorf("node yaml: marshal: %w", err)
 	}
 	return buf.Bytes(), nil

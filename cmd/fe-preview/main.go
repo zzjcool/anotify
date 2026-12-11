@@ -152,5 +152,8 @@ func serveFile(w http.ResponseWriter, r *http.Request, full string, inject bool)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	// 预览时禁缓存：改了 mock.js 或 sitegen 产物，刷新就能看到
 	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write([]byte(html))
+	_, err = w.Write([]byte(html))
+	if err != nil {
+		log.Printf("fe-preview: 写 %s 失败: %v", full, err)
+	}
 }

@@ -831,7 +831,9 @@ func copyOwned(src, dst string) (string, int64, error) {
 		return "", 0, fmt.Errorf("resultstore: 关闭 %s: %w", dst, closeErr)
 	}
 	if n > MaxArtifactBytes {
-		_ = os.Remove(dst)
+		if rmErr := os.Remove(dst); rmErr != nil {
+			return "", 0, fmt.Errorf("resultstore: %s 超过单文件上限 %d，且删除副本 %s 失败: %w", src, MaxArtifactBytes, dst, rmErr)
+		}
 		return "", 0, fmt.Errorf("resultstore: %s 超过单文件上限 %d", src, MaxArtifactBytes)
 	}
 	if err := os.Chmod(dst, 0o600); err != nil {

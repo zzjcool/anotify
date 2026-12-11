@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"runtime"
@@ -374,9 +375,15 @@ func (n *Node) SetInstanceSource(src func() []protocol.HelloInstance) {
 // workRoot 为空时留空（由调用方在 B 阶段传任务根目录）；homeDir 为空时取
 // 当前用户家目录。IP 取第一个非 loopback IPv4，没有就 127.0.0.1。
 func RuntimeFacts(workRoot, homeDir string) protocol.NodeFacts {
-	hostname, _ := os.Hostname()
+	hostname, err := os.Hostname()
+	if err != nil {
+		slog.Warn("node: 取主机名失败（留空）", "event", "node.hostname_failed", "error", err.Error())
+	}
 	if homeDir == "" {
-		homeDir, _ = os.UserHomeDir()
+		homeDir, err = os.UserHomeDir()
+		if err != nil {
+			slog.Warn("node: 取家目录失败（留空）", "event", "node.homedir_failed", "error", err.Error())
+		}
 	}
 	return protocol.NodeFacts{
 		HostIP:   primaryIPv4(),

@@ -30,6 +30,7 @@
     "node scripts/check-makefile.mjs",
     "node scripts/check-globals.mjs",
     "node scripts/check-error-envelopes.mjs",
+    "node scripts/check-errcheck.mjs",
     "node scripts/check-retired.mjs",
     "node scripts/check-env-docs.mjs",
     "node scripts/check-doc-index.mjs"

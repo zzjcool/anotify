@@ -4,6 +4,7 @@ package httpclient
 import (
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"time"
@@ -125,6 +126,8 @@ func rebuild(req *http.Request) (*http.Request, error) {
 }
 
 func drain(resp *http.Response) {
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxRetryBodyDrain))
+	if _, err := io.Copy(io.Discard, io.LimitReader(resp.Body, maxRetryBodyDrain)); err != nil {
+		slog.Warn("httpclient: 重试前丢弃响应体失败", "event", "httpclient.drain_body_failed", "error", err.Error())
+	}
 	_ = resp.Body.Close()
 }

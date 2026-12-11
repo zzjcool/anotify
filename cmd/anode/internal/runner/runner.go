@@ -680,14 +680,16 @@ func (r *Runner) HandleDispatch(f *protocol.TaskDispatchFrame) {
 
 	if stale {
 		// 唯一合法的配置类拒绝：机器级配置还没 applied / revision 不一致。
-		r.send(&protocol.TaskRejectFrame{
+		if err := r.send(&protocol.TaskRejectFrame{
 			Type:            protocol.FrameTaskReject,
 			TaskID:          f.TaskID,
 			AssignmentID:    f.AssignmentID,
 			ProposedAttempt: f.ProposedAttempt,
 			Node:            r.opts.NodeName,
 			Reason:          protocol.ReasonStaleConfig,
-		})
+		}); err != nil {
+			r.logf("runner: task=%s 发送 stale_config 拒绝失败（中枢会按超时重派）：%v", f.TaskID, err)
+		}
 		return
 	}
 	if !r.opts.AllowsNamespace(f.Namespace) {
@@ -725,14 +727,16 @@ func (r *Runner) HandleDispatch(f *protocol.TaskDispatchFrame) {
 	if !ok {
 		r.mu.Unlock()
 		// 没有真实空槽/预算吃满：正式 reject slot_unavailable（不计 attempt、不授 lease）。
-		r.send(&protocol.TaskRejectFrame{
+		if err := r.send(&protocol.TaskRejectFrame{
 			Type:            protocol.FrameTaskReject,
 			TaskID:          f.TaskID,
 			AssignmentID:    f.AssignmentID,
 			ProposedAttempt: f.ProposedAttempt,
 			Node:            r.opts.NodeName,
 			Reason:          protocol.ReasonSlotUnavailable,
-		})
+		}); err != nil {
+			r.logf("runner: task=%s 发送 slot_unavailable 拒绝失败（中枢会按超时重派）：%v", f.TaskID, err)
+		}
 		return
 	}
 	r.reservations[f.TaskID] = &reservation{
@@ -758,14 +762,16 @@ func (r *Runner) HandleDispatch(f *protocol.TaskDispatchFrame) {
 }
 
 func (r *Runner) sendAccept(f *protocol.TaskDispatchFrame, slot int) {
-	r.send(&protocol.TaskAcceptFrame{
+	if err := r.send(&protocol.TaskAcceptFrame{
 		Type:            protocol.FrameTaskAccept,
 		TaskID:          f.TaskID,
 		AssignmentID:    f.AssignmentID,
 		ProposedAttempt: f.ProposedAttempt,
 		Node:            r.opts.NodeName,
 		Slot:            &slot,
-	})
+	}); err != nil {
+		r.logf("runner: task=%s 发送 task.accept 失败（预留保留，等中枢重派）：%v", f.TaskID, err)
+	}
 }
 
 // HandleLeaseGrant 处理 lease.grant：必须匹配 pending reservation 才启动进程。

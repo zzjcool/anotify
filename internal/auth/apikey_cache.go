@@ -253,7 +253,7 @@ func (c *keyCache) stats() (entries int, hits, misses uint64) {
 // 为什么要 CAS：并发命中同一个 key 时，多个 goroutine 会同时看到「已经超过 60s」，
 // 只有 CompareAndSwap 成功的那一个写库，其余直接返回——这样命中路径常态下是
 // 零 DB 往返，而不是「每个请求都写一次」或「每请求都加一把锁」。
-// 写库失败故意忽略：last_used_at 只是观测数据，不能因为它让一次合法鉴权失败。
+// 写库失败只记 WARN：last_used_at 只是观测数据，不能因为它让一次合法鉴权失败。
 func (m *KeyManager) touchThrottled(e *keyEntry, now time.Time) {
 	prev := e.lastTouched.Load()
 	if now.UnixNano()-prev < int64(keyTouchInterval) {
@@ -262,7 +262,13 @@ func (m *KeyManager) touchThrottled(e *keyEntry, now time.Time) {
 	if !e.lastTouched.CompareAndSwap(prev, now.UnixNano()) {
 		return
 	}
-	_ = m.db.TouchAPIKey(e.keyID, store.Now())
+	if err := m.db.TouchAPIKey(e.keyID, store.Now()); err != nil {
+		slog.Warn("api key: throttled last_used_at refresh failed",
+			"event", "auth.apikey.touch_failed",
+			"key_id", e.keyID,
+			"error", err.Error(),
+		)
+	}
 }
 
 // 为什么必须复制：缓存条目会被后续请求复用，若把内部切片直接给出去，调用方

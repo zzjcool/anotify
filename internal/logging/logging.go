@@ -55,7 +55,9 @@ func Init(level, format string) {
 // NewRequestID 生成一个 8 字符 URL-safe 随机 request_id。
 func NewRequestID() string {
 	b := make([]byte, 6)
-	_, _ = rand.Read(b)
+	if _, err := rand.Read(b); err != nil {
+		panic("logging: crypto/rand 生成 request id 失败: " + err.Error())
+	}
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 

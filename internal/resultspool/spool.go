@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"hash"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -218,7 +219,9 @@ func (s *Store) newTempFile() (*os.File, string, error) {
 		}
 		if err := f.Chmod(0o600); err != nil {
 			f.Close()
-			os.Remove(path)
+			if rerr := os.Remove(path); rerr != nil {
+				slog.Warn("resultspool: 清理临时文件失败", "event", "resultspool.temp_cleanup_failed", "path", path, "error", rerr.Error())
+			}
 			return nil, "", fmt.Errorf("resultspool: 收紧临时文件权限: %w", err)
 		}
 		return f, path, nil

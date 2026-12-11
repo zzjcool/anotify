@@ -121,7 +121,10 @@ func Open(spec string) (*Listener, error) {
 			return nil, fmt.Errorf("listen: unix %s: %w", s.Address, err)
 		}
 		// 只有同用户能连：socket 本身 0600。
-		_ = os.Chmod(s.Address, 0o600)
+		if err := os.Chmod(s.Address, 0o600); err != nil {
+			_ = ln.Close()
+			return nil, fmt.Errorf("listen: unix %s 设置权限: %w", s.Address, err)
+		}
 		info, err := os.Lstat(s.Address)
 		if err != nil {
 			_ = ln.Close()

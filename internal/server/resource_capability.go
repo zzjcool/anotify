@@ -1788,10 +1788,14 @@ func peekCapabilityWriteBody(r *http.Request) (capabilityWritePeek, error) {
 		return peek, nil
 	}
 	if spec, ok := top["spec"]; ok && !isEmptyJSON(spec) {
-		_ = json.Unmarshal(spec, &peek.Spec) // spec 不是对象时忽略；严格解码会报错
+		if err := json.Unmarshal(spec, &peek.Spec); err != nil {
+			peek.Spec = nil
+		}
 	}
 	if meta, ok := top["metadata"]; ok && !isEmptyJSON(meta) {
-		_ = json.Unmarshal(meta, &peek.Meta)
+		if err := json.Unmarshal(meta, &peek.Meta); err != nil {
+			peek.Meta = nil
+		}
 	}
 	return peek, nil
 }

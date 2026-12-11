@@ -203,7 +203,11 @@ func (g *backpressureGuard) Run(ctx context.Context) {
 		case <-timer.C:
 		}
 		// sample 自己负责记日志（含 sample_failed）；Run 只负责节奏。
-		_ = g.sample(ctx)
+		if err := g.sample(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			slog.Debug("backpressure sample loop error",
+				"event", "server.backpressure.sample_failed",
+				"error", err.Error())
+		}
 		timer.Reset(g.nextInterval())
 	}
 }

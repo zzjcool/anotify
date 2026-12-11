@@ -220,7 +220,7 @@ func (s *Service) FinishStepUpAssertion(userID string, r *http.Request, sessionS
 		)
 		return "", ErrStepUpRequired
 	}
-	_ = s.db.UpdatePasskeySignCount(encodeCredID(cred.ID), int64(cred.Authenticator.SignCount), store.Now())
+	s.recordSignCount(cred)
 	// #598⑤ review：断言由哪枚凭证签的，就以那枚凭证的登记时间判断新鲜度；
 	// 相等时与密码同口径——只有注册同秒的账户放行。
 	row, err := s.db.GetPasskeyByID(encodeCredID(cred.ID))

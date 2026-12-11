@@ -83,7 +83,10 @@ func main() {
 		log.Fatalf("generation failed: %v", err)
 	}
 
-	pages, _ := gen.PageCount()
+	pages, err := gen.PageCount()
+	if err != nil {
+		log.Fatalf("sitegen: page count failed: %v", err)
+	}
 	if *version != "" {
 		fmt.Printf("✅ sitegen done: %d languages × %d pages → %s (version %s)\n", len(langs), pages, *outDir, *version)
 		return

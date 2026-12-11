@@ -565,3 +565,21 @@ func TestParseConfigCheckedReasonHasNoNestedDomainPrefix(t *testing.T) {
 		}
 	}
 }
+
+func TestParseConfigTypeMismatchLeavesZero(t *testing.T) {
+	cron := ParseConfig(KindCron, json.RawMessage(`{"expr":123,"tz":"UTC"}`))
+	if cron.Expr != "" || cron.TZ != "UTC" {
+		t.Fatalf("cron 类型不符的 expr 必须留零值且不影响邻字段，得到 %#v", cron)
+	}
+	webhook := ParseConfig(KindWebhook, json.RawMessage(`{"token":{"a":1},"secret":7}`))
+	if webhook.Token != "" || webhook.Secret != "" {
+		t.Fatalf("webhook token/secret 类型不符必须留零值，得到 %#v", webhook)
+	}
+	poll := ParseConfig(KindPoll, json.RawMessage(`{"url":42,"headers":"x","secretAllowedHosts":{},"schedule":"x","timeoutMs":"x","maxItems":[],"allowInsecure":"x"}`))
+	if poll.URL != "" || len(poll.Headers) != 0 || len(poll.SecretAllowedHosts) != 0 || poll.Schedule != (PollSchedule{}) || poll.AllowInsecure {
+		t.Fatalf("poll 字段类型不符必须留零值，得到 %#v", poll)
+	}
+	if poll.TimeoutMs != DefaultPollTimeoutMs || poll.MaxItems != DefaultPollMaxItems {
+		t.Fatalf("poll 数值字段类型不符必须回落到缺省，得到 %d/%d", poll.TimeoutMs, poll.MaxItems)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -96,8 +97,12 @@ func (w *Writer) Abort() {
 		return
 	}
 	w.finished = true
-	_ = w.Close()
-	_ = os.Remove(w.tmpName)
+	if err := w.Close(); err != nil {
+		slog.Warn("atomicfile: 关闭临时文件失败", "event", "atomicfile.abort_close_failed", "error", err.Error(), "target", w.target)
+	}
+	if err := os.Remove(w.tmpName); err != nil && !errors.Is(err, os.ErrNotExist) {
+		slog.Warn("atomicfile: 删除临时文件失败", "event", "atomicfile.abort_remove_failed", "error", err.Error(), "target", w.target)
+	}
 }
 
 func (w *Writer) Commit() error {
@@ -121,8 +126,11 @@ func (w *Writer) Commit() error {
 	w.finished = true
 	if w.opts.DirSync {
 		if d, err := os.Open(filepath.Dir(w.target)); err == nil {
-			_ = d.Sync()
+			syncErr := d.Sync()
 			_ = d.Close()
+			if syncErr != nil {
+				return fmt.Errorf("atomicfile: fsync 目录 %s: %w", w.target, syncErr)
+			}
 		}
 	}
 	return nil

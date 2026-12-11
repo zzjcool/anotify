@@ -66,7 +66,7 @@ func (a *playbookAPI) releaseYAML(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(body)
+	writeRawBody(w, body)
 }
 
 // releaseYAMLView 按视图取正文：installed 不判 uninstalled（卸载只是 SET deleted_at）。

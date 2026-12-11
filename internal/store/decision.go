@@ -123,12 +123,15 @@ func (d *DB) RecordDecision(ctx context.Context, in DecisionInput) (*DecisionRec
 		}
 		actions, declared := outcomes[in.Outcome]
 		if !declared {
-			payload, _ := json.Marshal(map[string]any{
+			payload, merr := json.Marshal(map[string]any{
 				"taskId":     in.TaskID,
 				"capability": capability,
 				"outcome":    in.Outcome,
 				"declared":   sortedOutcomeNames(outcomes),
 			})
+			if merr != nil {
+				return fmt.Errorf("record decision %s: 编码未声明结局事件: %w", in.TaskID, merr)
+			}
 			if eerr := insertPruneFactEventOn(ctx, ex, &Event{
 				NamespaceID: namespaceID,
 				TraceID:     traceID,
@@ -297,9 +300,12 @@ func (d *DB) createOutcomeDispatchTx(ctx context.Context, tx *sql.Tx, in Outcome
 		}
 	}
 	for _, prune := range in.Prunes {
-		payload, _ := json.Marshal(map[string]any{
+		payload, merr := json.Marshal(map[string]any{
 			"capability": prune.Capability, "reason": prune.Reason, "detail": prune.Detail,
 		})
+		if merr != nil {
+			return fmt.Errorf("outcome dispatch: 编码剪枝事件 %s: %w", prune.Reason, merr)
+		}
 		if err := insertPruneFactEventOn(ctx, ex, &Event{
 			NamespaceID: in.NamespaceID, TraceID: in.TraceID,
 			Type: prune.Reason, Payload: payload, CreatedAt: in.Now,
@@ -566,9 +572,12 @@ func (d *DB) RecordOutcomeCompensation(ctx context.Context, taskID, cause string
 		}
 		rev := OutcomeCompensation{Attempts: attempts}
 		if attempts >= maxAttempts {
-			payload, _ := json.Marshal(map[string]any{
+			payload, merr := json.Marshal(map[string]any{
 				"taskId": taskID, "attempts": attempts, "gaveUp": true, "error": cause,
 			})
+			if merr != nil {
+				return fmt.Errorf("outcome compensation: 编码放弃事件 %s: %w", taskID, merr)
+			}
 			now := d.now()
 			if err := insertPruneFactEventOn(ctx, ex, &Event{
 				NamespaceID: namespaceID, TraceID: traceID, Type: protocol.ReasonOutcomeError,

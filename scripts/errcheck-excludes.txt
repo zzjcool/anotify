@@ -1,0 +1,52 @@
+// errcheck 排除表（#1167）。每条 = 3 行登记（why / expires / 符号），缺一即红；
+// 过期条目与「不再命中任何调用点」的条目都由 scripts/check-errcheck.mjs 判红。
+// 只登记「清理路径」——错误的值不承载任何事实，且调用点在 defer/收尾里，回报给谁都不会改变结局。
+// 写路径上 Close 错误真的等于数据丢失（如 cmd/anode/internal/atomicfile）的，不许登记在这里。
+// why: 读侧/收尾的 Close —— 语义只有「放掉 fd」，defer 里既不能回报也不能重试
+// expires: 2027-06-30
+(io.Closer).Close
+// why: 连接收尾 —— 对端已断时 Close 的错误不改变会话已结束这一事实
+// expires: 2027-06-30
+(net.Conn).Close
+// why: 监听器关停 —— 关停路径上错误无处上报（进程正在退出）
+// expires: 2027-06-30
+(net.Listener).Close
+// why: 连接池关停 —— Shutdown 末尾释放，错误只会是「已经关了」
+// expires: 2027-06-30
+(*database/sql.DB).Close
+// why: 读迭代收尾 —— defer rows.Close() 的语义是释放游标，读取错误在 Scan 上已报
+// expires: 2027-06-30
+(*database/sql.Rows).Close
+// why: 语句句柄收尾 —— 与 Rows 同族，defer 里释放缓存语句
+// expires: 2027-06-30
+(*database/sql.Stmt).Close
+// why: 事务回滚收尾 —— 已 commit 或已 return 的 defer Rollback，错误只说明事务已不存在
+// expires: 2027-06-30
+(*database/sql.Tx).Rollback
+// why: SQLite 驱动的 RowsAffected 不改写错误 —— 0 行的判定用 n==0 表达，错误位没有信息
+// expires: 2027-06-30
+(database/sql.Result).RowsAffected
+// why: 文件句柄收尾（读路径）—— 写路径的 Close 错误必须回报，见 atomicfile 的具体处理
+// expires: 2027-06-30
+(*os.File).Close
+// why: 节点 WS 会话关闭帧 —— 连接可能已断，Close 的错误不改变「会话已摘除」
+// expires: 2027-06-30
+(*github.com/coder/websocket.Conn).Close
+// why: 同上，立即断连版本（无握手）
+// expires: 2027-06-30
+(*github.com/coder/websocket.Conn).CloseNow
+// why: gzip 写入器收尾 —— 响应已提交时 Flush/Close 的错误只说明客户端已走开
+// expires: 2027-06-30
+(*compress/gzip.Writer).Close
+// why: 同上（每条 SSE/大响应只在收尾 flush 一次）
+// expires: 2027-06-30
+(*compress/gzip.Writer).Flush
+// why: 进程级 stdout/stderr 写 —— 失败时没有第二个可用的上报通道（CI 日志/终端）
+// expires: 2027-06-30
+fmt.Fprintf
+// why: 同上
+// expires: 2027-06-30
+fmt.Fprintln
+// why: 同上
+// expires: 2027-06-30
+fmt.Fprint

@@ -158,12 +158,15 @@ func (r *Router) planJoin(ctx context.Context, parent *store.Task, intent store.
 		dispatch.Tasks = nil
 		dispatch.Prunes = nil
 		dispatch.Failures = nil
-		payload, _ := json.Marshal(map[string]any{
+		payload, perr := json.Marshal(map[string]any{
 			"capability":    refName(intent.ToRef),
 			"joinGroup":     parent.ID,
 			"failureReason": protocol.ReasonParamsTooLarge,
 			"error":         sizeErr.Error(),
 		})
+		if perr != nil {
+			return dispatch, fmt.Errorf("扇入 %s: 编码参数超限事件: %w", parent.ID, perr)
+		}
 		dispatch.Observations = []store.Event{{
 			NamespaceID: parent.NamespaceID, TraceID: parent.TraceID,
 			Type: protocol.ReasonRouterFailed, Payload: payload, CreatedAt: r.Now(),

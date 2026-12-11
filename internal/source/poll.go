@@ -329,7 +329,9 @@ func (r *Poller) PollOnce(ctx context.Context, src *store.Source) (PollResult, e
 }
 
 func (r *Poller) round(ctx context.Context, src *store.Source, lease *pollLease) {
-	_, _ = r.roundOnce(ctx, src, false, lease)
+	if _, err := r.roundOnce(ctx, src, false, lease); err != nil {
+		r.log.Warn("poll round failed", "source", src.Name, "namespace", src.NamespaceID, "err", err)
+	}
 }
 
 // roundOnce 是一轮拉取的**唯一实现**（定时轮询与「立即拉取一次」都走这里）；manual 只改

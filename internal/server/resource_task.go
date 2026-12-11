@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"sort"
 	"strconv"
@@ -1789,7 +1790,13 @@ func eventPruneFactOf(e *store.Event) *pruneFactDoc {
 		Reason string `json:"reason"`
 		Detail string `json:"detail"`
 	}
-	_ = json.Unmarshal(e.Payload, &payload)
+	if err := json.Unmarshal(e.Payload, &payload); err != nil {
+		slog.Warn("event payload decode failed",
+			"event", "server.event.payload_decode_failed",
+			"event_id", e.ID,
+			"type", e.Type,
+			"error", err.Error())
+	}
 	reason := strings.TrimSpace(payload.Reason)
 	if reason == "" {
 		reason = e.Type

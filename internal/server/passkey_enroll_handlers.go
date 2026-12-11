@@ -420,7 +420,7 @@ func (h *passkeyEnrollHandler) qr(w http.ResponseWriter, r *http.Request, id str
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(200)
-	_, _ = w.Write([]byte(ascii))
+	writeRawBody(w, []byte(ascii))
 }
 
 // toEnrollAnonView 构造匿名视图（不含密钥、user_id）。

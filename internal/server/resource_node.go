@@ -1119,7 +1119,9 @@ func writeStatusKeyPresent(raw []byte) bool {
 	}
 	var updates []json.RawMessage
 	if rawUpdates, ok := top["updates"]; ok {
-		_ = json.Unmarshal(rawUpdates, &updates)
+		if err := json.Unmarshal(rawUpdates, &updates); err != nil {
+			return false
+		}
 	}
 	for _, item := range updates {
 		var obj map[string]json.RawMessage

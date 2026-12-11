@@ -379,6 +379,18 @@ func (s *Service) BeginLogin(username string) (*protocol.CredentialAssertion, er
 	return assertion, nil
 }
 
+func (s *Service) recordSignCount(cred *webauthn.Credential) {
+	credID := encodeCredID(cred.ID)
+	if err := s.db.UpdatePasskeySignCount(credID, int64(cred.Authenticator.SignCount), store.Now()); err != nil {
+		slog.Warn("webauthn: passkey sign count write failed (clone detection degraded)",
+			"event", "auth.passkey.sign_count_failed",
+			"cred_id", credID,
+			"sign_count", cred.Authenticator.SignCount,
+			"error", err.Error(),
+		)
+	}
+}
+
 // FinishLogin 完成指定用户名的登录：校验 assertion → 建会话。
 func (s *Service) FinishLogin(username string, r *http.Request) (sessionID string, err error) {
 	user, err := s.db.GetUserByUsername(username)
@@ -412,8 +424,7 @@ func (s *Service) FinishLogin(username string, r *http.Request) (sessionID strin
 		// 断言无效 / 认证器重放：文案是校验结果，不含账号存在性（login 是 401）。
 		return "", fmt.Errorf("finish login: %w", err)
 	}
-	// 更新签名计数（防重放）。
-	_ = s.db.UpdatePasskeySignCount(encodeCredID(cred.ID), int64(cred.Authenticator.SignCount), store.Now())
+	s.recordSignCount(cred)
 	sess, err := s.sess.Create(user.ID, DeviceNameFromUA(r.UserAgent()))
 	if err != nil {
 		return "", err
@@ -458,7 +469,7 @@ func (s *Service) FinishDiscoverableLogin(token string, r *http.Request) (sessio
 	if err != nil {
 		return "", fmt.Errorf("finish discoverable login: %w", err)
 	}
-	_ = s.db.UpdatePasskeySignCount(encodeCredID(cred.ID), int64(cred.Authenticator.SignCount), store.Now())
+	s.recordSignCount(cred)
 	sess, err := s.sess.Create(string(waUser.WebAuthnID()), DeviceNameFromUA(r.UserAgent()))
 	if err != nil {
 		return "", err
