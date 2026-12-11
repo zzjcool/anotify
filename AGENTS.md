@@ -135,7 +135,7 @@ DONE <任务ID>
 - **依赖边界对每个 area 都生效（#1164）**：真源是 `.anotify/modules.json` 每个模块的 `importAllow`
   （`store` 另有 `importDeny` 做全量分类），执行者是 `internal/archtest`（`go test ./internal/archtest`），
   双向判红：白名单外的本项目 import 红、白名单条目过期也红。`store` 只允许
-  `internal/artifact`/`internal/pkgspec`/`internal/protocol`/`internal/sourcespec` —— `internal/pkgspec` 是
+  `internal/artifact`/`internal/backoff`/`internal/jsonutil`/`internal/pkgspec`/`internal/protocol`/`internal/sourcespec`/`internal/timefmt` —— `internal/pkgspec` 是
   目录安装包的**纯逻辑下沉层**（store 存包体/装计划/回执都要它），它不是「另一个 area 的领域包」；
   `server`/`ws`/`lease`/`auth`/`api` 是分层倒挂；`route`/`source` 反过来 import store，
   写进白名单就是环 —— 别再照旧记忆把它们当「可依赖的叶子包」

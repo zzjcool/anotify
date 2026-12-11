@@ -18,9 +18,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/zzjcool/anotify/cmd/anode/internal/backoff"
 	"github.com/zzjcool/anotify/cmd/anode/internal/capability"
 	"github.com/zzjcool/anotify/cmd/anode/internal/httpclient"
+	"github.com/zzjcool/anotify/internal/backoff"
 	"github.com/zzjcool/anotify/internal/protocol"
 )
 
@@ -156,7 +156,7 @@ func (c *Client) Upload(ctx context.Context, req Request) (*protocol.ArtifactUpl
 		}
 		wait := c.backoff(attempt)
 		c.logRetry(req, attempt, retries, wait, err)
-		if err := sleepCtx(ctx, wait); err != nil {
+		if err := backoff.SleepCtx(ctx, wait); err != nil {
 			c.logAbort(req, tries, err)
 			return nil, err
 		}
@@ -428,18 +428,4 @@ func validate(req Request) error {
 		return &Error{Code: protocol.ArtifactErrPathInvalid, Message: "LocalPath 必须是绝对路径"}
 	}
 	return nil
-}
-
-func sleepCtx(ctx context.Context, d time.Duration) error {
-	if d <= 0 {
-		return ctx.Err()
-	}
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer.C:
-		return nil
-	}
 }

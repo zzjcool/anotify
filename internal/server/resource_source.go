@@ -9,15 +9,17 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
-	"time"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/zzjcool/anotify/internal/auth"
+	"github.com/zzjcool/anotify/internal/jsonutil"
 	"github.com/zzjcool/anotify/internal/route"
 	"github.com/zzjcool/anotify/internal/source"
 	"github.com/zzjcool/anotify/internal/sourcespec"
 	"github.com/zzjcool/anotify/internal/store"
+	"github.com/zzjcool/anotify/internal/timefmt"
 	"github.com/zzjcool/anotify/internal/yamldoc"
-	"gopkg.in/yaml.v3"
 )
 
 // resource_source.go 是 v4 的 **Source 资源域 + 事件入口**（#331 / W-src）。
@@ -516,7 +518,7 @@ func (a *sourceAPI) audit(w http.ResponseWriter, r *http.Request) {
 			ID:     e.ID,
 			Action: e.Action,
 			Actor:  e.ActorID,
-			At:     time.Unix(e.CreatedAt, 0).UTC().Format(time.RFC3339),
+			At:     timefmt.Unix(e.CreatedAt),
 			Detail: json.RawMessage(detail),
 		})
 	}
@@ -782,14 +784,14 @@ func srcEnvelopeOf(s *store.Source, nsDisplay string) apiEnvelope {
 		TargetsResolved: len(s.Targets) > 0,
 	}
 	if s.LastFiredAt != nil {
-		status.LastFiredAt = srcTimestamp(*s.LastFiredAt)
+		status.LastFiredAt = timefmt.UnixOrEmpty(*s.LastFiredAt)
 	}
 	if s.NextFireAt != nil {
-		status.NextFireAt = srcTimestamp(*s.NextFireAt)
+		status.NextFireAt = timefmt.UnixOrEmpty(*s.NextFireAt)
 	}
 	status.Cursor = s.PollCursor
 	if s.LastPollAt != nil {
-		status.LastPollAt = srcTimestamp(*s.LastPollAt)
+		status.LastPollAt = timefmt.UnixOrEmpty(*s.LastPollAt)
 	}
 	status.ConsecutiveFailures, status.SkippedOverlaps = s.ConsecutiveFailures, s.SkippedOverlaps
 	if s.LastError != "" {
@@ -804,7 +806,7 @@ func srcEnvelopeOf(s *store.Source, nsDisplay string) apiEnvelope {
 		Namespace:         nsDisplay,
 		UID:               s.ID,
 		ResourceVersion:   store.ResourceVersion(s.ID, s.ResourceVersion),
-		CreationTimestamp: srcTimestamp(s.CreatedAt),
+		CreationTimestamp: timefmt.UnixOrEmpty(s.CreatedAt),
 		DisplayName:       s.DisplayName,
 	}
 	env := newEnvelope(kindSourceDoc, meta, spec, status)
@@ -821,14 +823,6 @@ func srcHealth(s *store.Source) string {
 		return srcHealthBlocked
 	}
 	return srcHealthOK
-}
-
-// srcTimestamp 把 store 的 Unix 秒转成信封里的 RFC3339（UTC）；0 = 没有事实 → 省略。
-func srcTimestamp(sec int64) string {
-	if sec <= 0 {
-		return ""
-	}
-	return time.Unix(sec, 0).UTC().Format(time.RFC3339)
 }
 
 // srcReadConfig 把库里的 config 投影成读形状，并顺带返回授权读的 hookUrl。
@@ -908,10 +902,8 @@ func srcYAMLDocument(src *store.Source) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	var tree any
-	if err := dec.Decode(&tree); err != nil {
+	tree, err := jsonutil.Value(raw)
+	if err != nil {
 		return nil, err
 	}
 	return yaml.Marshal(srcYAMLNumbers(tree))

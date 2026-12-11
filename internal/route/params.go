@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/zzjcool/anotify/internal/jsonutil"
 	"github.com/zzjcool/anotify/internal/protocol"
 	"github.com/zzjcool/anotify/internal/schema"
 )
@@ -241,10 +242,8 @@ func DecodePayload(raw json.RawMessage) (map[string]any, bool) {
 	if len(trimmed) == 0 || string(trimmed) == "null" {
 		return map[string]any{}, true
 	}
-	dec := json.NewDecoder(bytes.NewReader(trimmed))
-	dec.UseNumber()
-	var probe any
-	if err := dec.Decode(&probe); err != nil {
+	probe, err := jsonutil.Value(trimmed)
+	if err != nil {
 		return nil, false
 	}
 	obj, ok := probe.(map[string]any)

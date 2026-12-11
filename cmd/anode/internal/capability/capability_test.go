@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zzjcool/anotify/cmd/anode/internal/backoff"
 	"github.com/zzjcool/anotify/internal/artifact"
+	"github.com/zzjcool/anotify/internal/backoff"
 	"github.com/zzjcool/anotify/internal/protocol"
 )
 

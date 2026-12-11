@@ -8,6 +8,7 @@ import (
 	"github.com/zzjcool/anotify/internal/auth"
 	"github.com/zzjcool/anotify/internal/sourcespec"
 	"github.com/zzjcool/anotify/internal/store"
+	"github.com/zzjcool/anotify/internal/timefmt"
 )
 
 // 命名空间凭据资源面（#554）：值**只写不读**。读投影是派生视图（usedBy 来自源声明），所以不套信封（与 `/edges` 同类）。
@@ -69,7 +70,7 @@ func secretDocOf(f *store.NamespaceSecretFact) namespaceSecretDoc {
 	if hosts == nil {
 		hosts = []string{}
 	}
-	return namespaceSecretDoc{Name: f.Name, UpdatedAt: rfc3339(f.UpdatedAt), UsedBy: usedBy, AllowedHosts: hosts}
+	return namespaceSecretDoc{Name: f.Name, UpdatedAt: timefmt.UnixOrEmpty(f.UpdatedAt), UsedBy: usedBy, AllowedHosts: hosts}
 }
 
 func secretNameFromPath(r *http.Request) (string, error) {
@@ -269,7 +270,7 @@ func (a *secretAPI) audit(w http.ResponseWriter, r *http.Request) {
 			ID:     e.ID,
 			Action: e.Action,
 			Actor:  e.ActorID,
-			At:     rfc3339(e.CreatedAt),
+			At:     timefmt.UnixOrEmpty(e.CreatedAt),
 		})
 	}
 	writeJSON(w, http.StatusOK, doc)

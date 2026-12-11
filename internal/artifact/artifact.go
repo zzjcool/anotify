@@ -15,9 +15,11 @@ import (
 	"strconv"
 	"strings"
 
+	"gopkg.in/yaml.v3"
+
+	"github.com/zzjcool/anotify/internal/jsonutil"
 	"github.com/zzjcool/anotify/internal/protocol"
 	"github.com/zzjcool/anotify/internal/schema"
-	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -545,9 +547,9 @@ func ExpandLockNameWithParams(template string, machineVars, namespaceVars map[st
 		if !parsedLoaded {
 			parsedLoaded = true
 			if len(bytes.TrimSpace(params)) > 0 {
-				dec := json.NewDecoder(bytes.NewReader(params))
-				dec.UseNumber()
-				_ = dec.Decode(&parsedParams)
+				if parsed, err := jsonutil.Value(params); err == nil {
+					parsedParams, _ = parsed.(map[string]any)
+				}
 			}
 		}
 		if parsedParams == nil {
@@ -1102,10 +1104,8 @@ func validateParamPatterns(params json.RawMessage) []locatedProblem {
 	if len(trimmed) == 0 || string(trimmed) == "null" {
 		return nil
 	}
-	var root any
-	dec := json.NewDecoder(bytes.NewReader(trimmed))
-	dec.UseNumber()
-	if err := dec.Decode(&root); err != nil {
+	root, err := jsonutil.Value(trimmed)
+	if err != nil {
 		return nil // 形状错误由 validateParams 报，不重复
 	}
 	node, ok := root.(map[string]any)
