@@ -119,7 +119,7 @@ func accessLog(next http.Handler, trustProxy bool) http.Handler {
 		}
 
 		// 健康检查降级为 DEBUG（避免探针刷屏）
-		if path == "/health" {
+		if path == "/health" || path == "/readyz" || path == "/metrics" {
 			slog.Debug("request", args...)
 			return
 		}

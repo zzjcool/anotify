@@ -58,6 +58,7 @@ func (n *noCandidates) forget(taskID string) {
 // noteNoCandidate 把「一台可用节点都没有」落成等待原因，并在原因变化时告警（#722）。
 func (h *Hub) noteNoCandidate(ctx context.Context, task *store.Task, reasons map[string]string, now int64) {
 	reason := string(protocol.WaitingReasonForNodes(reasons))
+	h.countNoCandidate(reason)
 	if task.WaitingReason != reason {
 		if _, err := h.db.SetTaskWaitingReason(ctx, task.ID, reason); err != nil {
 			h.log.Warn("record waiting reason failed", "task_id", task.ID, "reason", reason, "err", err)
