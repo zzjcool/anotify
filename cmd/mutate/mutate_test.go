@@ -1,8 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"go/parser"
 	"go/token"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -156,4 +162,199 @@ func TestCheckRatchet(t *testing.T) {
 	if problems := checkRatchet(unknown, base); len(problems) == 0 {
 		t.Fatal("基线里没有的包没有判红 —— 新包可以绕过棘轮")
 	}
+}
+
+func TestParallelJobsProduceSameSurvivors(t *testing.T) {
+	root, err := moduleRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	serial, err := runPackage(root, fixtureRoot+"weak", 0, 1, 120)
+	if err != nil {
+		t.Fatalf("weak 夹具串行跑不动: %v", err)
+	}
+	parallel, err := runPackage(root, fixtureRoot+"weak", 0, 4, 120)
+	if err != nil {
+		t.Fatalf("weak 夹具并行跑不动: %v", err)
+	}
+	if serial.Total != parallel.Total || serial.Killed != parallel.Killed || serial.Survived != parallel.Survived || serial.Invalid != parallel.Invalid {
+		t.Fatalf("jobs>1 与 jobs=1 的分项不一致：串行 %+v，并行 %+v", serial, parallel)
+	}
+	if got, want := strings.Join(survivorKeys(parallel), "\n"), strings.Join(survivorKeys(serial), "\n"); got != want {
+		t.Fatalf("jobs>1 的存活清单与 jobs=1 不一致：\n串行\n%s\n并行\n%s", want, got)
+	}
+}
+
+func TestSampleIsDeterministicAndEquidistant(t *testing.T) {
+	many := make([]mutant, 100)
+	for i := range many {
+		many[i] = mutant{line: i}
+	}
+	picked := sample(many, 10)
+	if len(picked) != 10 {
+		t.Fatalf("sample(100, 10) 返回 %d 个，想 10", len(picked))
+	}
+	for i, m := range picked {
+		if m.line != i*10 {
+			t.Fatalf("第 %d 个抽到第 %d 行，想 %d（等距抽样，抽到的集合只由 -max 决定）", i, m.line, i*10)
+		}
+	}
+	if again := sample(many, 10); strings.Join(lines(again), ",") != strings.Join(lines(picked), ",") {
+		t.Fatalf("同一个 -max 抽出了不同集合：%v vs %v", lines(picked), lines(again))
+	}
+	if len(sample(many, 0)) != 100 {
+		t.Fatalf("-max 0 应该不抽样，实际 %d 个", len(sample(many, 0)))
+	}
+	if len(sample(many, 250)) != 100 {
+		t.Fatalf("-max 大于变异体总数时应该全跑，实际 %d 个", len(sample(many, 250)))
+	}
+}
+
+func TestBuildConstraintExcludedFilesAreNotMutated(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("mutfix.go", "package mutfix\n\nfunc Plain(n int) int {\n\tif n < 5 {\n\t\treturn 1\n\t}\n\treturn 2\n}\n")
+	write("mutfix_tagged.go", "//go:build ignore_never\n\npackage mutfix\n\nfunc Tagged(n int) int {\n\tif n < 3 {\n\t\treturn 1\n\t}\n\treturn 2\n}\n")
+	mutants, err := collectMutants(filepath.Dir(dir), filepath.Base(dir))
+	if err != nil {
+		t.Fatalf("枚举临时包: %v", err)
+	}
+	if len(mutants) == 0 {
+		t.Fatal("临时包上没有产出变异体 —— 判据看不见任何东西")
+	}
+	for _, m := range mutants {
+		if m.file == "mutfix_tagged.go" {
+			t.Fatalf("被构建约束排除的文件参与了变异：%s:%d", m.file, m.line)
+		}
+	}
+}
+
+func TestSmallDenominatorIsAnError(t *testing.T) {
+	root, err := moduleRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err := runPackage(root, fixtureRoot+"invalidheavy", 0, 1, 120)
+	if err == nil {
+		t.Fatalf("有效变异体只有 %d 个时不该给出分数：%+v", rep.Killed+rep.Survived, rep)
+	}
+	if !strings.Contains(err.Error(), "分母") {
+		t.Fatalf("错误要说明分母太小，实际：%v", err)
+	}
+}
+
+func TestDiffSelectorPicksRegisteredPackagesIncludingTestOnlyChanges(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Fatalf("没有 git，-diff 选择器测不了：%v", err)
+	}
+	repo := t.TempDir()
+	runGit := func(args ...string) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	write := func(rel, body string) {
+		target := filepath.Join(repo, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(target, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	base := filepath.Join(repo, ".anotify", "mutation-baseline.json")
+	write("internal/lease/lease.go", "package lease\n")
+	write("internal/lease/lease_test.go", "package lease\n")
+	write("internal/route/route.go", "package route\n")
+	write(".anotify/mutation-baseline.json", `{"schemaVersion":1,"measuredAt":"2026-12-11","maxPerPackage":8,"packages":{"internal/lease":{"minScore":0.3,"maxSurvivors":3}}}`)
+	runGit("init", "-q")
+	runGit("add", "-A")
+	runGit("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base")
+
+	selected := func() []string {
+		pkgs, err := resolvePackages(repo, nil, "HEAD", base)
+		if err != nil {
+			t.Fatalf("resolvePackages: %v", err)
+		}
+		return pkgs
+	}
+	if got := selected(); len(got) != 0 {
+		t.Fatalf("没有改动却选中了 %v", got)
+	}
+	write("internal/lease/lease_test.go", "package lease\n\nvar _ = 1\n")
+	if got := selected(); len(got) != 1 || got[0] != "internal/lease" {
+		t.Fatalf("只改 _test.go 时选中 %v，想 [internal/lease]（弱化断言的 PR 必须跑它所在的登记包）", got)
+	}
+	runGit("checkout", "--", ".")
+	write("internal/route/route.go", "package route\n\nvar _ = 2\n")
+	if got := selected(); len(got) != 0 {
+		t.Fatalf("未登记包的改动选中了 %v，想空", got)
+	}
+	runGit("checkout", "--", ".")
+	write("internal/lease/lease.go", "package lease\n\nvar _ = 3\n")
+	if got := selected(); len(got) != 1 || got[0] != "internal/lease" {
+		t.Fatalf("产品文件改动选中 %v，想 [internal/lease]", got)
+	}
+}
+
+func TestWriteSummaryListsSurvivorsAndScore(t *testing.T) {
+	rep := report{
+		MaxPerPackage: 8,
+		Score:         0.67,
+		Packages: []packageReport{{
+			Package:    "internal/x",
+			Total:      4,
+			Killed:     2,
+			Survived:   1,
+			Invalid:    1,
+			Score:      0.67,
+			DurationMS: 1500,
+			Survivors:  []survivor{{File: "internal/x/x.go", Line: 7, Op: "stmt_delete", Desc: "删除第 7 行的语句"}},
+		}},
+	}
+	var buf bytes.Buffer
+	writeSummary(&buf, rep, "mutation-report.json")
+	out := buf.String()
+	for _, want := range []string{"internal/x", "internal/x/x.go:7", "stmt_delete", "总分 0.67", "mutation-report.json"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("摘要里缺 %q：\n%s", want, out)
+		}
+	}
+}
+
+func TestScoreIsRoundedToTwoDecimals(t *testing.T) {
+	if got := roundScore(4.0 / 6.0); got != 0.67 {
+		t.Fatalf("roundScore(4/6) = %v，想 0.67（报告与基线都写两位小数）", got)
+	}
+	if got := roundScore(6.0 / 7.0); got != 0.86 {
+		t.Fatalf("roundScore(6/7) = %v，想 0.86", got)
+	}
+	base := baseline{Packages: map[string]baselinePackage{"internal/x": {MinScore: 0.67, MaxSurvivors: 2}}}
+	rep := report{Packages: []packageReport{{Package: "internal/x", Score: roundScore(4.0 / 6.0), Survived: 2}}}
+	if problems := checkRatchet(rep, base); len(problems) != 0 {
+		t.Fatalf("4/6 四舍五入到 0.67 被基线 0.67 判红：%v", problems)
+	}
+}
+
+func survivorKeys(rep packageReport) []string {
+	keys := make([]string, 0, len(rep.Survivors))
+	for _, s := range rep.Survivors {
+		keys = append(keys, s.File+":"+strconv.Itoa(s.Line)+":"+s.Op)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func lines(mutants []mutant) []string {
+	out := make([]string, 0, len(mutants))
+	for _, m := range mutants {
+		out = append(out, strconv.Itoa(m.line))
+	}
+	return out
 }

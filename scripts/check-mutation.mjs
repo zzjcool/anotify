@@ -11,7 +11,7 @@
  *   ① 基线（.anotify/mutation-baseline.json）里的每个包都真实存在、有产品代码、有 *_test.go，
  *      且 minScore ∈ [0,1]、maxSurvivors ≥ 0；
  *   ② Makefile 的 MUTATION_PACKAGES 与基线登记包**集合相等**（不多不少），且 mutate 目标真的跑 ./cmd/mutate；
- *   ③ 夜间工作流的 full-e2e job 跑 make mutate、上传报告 artifact，且别的 job 不许跑（预算只有一份）；
+ *   ③ 夜间工作流的独立 mutation job 跑 make mutate、上传报告 artifact，且别的 job 不许跑（预算只有一份）；
  *   ④ 引擎的算子清单与这里的 EXPECTED_OPERATORS 一致（删一个算子会静默降低发现率，必须点名）；
  *   ⑤ 报告文件名在 Makefile 与工作流 artifact 之间一致（写一个名字、传另一个名字 = 没有报告）。
  *

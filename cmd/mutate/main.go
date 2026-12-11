@@ -7,7 +7,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"go/build"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,6 +24,8 @@ const (
 	statusSurvived = "survived"
 	statusInvalid  = "invalid"
 	statusTimedOut = "timedOut"
+
+	minDenominator = 3
 )
 
 type survivor struct {
@@ -116,7 +120,7 @@ func run(args []string, stdout io.Writer) error {
 		totalSurvived += pr.Survived
 	}
 	if totalKilled+totalSurvived > 0 {
-		rep.Score = float64(totalKilled) / float64(totalKilled+totalSurvived)
+		rep.Score = roundScore(float64(totalKilled) / float64(totalKilled+totalSurvived))
 	}
 
 	payload, err := json.MarshalIndent(rep, "", "  ")
@@ -254,7 +258,7 @@ func changedDirs(root, ref string) ([]string, error) {
 	}
 	var dirs []string
 	for _, name := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		if name == "" || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+		if name == "" || !strings.HasSuffix(name, ".go") {
 			continue
 		}
 		dirs = append(dirs, filepath.Dir(name))
@@ -293,9 +297,11 @@ func dedupe(values []string) []string {
 }
 
 type mutant struct {
-	file string
-	src  *sourceFile
-	cand *candidate
+	file  string
+	index int
+	op    string
+	line  int
+	desc  string
 }
 
 func collectMutants(root, pkg string) ([]mutant, error) {
@@ -309,19 +315,26 @@ func collectMutants(root, pkg string) ([]mutant, error) {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
 			continue
 		}
+		matched, err := build.Default.MatchFile(dir, entry.Name())
+		if err != nil {
+			return nil, err
+		}
+		if !matched {
+			continue
+		}
 		src, err := parseSource(filepath.Join(dir, entry.Name()))
 		if err != nil {
 			return nil, err
 		}
-		for _, cand := range src.candidates() {
-			out = append(out, mutant{file: entry.Name(), src: src, cand: cand})
+		for index, cand := range src.candidates() {
+			out = append(out, mutant{file: entry.Name(), index: index, op: cand.op, line: cand.line, desc: cand.desc})
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].file != out[j].file {
 			return out[i].file < out[j].file
 		}
-		return out[i].cand.line < out[j].cand.line
+		return out[i].line < out[j].line
 	})
 	return out, nil
 }
@@ -363,10 +376,6 @@ func runPackage(root, pkg string, maxMutants, jobs, timeoutSeconds int) (package
 		slots = append(slots, slot)
 	}
 
-	type outcome struct {
-		index  int
-		status string
-	}
 	results := make([]string, len(mutants))
 	queue := make(chan int)
 	var wg sync.WaitGroup
@@ -392,7 +401,7 @@ func runPackage(root, pkg string, maxMutants, jobs, timeoutSeconds int) (package
 			rep.Killed++
 		case statusSurvived:
 			rep.Survived++
-			rep.Survivors = append(rep.Survivors, survivor{File: filepath.ToSlash(filepath.Join(pkg, m.file)), Line: m.cand.line, Op: m.cand.op, Desc: m.cand.desc})
+			rep.Survivors = append(rep.Survivors, survivor{File: filepath.ToSlash(filepath.Join(pkg, m.file)), Line: m.line, Op: m.op, Desc: m.desc})
 		case statusTimedOut:
 			rep.TimedOut++
 			rep.Killed++
@@ -401,10 +410,17 @@ func runPackage(root, pkg string, maxMutants, jobs, timeoutSeconds int) (package
 		}
 	}
 	if rep.Killed+rep.Survived > 0 {
-		rep.Score = float64(rep.Killed) / float64(rep.Killed+rep.Survived)
+		rep.Score = roundScore(float64(rep.Killed) / float64(rep.Killed+rep.Survived))
 	}
 	rep.DurationMS = time.Since(start).Milliseconds()
+	if rep.Killed+rep.Survived < minDenominator && rep.Invalid > 0 {
+		return rep, fmt.Errorf("有效变异体只有 %d 个（killed %d / survived %d / invalid %d）：分母太小，分数没有意义，调大 -max 或收窄算子", rep.Killed+rep.Survived, rep.Killed, rep.Survived, rep.Invalid)
+	}
 	return rep, nil
+}
+
+func roundScore(v float64) float64 {
+	return math.Round(v*100) / 100
 }
 
 func sample(mutants []mutant, maxMutants int) []mutant {
@@ -420,16 +436,25 @@ func sample(mutants []mutant, maxMutants int) []mutant {
 }
 
 func applyAndTest(root, spec, target string, m mutant, timeoutSeconds int) string {
-	m.cand.apply()
-	rendered, err := m.src.render()
-	m.cand.undo()
+	src, err := parseSource(target)
+	if err != nil {
+		return statusInvalid
+	}
+	cands := src.candidates()
+	if m.index < 0 || m.index >= len(cands) {
+		return statusInvalid
+	}
+	cand := cands[m.index]
+	cand.apply()
+	rendered, err := src.render()
+	cand.undo()
 	if err != nil {
 		return statusInvalid
 	}
 	if err := os.WriteFile(target, rendered, 0o644); err != nil {
 		return statusInvalid
 	}
-	defer func() { _ = os.WriteFile(target, m.src.orig, 0o644) }()
+	defer func() { _ = os.WriteFile(target, src.orig, 0o644) }()
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutSeconds)*time.Second)
 	defer cancel()
