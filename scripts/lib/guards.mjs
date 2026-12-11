@@ -24,6 +24,7 @@ export const GUARD_SELFTESTS = [
 	{ script: "scripts/check-doc-links.mjs", mode: "self-test", target: "check-doc-links" },
 	{ script: "scripts/check-env-docs.mjs", mode: "self-test", target: "check-env-docs" },
 	{ script: "scripts/check-examples.mjs", mode: "self-test", target: "check-examples" },
+	{ script: "scripts/check-fuzz.mjs", mode: "self-test", target: "check-fuzz" },
 	{ script: "scripts/check-globals.mjs", mode: "self-test", target: "check-globals" },
 	{ script: "scripts/check-error-envelopes.mjs", mode: "self-test", target: "check-error-envelopes" },
 	{ script: "scripts/check-graph-access.mjs", mode: "self-test", target: AGGREGATE_TARGET },

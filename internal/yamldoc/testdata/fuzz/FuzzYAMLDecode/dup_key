@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("metadata:\n  name: a\nmetadata:\n  name: b\n")

@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("apiVersion: anotify/v1\nkind: Capability\nmetadata:\n  name: x\nspec:\n  fils: {}\n")
