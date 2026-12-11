@@ -53,7 +53,7 @@ TIMINGS_GO := $(TIMINGS_DIR)/go.json
 TIMINGS_OUT := $(TIMINGS_DIR)/summary.json
 NODE_TEST_TAP = node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=tap --test-reporter-destination
 
-.PHONY: help build build-server anode e2e-bins manifest fe dist contract fe-clean check-wire-fields check-agents agent-context check-makefile check-module-capabilities check-dom-contract sitegen test test-repeat test-race test-property cover-report cover-update fuzz check-fuzz bench bench-dispatch bench-report run dev dev-local dev-env dev-up dev-down dev-reset dev-wipe dev-logs dev-seed dev-demo dev-sh dev-node dev-tunnel-setup dev-tunnel-quick doctor audit-mobile docker docker-anode docker-run up down push integration tunnel tunnel-url clean check-classes check-tailwind check-graph-access check-anode-skill tmp-leak-guard tailwind ci mock mock-local fe-preview fe-preview-port check-css check-i18n-keys check-ui-copy check-contrast check-dist-fresh check-test-discipline check-no-raw-errors check-comment-density check-globals check-error-envelopes check-guard-selftest check-annotations check-release-injection check-doc-links check-doc-endpoints check-doc-index check-retired check-examples check-secrets check-config-writes check-raw-fetch check-yaml-doc check-doc-fields check-affected-map check-e2e-lock hooks lint-go check-errcheck tools test-frontend test-frontend-v4 test-affected e2e e2e-parallel e2e-serial e2e-one e2e-quick e2e-affected plan-affected pr-ready check-pr-comments check-guard-manifest check-env-docs env-docs mutate mutate-diff check-mutation check-timings timings
+.PHONY: help build build-server anode e2e-bins manifest fe dist contract fe-clean check-wire-fields check-agents agent-context check-makefile check-module-capabilities check-dom-contract sitegen test test-repeat test-race test-property cover-report cover-update fuzz check-fuzz bench bench-dispatch bench-report run dev dev-local dev-env dev-up dev-down dev-reset dev-wipe dev-logs dev-seed dev-demo dev-sh dev-node dev-tunnel-setup dev-tunnel-quick doctor audit-mobile docker docker-anode docker-run up down push integration tunnel tunnel-url clean check-classes check-tailwind check-graph-access check-anode-skill tmp-leak-guard tailwind ci mock mock-local fe-preview fe-preview-port check-css check-i18n-keys check-ui-copy check-contrast check-dist-fresh check-test-discipline check-no-raw-errors check-comment-density check-globals check-error-envelopes check-guard-selftest check-annotations check-release-injection check-doc-links check-doc-endpoints check-doc-index check-retired check-examples check-secrets check-config-writes check-raw-fetch check-yaml-doc check-doc-fields check-affected-map check-e2e-lock hooks lint-go lint-go-core lint-go-fast agent-gate check-errcheck tools test-frontend test-frontend-v4 test-affected e2e e2e-parallel e2e-serial e2e-one e2e-quick e2e-affected plan-affected pr-ready check-pr-comments check-guard-manifest check-env-docs env-docs mutate mutate-diff check-mutation check-timings timings
 
 help: ## 显示帮助
 	@grep -E '^[a-zA-Z0-9_.-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -547,7 +547,7 @@ check-errcheck: ## 丢弃返回值检查：errcheck -blank + 排除表（每条�
 	@node scripts/check-errcheck.mjs --self-test
 	@node scripts/check-errcheck.mjs
 
-lint-go: ## Go 静态检查：gofmt + 包注释 + vet + staticcheck SA*,U1000 + errcheck 丢弃返回值 + 零引用导出函数·方法/死依赖（正确性类 + 未使用符号）
+lint-go-core: ## Go 基础静态检查（gofmt/包注释/vet/staticcheck/死导出），不含 errcheck（节点上可能没有 .bin/errcheck）
 	@unformatted=$$(git ls-files '*.go' | xargs -r gofmt -l 2>/dev/null); \
 	if [ -n "$$unformatted" ]; then \
 		printf '%s\n' "未通过 gofmt，请执行 gofmt -w：" "$$unformatted"; \
@@ -564,9 +564,21 @@ lint-go: ## Go 静态检查：gofmt + 包注释 + vet + staticcheck SA*,U1000 + 
 		$(MAKE) tools; \
 	fi
 	GOTOOLCHAIN=$(GOTOOLCHAIN_PIN) "$(STATICCHECK_BIN)" -checks=SA*,U1000 ./...
-	@$(MAKE) check-errcheck
 	@node scripts/check-dead-exports.mjs --self-test
 	@node scripts/check-dead-exports.mjs
+
+lint-go: lint-go-core ## Go 静态检查：gofmt + 包注释 + vet + staticcheck SA*,U1000 + errcheck 丢弃返回值 + 零引用导出函数·方法/死依赖（正确性类 + 未使用符号）
+	@$(MAKE) check-errcheck
+
+lint-go-fast: lint-go-core ## 同 lint-go 但不含 errcheck（无 .bin/errcheck 的机器/节点可用）
+
+agent-gate: ## 智能体推前门禁（约 2 分钟，implement 跳内自测用）：lint-go-fast + 变更包测试 + 守卫自测 + 注释纪律
+	@$(MAKE) --no-print-directory lint-go-fast
+	@node scripts/e2e/affected.mjs --run-go --base "origin/$${BASE_BRANCH:-main}"
+	@node scripts/lib/guards.mjs --run=check-guard-selftest
+	@node scripts/check-pr-comments.mjs
+	@node scripts/check-comment-density.mjs
+	@echo "✅ agent-gate 通过"
 
 tools: ## 安装 Go 静态检查工具到 .bin/（版本钉在 Makefile；装一次后 lint-go 不再走网络）
 	@mkdir -p .bin

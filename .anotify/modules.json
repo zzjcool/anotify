@@ -19,6 +19,7 @@
     "go.sum"
   ],
   "commonGuards": [
+    "make agent-gate",
     "node scripts/check-agents.mjs",
     "node scripts/check-comment-density.mjs",
     "node scripts/check-pr-comments.mjs",
