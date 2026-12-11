@@ -49,9 +49,14 @@ func shAssign(t *testing.T, body, key string) string {
 
 func runSh(t *testing.T, dir, script string) (string, error) {
 	t.Helper()
-	cmd := exec.Command("sh", "-c", script)
+	shell := openShell(t)
+	cmd := exec.Command(shell.path, "-c", script)
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
+	if marker := strictModeViolation(string(out)); marker != "" {
+		t.Fatalf("%s 下脚本撞到 set -u 违规（命中 %q，exit=%v）：bash 只报错不退出，本地必须当场红，别等 CI 的 dash（#1196）\n%s",
+			shell.name, marker, err, out)
+	}
 	return string(out), err
 }
 

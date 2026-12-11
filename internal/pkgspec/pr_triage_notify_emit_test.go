@@ -205,12 +205,17 @@ func runPrTriageNotify(t *testing.T, name string, params map[string]string, extr
 		}
 		env[key] = value
 	}
-	cmd := exec.Command("sh", script)
+	shell := openShell(t)
+	cmd := exec.Command(shell.path, script)
 	cmd.Dir = root
 	for _, key := range sortedKeys(env) {
 		cmd.Env = append(cmd.Env, key+"="+env[key])
 	}
 	out, err := cmd.CombinedOutput()
+	if marker := strictModeViolation(string(out)); marker != "" {
+		t.Fatalf("%s 在 %s 下撞到 set -u 违规（命中 %q，exit=%v）：bash 只报错不退出，本地必须当场红（#1196）\n%s",
+			target.Metadata.Name, shell.name, marker, err, out)
+	}
 	run := prTriageRun{output: string(out), artifacts: artifacts}
 	if err != nil {
 		exitErr, ok := err.(*exec.ExitError)
