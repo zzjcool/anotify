@@ -84,6 +84,7 @@ func specEnumUnits(t *testing.T) []specEnum {
 // 只比字段名的守卫看不见「spec 声称一个可达值非法」与「实现返回 spec 没声明的值」：这里比
 // 非空码集合与可空性，两个方向都红。
 func TestSpecEnumsMatchGo(t *testing.T) {
+	t.Parallel()
 	units := specEnumUnits(t)
 	if len(units) < 17 {
 		t.Fatalf("对账单元只剩 %d 组（#939 要求至少 17 组：emit/cancel/reject/phase×2/waitingReason/stopIntent/condition×3/upgradeFrame/upload×2/upgradeTimeline×2/supervisor/deployed）", len(units))
@@ -157,6 +158,7 @@ func TestSpecEnumsMatchGo(t *testing.T) {
 // 描述里反引号包住的小写码必须与 enums.go 的 cancelReasons 两向一致（上一版描述写的是
 // `infra`，Go 侧的值是 `abandoned`，普通 enum 对账看不见这种漂移）。
 func TestTaskCancelReasonDefaultsMatchGo(t *testing.T) {
+	t.Parallel()
 	doc := readSpecDoc(t, "resource.yaml")
 	desc := specFieldDescription(t, doc, "resource.yaml", "TaskStatus", "cancelReason")
 	if diff := enumSetDiff(backtickCodeTokens(desc), cancelReasons); diff != "" {
@@ -169,6 +171,7 @@ func TestTaskCancelReasonDefaultsMatchGo(t *testing.T) {
 //
 // 它读 internal/store 的源码而不是 import store：protocol 是叶子包，反方向 import 会成环。
 func TestSpecEnumsMatchGoProducers(t *testing.T) {
+	t.Parallel()
 	values := protocolConstValues(t)
 	fset, files := parseGoDir(t, filepath.Join("..", "..", "internal", "store"))
 	known := map[string]string{}

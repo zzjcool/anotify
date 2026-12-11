@@ -553,7 +553,173 @@ export function scanLoopEnvAssigns(sources) {
 	return hits.sort((a, b) => (a.path === b.path ? a.line - b.line : a.path < b.path ? -1 : 1));
 }
 
-export const PARALLEL_ALLOWLIST = [];
+export const PARALLEL_ALLOWLIST = [
+	{
+		file: "internal/inflight/guard_test.go",
+		match: "t.Parallel()",
+		reason: "Table 用例各用独立实例，仓库文件扫描只读；#1175 恢复并行",
+	},
+	{
+		file: "internal/inflight/inflight_test.go",
+		match: "t.Parallel()",
+		reason: "Table 用例各用独立实例，仓库文件扫描只读；#1175 恢复并行",
+	},
+	{
+		file: "internal/inflight/invariant_debug_test.go",
+		match: "t.Parallel()",
+		reason: "Table 用例各用独立实例，仓库文件扫描只读；#1175 恢复并行",
+	},
+	{
+		file: "internal/inflight/invariant_release_test.go",
+		match: "t.Parallel()",
+		reason: "Table 用例各用独立实例，仓库文件扫描只读；#1175 恢复并行",
+	},
+	{
+		file: "internal/protocol/artifact_transfer_test.go",
+		match: "t.Parallel()",
+		reason: "纯帧编解码与封闭枚举，无 IO、无全局可变状态；#1175 恢复并行",
+	},
+	{
+		file: "internal/protocol/deploy_frames_test.go",
+		match: "t.Parallel()",
+		reason: "纯帧编解码与封闭枚举，无 IO、无全局可变状态；#1175 恢复并行",
+	},
+	{
+		file: "internal/protocol/emit_frames_test.go",
+		match: "t.Parallel()",
+		reason: "纯帧编解码与封闭枚举，无 IO、无全局可变状态；#1175 恢复并行",
+	},
+	{
+		file: "internal/protocol/emit_test.go",
+		match: "t.Parallel()",
+		reason: "纯帧编解码与封闭枚举，无 IO、无全局可变状态；#1175 恢复并行",
+	},
+	{
+		file: "internal/protocol/env_test.go",
+		match: "t.Parallel()",
+		reason: "纯帧编解码与封闭枚举，无 IO、无全局可变状态；#1175 恢复并行",
+	},
+	{
+		file: "internal/protocol/fuzz_test.go",
+		match: "t.Parallel()",
+		reason: "纯帧编解码与封闭枚举，无 IO、无全局可变状态；#1175 恢复并行",
+	},
+	{
+		file: "internal/protocol/hash_test.go",
+		match: "t.Parallel()",
+		reason: "纯帧编解码与封闭枚举，无 IO、无全局可变状态；#1175 恢复并行",
+	},
+	{
+		file: "internal/protocol/join_test.go",
+		match: "t.Parallel()",
+		reason: "纯帧编解码与封闭枚举，无 IO、无全局可变状态；#1175 恢复并行",
+	},
+	{
+		file: "internal/protocol/logs_frames_test.go",
+		match: "t.Parallel()",
+		reason: "纯帧编解码与封闭枚举，无 IO、无全局可变状态；#1175 恢复并行",
+	},
+	{
+		file: "internal/protocol/node_endpoints_test.go",
+		match: "t.Parallel()",
+		reason: "纯帧编解码与封闭枚举，无 IO、无全局可变状态；#1175 恢复并行",
+	},
+	{
+		file: "internal/protocol/ops_frames_test.go",
+		match: "t.Parallel()",
+		reason: "纯帧编解码与封闭枚举，无 IO、无全局可变状态；#1175 恢复并行",
+	},
+	{
+		file: "internal/protocol/protocol_test.go",
+		match: "t.Parallel()",
+		reason: "纯帧编解码与封闭枚举，无 IO、无全局可变状态；#1175 恢复并行",
+	},
+	{
+		file: "internal/protocol/slot_frames_test.go",
+		match: "t.Parallel()",
+		reason: "纯帧编解码与封闭枚举，无 IO、无全局可变状态；#1175 恢复并行",
+	},
+	{
+		file: "internal/protocol/spec_enums_test.go",
+		match: "t.Parallel()",
+		reason: "纯帧编解码与封闭枚举，无 IO、无全局可变状态；#1175 恢复并行",
+	},
+	{
+		file: "internal/schema/param_test.go",
+		match: "t.Parallel()",
+		reason: "纯 JSON Schema 校验，pattern 缓存自带锁；#1175 恢复并行",
+	},
+	{
+		file: "internal/schema/ref_test.go",
+		match: "t.Parallel()",
+		reason: "纯 JSON Schema 校验，pattern 缓存自带锁；#1175 恢复并行",
+	},
+	{
+		file: "internal/schema/schema_test.go",
+		match: "t.Parallel()",
+		reason: "纯 JSON Schema 校验，pattern 缓存自带锁；#1175 恢复并行",
+	},
+	{
+		file: "internal/schema/validate_test.go",
+		match: "t.Parallel()",
+		reason: "纯 JSON Schema 校验，pattern 缓存自带锁；#1175 恢复并行",
+	},
+	{
+		file: "internal/sourcespec/cron_property_test.go",
+		match: "t.Parallel()",
+		reason: "纯配置校验；poll 私网开关只在 poll_test.go 里顺序 set/restore，那份文件未并发化；#1175 恢复并行",
+	},
+	{
+		file: "internal/sourcespec/cron_test.go",
+		match: "t.Parallel()",
+		reason: "纯配置校验；poll 私网开关只在 poll_test.go 里顺序 set/restore，那份文件未并发化；#1175 恢复并行",
+	},
+	{
+		file: "internal/sourcespec/derived_test.go",
+		match: "t.Parallel()",
+		reason: "纯配置校验；poll 私网开关只在 poll_test.go 里顺序 set/restore，那份文件未并发化；#1175 恢复并行",
+	},
+	{
+		file: "internal/sourcespec/envelope_test.go",
+		match: "t.Parallel()",
+		reason: "纯配置校验；poll 私网开关只在 poll_test.go 里顺序 set/restore，那份文件未并发化；#1175 恢复并行",
+	},
+	{
+		file: "internal/sourcespec/match_test.go",
+		match: "t.Parallel()",
+		reason: "纯配置校验；poll 私网开关只在 poll_test.go 里顺序 set/restore，那份文件未并发化；#1175 恢复并行",
+	},
+	{
+		file: "internal/sourcespec/name_test.go",
+		match: "t.Parallel()",
+		reason: "纯配置校验；poll 私网开关只在 poll_test.go 里顺序 set/restore，那份文件未并发化；#1175 恢复并行",
+	},
+	{
+		file: "internal/sourcespec/outcomes_test.go",
+		match: "t.Parallel()",
+		reason: "纯配置校验；poll 私网开关只在 poll_test.go 里顺序 set/restore，那份文件未并发化；#1175 恢复并行",
+	},
+	{
+		file: "internal/sourcespec/payloadschema_test.go",
+		match: "t.Parallel()",
+		reason: "纯配置校验；poll 私网开关只在 poll_test.go 里顺序 set/restore，那份文件未并发化；#1175 恢复并行",
+	},
+	{
+		file: "internal/sourcespec/spec_test.go",
+		match: "t.Parallel()",
+		reason: "纯配置校验；poll 私网开关只在 poll_test.go 里顺序 set/restore，那份文件未并发化；#1175 恢复并行",
+	},
+	{
+		file: "internal/yamldoc/internal_test.go",
+		match: "t.Parallel()",
+		reason: "纯文档序列化，无 IO、无全局状态；#1175 恢复并行",
+	},
+	{
+		file: "internal/yamldoc/yamldoc_test.go",
+		match: "t.Parallel()",
+		reason: "纯文档序列化，无 IO、无全局状态；#1175 恢复并行",
+	},
+];
 export const MIN_PARALLEL_SCAN_FILES = { internal: 400, cmd: 55 };
 
 export function scanParallelCalls(sources) {
@@ -1333,12 +1499,12 @@ function selfTest() {
 		const plain = src("cmd/y/y_test.go", "func TestB(t *testing.T) {}\n");
 		const sources = [withPar, plain];
 		const hits = scanParallelCalls(sources);
-		const kindsOf = (o) => judgeParallel({ sources, hits, minFiles: 2, ...o }).map((i) => i.kind);
+		const kindsOf = (o) => judgeParallel({ sources, hits, minFiles: 2, allowlist: [], ...o }).map((i) => i.kind);
 		const treeText = "package x\n";
 		const trees = (n) => Array.from({ length: n }, (_, i) => src(`internal/gen/f${i}_test.go`, treeText));
 		const cmdTree = (n) => Array.from({ length: n }, (_, i) => src(`cmd/gen/g${i}_test.go`, treeText));
 		const perTree = { internal: 400, cmd: 55 };
-		const treeKinds = (s) => judgeParallel({ sources: s, hits: [], minFiles: perTree }).map((i) => i.kind);
+		const treeKinds = (s) => judgeParallel({ sources: s, hits: [], minFiles: perTree, allowlist: [] }).map((i) => i.kind);
 		check(
 			"⑭ t.Parallel allowlist：未登记红 / 已登记绿 / 登记过期红 / 扫描面失明红 / 只丢一棵树也红",
 			hits.length === 1 &&

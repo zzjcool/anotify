@@ -8,6 +8,7 @@ import (
 
 // TestNormalizeEnvelope 钉住「写入期拒未知键与非法组合」：这类配置若被接受会静默失效。
 func TestNormalizeEnvelope(t *testing.T) {
+	t.Parallel()
 	ok, err := NormalizeConfig(KindWebhook, json.RawMessage(`{"envelope":{
 		"type":{"header":"x-github-event","joinFrom":"$.action"},
 		"deliveryId":{"pointer":"$.id"},
@@ -64,6 +65,7 @@ func TestNormalizeEnvelope(t *testing.T) {
 
 // TestPointerSyntax：$ 前缀可选、数字段是数组下标、非法段与空路径写入期拒。
 func TestPointerSyntax(t *testing.T) {
+	t.Parallel()
 	for _, raw := range []string{"$.a.b", "a.b", "$.a.0.b", "a.0"} {
 		if _, err := ParsePointer(raw); err != nil {
 			t.Fatalf("%q 应合法: %v", raw, err)

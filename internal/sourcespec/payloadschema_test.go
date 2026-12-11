@@ -16,6 +16,7 @@ func normalizeWithPayloadSchema /* 真实 config 归一化：创建/更新走的
 }
 
 func TestNormalizeConfigRejectsUnusablePayloadSchema(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		raw   string
@@ -92,6 +93,7 @@ func TestNormalizeConfigRejectsUnusablePayloadSchema(t *testing.T) {
 }
 
 func TestPayloadSchemaVerdictMatchesRuntime(t *testing.T) {
+	t.Parallel()
 	raws := []string{
 		`{}`,
 		`{"type":"object"}`,

@@ -39,6 +39,7 @@ func cronProbeNextN(t *testing.T, cfg json.RawMessage, after time.Time, n int) [
 }
 
 func TestNextCronTimeMonotonicProperty(t *testing.T) {
+	t.Parallel()
 	exprs := []string{"* * * * *", "*/15 * * * *", "0 3 * * *", "30 1 * * *", "30 2 * * *", "0 0 * * 1"}
 	rapid.Check(t, func(rt *rapid.T) {
 		tz := cronProbeZones[rapid.IntRange(0, len(cronProbeZones)-1).Draw(rt, "tz")]
@@ -84,6 +85,7 @@ func cronProbeDailyProblem(t *testing.T, tz, expr string, start time.Time, loc *
 }
 
 func TestNextCronTimeDailyFiresOncePerLocalDay(t *testing.T) {
+	t.Parallel()
 	exprs := []string{"0 3 * * *", "30 1 * * *", "30 2 * * *", "0 0 * * *"}
 	rapid.Check(t, func(rt *rapid.T) {
 		tz := cronProbeZones[rapid.IntRange(0, len(cronProbeZones)-1).Draw(rt, "tz")]
@@ -109,6 +111,7 @@ var cronProbeDSTNights = []struct {
 }
 
 func TestNextCronTimeDailyAcrossDSTNight(t *testing.T) {
+	t.Parallel()
 	exprs := []string{"0 3 * * *", "30 1 * * *", "30 2 * * *", "0 0 * * *"}
 	for _, night := range cronProbeDSTNights {
 		loc, err := time.LoadLocation(night.tz)
@@ -131,6 +134,7 @@ func TestNextCronTimeDailyAcrossDSTNight(t *testing.T) {
 }
 
 func TestNextCronTimeRejectsBadConfig(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		cfg  string
@@ -155,6 +159,7 @@ func TestNextCronTimeRejectsBadConfig(t *testing.T) {
 }
 
 func TestNextCronTimeZeroResultIsExplicit(t *testing.T) {
+	t.Parallel()
 	cfg := cronProbeConfig(t, "0 0 30 2 *", "UTC")
 	next, err := NextCronTime(cfg, time.Unix(1767225600, 0).UTC())
 	if err != nil {
@@ -166,6 +171,7 @@ func TestNextCronTimeZeroResultIsExplicit(t *testing.T) {
 }
 
 func TestNextCronTimeStrictlyWithinSchedule(t *testing.T) {
+	t.Parallel()
 	rapid.Check(t, func(rt *rapid.T) {
 		start := rapid.Int64Range(1767225600, 1798761600).Draw(rt, "start")
 		cfg := cronProbeConfig(t, "*/15 * * * *", "UTC")
@@ -181,6 +187,7 @@ func TestNextCronTimeStrictlyWithinSchedule(t *testing.T) {
 }
 
 func TestCronProbeHelpersAreDeterministic(t *testing.T) {
+	t.Parallel()
 	cfg := cronProbeConfig(t, "0 3 * * *", "Europe/London")
 	from := time.Unix(1767225600, 0).UTC()
 	first := cronProbeNextN(t, cfg, from, 3)

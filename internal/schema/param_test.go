@@ -8,6 +8,7 @@ import (
 )
 
 func TestParseParamsAvailability(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		raw       string
@@ -117,6 +118,7 @@ func TestParseParamsAvailability(t *testing.T) {
 }
 
 func TestParseParamsProblemsCarryKeyword(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		raw     string
 		path    string
@@ -143,6 +145,7 @@ func TestParseParamsProblemsCarryKeyword(t *testing.T) {
 }
 
 func TestParseParamsProblemOrderIsStable(t *testing.T) {
+	t.Parallel()
 	raw := json.RawMessage(`{"type":"object","properties":{
 		"z":{"type":"string","pattern":"(["},
 		"b":3,
@@ -170,6 +173,7 @@ func TestParseParamsProblemOrderIsStable(t *testing.T) {
 }
 
 func TestParseParamsDetailKeepsRuntimeWording(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ raw, says string }{
 		{`{"type":"array"}`, "schema.type 必须是 object"},
 		{`{"type":"object","properties":{"repo":{"pattern":"(["}}}`, "pattern"},
@@ -188,6 +192,7 @@ func TestParseParamsDetailKeepsRuntimeWording(t *testing.T) {
 }
 
 func TestParseParamsKeepsSubsetSemantics(t *testing.T) {
+	t.Parallel()
 	raw := json.RawMessage(`{"type":"object","properties":{
 		"file":{"type":"string","default":"a.go"},
 		"count":{"type":"integer"}
@@ -215,6 +220,7 @@ func TestParseParamsKeepsSubsetSemantics(t *testing.T) {
 }
 
 func TestParseParamsRejectsUnsupportedKeywordsAnywhere(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, raw, path string }{
 		{"根节点", `{"type":"object","anyOf":[{"type":"object"}]}`, "anyOf"},
 		{"属性", `{"type":"object","properties":{"a":{"type":"string","format":"uri"}}}`, "properties.a.format"},
@@ -241,6 +247,7 @@ func TestParseParamsRejectsUnsupportedKeywordsAnywhere(t *testing.T) {
 }
 
 func TestParseParamsAdditionalPropertiesFalse(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		raw  string
 		want bool
@@ -261,6 +268,7 @@ func TestParseParamsAdditionalPropertiesFalse(t *testing.T) {
 }
 
 func TestParamPropertyCheckKeywords(t *testing.T) {
+	t.Parallel()
 	params, problems := ParseParams(json.RawMessage(`{"type":"object","properties":{
 		"n":{"type":"integer","minimum":1,"maximum":10},
 		"env":{"type":"string","enum":["dev","prod"]},
@@ -309,6 +317,7 @@ func TestParamPropertyCheckKeywords(t *testing.T) {
 }
 
 func TestParseParamsRejectsKeywordShapeMismatches(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, raw, path, keyword, says string }{
 		{"enum 是字符串", `{"type":"object","properties":{"env":{"type":"string","enum":"dev"}}}`,
 			"properties.env.enum", KeywordShape, "enum 必须是数组"},
@@ -359,6 +368,7 @@ func TestParseParamsRejectsKeywordShapeMismatches(t *testing.T) {
 }
 
 func TestParseParamsDefaultRules(t *testing.T) {
+	t.Parallel()
 	bad := []struct{ name, raw, path string }{
 		{"default 违反自身 schema", `{"type":"object","properties":{"n":{"type":"integer","default":"abc"}}}`, "properties.n.default"},
 		{"default 不在 enum 里", `{"type":"object","properties":{"env":{"type":"string","enum":["dev"],"default":"prod"}}}`, "properties.env.default"},
@@ -384,6 +394,7 @@ func TestParseParamsDefaultRules(t *testing.T) {
 }
 
 func TestIntegerTypeAcceptsAnyWholeNumberRepresentation(t *testing.T) {
+	t.Parallel()
 	params, problems := ParseParams(json.RawMessage(`{"type":"object","properties":{"n":{"type":"integer"}}}`))
 	if len(problems) > 0 {
 		t.Fatalf("合法 schema 不该有问题：%v", problems)
@@ -408,6 +419,7 @@ func TestIntegerTypeAcceptsAnyWholeNumberRepresentation(t *testing.T) {
 }
 
 func TestPassThroughWhenNoPropertiesDeclared(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		raw  string
 		want bool
@@ -430,6 +442,7 @@ func TestPassThroughWhenNoPropertiesDeclared(t *testing.T) {
 }
 
 func TestNestedRequiredCarriesMissingFlag(t *testing.T) {
+	t.Parallel()
 	params, problems := ParseParams(json.RawMessage(`{"type":"object","properties":{"meta":{"type":"object",
 		"properties":{"dir":{"type":"string"}},"required":["dir"]}}}`))
 	if len(problems) > 0 {
@@ -448,6 +461,7 @@ func TestNestedRequiredCarriesMissingFlag(t *testing.T) {
 // 只有 required 的嵌套对象、properties:{} + required、以及对象形态 additionalProperties 下的 required
 // 都必须报 Missing，而不是靠着 schema.Value 抛成 param_type。
 func TestNestedRequiredMissingOutsideDeclaredProperties(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		raw       string

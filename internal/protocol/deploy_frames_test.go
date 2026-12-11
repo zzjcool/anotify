@@ -12,6 +12,7 @@ import (
 // TestDeployFrameNamesAndDirection 钉死部署两帧的 wire 名与方向：
 // capability.deploy 中枢 → 节点（下行），capability.deployed 节点 → 中枢（上行）。
 func TestDeployFrameNamesAndDirection(t *testing.T) {
+	t.Parallel()
 	if FrameCapabilityDeploy != "capability.deploy" {
 		t.Fatalf("FrameCapabilityDeploy = %q", FrameCapabilityDeploy)
 	}
@@ -61,6 +62,7 @@ func deployKeys(t *testing.T, frame any) []string {
 // TestCapabilityDeployFrameWire capability.deploy 只带 requestId + refs 四元组：
 // 不夹带 Artifact 包体（files）、不夹带执行/租约字段。
 func TestCapabilityDeployFrameWire(t *testing.T) {
+	t.Parallel()
 	frame := &CapabilityDeployFrame{
 		Type:      FrameCapabilityDeploy,
 		RequestID: "dep_1",
@@ -103,6 +105,7 @@ func TestCapabilityDeployFrameWire(t *testing.T) {
 // TestCapabilityDeployedFrameWire capability.deployed 的 refs 与请求同形，
 // 另带 status（applied|failed）与可选 error（空时省略）。
 func TestCapabilityDeployedFrameWire(t *testing.T) {
+	t.Parallel()
 	refs := DeployRefs{Namespace: "team-a", Name: "fixer", Version: 2, Digest: "sha256:abcd"}
 	failed := &CapabilityDeployedFrame{
 		Type:       FrameCapabilityDeployed,
@@ -155,6 +158,7 @@ func TestCapabilityDeployedFrameWire(t *testing.T) {
 
 // TestDeployStatus 状态封闭集合：只有 applied / failed。
 func TestDeployStatus(t *testing.T) {
+	t.Parallel()
 	if DeployStatusApplied != "applied" || DeployStatusFailed != "failed" {
 		t.Fatalf("部署状态 wire 值漂了：%q / %q", DeployStatusApplied, DeployStatusFailed)
 	}
@@ -173,6 +177,7 @@ func TestDeployStatus(t *testing.T) {
 // TestDeployFramesShareRefs 请求与回执的 refs 必须逐字段相同（同一四元组），
 // requestId 也是同一个：中枢据此把回执配回部署意图，不靠 name 猜版本。
 func TestDeployFramesShareRefs(t *testing.T) {
+	t.Parallel()
 	refs := DeployRefs{
 		Namespace: "default",
 		Name:      "review",
@@ -216,6 +221,7 @@ func TestDeployFramesShareRefs(t *testing.T) {
 // 空时不出现这个键（failed 回执与不带 requires.commands 的成功回执都不多加字段），
 // 带上时往返不丢内容 —— 中枢靠它更新节点申报，避免「部署成功却永远 CommandMissing」。
 func TestCapabilityDeployedFrameCommandsWire(t *testing.T) {
+	t.Parallel()
 	base := DeployRefs{Namespace: "default", Name: "greeter", Version: 1, Digest: "sha256:ab"}
 	without := &CapabilityDeployedFrame{
 		Type: FrameCapabilityDeployed, RequestID: "dep_1", DeployRefs: base, Status: DeployStatusApplied,
