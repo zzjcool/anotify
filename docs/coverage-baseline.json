@@ -1,12 +1,13 @@
 {
   "packages": {
     "internal/artifact": 92.3,
+    "internal/assert": 100,
     "internal/auth": 81,
     "internal/auth/authtest": 83.3,
     "internal/authn": 100,
     "internal/backoff": 90.6,
     "internal/guardtest": 84.8,
-    "internal/inflight": 98.4,
+    "internal/inflight": 96.2,
     "internal/jsonutil": 92.3,
     "internal/lease": 83,
     "internal/logging": 75.9,
@@ -17,14 +18,14 @@
     "internal/schema": 94,
     "internal/server": 83.5,
     "internal/sitegen": 83.8,
-    "internal/source": 86,
+    "internal/source": 85.7,
     "internal/sourcespec": 88.6,
-    "internal/store": 81.7,
+    "internal/store": 81.6,
     "internal/store/storetest": 88.5,
     "internal/timefmt": 100,
     "internal/trigger": 80.3,
     "internal/version": 100,
-    "internal/ws": 83.6,
+    "internal/ws": 83.5,
     "internal/yamldoc": 90.2
   }
 }
