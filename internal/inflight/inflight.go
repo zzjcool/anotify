@@ -169,6 +169,29 @@ func (t *Table[K, V]) Len() int {
 	return len(t.items)
 }
 
+type Stats struct {
+	Name     string
+	Len      int
+	Rejected int
+	Expired  int
+	Evicted  int
+}
+
+func (t *Table[K, V]) Stats() Stats {
+	if t == nil {
+		return Stats{}
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return Stats{
+		Name:     t.cfg.name,
+		Len:      len(t.items),
+		Rejected: t.dropped,
+		Expired:  t.expired,
+		Evicted:  t.evicted,
+	}
+}
+
 func (t *Table[K, V]) reserveLocked(key K) bool {
 	if t.cfg.max <= 0 || len(t.items) < t.cfg.max {
 		return true

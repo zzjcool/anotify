@@ -154,6 +154,30 @@ func ensurePrivateDir(dir string) error {
 // Root 返回初始化后的绝对 root（不含尾部分隔符）。
 func (s *Store) Root() string { return s.root }
 
+func (s *Store) ProbeWritable() error {
+	if s == nil {
+		return errors.New("resultspool: 托管池未初始化")
+	}
+	f, err := os.CreateTemp(s.tmp, "probe-*")
+	if err != nil {
+		return fmt.Errorf("resultspool: 在 %s 下建探测文件: %w", s.tmp, err)
+	}
+	path := f.Name()
+	_, werr := f.Write([]byte{0})
+	cerr := f.Close()
+	rerr := os.Remove(path)
+	if werr != nil {
+		return fmt.Errorf("resultspool: 写探测文件 %s: %w", path, werr)
+	}
+	if cerr != nil {
+		return fmt.Errorf("resultspool: 关闭探测文件 %s: %w", path, cerr)
+	}
+	if rerr != nil {
+		return fmt.Errorf("resultspool: 删除探测文件 %s: %w", path, rerr)
+	}
+	return nil
+}
+
 // ObjectPath 把对象 id 映射成 objects/<id> 的绝对路径（**不检查存在性**）；id 非法 → ErrInvalidObjectID。
 // 它是所有落盘路径的唯一入口：只要它先校验，后面的 Open/Remove/Move 就不可能被拼出 root 外的路径。
 func (s *Store) ObjectPath(id string) (string, error) {

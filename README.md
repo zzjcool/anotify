@@ -192,6 +192,7 @@ make pr-ready     # 推送前的放行：make ci，再加这次改动选中的 e
 | `ANOTIFY_LOG_FORMAT` | `json` | 日志格式（`json`/`text`）；非法值回退 `json` 并打 WARN |
 | `ANOTIFY_PPROF` | 空（关） | pprof 端点（#624）：`1`/`true`/`on`/`yes` = 开；`0`/`false`/`no`/`off`/空 = 关；其它取值启动即拒（拼错不静默当关） |
 | `ANOTIFY_PPROF_ADDR` | `127.0.0.1:6060` | pprof 监听地址；不要挂公网 |
+| `ANOTIFY_METRICS_TOKEN` | 空（只放行回环来源） | `/metrics` 的 Bearer token（#1173）：默认只允许回环来源读取（正文含节点标识）；跨机/容器外剪取时设它，并在 scraper 上带 `Authorization: Bearer <token>` |
 | `ANOTIFY_BOOT_ID` | 空（启动时随机 16 位十六进制） | 本次启动的身份标识（内部用）；只有需要跨重启保持同一身份时才固定它 |
 | `ANOTIFY_SESSION_CACHE_TTL` | 空（10s） | 会话校验结果的进程内缓存（#241）：`off`/`false`/`disable`/`-1` = 关缓存，纯数字按秒，非法值回落默认 |
 | `ANOTIFY_APIKEY_CACHE_TTL` | 空（60s） | API Key 校验缓存（#227）：取值语义同 `ANOTIFY_SESSION_CACHE_TTL`；关掉之后每个请求都走完整校验并写 last_used_at |
@@ -227,6 +228,7 @@ make pr-ready     # 推送前的放行：make ci，再加这次改动选中的 e
 - API Key 只存 argon2id 哈希。明文在创建时出现一次。现在的 scope 是 `notify:send`，保护的是 `POST /v1/namespaces/{namespace}/events`。
 - 登录可以是 Passkey，也可以是密码。会话在 httpOnly Cookie 里。每个账号至少留一种登录方式：删掉最后一把 Passkey 之前要先设密码，去掉密码之前要先有 Passkey。
 - 自助注册默认只放行空库的第一个用户（`ANOTIFY_REGISTRATION=first-user-only`）。已登录几乎是所有写操作的门槛，包括部署能力、触发执行、签发节点令牌。把实例挂到公网之前确认这项仍是默认值。
+- 运维面只有两条裸挂载（不在五份 spec 里）：`/readyz` 是就绪探针（DB / schema / 产物池 / 后台 `PRAGMA quick_check` 四项具名判据，任一项不过才 503），带 600/min/IP 限流 + 2 并发闸；`/metrics` 是 Prometheus 文本格式，正文含节点标识（`anotify_ws_session_total{node=…}`），所以默认**只放行回环来源**，跨机或容器外剪取要设 `ANOTIFY_METRICS_TOKEN` 并在 scraper 上带 `Authorization: Bearer <token>`（同 #624 对 pprof 的判定：`ANOTIFY_ADDR` 默认全接口，运维面不能裸挂）。`/health` 仍是零成本的静态 body，容器 healthcheck 打它不受影响；pprof 走独立监听 `ANOTIFY_PPROF_ADDR`。
 - `*.db`、`.env.local`、`.env.dev` 不入库。
 
 许可：MIT。

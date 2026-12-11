@@ -140,6 +140,10 @@ type Hub struct {
 	dispatched staleDispatches // 刚派出去的候选（#739，见 stale_dispatch.go）
 	blocked    noCandidates    // 派不出去的任务的告警节奏（#722，见 dispatch_blocked.go）
 
+	statsMu       sync.Mutex
+	noCandidate   map[string]int64
+	sessionTotals map[string]int64
+
 	cursorMu sync.Mutex
 	cursor   dispatchCursor
 	sent     dispatchSends
@@ -235,6 +239,7 @@ func (h *Hub) attach(sess *Session) {
 	old := h.sessions[sess.nodeID]
 	h.sessions[sess.nodeID] = sess
 	h.mu.Unlock()
+	h.countSession(sess.nodeID)
 	if old != nil && old != sess {
 		old.close(websocket.StatusPolicyViolation, "superseded by a newer connection")
 	}

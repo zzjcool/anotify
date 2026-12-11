@@ -124,9 +124,9 @@ const (
 	// parityPairsFloor 是 parityPairs() 的对数（历史区间见 git log）。
 	parityPairsFloor = 225
 	// bareMountFloor 是 bareMountSpec() 的条目数。
-	bareMountFloor = 25
+	bareMountFloor = 27
 	// muxPatternCount 是静态收集到的真实 mux pattern 总数（含裸挂载与兜底），历史见提交信息。
-	muxPatternCount = 147
+	muxPatternCount = 149
 	// bareOpFloor 是裸挂载表登记的 spec operation 总数。
 	bareOpFloor = 34
 	// specSchemaFloor 是五份 spec 的 components.schemas 总数（历史区间见 git log）。
@@ -2523,6 +2523,14 @@ func bareMountSpec() []bareMountEntry {
 		{
 			Pattern: "/health",
 			Reason:  "显式排除（g3c §5.5）：健康检查不在五份 spec 内（不属于 /v1 API 面）",
+		},
+		{
+			Pattern: "/readyz",
+			Reason:  "显式排除（#1173）：就绪探针（DB / schema / spool / quick_check）不探业务端点，不在五份 spec 内（不属于 /v1 API 面）；匿名挂载，故按 AGENTS.md §5 带 600/min/IP 限流 + 2 并发闸（每次探针会占一条 sqlite 连接，最长 2s）",
+		},
+		{
+			Pattern: "/metrics",
+			Reason:  "显式排除（#1173）：Prometheus 文本曝露面，供运维剪取，不在五份 spec 内（不属于 /v1 API 面）；正文含节点标识（anotify_ws_session_total），所以默认**只放行回环来源**，跨机剪取必须设 ANOTIFY_METRICS_TOKEN 并带 Authorization: Bearer（同 #624 对 pprof 的判定：ANOTIFY_ADDR 默认全接口，运维面不能裸挂）；另有 600/min/IP 限流",
 		},
 		{
 			Pattern: "/debug/pprof/",

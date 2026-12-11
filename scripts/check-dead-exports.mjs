@@ -168,7 +168,6 @@ export const TEST_ONLY_BASELINE = [
 	"internal/store/graph.go#ListEdges",
 	"internal/store/graph.go#ReplaceCapabilityEdges",
 	"internal/store/graph.go#ReplaceSourceEdges",
-	"internal/store/migrate.go#SchemaVersion",
 	"internal/store/namespace.go#DeleteNamespace",
 	"internal/store/node_identity.go#DeleteNode",
 	"internal/store/node_slots.go#LeaseSlot",

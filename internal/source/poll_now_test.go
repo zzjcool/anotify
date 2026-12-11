@@ -239,4 +239,8 @@ func TestPollInflightCapIsOverloadNotOverlap(t *testing.T) {
 	if !strings.Contains(out, "event=inflight.rejected") || !strings.Contains(out, "max=1024") {
 		t.Fatalf("表满必须留下可指认的 WARN（不是静默跳过）：%s", out)
 	}
+	st := f.runs.InflightStats()
+	if st.Name != "source.poll" || st.Len != pollInflightMax || st.Rejected == 0 {
+		t.Fatalf("在飞表快照要能被 /metrics 采到（name/len/rejected）：%+v", st)
+	}
 }
