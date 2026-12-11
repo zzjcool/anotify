@@ -102,7 +102,7 @@ export const BASELINE = {
 	// @count node scripts/check-test-discipline.mjs —— 判据：函数体里只有错误存在性断言（见 scanAssertionShapes）
 	errNilOnly: 120,
 	// @count node scripts/check-test-discipline.mjs —— 每条命中都要在 ASSERTION_HELPER_ALLOWLIST 登记 helper 名 + 理由
-	assertionInHelper: 51,
+	assertionInHelper: 53,
 };
 
 /** 判据名（打印用），顺序即判据顺序。 */
@@ -128,6 +128,7 @@ export const ASSERTION_HELPER_ALLOWLIST = [
 	{ helper: "cronProbeNextN", reason: "用真实 cron 迭代算出 N 次触发点再断言单调/间隔，判据在 helper 内部" },
 	{ helper: "testNodeFullChain", reason: "端到端链条（冷启动→派发→租约→结果→日志→重连）逐段断言，缺一段即红" },
 	{ helper: "testSelfCheck", reason: "断言升级自检的结论与二进制保留事实" },
+	{ helper: "requireInvariantPanic", reason: "断言 debug 构建下违反具名不变量必须 panic，且 panic 消息带该不变量名（recover + strings.Contains）；不 panic / 消息不符都 t.Fatalf，判据全在 helper 内" },
 	{ helper: "assertPayloadPrune", reason: "断言 payload 剪枝后的具体键集合" },
 	{ helper: "downloadAssertStatus", reason: "断言 artifact 下载的状态码 + 未发生字节读取" },
 	{ helper: "pageProbeCheckError", reason: "断言分页探针的错误被显式返回（不是吞掉后假绿）" },

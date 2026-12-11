@@ -47,4 +47,16 @@ func TestInvariantsAreInertInRelease(t *testing.T) {
 	assertSlotLedgerBoundOn(ctx, db, instanceID, task.ID, leaseID)
 	assertTerminalConvergedOn(ctx, db, task.ID, &FinishReap{Attempt: attempt, InstanceID: instanceID})
 	assertGrantNodeEligible(node.ID, NodeStatusOffline, true)
+	rows, err := db.ListInstances(ctx, node.ID)
+	var corrupt *NodeInstance
+	if err == nil {
+		for i := range rows {
+			if rows[i].BusyTask != nil && *rows[i].BusyTask == task.ID {
+				corrupt = rows[i]
+			}
+		}
+	}
+	if corrupt == nil || corrupt.BusyLeaseID != "" {
+		t.Fatalf("release 构建下账本应保持被破坏的占用行: rows=%+v err=%v", rows, err)
+	}
 }

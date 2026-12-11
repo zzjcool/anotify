@@ -87,7 +87,7 @@ func TestTerminalConvergedInvariantPanicsInDebug(t *testing.T) {
 			`UPDATE node_instances SET busy_task = NULL, busy_attempt = 0, busy_lease_id = '' WHERE id = ?`, instanceID)
 		return err
 	}); err != nil {
-		t.Fatalf("收敛两本账: %v", err)
+		t.Fatalf("收敛两本账: task=%s err=%v", task.ID, err)
 	}
 	assertTerminalConvergedOn(ctx, db, task.ID, &FinishReap{Attempt: attempt, InstanceID: instanceID})
 }
