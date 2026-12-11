@@ -95,7 +95,7 @@ func (e *nsTestEnv) authed(method, path string, body any) *httptest.ResponseReco
 }
 
 // nsrJSON 断言状态码并解出 JSON 对象。
-func nsrJSON(t *testing.T, rec *httptest.ResponseRecorder, want int) map[string]any {
+func nsrJSON(t testFailer, rec *httptest.ResponseRecorder, want int) map[string]any {
 	t.Helper()
 	if rec.Code != want {
 		t.Fatalf("%s → %d, want %d (body=%s)", rec.Result().Status, rec.Code, want, rec.Body.String())
@@ -108,7 +108,7 @@ func nsrJSON(t *testing.T, rec *httptest.ResponseRecorder, want int) map[string]
 }
 
 // nsrReason 断言 Status 错误体的 reason。
-func nsrReason(t *testing.T, rec *httptest.ResponseRecorder, wantCode int, wantReason string) map[string]any {
+func nsrReason(t testFailer, rec *httptest.ResponseRecorder, wantCode int, wantReason string) map[string]any {
 	t.Helper()
 	obj := nsrJSON(t, rec, wantCode)
 	if got := nsrStr(t, obj, "reason"); got != wantReason {
@@ -146,7 +146,7 @@ func nsrArr(t *testing.T, obj map[string]any, key string) []any {
 	return out
 }
 
-func nsrStr(t *testing.T, obj map[string]any, key string) string {
+func nsrStr(t testFailer, obj map[string]any, key string) string {
 	t.Helper()
 	raw, ok := obj[key]
 	if !ok {

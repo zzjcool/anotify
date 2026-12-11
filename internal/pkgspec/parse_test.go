@@ -351,7 +351,7 @@ properties:
 	}
 }
 
-func assertCode(t *testing.T, err error, want string) {
+func assertCode(t testFailer, err error, want string) {
 	t.Helper()
 	if err == nil {
 		t.Fatalf("期望错误码 %s，实际没有错误", want)
