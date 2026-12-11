@@ -11,8 +11,8 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/zzjcool/anotify/cmd/anode/internal/backoff"
 	"github.com/zzjcool/anotify/cmd/anode/internal/clock"
+	"github.com/zzjcool/anotify/internal/backoff"
 	"github.com/zzjcool/anotify/internal/protocol"
 )
 
@@ -621,25 +621,11 @@ func (c *Client) sleep(ctx context.Context, d time.Duration) error {
 	if c.Sleep != nil {
 		return c.Sleep(ctx, d)
 	}
-	return sleepContext(ctx, d)
+	return backoff.SleepCtx(ctx, d)
 }
 
 func (c *Client) logf(format string, args ...any) {
 	if c.Logf != nil {
 		c.Logf(format, args...)
-	}
-}
-
-func sleepContext(ctx context.Context, d time.Duration) error {
-	if d <= 0 {
-		return ctx.Err()
-	}
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer.C:
-		return nil
 	}
 }

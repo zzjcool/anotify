@@ -9,11 +9,11 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/zzjcool/anotify/internal/auth"
 	"github.com/zzjcool/anotify/internal/protocol"
 	"github.com/zzjcool/anotify/internal/store"
+	"github.com/zzjcool/anotify/internal/timefmt"
 	"github.com/zzjcool/anotify/internal/ws"
 )
 
@@ -971,14 +971,14 @@ func (a *nodeAPI) envelopeFromFacts(ctx context.Context, n *store.Node, nsID str
 		status.Capacity = &nodeCapacity{CPU: strconv.Itoa(n.Facts.CPU)}
 	}
 	if n.LastSeenAt != nil {
-		status.LastSeenAt = nodeFormatUnix(*n.LastSeenAt)
+		status.LastSeenAt = timefmt.UnixOrEmpty(*n.LastSeenAt)
 	}
 	// 契约只在排空中投影审计（api/resource.yaml · NodeStatus.drainedAt/drainedBy）：
 	// CreateNode / 手工 SQL 能造出「draining=false + 排空列非空」的行，按 n.Draining 收口。
 	if n.Draining {
 		status.DrainedBy = n.DrainedBy
 		if n.DrainedAt != nil {
-			status.DrainedAt = nodeFormatUnix(*n.DrainedAt)
+			status.DrainedAt = timefmt.UnixOrEmpty(*n.DrainedAt)
 		}
 	}
 
@@ -986,7 +986,7 @@ func (a *nodeAPI) envelopeFromFacts(ctx context.Context, n *store.Node, nsID str
 		Name:              n.Name,
 		UID:               n.ID,
 		ResourceVersion:   store.ResourceVersion(n.ID, cfg.ResourceVersion),
-		CreationTimestamp: nodeFormatUnix(n.CreatedAt),
+		CreationTimestamp: timefmt.UnixOrEmpty(n.CreatedAt),
 	}, nodeSpec{
 		Namespaces: nodeNonNilStrings(cfg.Namespaces),
 		Vars:       nodeNonNilStringMap(cfg.Vars),
@@ -1026,13 +1026,13 @@ func nodeUpgradeDoc(up store.AgentUpgrade) *nodeUpgradeStatus {
 		ToVersion:   up.TargetVersion,
 		Error:       up.Error,
 		Message:     up.Message,
-		UpdatedAt:   nodeFormatUnix(up.At),
+		UpdatedAt:   timefmt.UnixOrEmpty(up.At),
 	}
 	if up.StartedAt > 0 {
-		out.StartedAt = nodeFormatUnix(up.StartedAt)
+		out.StartedAt = timefmt.UnixOrEmpty(up.StartedAt)
 	}
 	for _, phase := range up.Phases {
-		out.Phases = append(out.Phases, nodeUpgradePhase{Phase: phase.Phase, At: nodeFormatUnix(phase.At)})
+		out.Phases = append(out.Phases, nodeUpgradePhase{Phase: phase.Phase, At: timefmt.UnixOrEmpty(phase.At)})
 	}
 	return out
 }
@@ -1201,14 +1201,6 @@ func nodeUnionVarNames(layers ...map[string]string) []string {
 	}
 	sort.Strings(out)
 	return out
-}
-
-// nodeFormatUnix 把 store 的 unix 秒格式化成 RFC3339（与 metadata.creationTimestamp 同口径）。
-func nodeFormatUnix(sec int64) string {
-	if sec <= 0 {
-		return ""
-	}
-	return time.Unix(sec, 0).UTC().Format(time.RFC3339)
 }
 
 // nodeNonNilStrings 保证 JSON 是 `[]` 而不是 `null`（不变量 I9 / I12）。

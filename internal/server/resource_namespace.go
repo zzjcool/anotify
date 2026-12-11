@@ -11,9 +11,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/zzjcool/anotify/internal/store"
+	"github.com/zzjcool/anotify/internal/timefmt"
 )
 
 // 命名空间资源域 + 配置子资源 + 聚合计数（v4 契约 D2 / api-conventions §7.5 / W5）。
@@ -156,17 +156,9 @@ func namespaceMeta(ns *store.Namespace) objectMeta {
 		Name:              ns.Slug,
 		UID:               ns.ID,
 		ResourceVersion:   store.ResourceVersion(ns.ID, ns.ResourceVersion),
-		CreationTimestamp: rfc3339(ns.CreatedAt),
+		CreationTimestamp: timefmt.UnixOrEmpty(ns.CreatedAt),
 		DisplayName:       ns.Name,
 	}
-}
-
-// rfc3339 把 store 的**秒级**时间戳转成信封的 creationTimestamp（§3.2：string(RFC3339)）。
-func rfc3339(sec int64) string {
-	if sec <= 0 {
-		return ""
-	}
-	return time.Unix(sec, 0).UTC().Format(time.RFC3339)
 }
 
 // statusOf 组装 Namespace.status（§7.5）：四项计数 + 派生聚合，全部真实值。

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+
+	"github.com/zzjcool/anotify/internal/jsonutil"
 )
 
 const (
@@ -108,7 +110,7 @@ func TestEmitAuthorizedReplayOrderProperty(t *testing.T) {
 				t.Fatalf("重放序列留下了 %d 行 emit，want 1", len(rows))
 			}
 			want := emitReplayRecord(task.ID, emitID, canonical)
-			if rows[0].ToRef != want.ToRef || !sameJSON(rows[0].Data, want.Data) {
+			if rows[0].ToRef != want.ToRef || !jsonutil.Same(rows[0].Data, want.Data) {
 				t.Fatalf("落库的幂等记录被异载荷改写: to=%q data=%s, want to=%q data=%s",
 					rows[0].ToRef, rows[0].Data, want.ToRef, want.Data)
 			}

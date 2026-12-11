@@ -17,6 +17,7 @@ import (
 	"github.com/zzjcool/anotify/internal/protocol"
 	"github.com/zzjcool/anotify/internal/route"
 	"github.com/zzjcool/anotify/internal/store"
+	"github.com/zzjcool/anotify/internal/timefmt"
 	"github.com/zzjcool/anotify/internal/ws"
 )
 
@@ -860,7 +861,7 @@ func (a *taskAPI) serveLogTailSnapshot(w http.ResponseWriter, r *http.Request, t
 	if err != nil || tail == nil {
 		return false
 	}
-	at := time.Unix(tail.StoredAt, 0).UTC().Format(time.RFC3339)
+	at := timefmt.Unix(tail.StoredAt)
 	writeJSON(w, http.StatusOK, taskLogsDoc{
 		TaskID: task.ID, Attempt: tailAttempt, Lines: tail.Lines,
 		Truncated: tail.Truncated, Snapshot: true, SnapshotAt: at,
@@ -906,7 +907,7 @@ func (a *taskAPI) writeLogSnapshotEvent(ctx context.Context, w io.Writer, flushe
 	if !a.writeStreamEvent(w, flusher, "snapshot", taskLogStreamEvent{
 		TaskID: task.ID, Attempt: tailAttempt, Lines: lines,
 		Truncated: tail.Truncated || len(lines) < len(tail.Lines), Snapshot: true,
-		SnapshotAt: time.Unix(tail.StoredAt, 0).UTC().Format(time.RFC3339),
+		SnapshotAt: timefmt.Unix(tail.StoredAt),
 		Reason:     logStreamReason(cause),
 	}) {
 		return true
@@ -1494,7 +1495,7 @@ func taskEnvelope(t *store.Task, nsDisplay string, attempts []*store.TaskAttempt
 		Namespace: nsDisplay,
 		UID:       t.ID,
 		// 刻意不给 ResourceVersion：tasks 没有 resource_version 列、Task 无 CAS。
-		CreationTimestamp: taskTimestamp(t.CreatedAt),
+		CreationTimestamp: timefmt.UnixOrEmpty(t.CreatedAt),
 	}
 	status := taskStatusOf(t, attemptIndex)
 	if attempts != nil {
@@ -1705,7 +1706,7 @@ func eventEnvelope(e *store.Event, nsDisplay string, sum store.TraceSummary, rep
 		Name:              e.ID,
 		Namespace:         nsDisplay,
 		UID:               e.ID,
-		CreationTimestamp: taskTimestamp(e.CreatedAt),
+		CreationTimestamp: timefmt.UnixOrEmpty(e.CreatedAt),
 	}
 	payload := e.Payload
 	if len(bytes.TrimSpace(payload)) == 0 {
@@ -1962,20 +1963,12 @@ func taskNowSeconds(d *serverDeps) int64 {
 	return store.Now()
 }
 
-// taskTimestamp 把 store 的秒级时间翻成 RFC3339（<=0 视为没有时间事实）。
-func taskTimestamp(sec int64) string {
-	if sec <= 0 {
-		return ""
-	}
-	return time.Unix(sec, 0).UTC().Format(time.RFC3339)
-}
-
 // taskTimestampPtr 是可空时间的投影（nil / <=0 → null）。
 func taskTimestampPtr(sec *int64) *string {
 	if sec == nil || *sec <= 0 {
 		return nil
 	}
-	out := taskTimestamp(*sec)
+	out := timefmt.Unix(*sec)
 	return &out
 }
 

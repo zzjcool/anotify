@@ -8,9 +8,9 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/zzjcool/anotify/internal/pkgspec"
+	"github.com/zzjcool/anotify/internal/timefmt"
 )
 
 // 预案卸载（#510）：按 release 撤掉**它装出来的**行，回执只打标记、不删。归属判据是
@@ -123,7 +123,7 @@ func (d *DB) UninstallPlaybookReleaseWithOptions(ctx context.Context, namespaceI
 			retv0 = &PlaybookUninstallResult{
 				Release:            rel,
 				AlreadyUninstalled: true,
-				UninstalledAt:      time.Unix(lastAt, 0).UTC().Format(time.RFC3339),
+				UninstalledAt:      timefmt.Unix(lastAt),
 				InstallIDs:         ids,
 				Removed:            PlaybookKept{Capabilities: []string{}, Sources: []string{}},
 				Kept:               []PlaybookUninstallKept{},
@@ -325,7 +325,7 @@ func (d *DB) UninstallPlaybookReleaseWithOptions(ctx context.Context, namespaceI
 		retv0 = &PlaybookUninstallResult{
 			Release:            rel,
 			AlreadyUninstalled: false,
-			UninstalledAt:      time.Unix(now, 0).UTC().Format(time.RFC3339),
+			UninstalledAt:      timefmt.Unix(now),
 			InstallIDs:         ids,
 			Removed:            PlaybookKept{Capabilities: removedCaps, Sources: removedSrcs},
 			Kept:               kept,

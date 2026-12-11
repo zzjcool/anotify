@@ -28,13 +28,15 @@ import (
 	"testing"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/zzjcool/anotify/internal/artifact"
 	"github.com/zzjcool/anotify/internal/auth"
 	"github.com/zzjcool/anotify/internal/route"
 	"github.com/zzjcool/anotify/internal/source"
 	"github.com/zzjcool/anotify/internal/sourcespec"
 	"github.com/zzjcool/anotify/internal/store"
-	"gopkg.in/yaml.v3"
+	"github.com/zzjcool/anotify/internal/timefmt"
 )
 
 // sourceResClock 是夹具的固定时钟（秒）：让回执/事件时间可复现。
@@ -1532,7 +1534,7 @@ func TestSourceLastFiredAtTracksAcceptedTriggers(t *testing.T) {
 	if rr := hookPost(t, env, hookToken, raw, hookSign(hookSecret, raw)); rr.Code != http.StatusOK {
 		t.Fatalf("合法投递期望 200，得到 %d：%s", rr.Code, rr.Body.String())
 	}
-	want := srcTimestamp(sourceResClock)
+	want := timefmt.UnixOrEmpty(sourceResClock)
 	if got := sourceResString(t, statusOf(hookName)["lastFiredAt"]); got != want {
 		t.Fatalf("webhook 投递后 status.lastFiredAt = %q，want %q", got, want)
 	}
@@ -1553,8 +1555,8 @@ func TestSourceLastFiredAtTracksAcceptedTriggers(t *testing.T) {
 	if dup.Code != http.StatusOK || env.doc(dup)["duplicate"] != true {
 		t.Fatalf("窗口内重投应为 duplicate=true：%d %s", dup.Code, dup.Body.String())
 	}
-	if got := sourceResString(t, statusOf(hookName)["lastFiredAt"]); got != srcTimestamp(old) {
-		t.Fatalf("重复投递不该推进 lastFiredAt，得到 %q，want %q", got, srcTimestamp(old))
+	if got := sourceResString(t, statusOf(hookName)["lastFiredAt"]); got != timefmt.UnixOrEmpty(old) {
+		t.Fatalf("重复投递不该推进 lastFiredAt，得到 %q，want %q", got, timefmt.UnixOrEmpty(old))
 	}
 
 	if rr := hookPost(t, env, "src_reject_TOKEN", raw, hookSign("wrong-secret", raw)); rr.Code != http.StatusUnauthorized {
@@ -1576,8 +1578,8 @@ func TestSourceLastFiredAtTracksAcceptedTriggers(t *testing.T) {
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("积压超阈期望 503，得到 %d：%s", rec.Code, rec.Body.String())
 	}
-	if got := sourceResString(t, statusOf(hookName)["lastFiredAt"]); got != srcTimestamp(old) {
-		t.Fatalf("503 不得推进 lastFiredAt，得到 %q，want %q", got, srcTimestamp(old))
+	if got := sourceResString(t, statusOf(hookName)["lastFiredAt"]); got != timefmt.UnixOrEmpty(old) {
+		t.Fatalf("503 不得推进 lastFiredAt，得到 %q，want %q", got, timefmt.UnixOrEmpty(old))
 	}
 }
 

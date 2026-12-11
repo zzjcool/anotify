@@ -10,10 +10,10 @@ import (
 	"net/http"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/zzjcool/anotify/internal/pkgspec"
 	"github.com/zzjcool/anotify/internal/store"
+	"github.com/zzjcool/anotify/internal/timefmt"
 )
 
 func (a *playbookAPI) getRelease(w http.ResponseWriter, r *http.Request) {
@@ -77,7 +77,7 @@ func (a *playbookAPI) releaseRestores(ctx context.Context, ns, slug, release str
 			Actor:        row.ActorID,
 			Recreated:    playbookRestoreCounts{Capabilities: len(detail.Recreated.Capabilities), Sources: len(detail.Recreated.Sources)},
 			Reused:       playbookRestoreCounts{Capabilities: len(detail.Reused.Capabilities), Sources: len(detail.Reused.Sources)},
-			At:           time.Unix(row.CreatedAt, 0).UTC().Format(time.RFC3339),
+			At:           timefmt.Unix(row.CreatedAt),
 		})
 	}
 	return out, nil
@@ -97,7 +97,7 @@ func (a *playbookAPI) releaseDetail(ctx context.Context, ns string, groups *stor
 	var liveSrc map[string]*store.Source
 	if groups.Uninstalled {
 		doc.ObjectsGone = true
-		doc.UninstalledAt = time.Unix(groups.UninstalledAt, 0).UTC().Format(time.RFC3339)
+		doc.UninstalledAt = timefmt.Unix(groups.UninstalledAt)
 	} else {
 		caps, err := a.d.DB.ListCapabilities(ctx, ns)
 		if err != nil {

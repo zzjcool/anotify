@@ -1,10 +1,8 @@
 package source
 
 import (
-	"bytes"
 	"context"
 	"crypto/tls"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/zzjcool/anotify/internal/jsonutil"
 	"github.com/zzjcool/anotify/internal/sourcespec"
 	"github.com/zzjcool/anotify/internal/store"
 )
@@ -191,7 +190,7 @@ func (r *Poller) fetch(ctx context.Context, src *store.Source, cfg sourcespec.Co
 		}
 		return fetchResult{}, pollWrap(code, err)
 	}
-	doc, err := decodeJSON(body)
+	doc, err := jsonutil.Value(body)
 	if err != nil {
 		return fetchResult{}, pollErr(PollCodeNotJSON, "poll: 响应不是 JSON: %v", err)
 	}
@@ -264,14 +263,4 @@ func readLimited(body io.Reader) ([]byte, error) {
 		return nil, fmt.Errorf("%w %d 字节（不截断，本轮失败）", errPollBodyTooLarge, PollMaxBodyBytes)
 	}
 	return raw, nil
-}
-
-func decodeJSON(raw []byte) (any, error) {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	var doc any
-	if err := dec.Decode(&doc); err != nil {
-		return nil, err
-	}
-	return doc, nil
 }
