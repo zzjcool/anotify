@@ -12,6 +12,7 @@ import (
 
 	"log/slog"
 
+	"github.com/zzjcool/anotify/internal/backoff"
 	"github.com/zzjcool/anotify/internal/inflight"
 	"github.com/zzjcool/anotify/internal/logging"
 	"github.com/zzjcool/anotify/internal/sourcespec"
@@ -376,11 +377,8 @@ func (r *Poller) failureNextFire(src *store.Source, now time.Time, failures int,
 	if retry > 0 {
 		return now.Add(capDelay(retry)).Unix()
 	}
-	delay := pollInterval(src, now)
-	for i := 1; i < failures && delay < pollBackoffCap; i++ {
-		delay *= 2
-	}
-	delay = capDelay(delay) // 30min 先作用于基数，否则失败次数继续翻倍后 ±10% 也拉不回封顶以内（抖动在封顶档全被裁掉）
+	curve := backoff.Options{Base: pollInterval(src, now), Max: pollBackoffCap, Factor: 2}
+	delay := capDelay(curve.Delay(max(failures, 1) - 1)) // 30min 先作用于基数，否则失败次数继续翻倍后 ±10% 也拉不回封顶以内（抖动在封顶档全被裁掉）
 	delay += time.Duration(int64(delay) * pollJitterPermille(src) / 1000)
 	return now.Add(capDelay(delay)).Unix()
 }

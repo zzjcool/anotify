@@ -148,3 +148,30 @@ func TestSecondsRoundsUpToTheCapAndFloorsAtFirstStep(t *testing.T) {
 		})
 	}
 }
+
+func TestSecondsIsTheSecondsAdapterOfOneCurve(t *testing.T) {
+	for _, cfg := range []struct {
+		name      string
+		base, max float64
+		factor    int
+	}{
+		{"retry-5s-300s-x2", 5, 300, 2},
+		{"stale-5s-60s-x2", 5, 60, 2},
+		{"max-equals-base", 15, 15, 2},
+		{"one-second-base-x3", 1, 30, 3},
+	} {
+		t.Run(cfg.name, func(t *testing.T) {
+			opts := backoff.Options{
+				Base:   time.Duration(cfg.base * float64(time.Second)),
+				Max:    time.Duration(cfg.max * float64(time.Second)),
+				Factor: cfg.factor,
+			}
+			for n := -2; n <= 12; n++ {
+				want := int64(opts.Delay(max(n, 1)-1) / time.Second)
+				if got := backoff.Seconds(n, cfg.base, cfg.max, cfg.factor); got != want {
+					t.Fatalf("Seconds(%d, %v, %v, %d) = %d，Duration 曲线给出 %d", n, cfg.base, cfg.max, cfg.factor, got, want)
+				}
+			}
+		})
+	}
+}

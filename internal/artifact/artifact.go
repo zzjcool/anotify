@@ -547,9 +547,9 @@ func ExpandLockNameWithParams(template string, machineVars, namespaceVars map[st
 		if !parsedLoaded {
 			parsedLoaded = true
 			if len(bytes.TrimSpace(params)) > 0 {
-				dec := json.NewDecoder(bytes.NewReader(params))
-				dec.UseNumber()
-				_ = dec.Decode(&parsedParams)
+				if parsed, err := jsonutil.Value(params); err == nil {
+					parsedParams, _ = parsed.(map[string]any)
+				}
 			}
 		}
 		if parsedParams == nil {

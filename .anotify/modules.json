@@ -60,6 +60,7 @@
         "internal/auth/authtest",
         "internal/authn",
         "internal/decisions",
+        "internal/guardtest",
         "internal/inflight",
         "internal/lease",
         "internal/logging",
@@ -128,6 +129,7 @@
       ],
       "importAllow": [
         "internal/artifact",
+        "internal/backoff",
         "internal/inflight",
         "internal/jsonutil",
         "internal/logging",

@@ -3,50 +3,33 @@ package jsonutil
 import (
 	"encoding/json"
 	"fmt"
-	"io/fs"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
-)
 
-type sourceFile struct {
-	path string
-	body string
-}
+	"github.com/zzjcool/anotify/internal/guardtest"
+)
 
 var (
 	useNumber   = regexp.MustCompile(`\.UseNumber\(\)`)
-	anyTarget   = regexp.MustCompile(`\bvar\s+\w+\s+(?:any|interface\{\})`)
+	anyTarget   = regexp.MustCompile(`\bvar\s+\w+\s+(?:any|interface\{\}|map\[string\]any|\[\]any)`)
 	exemptToken = "jsonutil-exempt"
 )
 
-func stripComment(line string) string {
-	if i := strings.Index(line, "//"); i >= 0 {
-		return line[:i]
-	}
-	return line
-}
-
-func exemptNear(lines []string, i int) bool {
-	return strings.Contains(lines[i], exemptToken) || (i > 0 && strings.Contains(lines[i-1], exemptToken))
-}
-
-func scanLocalAnyDecoders(files []sourceFile) []string {
+func scanLocalAnyDecoders(files []guardtest.Source) []string {
 	var bad []string
 	for _, f := range files {
-		lines := strings.Split(f.body, "\n")
+		lines := strings.Split(f.Body, "\n")
 		for i, line := range lines {
-			if !useNumber.MatchString(stripComment(line)) || exemptNear(lines, i) {
+			if !useNumber.MatchString(guardtest.StripComment(line)) || guardtest.ExemptNear(lines, i, exemptToken) {
 				continue
 			}
 			lo, hi := max(i-8, 0), min(i+8, len(lines)-1)
 			for j := lo; j <= hi; j++ {
-				if !anyTarget.MatchString(stripComment(lines[j])) {
+				if !anyTarget.MatchString(guardtest.StripComment(lines[j])) {
 					continue
 				}
-				bad = append(bad, fmt.Sprintf("%s:%d %s", f.path, i+1, strings.TrimSpace(lines[i])))
+				bad = append(bad, fmt.Sprintf("%s:%d %s", f.Path, i+1, strings.TrimSpace(guardtest.StripComment(line))))
 				break
 			}
 		}
@@ -54,48 +37,8 @@ func scanLocalAnyDecoders(files []sourceFile) []string {
 	return bad
 }
 
-func scanCodebase(t *testing.T) []sourceFile {
-	t.Helper()
-	root := filepath.Join("..", "..")
-	self := filepath.Join(root, "internal", "jsonutil")
-	var files []sourceFile
-	for _, area := range []string{"internal", "cmd"} {
-		walkErr := filepath.WalkDir(filepath.Join(root, area), func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if d.IsDir() {
-				if path == self {
-					return fs.SkipDir
-				}
-				return nil
-			}
-			if filepath.Ext(path) != ".go" || strings.HasSuffix(path, "_test.go") {
-				return nil
-			}
-			raw, readErr := os.ReadFile(path)
-			if readErr != nil {
-				return readErr
-			}
-			rel, relErr := filepath.Rel(root, path)
-			if relErr != nil {
-				return relErr
-			}
-			files = append(files, sourceFile{path: filepath.ToSlash(rel), body: string(raw)})
-			return nil
-		})
-		if walkErr != nil {
-			t.Fatalf("扫描 %s/ 失败: %v", area, walkErr)
-		}
-	}
-	if len(files) < 100 {
-		t.Fatalf("只扫到 %d 个非测试 Go 文件：扫描面坏了", len(files))
-	}
-	return files
-}
-
 func TestNoLocalJSONDecoder(t *testing.T) {
-	if bad := scanLocalAnyDecoders(scanCodebase(t)); len(bad) > 0 {
+	if bad := scanLocalAnyDecoders(guardtest.Scan(t, "internal/jsonutil")); len(bad) > 0 {
 		t.Fatalf(`手写的「任意 JSON」解码器（#1166）：数字保留原写法只有 jsonutil.Value 一份，语义比较只有 jsonutil.Same 一份：
   %s
 确有理由的局部实现用 `+"`// "+exemptToken+": <理由>`"+` 显式豁免。`, strings.Join(bad, "\n  "))
@@ -116,6 +59,16 @@ func TestLocalJSONDecoderGuardCriteria(t *testing.T) {
 		{
 			name: "UseNumber 解成 interface{}",
 			body: "package x\n\nfunc decode(raw []byte) {\n\tdec := json.NewDecoder(bytes.NewReader(raw))\n\tdec.UseNumber()\n\tvar v interface{}\n\t_ = dec.Decode(&v)\n}\n",
+			want: 1,
+		},
+		{
+			name: "UseNumber 解成 map[string]any",
+			body: "package x\n\nfunc decode(raw []byte) map[string]any {\n\tvar out map[string]any\n\tdec := json.NewDecoder(bytes.NewReader(raw))\n\tdec.UseNumber()\n\t_ = dec.Decode(&out)\n\treturn out\n}\n",
+			want: 1,
+		},
+		{
+			name: "UseNumber 解成 []any",
+			body: "package x\n\nfunc decode(raw []byte) []any {\n\tvar out []any\n\tdec := json.NewDecoder(bytes.NewReader(raw))\n\tdec.UseNumber()\n\t_ = dec.Decode(&out)\n\treturn out\n}\n",
 			want: 1,
 		},
 		{
@@ -140,7 +93,7 @@ func TestLocalJSONDecoderGuardCriteria(t *testing.T) {
 		},
 	}
 	for _, tc := range cases {
-		if got := scanLocalAnyDecoders([]sourceFile{{path: tc.name + ".go", body: tc.body}}); len(got) != tc.want {
+		if got := scanLocalAnyDecoders([]guardtest.Source{{Path: tc.name + ".go", Body: tc.body}}); len(got) != tc.want {
 			t.Fatalf("%s：命中 %d 条（want %d）：%v", tc.name, len(got), tc.want, got)
 		}
 	}

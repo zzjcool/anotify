@@ -81,17 +81,12 @@ func Seconds(n int, base, max float64, factor int) int64 {
 	if n < 1 {
 		n = 1
 	}
-	sec := base
-	for i := 1; i < n; i++ {
-		sec *= float64(factor)
-		if sec >= max {
-			return int64(max)
-		}
+	opts := Options{
+		Base:   time.Duration(base * float64(time.Second)),
+		Max:    time.Duration(max * float64(time.Second)),
+		Factor: factor,
 	}
-	if sec > max {
-		return int64(max)
-	}
-	return int64(sec)
+	return int64(opts.Delay(n-1) / time.Second)
 }
 
 func SleepCtx(ctx context.Context, d time.Duration) error {

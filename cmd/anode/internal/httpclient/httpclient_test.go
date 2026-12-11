@@ -300,6 +300,29 @@ func TestDoClosesRebuiltBodyWhenSleepAborted(t *testing.T) {
 	}
 }
 
+func TestDoDoesNotRetryWhenZeroWaitSeesCancelledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var closed atomic.Bool
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPut, "http://anode.invalid/upload", io.NopCloser(strings.NewReader("payload")))
+	req.GetBody = func() (io.ReadCloser, error) {
+		return closingBody{Reader: strings.NewReader("payload"), closed: &closed}, nil
+	}
+	policy := fastRead()
+	policy.Backoff = backoff.Options{Table: []time.Duration{0}}
+	rt := &cancelAfterFirstRoundTrip{cancel: cancel}
+	resp, err := httpclient.Do(&http.Client{Transport: rt}, policy, req)
+	if resp != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("零等待撞上已取消的 ctx 应回传原因而不重投：resp=%v err=%v", resp, err)
+	}
+	if got := rt.calls.Load(); got != 1 {
+		t.Fatalf("请求次数 = %d，期望 1（零等待也不得在已取消的 ctx 上重投）", got)
+	}
+	if !closed.Load() {
+		t.Fatal("已重建但没发出去的请求体没有关闭")
+	}
+}
+
 func TestDoReportsRebuildCause(t *testing.T) {
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

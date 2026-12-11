@@ -2,46 +2,34 @@ package backoff
 
 import (
 	"fmt"
-	"io/fs"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/zzjcool/anotify/internal/guardtest"
 )
 
-type scannedFile struct {
-	path string
-	body string
-}
-
 var (
-	curveMultiply = regexp.MustCompile(`\*= *time\.Duration\(|\*= *float64\(`)
+	curveMultiply = regexp.MustCompile(`\*=`)
 	funcHeader    = regexp.MustCompile(`^func\s`)
-	sleepTimer    = regexp.MustCompile(`time\.NewTimer\(d\)`)
+	timerWait     = regexp.MustCompile(`time\.NewTimer\(`)
+	afterWait     = regexp.MustCompile(`time\.After\(`)
+	timerReuse    = regexp.MustCompile(`\.Reset\(`)
+	selectCase    = regexp.MustCompile(`^\s*case\s`)
+	loopHeader    = regexp.MustCompile(`\bfor\b`)
 	sleepFloor    = regexp.MustCompile(`\bd <= 0\b`)
 	sleepSelect   = regexp.MustCompile(`<-ctx\.Done\(\)`)
 	blockingSleep = regexp.MustCompile(`\btime\.Sleep\(`)
 	exemptTag     = "backoff-exempt"
 )
 
-func stripComment(line string) string {
-	if i := strings.Index(line, "//"); i >= 0 {
-		return line[:i]
-	}
-	return line
-}
-
-func exemptNear(lines []string, i int) bool {
-	return strings.Contains(lines[i], exemptTag) || (i > 0 && strings.Contains(lines[i-1], exemptTag))
-}
-
-func scanCurves(files []scannedFile) []string {
+func scanCurves(files []guardtest.Source) []string {
 	var bad []string
 	for _, f := range files {
-		for i, line := range strings.Split(f.body, "\n") {
-			if curveMultiply.MatchString(stripComment(line)) && !exemptNear(strings.Split(f.body, "\n"), i) {
-				bad = append(bad, fmt.Sprintf("%s:%d %s", f.path, i+1, strings.TrimSpace(line)))
+		lines := strings.Split(f.Body, "\n")
+		for i, line := range lines {
+			if curveMultiply.MatchString(guardtest.StripComment(line)) && !guardtest.ExemptNear(lines, i, exemptTag) {
+				bad = append(bad, fmt.Sprintf("%s:%d %s", f.Path, i+1, strings.TrimSpace(line)))
 			}
 		}
 	}
@@ -50,101 +38,71 @@ func scanCurves(files []scannedFile) []string {
 
 func funcChunks(lines []string) [][2]int {
 	var chunks [][2]int
-	start := -1
-	for i, line := range lines {
-		if funcHeader.MatchString(line) {
-			if start >= 0 {
-				chunks = append(chunks, [2]int{start, i})
-			}
-			start = i
+	for i := 0; i < len(lines); i++ {
+		if !funcHeader.MatchString(lines[i]) {
 			continue
 		}
-		if start >= 0 && line == "}" {
-			chunks = append(chunks, [2]int{start, i + 1})
-			start = -1
+		depth, opened, end := 0, false, len(lines)
+		for j := i; j < len(lines); j++ {
+			code := guardtest.StripComment(lines[j])
+			depth += strings.Count(code, "{") - strings.Count(code, "}")
+			opened = opened || strings.Contains(code, "{")
+			if opened && depth <= 0 {
+				end = j + 1
+				break
+			}
 		}
-	}
-	if start >= 0 {
-		chunks = append(chunks, [2]int{start, len(lines)})
+		chunks = append(chunks, [2]int{i, end})
+		i = end - 1
 	}
 	return chunks
 }
 
-func scanSleeps(files []scannedFile) []string {
+func scanSleeps(files []guardtest.Source) []string {
 	var bad []string
 	for _, f := range files {
-		lines := strings.Split(f.body, "\n")
+		lines := strings.Split(f.Body, "\n")
 		for i, line := range lines {
-			if blockingSleep.MatchString(stripComment(line)) && !exemptNear(lines, i) {
-				bad = append(bad, fmt.Sprintf("%s:%d %s", f.path, i+1, strings.TrimSpace(stripComment(line))))
+			if blockingSleep.MatchString(guardtest.StripComment(line)) && !guardtest.ExemptNear(lines, i, exemptTag) {
+				bad = append(bad, fmt.Sprintf("%s:%d %s", f.Path, i+1, strings.TrimSpace(guardtest.StripComment(line))))
 			}
 		}
 		for _, chunk := range funcChunks(lines) {
 			start, end := chunk[0], chunk[1]
-			timer, floor, selectCtx := false, false, false
+			timer, after, floor, cancelled, reused, looping, cases := false, false, false, false, false, false, 0
 			for j := start; j < end; j++ {
-				code := stripComment(lines[j])
-				timer = timer || sleepTimer.MatchString(code)
+				code := guardtest.StripComment(lines[j])
+				timer = timer || timerWait.MatchString(code)
+				after = after || afterWait.MatchString(code)
 				floor = floor || sleepFloor.MatchString(code)
-				selectCtx = selectCtx || sleepSelect.MatchString(code)
+				cancelled = cancelled || sleepSelect.MatchString(code)
+				reused = reused || timerReuse.MatchString(code)
+				looping = looping || loopHeader.MatchString(code)
+				if selectCase.MatchString(code) {
+					cases++
+				}
 			}
-			if !timer || (!floor && !selectCtx) {
+			oneShot := !reused
+			handRolled := oneShot &&
+				(timer && (cancelled && cases == 2 || floor && cases <= 2) ||
+					after && cancelled && cases == 2 && !looping)
+			if !handRolled {
 				continue
 			}
 			exempt := false
 			for j := start; j < end; j++ {
-				exempt = exempt || exemptNear(lines, j)
+				exempt = exempt || guardtest.ExemptNear(lines, j, exemptTag)
 			}
 			if !exempt {
-				bad = append(bad, fmt.Sprintf("%s:%d %s", f.path, start+1, strings.TrimSpace(lines[start])))
+				bad = append(bad, fmt.Sprintf("%s:%d %s", f.Path, start+1, strings.TrimSpace(lines[start])))
 			}
 		}
 	}
 	return bad
 }
 
-func scanCodebase(t *testing.T) []scannedFile {
-	t.Helper()
-	root := filepath.Join("..", "..")
-	self := filepath.Join(root, "internal", "backoff")
-	var files []scannedFile
-	for _, area := range []string{"internal", "cmd"} {
-		walkErr := filepath.WalkDir(filepath.Join(root, area), func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if d.IsDir() {
-				if path == self {
-					return fs.SkipDir
-				}
-				return nil
-			}
-			if filepath.Ext(path) != ".go" || strings.HasSuffix(path, "_test.go") {
-				return nil
-			}
-			raw, readErr := os.ReadFile(path)
-			if readErr != nil {
-				return readErr
-			}
-			rel, relErr := filepath.Rel(root, path)
-			if relErr != nil {
-				return relErr
-			}
-			files = append(files, scannedFile{path: filepath.ToSlash(rel), body: string(raw)})
-			return nil
-		})
-		if walkErr != nil {
-			t.Fatalf("扫描 %s/ 失败: %v", area, walkErr)
-		}
-	}
-	if len(files) < 100 {
-		t.Fatalf("只扫到 %d 个非测试 Go 文件：扫描面坏了", len(files))
-	}
-	return files
-}
-
 func TestNoHandRolledBackoff(t *testing.T) {
-	if bad := scanCurves(scanCodebase(t)); len(bad) > 0 {
+	if bad := scanCurves(guardtest.Scan(t, "internal/backoff")); len(bad) > 0 {
 		t.Fatalf(`手写退避曲线（#1166）：同一概念只能有 internal/backoff.Options/Seconds 一份实现：
   %s
 确属非退避的累乘用 `+"`// "+exemptTag+": <理由>`"+` 显式豁免。`, strings.Join(bad, "\n  "))
@@ -152,7 +110,7 @@ func TestNoHandRolledBackoff(t *testing.T) {
 }
 
 func TestNoLocalSleep(t *testing.T) {
-	if bad := scanSleeps(scanCodebase(t)); len(bad) > 0 {
+	if bad := scanSleeps(guardtest.Scan(t, "internal/backoff")); len(bad) > 0 {
 		t.Fatalf(`手写可取消等待（#1166）：一律走 backoff.SleepCtx（d <= 0 返回 ctx.Err()），不可取消的阻塞等待不写：
   %s
 确有正当理由的位置用 `+"`// "+exemptTag+": <理由>`"+` 显式豁免。`, strings.Join(bad, "\n  "))
@@ -176,6 +134,11 @@ func TestHandRolledBackoffGuardCriteria(t *testing.T) {
 			want: 1,
 		},
 		{
+			name: "无括号的整数累乘",
+			body: "package x\n\nfunc grow(attempt int, delay time.Duration) time.Duration {\n\tfor i := 1; i < attempt && delay < 30*time.Minute; i++ {\n\t\tdelay *= 2\n\t}\n\treturn delay\n}\n",
+			want: 1,
+		},
+		{
 			name: "显式豁免标记",
 			body: "package x\n\nfunc grow(n int) float64 {\n\tsize := 1 << n // " + exemptTag + ": 位宽不是时间\n\tsize *= float64(2)\n\treturn size\n}\n",
 			want: 0,
@@ -187,7 +150,7 @@ func TestHandRolledBackoffGuardCriteria(t *testing.T) {
 		},
 	}
 	for _, tc := range cases {
-		if got := scanCurves([]scannedFile{{path: tc.name + ".go", body: tc.body}}); len(got) != tc.want {
+		if got := scanCurves([]guardtest.Source{{Path: tc.name + ".go", Body: tc.body}}); len(got) != tc.want {
 			t.Fatalf("%s：命中 %d 条（want %d）：%v", tc.name, len(got), tc.want, got)
 		}
 	}
@@ -201,7 +164,7 @@ func TestLocalSleepGuardCriteria(t *testing.T) {
 	}{
 		{
 			name: "标准 sleep 形状",
-			body: "package x\n\nfunc pause(ctx context.Context, d time.Duration) error {\n\tif d <= 0 {\n\t\treturn nil\n\t}\n\ttimer := time.NewTimer(d)\n\tdefer timer.Stop()\n\tselect {\n\tcase <-timer.C:\n\t\treturn nil\n\tcase <-ctx.Done():\n\t\treturn ctx.Err()\n\t}\n}\n",
+			body: "package x\n\nfunc pause(ctx context.Context, d time.Duration) error {\n\tif d <= 0 {\n\t\treturn ctx.Err()\n\t}\n\ttimer := time.NewTimer(d)\n\tdefer timer.Stop()\n\tselect {\n\tcase <-timer.C:\n\t\treturn nil\n\tcase <-ctx.Done():\n\t\treturn ctx.Err()\n\t}\n}\n",
 			want: 1,
 		},
 		{
@@ -210,13 +173,38 @@ func TestLocalSleepGuardCriteria(t *testing.T) {
 			want: 1,
 		},
 		{
+			name: "改名后的同一份等待",
+			body: "package x\n\nfunc pause(ctx context.Context, timeout time.Duration) error {\n\ttimer := time.NewTimer(timeout)\n\tdefer timer.Stop()\n\tselect {\n\tcase <-timer.C:\n\t\treturn nil\n\tcase <-ctx.Done():\n\t\treturn ctx.Err()\n\t}\n}\n",
+			want: 1,
+		},
+		{
+			name: "time.After 的一次性等待",
+			body: "package x\n\nfunc pause(ctx context.Context, d time.Duration) error {\n\tselect {\n\tcase <-time.After(d):\n\t\treturn nil\n\tcase <-ctx.Done():\n\t\treturn ctx.Err()\n\t}\n}\n",
+			want: 1,
+		},
+		{
+			name: "只有 d<=0 兜底的 timer 等待",
+			body: "package x\n\nfunc pause(d time.Duration) {\n\tif d <= 0 {\n\t\treturn\n\t}\n\ttimer := time.NewTimer(d)\n\tdefer timer.Stop()\n\t<-timer.C\n}\n",
+			want: 1,
+		},
+		{
 			name: "不可取消的阻塞等待",
 			body: "package x\n\nfunc retry() { time.Sleep(10 * time.Millisecond) }\n",
 			want: 1,
 		},
 		{
-			name: "带 ctx 的超时不是等待",
-			body: "package x\n\nfunc wait(ctx context.Context, timeout time.Duration) error {\n\ttimer := time.NewTimer(timeout)\n\tdefer timer.Stop()\n\tselect {\n\tcase <-timer.C:\n\t\treturn nil\n\tcase <-ctx.Done():\n\t\treturn ctx.Err()\n\t}\n}\n",
+			name: "周期循环里复用的 timer",
+			body: "package x\n\nfunc (s *Sweeper) Run(ctx context.Context, interval time.Duration) error {\n\ttimer := time.NewTimer(interval)\n\tdefer timer.Stop()\n\tfor {\n\t\tselect {\n\t\tcase <-ctx.Done():\n\t\t\treturn ctx.Err()\n\t\tcase <-timer.C:\n\t\t}\n\t\ttimer.Reset(interval)\n\t}\n}\n",
+			want: 0,
+		},
+		{
+			name: "带第三个结果通道的请求超时",
+			body: "package x\n\nfunc (h *Hub) request(ctx context.Context, timeout time.Duration, reply <-chan res) (res, error) {\n\ttimer := time.NewTimer(timeout)\n\tdefer timer.Stop()\n\tselect {\n\tcase <-ctx.Done():\n\t\treturn res{}, ctx.Err()\n\tcase <-timer.C:\n\t\treturn res{}, ErrTimeout\n\tcase out := <-reply:\n\t\treturn out, nil\n\t}\n}\n",
+			want: 0,
+		},
+		{
+			name: "循环里重新 After 的节奏",
+			body: "package x\n\nfunc (a *api) stream(ctx context.Context) {\n\tfor {\n\t\tselect {\n\t\tcase <-ctx.Done():\n\t\t\treturn\n\t\tcase <-time.After(pollInterval):\n\t\t}\n\t}\n}\n",
 			want: 0,
 		},
 		{
@@ -236,7 +224,7 @@ func TestLocalSleepGuardCriteria(t *testing.T) {
 		},
 	}
 	for _, tc := range cases {
-		if got := scanSleeps([]scannedFile{{path: tc.name + ".go", body: tc.body}}); len(got) != tc.want {
+		if got := scanSleeps([]guardtest.Source{{Path: tc.name + ".go", Body: tc.body}}); len(got) != tc.want {
 			t.Fatalf("%s：命中 %d 条（want %d）：%v", tc.name, len(got), tc.want, got)
 		}
 	}
