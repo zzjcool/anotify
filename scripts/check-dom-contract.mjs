@@ -39,6 +39,7 @@ const SELECTOR_CALLEES = new Set([
 	"waitForSelector",
 ]);
 const REGEX_PREV = "([{,;:=!&|?+-*%~^<>";
+const ATTR_READ_CALLEES = new Set(["getAttribute", "hasAttribute", "removeAttribute"]);
 
 function regexSpanEnd(src, start) {
 	let inClass = false;
@@ -167,6 +168,7 @@ export function scanJs(text) {
 		if (ch === '"' || ch === "'" || ch === "`") {
 			const { end, parts } = readLiteral(text, i);
 			const inSelector = stack.some((c) => SELECTOR_CALLEES.has(c));
+			const inRead = stack.some((c) => ATTR_READ_CALLEES.has(c));
 			for (const part of parts) {
 				if (!part.text) continue;
 				strings.push({
@@ -174,6 +176,7 @@ export function scanJs(text) {
 					dynamic: Boolean(part.dynamic),
 					expression: Boolean(part.expression),
 					inSelector,
+					inRead,
 					index: part.index,
 				});
 			}
@@ -276,6 +279,13 @@ function addIdDeclarations(scan, src, strings) {
 	}
 }
 
+function attrDeclarations(strings) {
+	return strings
+		.filter((part) => !part.inRead)
+		.map((part) => part.text)
+		.join(" ");
+}
+
 export function scanPage(text) {
 	const scan = emptyScan();
 	let markup = text.replace(HTML_COMMENT, "");
@@ -283,7 +293,7 @@ export function scanPage(text) {
 		const js = scanJs(body);
 		addIdDeclarations(scan, body, js.strings);
 		addAttrOccurrences(scan, js.code);
-		addAttrOccurrences(scan, js.strings.map((part) => part.text).join(" "));
+		addAttrOccurrences(scan, attrDeclarations(js.strings));
 		return " ";
 	});
 	addAttrOccurrences(scan, markup);
@@ -295,7 +305,7 @@ export function scanPageJs(text) {
 	const scan = emptyScan();
 	const js = scanJs(text);
 	addIdDeclarations(scan, text, js.strings);
-	addAttrOccurrences(scan, js.strings.map((part) => part.text).join(" "));
+	addAttrOccurrences(scan, attrDeclarations(js.strings));
 	addAttrOccurrences(scan, js.code);
 	return scan;
 }
@@ -815,12 +825,17 @@ function selfTest() {
 		})(),
 	);
 	t(
-		"⑰ dataset.camelCase / id: 对象属性算声明，getElementById 只算读取",
+		"⑰ dataset.camelCase / id: 对象属性算声明，getElementById、getAttribute 只算读取",
 		(() => {
 			const res = scanPageJs(
-				'el.dataset.fooBar = 1;\nconst box = el("p", { id: "helper-id" });\nconst gone = document.getElementById("gone-id");',
+				'el.dataset.fooBar = 1;\nconst box = el("p", { id: "helper-id" });\nconst gone = document.getElementById("gone-id");\nconst v = el.getAttribute("data-read-only");',
 			);
-			return res.attrs.has("data-foo-bar") && res.ids.has("helper-id") && !res.ids.has("gone-id");
+			return (
+				res.attrs.has("data-foo-bar") &&
+				res.ids.has("helper-id") &&
+				!res.ids.has("gone-id") &&
+				!res.attrs.has("data-read-only")
+			);
 		})(),
 	);
 	t(

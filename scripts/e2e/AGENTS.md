@@ -25,7 +25,8 @@ as_of: 2026-12-11 · area: e2e · 门禁: `make check-affected-map && make check
    并核对该属性在 `web-src/` 或 `web/*.js` 里真的存在；按「必须不存在」、模板拼装或页内助手函数
    生成的选择器登记进 `scripts/e2e/dom-contract-allow.json`（每条带 `why`，过期即红）。
    页面侧的 `#id` 只认声明形态（`id=` / `id:` / `.id =` / `setAttribute("id", …)` / `"前缀-" + 变量`），
-   `getElementById` 这类读取不算声明；`dynamic` 豁免只放行动态引用，静态引用仍判红。
+   `getElementById` / `getAttribute` / `[data-x]` 这类读取不算声明；
+   `dynamic` 豁免只放行动态引用，静态引用仍判红。
 
 ## 4. 门禁
 
