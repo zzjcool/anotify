@@ -125,6 +125,7 @@ type decodeCase struct {
 }
 
 func TestDecode(t *testing.T) {
+	t.Parallel()
 	cases := []decodeCase{
 		{
 			name: "成功：树形 YAML 转成确定的 canonical JSON（数字保真）",
@@ -764,6 +765,7 @@ spec:
 // TestNumberFidelity 单测「数字字面量保真」：int 原文照抄、浮点归一成十进制、
 // 永不出科学计数法（1700000000 → 1.7e+09 是本仓真出过的 bug）。
 func TestNumberFidelity(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		field   string // count（int64）或 ratio（float64）
@@ -864,6 +866,7 @@ func TestNumberFidelity(t *testing.T) {
 // 必须带 Path + Line（客户端才定位得到），消息不得回显字面量。
 // 这是「YAML 的 .inf / .nan 在 JSON 里没有对应物」的唯一用户可见出口。
 func TestInfProblemHasLocation(t *testing.T) {
+	t.Parallel()
 	doc := "apiVersion: anotify/v1\nkind: Capability\nmetadata:\n  name: n\nspec:\n  ratio: .inf\n"
 	res, err := yamldoc.Decode([]byte(doc), testShape())
 	if err == nil {
@@ -907,6 +910,7 @@ func TestInfProblemHasLocation(t *testing.T) {
 }
 
 func TestStructType(t *testing.T) {
+	t.Parallel()
 	want := reflect.TypeOf(testSpec{})
 	for _, v := range []any{testSpec{}, &testSpec{}, &[]testSpec{}} {
 		got := yamldoc.StructType(v)
@@ -929,6 +933,7 @@ func TestStructType(t *testing.T) {
 }
 
 func TestProblemAndError(t *testing.T) {
+	t.Parallel()
 	problems := []yamldoc.Problem{
 		{Reason: "invalid_yaml", Path: "metadata.name", Line: 3, Message: "必填字段缺失"},
 		{Reason: "unknown_field", Path: "spec.run.fils", Line: 7, Message: "未知字段「fils」（允许：entrypoint, files）"},

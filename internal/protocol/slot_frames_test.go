@@ -15,6 +15,7 @@ import (
 //  3. reject 只允许 stale_config | slot_unavailable，未知 fail-closed。
 
 func TestSlotPresenceZeroVsMissing(t *testing.T) {
+	t.Parallel()
 	zero := 0
 	neg := -1
 	if !ValidSlot(&zero) {
@@ -70,6 +71,7 @@ func TestSlotPresenceZeroVsMissing(t *testing.T) {
 }
 
 func TestLeaseGrantCarriesAssignmentAndSlot(t *testing.T) {
+	t.Parallel()
 	slot := 3
 	g := &LeaseGrantFrame{
 		Type: FrameLeaseGrant, TaskID: "t1", Attempt: 2, Node: "n1",
@@ -112,6 +114,7 @@ func TestLeaseGrantCarriesAssignmentAndSlot(t *testing.T) {
 }
 
 func TestDispatchAssignmentWindow(t *testing.T) {
+	t.Parallel()
 	base := &TaskDispatchFrame{
 		Type: FrameTaskDispatch, TaskID: "t1", AssignmentID: "a1", ProposedAttempt: 1,
 		Namespace: "default", ConfigRevision: "r1",
@@ -134,6 +137,7 @@ func TestDispatchAssignmentWindow(t *testing.T) {
 }
 
 func TestRejectReasonClosedSetTwo(t *testing.T) {
+	t.Parallel()
 	if !IsTaskRejectReason(ReasonStaleConfig) {
 		t.Fatal("stale_config 必须在 reject 集合里")
 	}
@@ -157,6 +161,7 @@ func TestRejectReasonClosedSetTwo(t *testing.T) {
 }
 
 func TestCancelBindingFields(t *testing.T) {
+	t.Parallel()
 	slot := 2
 	c := &TaskCancelFrame{
 		Type: FrameTaskCancel, TaskID: "t1", Attempt: 3, LeaseID: "l3",
@@ -197,6 +202,7 @@ func TestCancelBindingFields(t *testing.T) {
 }
 
 func TestHelloInstancePresenceShape(t *testing.T) {
+	t.Parallel()
 	zero := 0
 	no := false
 	inst := HelloInstance{Slot: &zero, Busy: &no}
@@ -246,6 +252,7 @@ func TestHelloInstancePresenceShape(t *testing.T) {
 }
 
 func TestConfigAppliedInstancesSnapshot(t *testing.T) {
+	t.Parallel()
 	zero := 0
 	yes := true
 	frame := &ConfigAppliedFrame{
@@ -272,6 +279,7 @@ func TestConfigAppliedInstancesSnapshot(t *testing.T) {
 }
 
 func TestCancelAndCancelAckRequireSlotPresence(t *testing.T) {
+	t.Parallel()
 	zero, negative := 0, -1
 	for _, tc := range []struct {
 		name  string

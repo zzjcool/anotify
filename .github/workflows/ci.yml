@@ -125,6 +125,16 @@ jobs:
       - name: PR gate
         run: make ci
 
+      # @count node scripts/check-ci-timings.mjs —— 每次运行的耗时表（每包 / 最慢用例 / 预算判定）落在 artifact 里，失败时也上传
+      - name: 上传耗时表（#1175）
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-timings
+          path: .ci-timings/summary.json
+          retention-days: 14
+          if-no-files-found: ignore
+
   # ── PR：只跑被改动选中的 e2e 套件（分片并行，总判定收口）─────────────
   #
   # 为什么分片：套件之间没有共享状态，同一次选择可以拆到 N 个 runner 上并行跑（实测 29 套
@@ -504,6 +514,15 @@ jobs:
 
       - name: 快门禁
         run: make ci
+
+      - name: 上传耗时表（#1175）
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-timings-nightly
+          path: .ci-timings/summary.json
+          retention-days: 14
+          if-no-files-found: ignore
 
       - name: 顺序耦合复查（shuffle + count=2）
         if: github.event_name == 'schedule' || startsWith(github.head_ref, 'release/')

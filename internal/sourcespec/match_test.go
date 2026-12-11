@@ -45,6 +45,7 @@ func matchCausesOf(t *testing.T, raw string) map[string]Cause {
 }
 
 func TestMatchTypes(t *testing.T) {
+	t.Parallel()
 	var none *Match
 	if hit, detail := none.Matches("anything", map[string]any{}); !hit || detail != "" {
 		t.Fatal("没写 match = 全部命中")
@@ -61,6 +62,7 @@ func TestMatchTypes(t *testing.T) {
 
 // TestMatchLeafOps 逐条钉住叶子的比较表。
 func TestMatchLeafOps(t *testing.T) {
+	t.Parallel()
 	payload := map[string]any{
 		"issue": map[string]any{
 			"title":  "URGENT: disk full",
@@ -119,6 +121,7 @@ func TestMatchLeafOps(t *testing.T) {
 }
 
 func TestMatchCombinatorSemantics(t *testing.T) {
+	t.Parallel()
 	prIssue := map[string]any{"issue": map[string]any{
 		"title": "URGENT", "number": json.Number("9"),
 		"pull_request": map[string]any{"url": "https://api.github.com/pulls/1"},
@@ -159,6 +162,7 @@ func TestMatchCombinatorSemantics(t *testing.T) {
 }
 
 func TestMatchRuntimeToleratesBadStoredPattern(t *testing.T) {
+	t.Parallel()
 	m := &Match{All: []MatchLeaf{{Field: "issue.title", Op: MatchOpMatches, Value: "("}}}
 	if hit, _ := m.Matches("x", map[string]any{"issue": map[string]any{"title": "a"}}); hit {
 		t.Fatal("编不过的 pattern 在运行期按不命中处理")
@@ -166,6 +170,7 @@ func TestMatchRuntimeToleratesBadStoredPattern(t *testing.T) {
 }
 
 func TestNormalizeMatchRejects(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		raw    string
@@ -218,6 +223,7 @@ func TestNormalizeMatchRejects(t *testing.T) {
 }
 
 func TestNormalizeMatchRowLimit(t *testing.T) {
+	t.Parallel()
 	row := `{"field":"issue.title","op":"exists"}`
 	rows := func(n int) string {
 		out := make([]string, n)
@@ -240,6 +246,7 @@ func TestNormalizeMatchRowLimit(t *testing.T) {
 }
 
 func TestValidateTargetsReportsAllTargets(t *testing.T) {
+	t.Parallel()
 	raw := `[
 		{"capability":"a","match":{"all":[{"field":"x","op":"nope","value":1}]}},
 		{"capability":"","match":{"types":[]}},
@@ -259,6 +266,7 @@ func TestValidateTargetsReportsAllTargets(t *testing.T) {
 }
 
 func TestMatchNormalizationRoundTrip(t *testing.T) {
+	t.Parallel()
 	targets := matchTargets(t, `[{"capability":"x","match":{"types":[" issues.opened "],
 		"all":[{"field":"$.issue.pull_request","op":"exists","negate":true}],
 		"any":[{"field":"issue.labels.0.name","op":"in","value":["bug"]}]}}]`)

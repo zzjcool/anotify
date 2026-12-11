@@ -11,6 +11,7 @@ import (
 
 // TestLogsRequestTailAndSinceWireShape 钉新字段的 wire 形状与往返。
 func TestLogsRequestTailAndSinceWireShape(t *testing.T) {
+	t.Parallel()
 	raw, err := Encode(&LogsRequestFrame{
 		Type: FrameLogsRequest, TaskID: "tsk_1", RequestID: "lreq_1", Attempt: 2,
 		TailLines: 120, SinceSeconds: 3600,
@@ -45,6 +46,7 @@ func TestLogsRequestTailAndSinceWireShape(t *testing.T) {
 // TestValidateLogsRequestClosedDomain 钉请求参数的封闭域：非法值必须拒绝，
 // 不能被归一化后静默当成「0 = 最新 / 0 = 不限」。
 func TestValidateLogsRequestClosedDomain(t *testing.T) {
+	t.Parallel()
 	valid := []*LogsRequestFrame{
 		{Type: FrameLogsRequest, TaskID: "t1", RequestID: "r1"},
 		{Type: FrameLogsRequest, TaskID: "t1", RequestID: "r1", Attempt: 1, TailLines: LogsTailLinesMax, SinceSeconds: 86400},
@@ -73,6 +75,7 @@ func TestValidateLogsRequestClosedDomain(t *testing.T) {
 
 // TestLogLineExactlyFourWireFields 钉 LogLine 恰有 sequence/stream/text/at。
 func TestLogLineExactlyFourWireFields(t *testing.T) {
+	t.Parallel()
 	raw, err := Encode(LogLine{Sequence: 7, Stream: LogStreamStderr, Text: "hello", At: "2026-11-10T10:00:00.123456789Z"})
 	if err != nil {
 		t.Fatalf("Encode: %v", err)
@@ -102,6 +105,7 @@ func TestLogLineExactlyFourWireFields(t *testing.T) {
 // TestLogsResponseLinesSuccessArrayErrorAbsent 钉 lines 的两种合法形状：
 // 成功（含零条）必须是数组，错误响应不能出现成功记录数组。
 func TestLogsResponseLinesSuccessArrayErrorAbsent(t *testing.T) {
+	t.Parallel()
 	empty := &LogsResponseFrame{Type: FrameLogsResponse, TaskID: "t1", RequestID: "r1", Attempt: 1}
 	empty.SetLogLines(nil)
 	raw, err := Encode(empty)
@@ -145,6 +149,7 @@ func TestLogsResponseLinesSuccessArrayErrorAbsent(t *testing.T) {
 
 // TestLogsClosedErrorSet 钉新增错误码的字面值（中枢按闭集映射，漂一个就是协议错）。
 func TestLogsClosedErrorSet(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		LogsErrNoLocalArchive: "no_local_archive",
 		LogsErrUnreadable:     "logs_unreadable",

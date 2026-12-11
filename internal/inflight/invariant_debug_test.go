@@ -8,6 +8,7 @@ import (
 )
 
 func TestBookkeepingInvariantPanicsInDebug(t *testing.T) {
+	t.Parallel()
 	table := New[int, string](WithName("debug"), WithMax(1))
 	table.TryAcquire(1, "a")
 	table.assertBookkeepingLocked()

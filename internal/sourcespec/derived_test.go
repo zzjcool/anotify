@@ -15,6 +15,7 @@ func derivedMatch(t *testing.T, raw string) *Match {
 }
 
 func TestDerivedIsPullRequest(t *testing.T) {
+	t.Parallel()
 	m := derivedMatch(t, `[{"capability":"x","match":{"all":[{"field":"_derived.isPullRequest","op":"==","value":true}]}}]`)
 	cases := map[string]struct {
 		payload map[string]any
@@ -37,6 +38,7 @@ func TestDerivedIsPullRequest(t *testing.T) {
 }
 
 func TestDerivedLinksCountsBodyOnly(t *testing.T) {
+	t.Parallel()
 	cases := map[string]struct {
 		payload map[string]any
 		want    int
@@ -90,6 +92,7 @@ func TestDerivedLinksCountsBodyOnly(t *testing.T) {
 }
 
 func TestDerivedLinksSumsNestedBodies(t *testing.T) {
+	t.Parallel()
 	d := &derived{payload: map[string]any{
 		"issue":   map[string]any{"body": "https://a.example"},
 		"comment": map[string]any{"body": "https://b.example https://c.example"},
@@ -108,6 +111,7 @@ func TestDerivedLinksSumsNestedBodies(t *testing.T) {
 }
 
 func TestDerivedLinksRuleTable(t *testing.T) {
+	t.Parallel()
 	m := derivedMatch(t, `[{"capability":"x","match":{"all":[
 		{"field":"_derived.links","op":">","value":3},
 		{"field":"issue.title","op":"contains","value":"URGENT"}]}}]`)
@@ -125,6 +129,7 @@ func TestDerivedLinksRuleTable(t *testing.T) {
 }
 
 func TestDerivedFieldAcceptsDollarPrefix(t *testing.T) {
+	t.Parallel()
 	m := derivedMatch(t, `[{"capability":"x","match":{"all":[{"field":"$._derived.links","op":"==","value":1}]}}]`)
 	if m.All[0].Field != "_derived.links" {
 		t.Fatalf("归一后的 field = %q，want _derived.links", m.All[0].Field)
@@ -135,6 +140,7 @@ func TestDerivedFieldAcceptsDollarPrefix(t *testing.T) {
 }
 
 func TestDerivedExistsIsAlwaysTrue(t *testing.T) {
+	t.Parallel()
 	m := derivedMatch(t, `[{"capability":"x","match":{"all":[{"field":"_derived.links","op":"exists"}]}}]`)
 	if hit, detail := m.Matches("x", map[string]any{}); !hit {
 		t.Fatalf("派生字段恒可取（0 条也是值），exists 应为真（detail %q）", detail)
@@ -142,6 +148,7 @@ func TestDerivedExistsIsAlwaysTrue(t *testing.T) {
 }
 
 func TestDerivedPrefixWinsOverPayloadKey(t *testing.T) {
+	t.Parallel()
 	payload := map[string]any{
 		"_derived": map[string]any{"links": 99},
 		"issue":    map[string]any{"body": "https://a.example"},
@@ -157,6 +164,7 @@ func TestDerivedPrefixWinsOverPayloadKey(t *testing.T) {
 }
 
 func TestDerivedPrefixNeedsDotBoundary(t *testing.T) {
+	t.Parallel()
 	m := derivedMatch(t, `[{"capability":"x","match":{"all":[{"field":"_derivedlike.links","op":"==","value":2}]}}]`)
 	payload := map[string]any{"_derivedlike": map[string]any{"links": 2}}
 	if hit, detail := m.Matches("x", payload); !hit {
@@ -165,6 +173,7 @@ func TestDerivedPrefixNeedsDotBoundary(t *testing.T) {
 }
 
 func TestDerivedUnknownNameOnReadPathIsFalse(t *testing.T) {
+	t.Parallel()
 	m := &Match{All: []MatchLeaf{{Field: "_derived.ageDays", Op: MatchOpExists}}}
 	payload := map[string]any{"_derived": map[string]any{"ageDays": 30}}
 	if hit, detail := m.Matches("x", payload); hit {
@@ -173,6 +182,7 @@ func TestDerivedUnknownNameOnReadPathIsFalse(t *testing.T) {
 }
 
 func TestDerivedIsPinnedToReplayablePayload(t *testing.T) {
+	t.Parallel()
 	payload := map[string]any{"issue": map[string]any{"body": "https://a https://b"}}
 	m := derivedMatch(t, `[{"capability":"x","match":{"any":[{"field":"_derived.links","op":"==","value":2}]}}]`)
 	for i := 0; i < 3; i++ {
@@ -183,6 +193,7 @@ func TestDerivedIsPinnedToReplayablePayload(t *testing.T) {
 }
 
 func TestNormalizeMatchRejectsDerived(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		raw   string

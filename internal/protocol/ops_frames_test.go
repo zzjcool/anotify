@@ -16,6 +16,7 @@ import (
 
 // TestLogsRequestAttemptOmittedMeansLatest 钉「省略」的 wire 形状：键不出现（不是 0）。
 func TestLogsRequestAttemptOmittedMeansLatest(t *testing.T) {
+	t.Parallel()
 	raw, err := Encode(&LogsRequestFrame{Type: FrameLogsRequest, TaskID: "tsk_1", RequestID: "r1"})
 	if err != nil {
 		t.Fatalf("Encode: %v", err)
@@ -42,6 +43,7 @@ func TestLogsRequestAttemptOmittedMeansLatest(t *testing.T) {
 
 // TestLogsRequestAttemptExplicit 钉显式 attempt 的 wire 值与往返。
 func TestLogsRequestAttemptExplicit(t *testing.T) {
+	t.Parallel()
 	raw, err := Encode(&LogsRequestFrame{Type: FrameLogsRequest, TaskID: "tsk_1", RequestID: "r1", Attempt: 3})
 	if err != nil {
 		t.Fatalf("Encode: %v", err)
@@ -60,6 +62,7 @@ func TestLogsRequestAttemptExplicit(t *testing.T) {
 
 // TestLogsResponseAttemptActual 钉「成功回实际 attempt」的形状：错误响应可以没有 attempt。
 func TestLogsResponseAttemptActual(t *testing.T) {
+	t.Parallel()
 	okRaw, err := Encode(&LogsResponseFrame{
 		Type: FrameLogsResponse, TaskID: "tsk_1", RequestID: "r1", Attempt: 2,
 		Stdout: "o", Stderr: "e", Bytes: 2,
@@ -95,6 +98,7 @@ func TestLogsResponseAttemptActual(t *testing.T) {
 
 // TestLogsAttemptDoesNotChangeOtherFrames 确认 A1 补丁只动日志两帧。
 func TestLogsAttemptDoesNotChangeOtherFrames(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{FrameUpgradeAck, FrameCancelAck, FrameLeaseAck} {
 		if strings.Contains(name, "logs") {
 			t.Fatalf("测试自身写错了：%s", name)
@@ -106,6 +110,7 @@ func TestLogsAttemptDoesNotChangeOtherFrames(t *testing.T) {
 }
 
 func TestUpgradeStatusValidation(t *testing.T) {
+	t.Parallel()
 	base := &UpgradeStatusFrame{Type: FrameUpgradeStatus, Phase: UpgradePhaseDownloaded}
 	if err := ValidateUpgradeStatus(base); err != nil {
 		t.Fatalf("合法阶段被拒: %v", err)
@@ -137,6 +142,7 @@ func TestUpgradeStatusValidation(t *testing.T) {
 }
 
 func TestClampUpgradeMessageKeepsUTF8AndValidFrame(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("错", 300) // 900 字节，必然超过上限
 	got := ClampUpgradeMessage(long)
 	if len(got) > UpgradeStatusMessageMax {
@@ -159,6 +165,7 @@ func TestClampUpgradeMessageKeepsUTF8AndValidFrame(t *testing.T) {
 }
 
 func TestUpgradePhaseRankAndSupervisorNormalization(t *testing.T) {
+	t.Parallel()
 	phases := []string{UpgradePhaseDownloaded, UpgradePhaseVerified, UpgradePhaseDrained,
 		UpgradePhaseReplaced, UpgradePhaseRestarting, UpgradePhaseReconnected}
 	for i, phase := range phases {
@@ -198,6 +205,7 @@ func TestUpgradePhaseRankAndSupervisorNormalization(t *testing.T) {
 // TestLogsRequestAfterSequenceIncrement 钉 #810 review 7 的增量键：省略 = 0（从头），
 // 显式值原样往返，负数按非法请求拒绝（不归一化）。
 func TestLogsRequestAfterSequenceIncrement(t *testing.T) {
+	t.Parallel()
 	base := &LogsRequestFrame{Type: FrameLogsRequest, TaskID: "tsk_1", RequestID: "r1", AfterSequence: 0}
 	raw, err := Encode(base)
 	if err != nil {

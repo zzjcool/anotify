@@ -22,6 +22,7 @@ func stripLineComments(src string) string {
 }
 
 func TestJoinPoliciesDeclaredOrderAndValues(t *testing.T) {
+	t.Parallel()
 	want := joinPolicyWireValues()
 	got := JoinPolicies()
 	if len(got) != len(want) {
@@ -35,6 +36,7 @@ func TestJoinPoliciesDeclaredOrderAndValues(t *testing.T) {
 }
 
 func TestJoinPoliciesReturnsFreshSlice(t *testing.T) {
+	t.Parallel()
 	want := joinPolicyWireValues()
 	first := JoinPolicies()
 	first[0] = "mutated"
@@ -54,6 +56,7 @@ func TestJoinPoliciesReturnsFreshSlice(t *testing.T) {
 }
 
 func TestIsJoinPolicyKnownValues(t *testing.T) {
+	t.Parallel()
 	for _, p := range joinPolicyWireValues() {
 		if !IsJoinPolicy(p) {
 			t.Fatalf("IsJoinPolicy(%q) = false，已知策略必须为 true", p)
@@ -62,6 +65,7 @@ func TestIsJoinPolicyKnownValues(t *testing.T) {
 }
 
 func TestIsJoinPolicyRejectsUnknownValues(t *testing.T) {
+	t.Parallel()
 	for _, p := range []string{
 		"", "unknown", "all", "join",
 		"All_Settled", "ALL_SETTLED", "First_Succeeded", "AllSucceeded",
@@ -74,12 +78,14 @@ func TestIsJoinPolicyRejectsUnknownValues(t *testing.T) {
 }
 
 func TestJoinParamNameIsJoin(t *testing.T) {
+	t.Parallel()
 	if JoinParamName != "join" {
 		t.Fatalf("JoinParamName = %q，期望 %q", JoinParamName, "join")
 	}
 }
 
 func TestJoinPoliciesSingleSourceOfTruth(t *testing.T) {
+	t.Parallel()
 	want := joinPolicyWireValues()
 	members := make(map[string]bool, len(want))
 	for _, p := range want {

@@ -21,6 +21,7 @@ func timeAt(s string) time.Time {
 
 // TestKindsRegistry 验 kind 注册表只有四个内置项（#532 加入 poll），判定走查表。
 func TestKindsRegistry(t *testing.T) {
+	t.Parallel()
 	got := Kinds()
 	want := []string{"cron", "webhook", "manual", "poll"}
 	if len(got) != len(want) {
@@ -47,6 +48,7 @@ func TestKindsRegistry(t *testing.T) {
 
 // TestNormalizeCron 验 cron 归一化：expr 必须解析、tz 默认 Local、丢弃未知字段。
 func TestNormalizeCron(t *testing.T) {
+	t.Parallel()
 	cfg, err := NormalizeConfig(KindCron, json.RawMessage(`{"expr":"0 3 * * *"}`))
 	if err != nil {
 		t.Fatalf("normalize: %v", err)
@@ -96,6 +98,7 @@ func TestNormalizeCron(t *testing.T) {
 // payload 曾经是被接受但丢弃的（#513 修掉了）：写进 config 的人以为它生效了，
 // 而实际永远不会进投递载荷——静默不生效比拒掉坏得多。
 func TestNormalizeWebhook(t *testing.T) {
+	t.Parallel()
 	cfg, err := NormalizeConfig(KindWebhook, json.RawMessage(
 		`{"payload":{"tenant":"acme"},"sample":{"environment":"prod"},"secret":"s3cr3t"}`))
 	if err != nil {
@@ -133,6 +136,7 @@ func TestNormalizeWebhook(t *testing.T) {
 
 // TestNormalizeManual 验 manual 只有通用字段。
 func TestNormalizeManual(t *testing.T) {
+	t.Parallel()
 	cfg, err := NormalizeConfig(KindManual, json.RawMessage(`{"payload":{"a":1}}`))
 	if err != nil {
 		t.Fatalf("normalize: %v", err)
@@ -147,6 +151,7 @@ func TestNormalizeManual(t *testing.T) {
 
 // TestMergeConfigKeepsCredentials 验 PATCH 语义：省略 token/secret 保留已有。
 func TestMergeConfigKeepsCredentials(t *testing.T) {
+	t.Parallel()
 	cur := json.RawMessage(`{"token":"src_old","secret":"s3cr3t","sample":{"a":1}}`)
 	patch := json.RawMessage(`{"payloadSchema":{"type":"object"}}`)
 	merged, err := MergeConfig(KindWebhook, cur, patch)
@@ -180,6 +185,7 @@ func TestMergeConfigKeepsCredentials(t *testing.T) {
 
 // TestSameConfig 验归一化后比较：缺省 tz 与显式 Local 是同一份配置。
 func TestSameConfig(t *testing.T) {
+	t.Parallel()
 	if !SameConfig(KindCron, json.RawMessage(`{"expr":"0 3 * * *"}`), json.RawMessage(`{"expr":"0 3 * * *","tz":"Local"}`)) {
 		t.Fatalf("缺省 tz 与显式 Local 应等价")
 	}
@@ -194,6 +200,7 @@ func TestSameConfig(t *testing.T) {
 
 // TestSameTargets 验 targets 比较顺序无关、参数语义相同即可。
 func TestSameTargets(t *testing.T) {
+	t.Parallel()
 	a := []Target{
 		{Capability: "analyze", Params: map[string]any{"env": "$(payload.environment)"}},
 		{Capability: "notify"},
@@ -214,6 +221,7 @@ func TestSameTargets(t *testing.T) {
 // TestSameTargetsNilAndEmptyParams 钉住「省略 params」与「params: {}」是同一件事（否则
 // 同一份 targets 被判成 targets_unapplied，而回执里 declared 与 actual 一模一样）。
 func TestSameTargetsNilAndEmptyParams(t *testing.T) {
+	t.Parallel()
 	none := []Target{{Capability: "hello-node"}}
 	empty := []Target{{Capability: "hello-node", Params: map[string]any{}}}
 	if !SameTargets(none, empty) {
@@ -231,6 +239,7 @@ func TestSameTargetsNilAndEmptyParams(t *testing.T) {
 
 // TestValidateParamsTemplate 验模板语法校验（只校形状，不校路径取不取得到）。
 func TestValidateParamsTemplate(t *testing.T) {
+	t.Parallel()
 	ok := []map[string]any{
 		{},
 		{"env": "$(payload.environment)"},
@@ -266,6 +275,7 @@ func TestValidateParamsTemplate(t *testing.T) {
 // TestTargetConcurrencyKey 钉住 #807：key 只接受 payload 引用、策略是封闭集合、
 // 展开结果按当次载荷求值，引用取不到或展开为空都按缺失处理。
 func TestTargetConcurrencyKey(t *testing.T) {
+	t.Parallel()
 	ok := &TargetConcurrency{Key: "issue-$(payload.issue)"}
 	if causes := validateTargetConcurrency(ok, "targets[0].concurrency"); len(causes) != 0 {
 		t.Fatalf("合法声明被拒：%+v", causes)
@@ -313,6 +323,7 @@ func TestTargetConcurrencyKey(t *testing.T) {
 
 // TestRenderParams 验求值：整值引用保类型、混写拼字符串、取不到进 missing。
 func TestRenderParams(t *testing.T) {
+	t.Parallel()
 	payload := map[string]any{
 		"environment": "prod",
 		"number":      json.Number("12"),
@@ -381,6 +392,7 @@ func TestRenderParams(t *testing.T) {
 
 // TestNextCronTime 验 cron 下次触发计算（含 tz）。
 func TestNextCronTime(t *testing.T) {
+	t.Parallel()
 	cfg := json.RawMessage(`{"expr":"0 3 * * *","tz":"Local"}`)
 	next, err := NextCronTime(cfg, timeAt("2026-11-10T04:00:00Z"))
 	if err != nil {
@@ -395,6 +407,7 @@ func TestNextCronTime(t *testing.T) {
 }
 
 func TestNormalizeWebhookMaxBodyBytes(t *testing.T) {
+	t.Parallel()
 	for _, tc := range webhookBodyLimitTable {
 		cfg, err := NormalizeConfig(KindWebhook, json.RawMessage(tc.raw))
 		if !tc.ok {
@@ -437,6 +450,7 @@ var webhookBodyLimitTable = []struct {
 }
 
 func TestParseConfigSameRejections(t *testing.T) {
+	t.Parallel()
 	for _, tc := range webhookBodyLimitTable {
 		raw := json.RawMessage(tc.raw)
 		plain := ParseConfig(KindWebhook, raw)
@@ -494,6 +508,7 @@ var readPathCases = []struct {
 }
 
 func TestParseConfigCheckedClaimsMatchReadPath(t *testing.T) {
+	t.Parallel()
 	for _, tc := range readPathCases {
 		cfg, warnings := ParseConfigChecked(tc.kind, json.RawMessage(tc.raw))
 		if len(warnings) != 1 {
@@ -520,6 +535,7 @@ func TestParseConfigCheckedClaimsMatchReadPath(t *testing.T) {
 }
 
 func TestParseConfigCheckedFallbackOnlyWhereVerified(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, kind, raw string
 	}{
@@ -539,6 +555,7 @@ func TestParseConfigCheckedFallbackOnlyWhereVerified(t *testing.T) {
 }
 
 func TestParseConfigCheckedFallbackNeedsWriteSideReason(t *testing.T) {
+	t.Parallel()
 	cfg, warnings := ParseConfigChecked(KindWebhook, json.RawMessage(`{"token":"src_x","maxBodyBytes":null,"bogus":1}`))
 	if len(warnings) != 1 {
 		t.Fatalf("写侧拒绝必须有 warning，得到 %v", warnings)
@@ -552,6 +569,7 @@ func TestParseConfigCheckedFallbackNeedsWriteSideReason(t *testing.T) {
 }
 
 func TestParseConfigCheckedReasonHasNoNestedDomainPrefix(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, kind, raw string }{
 		{"webhook envelope 指针", KindWebhook, `{"token":"src_x","envelope":{"type":{"pointer":"$."}}}`},
 		{"poll envelope 指针", KindPoll, `{"url":"https://example.com/x","schedule":{"expr":"*/5 * * * *"},"envelope":{"type":{"pointer":"$."}}}`},

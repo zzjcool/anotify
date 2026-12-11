@@ -44,6 +44,7 @@ func scanHandRolledTables(files []guardtest.Source) []string {
 }
 
 func TestNoHandRolledInFlightTables(t *testing.T) {
+	t.Parallel()
 	if bad := scanHandRolledTables(guardtest.Scan(t, "internal/inflight")); len(bad) > 0 {
 		t.Fatalf(`手写单飞/在飞表（#952）：这些形状必须改用 inflight.Table，否则上限、TTL 与"超限/过期打 WARN"各写一遍：
   %s
@@ -52,6 +53,7 @@ func TestNoHandRolledInFlightTables(t *testing.T) {
 }
 
 func TestHandRolledTableGuardCriteria(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		body string
