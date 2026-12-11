@@ -48,7 +48,7 @@ spec:
 
         case "$outcome" in
           released)
-            line="已发布 $version${sha:+（$main_sha）}"
+            line="已发布 $version${sha:+（$sha）}"
             ;;
           not_green)
             line="合并前复核发现检查未全绿，未合并：$findings"
