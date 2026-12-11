@@ -30,15 +30,20 @@
  *   node scripts/check-agents.mjs --root=<dir> # 检查指定目录（测试/复用）
  */
 import { existsSync, readFileSync, readdirSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
 import { join, dirname, resolve, relative, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const MAX_MODULE_LINES = 80;
 const DOC_BUDGET_PATH = ".anotify/doc-budget.json";
 const CONTEXT_PATH = "docs/agent-context.md";
 const CONTEXT_MAX_BYTES = 8192;
+const BUILD_ARTIFACTS = ["internal/server/dist"];
 const DOC_SURFACE_CODES = {
 	PATH_MISSING: "doc-path-missing",
 	PATH_FLOOR: "doc-path-floor",
+	PATH_IGNORE_STALE: "doc-path-ignore-stale",
+	PATH_ARTIFACT_STALE: "doc-path-artifact-stale",
 	BUDGET_MISSING: "doc-budget-missing",
 	BUDGET_UNLISTED: "doc-budget-unlisted",
 	BUDGET_EXCEEDED: "doc-budget-exceeded",
@@ -48,6 +53,7 @@ const DOC_SURFACE_CODES = {
 	CONTEXT_STALE: "doc-context-stale",
 	CONTEXT_OVERSIZE: "doc-context-oversize",
 	CONTEXT_AREA: "doc-context-area-missing",
+	CONTEXT_CFG: "doc-context-modules-invalid",
 };
 const SKIP_DIRS = new Set([
 	".git", "node_modules", ".pi-subagents", ".e2e-bin", ".tmp", "perf-b5",
@@ -143,10 +149,41 @@ function docPathToken(token, tops) {
 
 function topLevelNames(root) {
 	try {
-		return new Set(readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith(".")).map((e) => e.name));
+		return new Set(readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name));
 	} catch {
 		return new Set();
 	}
+}
+
+function trackedIndex(root) {
+	let raw;
+	try {
+		raw = execFileSync("git", ["ls-files", "-z"], { cwd: root, maxBuffer: 1 << 28, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+	} catch {
+		return null;
+	}
+	const list = raw
+		.split("\0")
+		.filter(Boolean)
+		.map((p) => p.split(sep).join("/"));
+	if (list.length === 0) return null;
+	const files = new Set(list);
+	const dirs = new Set();
+	for (const p of list) {
+		const parts = p.split("/");
+		for (let i = 1; i < parts.length; i++) dirs.add(parts.slice(0, i).join("/"));
+	}
+	return { files, dirs };
+}
+
+function artifactOf(token, artifacts) {
+	return artifacts.find((a) => token === a || token.startsWith(`${a}/`));
+}
+
+function pathKind(root, token, index, artifacts) {
+	if (artifactOf(token, artifacts)) return "artifact";
+	if (!index) return existsSync(resolve(root, token)) ? "file" : "";
+	return index.files.has(token) || index.dirs.has(token) ? "file" : "";
 }
 
 function docSurfaceFiles(root, entryDocs, moduleFiles) {
@@ -154,32 +191,56 @@ function docSurfaceFiles(root, entryDocs, moduleFiles) {
 	for (const f of moduleFiles) set.add(f);
 	const lintGuards = join(root, "docs/lint-guards.md");
 	if (existsSync(lintGuards)) set.add(lintGuards);
-	const ctx = join(root, CONTEXT_PATH);
-	if (existsSync(ctx)) set.add(ctx);
 	return [...set].sort();
 }
 
-function checkProsePaths(root, files, { report, fail }) {
-	const tops = topLevelNames(root);
+function checkProsePaths(root, files, { report, fail, tracked, artifacts = BUILD_ARTIFACTS }) {
+	const index = tracked === undefined ? trackedIndex(root) : tracked;
+	const tops = index ? new Set([...index.dirs].filter((d) => !d.includes("/"))) : topLevelNames(root);
+	const used = new Set();
 	let tokens = 0;
 	for (const file of files) {
 		const rel = relative(root, file).split(sep).join("/");
 		readFileSync(file, "utf8")
 			.split("\n")
 			.forEach((line, i) => {
-				if (line.includes("agents-ref-ignore")) return;
+				const ignored = line.includes("agents-ref-ignore");
+				const dangling = [];
+				let onLine = 0;
 				for (const m of line.matchAll(/`([^`\n]+)`/g)) {
 					const token = docPathToken(m[1].trim(), tops);
 					if (!token) continue;
+					onLine++;
 					tokens++;
-					if (existsSync(resolve(root, token)) || existsSync(resolve(dirname(file), token))) continue;
-					fail(`${rel}:${i + 1} 路径 ${token} 不存在 —— 指路悬空，子 agent 会照做`, DOC_SURFACE_CODES.PATH_MISSING);
+					const kind = pathKind(root, token, index, artifacts);
+					if (kind === "artifact") used.add(artifactOf(token, artifacts));
+					else if (kind === "") dangling.push(token);
 				}
+				if (onLine === 0) return;
+				if (ignored) {
+					if (dangling.length === 0)
+						fail(
+							`${rel}:${i + 1} 的 agents-ref-ignore 已失效：这一行 ${onLine} 条路径全部可解析，豁免没有对象`,
+							DOC_SURFACE_CODES.PATH_IGNORE_STALE,
+						);
+					return;
+				}
+				for (const token of dangling)
+					fail(
+						`${rel}:${i + 1} 路径 ${token} 既不在 git 跟踪里也不是登记的构建产物 —— 指路悬空，子 agent 会照做`,
+						DOC_SURFACE_CODES.PATH_MISSING,
+					);
 			});
 	}
-	if (tokens === 0) fail("入口文档里一条仓库路径都没解析到 —— 判据空转", DOC_SURFACE_CODES.PATH_FLOOR);
+	for (const a of artifacts) {
+		if (index && (index.files.has(a) || index.dirs.has(a)))
+			fail(`构建产物白名单里的 ${a} 已被 git 跟踪 —— 该条目过期了，删掉它`, DOC_SURFACE_CODES.PATH_ARTIFACT_STALE);
+		else if (!used.has(a))
+			fail(`构建产物白名单里的 ${a} 没有任何文档引用 —— 过期条目要删掉`, DOC_SURFACE_CODES.PATH_ARTIFACT_STALE);
+	}
+	if (tokens === 0) fail("入口文档与模块约定里一条仓库路径都没解析到 —— 判据空转", DOC_SURFACE_CODES.PATH_FLOOR);
 	else if (!report.some((l) => l.includes(`（${DOC_SURFACE_CODES.PATH_MISSING}）`)))
-		report.push(`✅ 入口文档散文路径：${tokens} 处全部落在真实目录/文件上`);
+		report.push(`✅ 入口文档与模块约定散文路径：${tokens} 处全部落在 git 跟踪的文件/目录或登记的构建产物上`);
 }
 
 function measureBudget(root, files) {
@@ -235,12 +296,8 @@ function evaluateDocBudget(root, files, { report, fail }) {
 }
 
 function renderContext(root) {
-	let cfg = {};
-	try {
-		cfg = JSON.parse(readFileSync(join(root, ".anotify", "modules.json"), "utf8"));
-	} catch {
-		cfg = {};
-	}
+	const cfgPath = join(root, ".anotify", "modules.json");
+	const cfg = existsSync(cfgPath) ? JSON.parse(readFileSync(cfgPath, "utf8")) : {};
 	const mods = Array.isArray(cfg?.modules) ? cfg.modules : [];
 	const out = [];
 	out.push("# 智能体上下文索引（生成物 · 勿手改）");
@@ -257,7 +314,9 @@ function renderContext(root) {
 	for (const m of mods) {
 		out.push("");
 		out.push(`## ${m.area}`);
-		out.push(`必读 \`${m.agents}\` · 门禁 ${(m.verify ?? []).map((v) => `\`${v}\``).join(" · ")}`);
+		out.push(
+			`必读 \`${m.agents}\` · 路径 ${(m.paths ?? []).map((p) => `\`${p}\``).join(" · ")} · 门禁 ${(m.verify ?? []).map((v) => `\`${v}\``).join(" · ")}`,
+		);
 		for (const r of m.redlines ?? []) out.push(`- ${r}`);
 	}
 	out.push("");
@@ -266,7 +325,13 @@ function renderContext(root) {
 
 function checkContext(root, { report, fail }) {
 	const full = join(root, CONTEXT_PATH);
-	const rendered = renderContext(root);
+	let rendered;
+	try {
+		rendered = renderContext(root);
+	} catch (err) {
+		fail(`${CONTEXT_PATH} 生成失败：.anotify/modules.json 读不出来（${err.message}）`, DOC_SURFACE_CODES.CONTEXT_CFG);
+		return;
+	}
 	if (!existsSync(full)) {
 		fail(`缺少 ${CONTEXT_PATH} —— 跑 make agent-context 生成`, DOC_SURFACE_CODES.CONTEXT_ABSENT);
 		return;
@@ -328,7 +393,7 @@ function parseIndex(rootAgents) {
 	return rows;
 }
 
-function check(root, { report, codes = [] }) {
+function check(root, { report, codes = [], tracked, artifacts }) {
 	let failed = 0;
 	const fail = (msg, code = "") => {
 		failed++;
@@ -464,7 +529,8 @@ function check(root, { report, codes = [] }) {
 		ok(`入口必读文档 ${entryDocs.length} 份：${docSymbolRefs} 处 path#Symbol 全部可解析，无行号锚点`);
 	}
 
-	const files = walkAgents(root).filter((f) => f !== rootAgents);	for (const file of files) {
+	const files = walkAgents(root).filter((f) => f !== rootAgents);
+	for (const file of files) {
 		const rel = relative(root, file).split(sep).join("/");
 		const n = lineCount(file);
 		const before = failed;
@@ -502,7 +568,7 @@ function check(root, { report, codes = [] }) {
 	checkProsePaths(
 		root,
 		surface.filter((f) => !relative(root, f).split(sep).join("/").endsWith("docs/lint-guards.md")),
-		{ report, fail },
+		{ report, fail, tracked, artifacts },
 	);
 	evaluateDocBudget(root, surface, { report, fail });
 	checkContext(root, { report, fail });
@@ -588,6 +654,7 @@ function selfTest() {
 		w("internal/m/a.go", goDoc);
 	};
 	const modules = (cfg) => (w) => w(".anotify/modules.json", JSON.stringify(cfg));
+	const indexOf = (dirs, files = []) => ({ files: new Set(files), dirs: new Set(dirs) });
 	const oneModule = [
 		{
 			area: "m",
@@ -763,13 +830,61 @@ function selfTest() {
 			writeFileSync(file, readFileSync(file, "utf8").replace(`## m\n`, "## 别的\n"));
 			relock(dir);
 		}],
-		["上下文索引缺失", (w) => green(w), 2, [DOC_SURFACE_CODES.CONTEXT_ABSENT, DOC_SURFACE_CODES.BUDGET_UNLISTED], (dir) => {
+		["上下文索引缺失", (w) => green(w), 1, [DOC_SURFACE_CODES.CONTEXT_ABSENT], (dir) => {
 			rmSync(join(dir, CONTEXT_PATH), { force: true });
+		}],
+		["散文路径指向未跟踪的构建产物", (w) => {
+			green(w);
+			w("DEVELOPMENT.md", "产物在 `internal/server/dist/`。\n");
+		}, 0, [], undefined, { artifacts: ["internal/server/dist"], tracked: indexOf(["internal", "internal/m"], ["internal/m/AGENTS.md"]) }],
+		["未被 git 跟踪的路径不吃工作区存在性", (w) => {
+			green(w);
+			w("DEVELOPMENT.md", "看 `internal/m/ghost/`。\n");
+		}, 1, [DOC_SURFACE_CODES.PATH_MISSING], (dir) => {
+			mkdirSync(join(dir, "internal/m/ghost"), { recursive: true });
+		}, { tracked: indexOf(["internal", "internal/m"], ["internal/m/AGENTS.md"]) }],
+		["构建产物白名单过期", (w) => green(w), 1, [DOC_SURFACE_CODES.PATH_ARTIFACT_STALE], undefined, {
+			artifacts: ["internal/server/dist"],
+		}],
+		["散文路径忽略标记失效", (w) => {
+			green(w);
+			w("DEVELOPMENT.md", "目录 `internal/m/`（agents-ref-ignore）\n");
+		}, 1, [DOC_SURFACE_CODES.PATH_IGNORE_STALE]],
+		["模块约定的散文路径悬空", (w) => {
+			green(w);
+			w("internal/m/AGENTS.md", "as_of: 2026-01-01\n\n参考 `a.go:3`，目录 `internal/m/ghost/`。\n");
+		}, 1, [DOC_SURFACE_CODES.PATH_MISSING]],
+		["点目录里的散文路径悬空", (w) => {
+			green(w);
+			w(".github/workflows/ci.yml", "on: push\n");
+			w("DEVELOPMENT.md", "看 `.github/workflows/ghost.yml`。\n");
+		}, 1, [DOC_SURFACE_CODES.PATH_MISSING]],
+		["散文路径解析数归零", (w) =>
+			green(
+				w,
+				rootDoc("✅ 已写")
+					.replaceAll("`internal/m/`", "")
+					.replace("[`internal/m/AGENTS.md`]", "[AGENTS.md]"),
+			), 1, [DOC_SURFACE_CODES.PATH_FLOOR]],
+		["预算里登记了不存在的文件", (w) => green(w), 1, [DOC_SURFACE_CODES.BUDGET_UNLISTED], (dir) => {
+			const file = join(dir, DOC_BUDGET_PATH);
+			const cfg = JSON.parse(readFileSync(file, "utf8"));
+			cfg.budgets["docs/ghost.md"] = 10;
+			writeFileSync(file, JSON.stringify(cfg));
+		}],
+		["缺少字节预算文件", (w) => green(w), 1, [DOC_SURFACE_CODES.BUDGET_MISSING], (dir) => {
+			rmSync(join(dir, DOC_BUDGET_PATH), { force: true });
+		}],
+		["modules.json 坏掉时上下文索引报真因", (w) => {
+			green(w);
+			modules({ defaultArea: "m", modules: oneModule })(w);
+		}, 2, [DOC_SURFACE_CODES.CONTEXT_CFG], (dir) => {
+			writeFileSync(join(dir, ".anotify/modules.json"), "{");
 		}],
 	];
 
 	let bad = 0;
-	cases.forEach(([name, setup, wantFail, wantCodes = [], after], i) => {
+	cases.forEach(([name, setup, wantFail, wantCodes = [], after, opts = {}], i) => {
 		const dir = join(base, `case-${i}`);
 		const w = (p, s) => {
 			const full = join(dir, p);
@@ -781,7 +896,7 @@ function selfTest() {
 		if (after) after(dir);
 		const report = [];
 		const codes = [];
-		const failed = check(dir, { report, codes });
+		const failed = check(dir, { report, codes, artifacts: [], ...opts });
 		const missing = wantCodes.filter((c) => !codes.includes(c));
 		const unexpected = codes.filter((c) => c && !wantCodes.includes(c));
 		if (failed === wantFail && missing.length === 0 && unexpected.length === 0) {
@@ -794,12 +909,76 @@ function selfTest() {
 		);
 		console.error(report.join("\n"));
 	});
+	const uncovered = [...Object.values(DOC_SURFACE_CODES), ...Object.values(DOC_ANCHOR_CODES)].filter(
+		(code) => !cases.some(([, , , want = []]) => want.includes(code)),
+	);
+	if (uncovered.length > 0) {
+		bad++;
+		console.error(`❌ self-test 没有红侧用例的规则码：${uncovered.join(",")}（删掉该规则就没有 case 变红）`);
+	} else console.log(`✅ self-test 覆盖全部 ${Object.keys({ ...DOC_SURFACE_CODES, ...DOC_ANCHOR_CODES }).length} 条规则码`);
+	const fixture = (name) => {
+		const dir = join(base, name);
+		const w = (p, s) => {
+			const full = join(dir, p);
+			mkdirSync(dirname(full), { recursive: true });
+			writeFileSync(full, s);
+		};
+		green(w);
+		seedDocSurface(dir);
+		return dir;
+	};
+	const cli = (dir, flag) => {
+		const run = spawnSync(process.execPath, [fileURLToPath(import.meta.url), `--root=${dir}`, flag], { encoding: "utf8" });
+		return { code: run.status, out: `${run.stdout}${run.stderr}` };
+	};
+	const cliCase = (name, flag, mutate, expect) => {
+		const dir = fixture(`cli-${name}`);
+		mutate(dir);
+		const run = cli(dir, flag);
+		const ok = expect(dir, run);
+		if (ok) console.log(`✅ self-test「${name}」`);
+		else {
+			bad++;
+			console.error(`❌ self-test「${name}」：exit ${run.code}\n${run.out.trim()}`);
+		}
+	};
+	cliCase(
+		"--update-doc-budget 拒绝放大",
+		"--update-doc-budget",
+		(dir) => writeFileSync(join(dir, "AGENTS.md"), `${rootDoc("✅ 已写")}多一行\n`),
+		(_dir, run) => run.code === 1 && run.out.includes("只降不升"),
+	);
+	cliCase(
+		"--update-doc-budget 收紧到实测值",
+		"--update-doc-budget",
+		(dir) => writeFileSync(join(dir, "AGENTS.md"), rootDoc("✅ 已写").trimEnd()),
+		(dir, run) => {
+			const size = Buffer.byteLength(readFileSync(join(dir, "AGENTS.md"), "utf8"), "utf8");
+			const locked = JSON.parse(readFileSync(join(dir, DOC_BUDGET_PATH), "utf8"));
+			return run.code === 0 && locked.budgets["AGENTS.md"] === size;
+		},
+	);
+	cliCase(
+		"--update-doc-budget 对坏文件退 2",
+		"--update-doc-budget",
+		(dir) => writeFileSync(join(dir, DOC_BUDGET_PATH), "{"),
+		(_dir, run) => run.code === 2 && run.out.includes(DOC_SURFACE_CODES.BUDGET_MISSING),
+	);
+	cliCase(
+		"--emit-context 对坏 modules.json 退 2",
+		"--emit-context",
+		(dir) => {
+			mkdirSync(join(dir, ".anotify"), { recursive: true });
+			writeFileSync(join(dir, ".anotify/modules.json"), "{");
+		},
+		(_dir, run) => run.code === 2 && run.out.includes(DOC_SURFACE_CODES.CONTEXT_CFG),
+	);
 	rmSync(base, { recursive: true, force: true });
 	if (bad > 0) {
 		console.error(`self-test 失败 ${bad} 项`);
 		process.exit(1);
 	}
-	console.log("self-test 全绿");
+	console.log(`self-test 全绿：${cases.length + 4} 组（含 4 组 CLI 退出码），规则码 ${Object.keys({ ...DOC_SURFACE_CODES, ...DOC_ANCHOR_CODES }).length} 条全部有红侧用例`);
 }
 
 const args = process.argv.slice(2);
@@ -811,7 +990,13 @@ if (args.includes("--self-test")) {
 	if (args.includes("--emit-context")) {
 		const target = join(root, CONTEXT_PATH);
 		mkdirSync(dirname(target), { recursive: true });
-		const text = renderContext(root);
+		let text;
+		try {
+			text = renderContext(root);
+		} catch (err) {
+			console.error(`❌ ${CONTEXT_PATH} 生成失败：.anotify/modules.json 读不出来（${err.message}）（${DOC_SURFACE_CODES.CONTEXT_CFG}）`);
+			process.exit(2);
+		}
 		writeFileSync(target, text);
 		console.log(`${CONTEXT_PATH}：${Buffer.byteLength(text, "utf8")} 字节（上限 ${CONTEXT_MAX_BYTES}）`);
 		if (Buffer.byteLength(text, "utf8") > CONTEXT_MAX_BYTES) process.exit(1);
@@ -819,7 +1004,15 @@ if (args.includes("--self-test")) {
 	}
 	if (args.includes("--update-doc-budget")) {
 		const file = join(root, DOC_BUDGET_PATH);
-		const old = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+		let old = {};
+		if (existsSync(file)) {
+			try {
+				old = JSON.parse(readFileSync(file, "utf8"));
+			} catch (err) {
+				console.error(`❌ ${DOC_BUDGET_PATH} 解析失败：${err.message}（${DOC_SURFACE_CODES.BUDGET_MISSING}）`);
+				process.exit(2);
+			}
+		}
 		const files = docSurfaceFiles(root, ENTRY_DOCS.map((rel) => join(root, rel)).filter((p) => existsSync(p)), walkAgents(root).filter((f) => f !== join(root, "AGENTS.md")));
 		const sizes = measureBudget(root, files);
 		const raised = Object.entries(sizes).filter(([f, n]) => Number.isInteger(old?.budgets?.[f]) && n > old.budgets[f]);

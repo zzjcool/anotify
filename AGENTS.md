@@ -5,8 +5,8 @@
 >
 > **编排层事实**（2026-11-16 校准）：本仓库可用的子 agent 角色是
 > **scout（只读侦察）/ worker（实现）/ centurion（带队的隔离交付单元）**。
-> 旧文档提到的 pm / designer / frontend / tester / reviewer、workspace `.pi/agents/`、
-> workspace 级 `AGENTS.md` **都不存在**（仓库上级目录没有这个文件）。不要按它们安排职责，也不要引用。
+> 旧文档提到的 pm / designer / frontend / tester / reviewer、workspace `.pi/agents/`（agents-ref-ignore：
+> 不存在）、workspace 级 `AGENTS.md` **都不存在**（仓库上级目录没有这个文件）。不要按它们安排职责，也不要引用。
 >
 > **为什么需要 §0 这张表**：pi 只从「工作目录 + 祖先目录」加载 `AGENTS.md`，子目录里的模块约定必须显式读。
 
@@ -36,14 +36,15 @@
 
 > **防漂移守卫**：`make check-agents`（已接进 `make ci`）校验——本表「已写/待写」与真实文件是否一致、
 > 模块约定里的 `path:line` 引用是否还落在真实行范围内、模块文件是否超 80 行、
-> 入口必读文档（`DEVELOPMENT.md` 等）里的代码指路只能是 `path#Symbol`；外加 #1176 的三条：
-> ①入口文档里反引号包住的仓库路径必须真实存在（点名已删/已退役路径时，该行加 `agents-ref-ignore`）；
-> ②必读面有字节预算（`.anotify/doc-budget.json`，硬上限根 16KB / 模块 8KB，其余只许降 —— `--update-doc-budget` 只降不升）；
+> 入口必读文档与模块约定里的代码指路只能是 `path#Symbol`；外加 #1176 的三条：
+> ①入口文档与模块约定里反引号包住的仓库路径必须在 git 跟踪里，构建产物 `internal/server/dist` 走白名单；
+> 点名已删/已退役路径的行加 `agents-ref-ignore`（该行路径全部可解析 → 豁免过期即红）；
+> ②必读面有字节预算（`.anotify/doc-budget.json`，硬上限根 16KB / 模块 8KB，只许降）；
 > ③`docs/agent-context.md` 必须等于 `make agent-context` 的生成结果且 ≤8KB。
 > 它红了就是文档过期了：**改文档，不要改守卫**。
 
-> **必读面有多长**：`docs/agent-context.md`（≤8KB，`make agent-context` 生成）是 189KB 入口文档的索引：
-> 每个 area 一行「必读哪份、跑什么门禁、绕开哪 3 条红线」；红线与门禁的真源在 `.anotify/modules.json`。
+> **必读面有多长**：`docs/agent-context.md`（≤8KB，`make agent-context` 生成）压成每 area 一行
+> 「必读哪份、改哪些目录、跑什么门禁、绕开哪几条红线」，真源在 `.anotify/modules.json`。
 
 ## 1. 环境与工具链
 
@@ -106,8 +107,7 @@
 ```
 
 `ok: false` 时 `reason` 必须写清卡在哪一步。产物清单、自测命令与**真实输出**写进 commit message 或 PR 正文 ——
-那是 review 的证据，不需要第二种固定格式。旧的 `DONE <任务ID>` 四段文本已删：全仓没有脚本解析它（#1176），
-没有执行者的格式只会被各说各话地照抄。
+那是 review 的证据，不需要第二种固定格式。旧的 `DONE <任务ID>` 四段文本已删：全仓没有脚本解析它（#1176）。
 
 ## 5. 协调者验证（你不算完成）
 
@@ -124,7 +124,7 @@
 
 - **BackupEligible**：注册时必须持久化 `cred.Flags.BackupEligible`，否则登录校验不一致报错
 - **推送域已退役（V4-D7）**：`internal/push`（agents-ref-ignore：已删除）、`devices` 表、`/v1/devices*`、VAPID、
-  `notify:receive`/`devices:read` 都已删除，别再按旧记忆去改这些文件（它们不存在了）
+  `notify:receive`/`devices:read` 都已删除，别再按旧记忆去改这些文件
 - **依赖边界对每个 area 都生效（#1164）**：真源是 `.anotify/modules.json` 每个模块的 `importAllow`
   （`store` 另有 `importDeny` 做全量分类），执行者是 `internal/archtest`（`go test ./internal/archtest`），
   双向判红：白名单外的本项目 import 红、白名单条目过期也红。`store` 只允许
