@@ -352,7 +352,13 @@ func (m *CliAuthManager) lazyExpire(s *store.CliAuthSession) bool {
 	if m.timeNow().Unix() <= s.ExpiresAt {
 		return false
 	}
-	_ = m.db.MarkCliAuthSessionExpired(s.ID)
+	if err := m.db.MarkCliAuthSessionExpired(s.ID); err != nil {
+		slog.Warn("cli auth: mark session expired failed",
+			"event", "auth.cliauth.expire_failed",
+			"session_id", s.ID,
+			"error", err.Error(),
+		)
+	}
 	s.Status = store.CliAuthExpired
 	return true
 }

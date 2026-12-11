@@ -529,8 +529,14 @@ func nodeStreamURL(baseURL string) string {
 
 // demoNodeFacts 是本机内置事实（status.* 那一组）。值全部来自真实探测。
 func demoNodeFacts() protocol.NodeFacts {
-	host, _ := os.Hostname()
-	home, _ := os.UserHomeDir()
+	host, err := os.Hostname()
+	if err != nil {
+		log.Printf("  取主机名失败（留空）: %v", err)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		log.Printf("  取家目录失败（留空）: %v", err)
+	}
 	return protocol.NodeFacts{
 		HostIP:   localIP(),
 		Hostname: host,
@@ -636,9 +642,12 @@ func ingestDemo(ctx context.Context, baseURL, namespaceSlug, apiKey string) ([]*
 			return nil, fmt.Errorf("投递事件 %s: %w", e.DeliveryID, derr)
 		}
 		// 回执是外部输入：读取一律设上限，不信任对端长度。
-		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		_ = resp.Body.Close()
 		cancel()
+		if readErr != nil {
+			return nil, fmt.Errorf("读取事件回执 %s: %w", e.DeliveryID, readErr)
+		}
 		if resp.StatusCode != http.StatusOK {
 			return nil, fmt.Errorf("投递事件 %s（source=%s）返回 %d: %s",
 				e.DeliveryID, e.Source, resp.StatusCode, strings.TrimSpace(string(respBody)))

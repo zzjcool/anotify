@@ -110,7 +110,12 @@ func verifyDummyPassword(password string) {
 	if dummyPasswordHash == "" {
 		return
 	}
-	_, _ = verifyKey(password, dummyPasswordHash) // 结果不重要，耗时才是目的
+	if _, err := verifyKey(password, dummyPasswordHash); err != nil {
+		slog.Warn("password: dummy verify failed",
+			"event", "auth.password.dummy_verify_fail",
+			"error", err.Error(),
+		)
+	}
 }
 
 // PasswordStatus 返回该用户的密码状态（不含哈希）。

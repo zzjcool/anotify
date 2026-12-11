@@ -283,7 +283,7 @@ func (h *cliAuthHandler) qr(w http.ResponseWriter, r *http.Request, id string) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(200)
-	_, _ = w.Write([]byte(ascii))
+	writeRawBody(w, []byte(ascii))
 }
 
 // keysSelf 自检 Key（Bearer）。
@@ -336,7 +336,9 @@ func (h *cliAuthHandler) agentLoginScript(w http.ResponseWriter, r *http.Request
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Length", strconv.Itoa(int(stat.Size())))
 	w.WriteHeader(200)
-	_, _ = io.Copy(w, f)
+	if _, err := io.Copy(w, f); err != nil {
+		logResponseWriteFailed(w, err)
+	}
 }
 
 // ---------- 辅助 ----------

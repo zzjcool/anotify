@@ -105,7 +105,9 @@ func loopbackRemote(r *http.Request) bool {
 
 func (m *metricsCollector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
-	_ = renderMetrics(w, m.families())
+	if err := renderMetrics(w, m.families()); err != nil {
+		logResponseWriteFailed(w, err)
+	}
 }
 
 func (m *metricsCollector) families() []metricsFamily {

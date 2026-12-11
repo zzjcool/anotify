@@ -98,7 +98,7 @@ func (c *readinessChecker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else {
 		w.WriteHeader(http.StatusOK)
 	}
-	_, _ = w.Write(body)
+	writeRawBody(w, body)
 }
 
 func (c *readinessChecker) acquireSlot(ctx context.Context) bool {
@@ -133,14 +133,21 @@ func (c *readinessChecker) releaseSlot() {
 }
 
 func (c *readinessChecker) writeBusy(w http.ResponseWriter) {
-	body, _ := json.Marshal(readyBody{OK: false, Boot: c.boot, Checks: []readyCheck{{
+	body, err := json.Marshal(readyBody{OK: false, Boot: c.boot, Checks: []readyCheck{{
 		Check:  "probe",
 		Detail: fmt.Sprintf("并发探针已达上限 %d，本次未执行检查", readyProbeMaxInFlight),
 	}}})
+	if err != nil {
+		slog.Warn("readiness busy body marshal failed",
+			"event", "server.response_write_failed",
+			"error", err.Error())
+		http.Error(w, "readiness: 服务暂时不可用", http.StatusServiceUnavailable)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Retry-After", "1")
 	w.WriteHeader(http.StatusServiceUnavailable)
-	_, _ = w.Write(body)
+	writeRawBody(w, body)
 }
 
 func (c *readinessChecker) dbCheck(ctx context.Context) readyCheck {

@@ -397,7 +397,7 @@ func (w *gzipResponseWriter) commit(compress bool) {
 
 	if !compress {
 		if len(w.buf) > 0 {
-			_, _ = w.ResponseWriter.Write(w.buf)
+			writeRawBody(w.ResponseWriter, w.buf)
 			w.buf = nil
 		}
 		return
@@ -407,7 +407,9 @@ func (w *gzipResponseWriter) commit(compress bool) {
 	w.gz = gzipWriterPool.Get().(*gzip.Writer)
 	w.gz.Reset(w.ResponseWriter)
 	if len(w.buf) > 0 {
-		_, _ = w.gz.Write(w.buf)
+		if _, err := w.gz.Write(w.buf); err != nil {
+			logResponseWriteFailed(w.ResponseWriter, err)
+		}
 		w.buf = nil
 	}
 }

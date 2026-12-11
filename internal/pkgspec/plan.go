@@ -738,7 +738,11 @@ func inheritServerGenerated(kind string, declared, existing json.RawMessage) (js
 	if err != nil {
 		return nil, err
 	}
-	fields["token"], _ = json.Marshal(existingToken)
+	token, err := json.Marshal(existingToken)
+	if err != nil {
+		return nil, fmt.Errorf("回填 config.token: %w", err)
+	}
+	fields["token"] = token
 	merged, err := json.Marshal(fields)
 	if err != nil {
 		return nil, err

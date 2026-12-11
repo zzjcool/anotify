@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"log/slog"
 	"sync/atomic"
 	"time"
 )
@@ -212,7 +213,12 @@ func (m *SessionManager) touchSession(tokenHash string, e *sessEntry) {
 		// 这里刻意同步而不是异步：不能让「缓存是否命中」改变 last_seen 的可见时机，
 		// 否则运维排查「最近活跃」时会看到两种时延语义。
 		m.touchWrites.Add(1)
-		_ = m.db.TouchSessionByTokenHash(tokenHash, now)
+		if err := m.db.TouchSessionByTokenHash(tokenHash, now); err != nil {
+			slog.Warn("session: last_seen refresh failed",
+				"event", "auth.session.touch_failed",
+				"error", err.Error(),
+			)
+		}
 		return
 	}
 	last := e.lastTouch.Load()
@@ -228,10 +234,14 @@ func (m *SessionManager) touchSession(tokenHash string, e *sessEntry) {
 		return
 	}
 	m.touchWrites.Add(1)
-	// 写失败忽略：last_seen 只是活跃统计（会话列表的「最近使用」），不参与鉴权判定，
-	// 丢了这次刷新只影响统计精度；反过来把统计写失败上抛成 5xx 才是真的降级。
+	// 丢了这次刷新只影响统计精度；把统计写失败上抛成 5xx 才是真的降级。
 	// 同步执行，理由见上面「为什么这里是同步写」。
-	_ = m.db.TouchSessionByTokenHash(tokenHash, now)
+	if err := m.db.TouchSessionByTokenHash(tokenHash, now); err != nil {
+		slog.Warn("session: throttled last_seen refresh failed",
+			"event", "auth.session.touch_failed",
+			"error", err.Error(),
+		)
+	}
 }
 
 // TouchWriteCount 返回「节流放行了多少次 last_seen 写库」的累计计数。

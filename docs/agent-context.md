@@ -5,7 +5,7 @@
 默认 area：`cross`
 
 ## 全局门禁（`make ci` 已含）
-`scripts/check-agents.mjs` · `scripts/check-comment-density.mjs` · `scripts/check-pr-comments.mjs` · `scripts/check-dom-contract.mjs` · `scripts/check-annotations.mjs` · `scripts/check-test-discipline.mjs` · `scripts/check-fuzz.mjs` · `scripts/check-mutation.mjs` · `scripts/check-makefile.mjs` · `scripts/check-globals.mjs` · `scripts/check-error-envelopes.mjs` · `scripts/check-retired.mjs` · `scripts/check-env-docs.mjs` · `scripts/check-doc-index.mjs`
+`scripts/check-agents.mjs` · `scripts/check-comment-density.mjs` · `scripts/check-pr-comments.mjs` · `scripts/check-dom-contract.mjs` · `scripts/check-annotations.mjs` · `scripts/check-test-discipline.mjs` · `scripts/check-fuzz.mjs` · `scripts/check-mutation.mjs` · `scripts/check-makefile.mjs` · `scripts/check-globals.mjs` · `scripts/check-error-envelopes.mjs` · `scripts/check-errcheck.mjs` · `scripts/check-retired.mjs` · `scripts/check-env-docs.mjs` · `scripts/check-doc-index.mjs`
 
 ## 共享热点（改前确认没有别人的 PR 在同一处）
 `internal/store/schema.sql` · `internal/store/migrate.go` · `internal/server/mux.go` · `internal/server/api_deps.go` · `api/*.yaml` · `scripts/e2e/affected-map.mjs` · `scripts/check-comment-density.mjs` · `AGENTS.md` · `CHANGELOG.md` · `docs/README.md` · `.anotify/mutation-baseline.json` · `.anotify/modules.json` · `.anotify/retired.json` · `go.mod` · `go.sum`

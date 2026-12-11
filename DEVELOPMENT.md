@@ -670,7 +670,7 @@ git merge-base --is-ancestor origin/main HEAD   # 非 0 就先合入 main，不�
 make pr-ready                                    # = make ci && make e2e-affected
 ```
 
-`make ci` 的真正清单在 `Makefile` 的 `ci` 目标，不要按这里的旧口径记。它在 `go test` 之前就跑完契约、模块约定、gofmt / vet / staticcheck、`make fe`、注释棘轮、注解外键、文档链接与端点、样例、`check-affected-map`、`test-frontend`、`test-frontend-v4`、秘密扫描；测试之后还有两个带版本注入的生产二进制、`check-anode-skill`、基准冒烟、harness 与 e2e 锁自测。`go test` 是 `./... -count=1 -shuffle=on`。
+`make ci` 的真正清单在 `Makefile` 的 `ci` 目标，别按旧口径记。它在 `go test` 之前就跑完契约、模块约定、gofmt / vet / staticcheck / errcheck、`make fe`、注释棘轮、注解外键、文档链接与端点、样例、`check-affected-map`、`test-frontend`、`test-frontend-v4`、秘密扫描；测试之后还有两个带版本注入的生产二进制、`check-anode-skill`、基准冒烟、harness 与 e2e 锁自测。`go test` 是 `./... -count=1 -shuffle=on`。
 
 `make ci` 不跑 `make e2e`、`make integration`（要浏览器或已启动的服务）。PR 的第二条是 `make e2e-affected`：只跑这次改动选中的套件，不是全量。全量 `make e2e` 的出口是 nightly 与 PR 标签 `full-ci`，不经过选择器。名为 `*_e2e_test.go` 的 Go 测试走 `httptest`，不连外部服务，留在 `go test` 里。
 

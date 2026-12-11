@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"go/build"
 	"io"
+	"log/slog"
 	"math"
 	"os"
 	"os/exec"
@@ -418,7 +419,11 @@ func runPackage(root, pkg string, opt runOptions) (packageReport, error) {
 	if err != nil {
 		return rep, err
 	}
-	defer os.RemoveAll(work)
+	defer func() {
+		if err := os.RemoveAll(work); err != nil {
+			slog.Warn("mutate: 清理变异工作目录失败", "event", "mutate.workdir_cleanup_failed", "error", err.Error(), "path", work)
+		}
+	}()
 
 	slots := make([]string, 0, jobs)
 	for i := 0; i < jobs; i++ {
@@ -524,7 +529,11 @@ func applyAndTest(root, spec, source, target string, m mutant, timeoutSeconds in
 	if err := os.WriteFile(target, rendered, 0o644); err != nil {
 		return statusInvalid, err
 	}
-	defer func() { _ = os.WriteFile(target, src.orig, 0o644) }()
+	defer func() {
+		if err := os.WriteFile(target, src.orig, 0o644); err != nil {
+			slog.Warn("mutate: 还原源文件失败（槽位里仍是变异体）", "event", "mutate.source_restore_failed", "error", err.Error(), "path", target)
+		}
+	}()
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutSeconds)*time.Second)
 	defer cancel()

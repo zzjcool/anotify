@@ -67,7 +67,9 @@ func (m *Match) UnmarshalJSON(data []byte) error {
 	// 尽力回填已知字段；坏形状留给 normalizeMatch 按路径报（这里解码失败不改变结论）。
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
-	_ = dec.Decode(&wire)
+	if err := dec.Decode(&wire); err != nil {
+		return nil
+	}
 	m.Types, m.All, m.Any = wire.Types, wire.All, wire.Any
 	return nil
 }

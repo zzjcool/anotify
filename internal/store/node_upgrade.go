@@ -59,7 +59,9 @@ func (d *DB) mutateAgentUpgrade(ctx context.Context, nodeID string, mutate func(
 		}
 		var up AgentUpgrade
 		if raw != "" && raw != "{}" {
-			_ = json.Unmarshal([]byte(raw), &up)
+			if derr := json.Unmarshal([]byte(raw), &up); derr != nil {
+				return fmt.Errorf("agent upgrade read: 解 %s 上的 agent_upgrade: %w", nodeID, derr)
+			}
 		}
 		if !mutate(&up, version) {
 			retv0 = false

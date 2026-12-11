@@ -57,10 +57,18 @@ func TestStepUpPasskey_PipelineMintsConsumableToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BeginStepUpAssertion: %v", err)
 	}
+	authn.SignCount = 7
 
 	token, err := svc.FinishStepUpAssertion(uid, assertionRequest(t, authn, opts), sessionStart)
 	if err != nil {
 		t.Fatalf("FinishStepUpAssertion: %v", err)
+	}
+	got, err := svc.db.GetPasskeyByID(authn.CredentialID())
+	if err != nil {
+		t.Fatalf("GetPasskeyByID: %v", err)
+	}
+	if got.SignCount != 7 {
+		t.Fatalf("sign_count = %d, 期望 7（step-up 路径上计数器不前进）", got.SignCount)
 	}
 	if token == "" {
 		t.Fatal("断言通过但没有签发一次性凭证")

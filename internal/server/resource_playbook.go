@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"sort"
 	"strings"
@@ -1052,7 +1053,11 @@ func playbookReleaseConflictDetailsOf(e *pkgspec.Error) playbookReleaseConflictD
 		// 保持 []。
 	default:
 		if b, err := json.Marshal(raw); err == nil {
-			_ = json.Unmarshal(b, &d.Conflicts)
+			if uerr := json.Unmarshal(b, &d.Conflicts); uerr != nil {
+				slog.Warn("playbook release conflict decode failed",
+					"event", "server.playbook.conflict_details_decode_failed",
+					"error", uerr.Error())
+			}
 		}
 	}
 	if d.Conflicts == nil {
@@ -1081,7 +1086,11 @@ func playbookConflictDetailsOf(e *pkgspec.Error) playbookConflictDetails {
 	default:
 		// 兜底：万一将来 Details 换成了 map/list 的泛型形态，仍然按 JSON 形状搬过来，而不是把结构化明细静默丢掉。
 		if b, err := json.Marshal(raw); err == nil {
-			_ = json.Unmarshal(b, &d.Conflicts)
+			if uerr := json.Unmarshal(b, &d.Conflicts); uerr != nil {
+				slog.Warn("playbook conflict decode failed",
+					"event", "server.playbook.conflict_details_decode_failed",
+					"error", uerr.Error())
+			}
 		}
 	}
 	if d.Conflicts == nil {

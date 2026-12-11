@@ -364,7 +364,9 @@ func (a *Attempt) runResumePreCheck(run string) (string, error) {
 		runErr = fmt.Errorf("超时（%s）", resumePreCheckTimeout)
 	}
 	if !groupAlive(cmd.Process.Pid) {
-		a.record.ClearPreCheckPGID()
+		if err := a.record.ClearPreCheckPGID(); err != nil {
+			a.r.logf("runner: task=%s attempt=%d 清除预检进程组记录失败（重启只能按 unknown 处理）：%v", a.taskID, a.attempt, err)
+		}
 	}
 	return out.String(), runErr
 }
@@ -397,8 +399,11 @@ func (l *limitedWriter) Write(p []byte) (int, error) {
 		if len(chunk) > l.left {
 			chunk = chunk[:l.left]
 		}
-		l.w.Write(chunk)
-		l.left -= len(chunk)
+		n, err := l.w.Write(chunk)
+		l.left -= n
+		if err != nil {
+			return n, err
+		}
 	}
 	return len(p), nil
 }
@@ -523,7 +528,9 @@ func (a *Attempt) spawn() error {
 		_ = stderrR.Close()
 		_ = stdoutLog.Close()
 		_ = stderrLog.Close()
-		_ = recorder.Close()
+		if cerr := recorder.Close(); cerr != nil {
+			a.r.logf("runner: task=%s attempt=%d 关闭日志记录索引失败：%v", a.taskID, a.attempt, cerr)
+		}
 		return fmt.Errorf("启动 %s: %w", entry, err)
 	}
 	a.groupMu.Lock()
@@ -586,7 +593,9 @@ func (a *Attempt) copyLog(src *os.File, rec *resultstore.Attempt, name, stream s
 	dst, err := rec.OpenLogFile(name)
 	if err != nil {
 		a.r.logf("runner: 打开日志 %s 失败：%v", name, err)
-		_, _ = io.Copy(io.Discard, src)
+		if _, drainErr := io.Copy(io.Discard, src); drainErr != nil {
+			a.r.logf("runner: 丢弃 %s 未落盘日志失败：%v", name, drainErr)
+		}
 		a.noteCopyErr(fmt.Errorf("打开 %s: %w", name, err))
 		return
 	}
@@ -792,7 +801,7 @@ func (a *Attempt) workActivity() string {
 	}
 	var b strings.Builder
 	seen := 0
-	_ = filepath.WalkDir(a.workDir, func(path string, d fs.DirEntry, err error) error {
+	if err := filepath.WalkDir(a.workDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return nil
 		}
@@ -806,7 +815,9 @@ func (a *Attempt) workActivity() string {
 			return fs.SkipAll
 		}
 		return nil
-	})
+	}); err != nil {
+		a.r.logf("runner: task=%s attempt=%d 采样 workDir 失败：%v", a.taskID, a.attempt, err)
+	}
 	return b.String()
 }
 
@@ -816,7 +827,7 @@ func (a *Attempt) artifactActivity() string { // 路径 + 大小 + mtime 指纹�
 		return ""
 	}
 	var b strings.Builder
-	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+	if err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return nil
 		}
@@ -826,7 +837,9 @@ func (a *Attempt) artifactActivity() string { // 路径 + 大小 + mtime 指纹�
 		}
 		fmt.Fprintf(&b, "%s:%d:%d;", path, info.Size(), info.ModTime().UnixNano())
 		return nil
-	})
+	}); err != nil {
+		a.r.logf("runner: task=%s attempt=%d 采样导出目录 %s 失败：%v", a.taskID, a.attempt, dir, err)
+	}
 	return b.String()
 }
 
@@ -906,7 +919,9 @@ func (a *Attempt) waitProcess() {
 		pgid := a.pgid
 		a.mu.Unlock()
 		if pgid > 0 {
-			_ = signalGroup(pgid, syscall.SIGKILL)
+			if sigErr := signalGroup(pgid, syscall.SIGKILL); sigErr != nil && !errors.Is(sigErr, syscall.ESRCH) {
+				a.r.logf("runner: task=%s attempt=%d 对进程组 %d 发 SIGKILL 失败：%v", a.taskID, a.attempt, pgid, sigErr)
+			}
 		}
 		a.closePipes()
 		<-a.copiesDone

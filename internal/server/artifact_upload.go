@@ -206,7 +206,12 @@ func (h *artifactUploadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 		return
 	}
 	// 未 Finalize 的草稿一定 Discard（只删自己的临时文件；已发布后是 nil）。
-	defer func() { _ = draft.Discard() }()
+	defer func() {
+		if err := draft.Discard(); err != nil {
+			log.Warn("artifact draft discard failed",
+				append([]any{"event", "artifact.upload.discard_failed", "error", err.Error()}, lc.attrs()...)...)
+		}
+	}()
 
 	if _, cerr := io.Copy(draft, r.Body); cerr != nil {
 		h.compensate(ctx, log, lc, tickets, "")

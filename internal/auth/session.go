@@ -24,11 +24,23 @@ const SessionCookieName = "anotify_session"
 func writeAuthError(w http.ResponseWriter, code int, message string) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	body, _ := json.Marshal(struct {
+	w.WriteHeader(code)
+	body, err := json.Marshal(struct {
 		Error string `json:"error"`
 	}{Error: message})
-	w.WriteHeader(code)
-	_, _ = w.Write(body)
+	if err != nil {
+		slog.Warn("auth: marshal error body failed",
+			"event", "auth.error_body.marshal_failed",
+			"error", err.Error(),
+		)
+		return
+	}
+	if _, err := w.Write(body); err != nil {
+		slog.Warn("auth: write error body failed",
+			"event", "auth.error_body.write_failed",
+			"error", err.Error(),
+		)
+	}
 }
 
 // ctxKey 是 request context 的私有键类型。

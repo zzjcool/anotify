@@ -24,6 +24,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -152,7 +153,9 @@ func main() {
 					results <- result{err: err, latency: lat}
 					continue
 				}
-				_, _ = io.Copy(io.Discard, resp.Body)
+				if _, drainErr := io.Copy(io.Discard, resp.Body); drainErr != nil {
+					slog.Warn("loadgen: 丢弃响应体失败", "event", "loadgen.drain_body_failed", "error", drainErr.Error())
+				}
 				_ = resp.Body.Close()
 				results <- result{status: resp.StatusCode, latency: lat}
 			}

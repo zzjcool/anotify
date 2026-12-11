@@ -622,11 +622,18 @@ func NewApp(ctx context.Context, cfg Config) *App {
 	if bootID == "" {
 		bootID = "unknown"
 	}
-	healthBody, _ := json.Marshal(map[string]any{"ok": true, "boot": bootID})
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
+		healthBody, err := json.Marshal(map[string]any{"ok": true, "boot": bootID})
+		if err != nil {
+			slog.Error("health body marshal failed",
+				"event", "server.response_write_failed",
+				"error", err.Error())
+			http.Error(w, "health: 服务内部错误", http.StatusInternalServerError)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(healthBody)
+		writeRawBody(w, healthBody)
 	})
 	mux.Handle("/readyz", noStore(newReadinessChecker(db, spool, integrity, bootID, lims)))
 	mux.Handle("/metrics", noStore(&metricsGuard{

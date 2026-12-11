@@ -17,7 +17,22 @@ import (
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(v)
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		logResponseWriteFailed(w, err)
+	}
+}
+
+func writeRawBody(w http.ResponseWriter, body []byte) {
+	if _, err := w.Write(body); err != nil {
+		logResponseWriteFailed(w, err)
+	}
+}
+
+func logResponseWriteFailed(w http.ResponseWriter, err error) {
+	slog.Warn("response write failed",
+		"event", "server.response_write_failed",
+		"request_id", w.Header().Get(requestIDHeader),
+		"error", err.Error())
 }
 
 func writeErr(w http.ResponseWriter, code int, msg string) {

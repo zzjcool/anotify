@@ -180,7 +180,7 @@ func (h *nodeCapabilityContentHandler) ServeHTTP(w http.ResponseWriter, r *http.
 	hdr.Set("Cache-Control", "no-store")
 	hdr.Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(art.Spec)
+	writeRawBody(w, art.Spec)
 
 	h.log.Info("capability content served",
 		"event", "node.capability.served",
