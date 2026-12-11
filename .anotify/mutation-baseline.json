@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "measuredAt": "2026-12-11",
+  "measuredAt": "2026-12-12",
   "maxPerPackage": 8,
   "packages": {
     "internal/lease": {
-      "minScore": 0.33,
-      "maxSurvivors": 17,
+      "minScore": 0.95,
+      "maxSurvivors": 0,
       "sample": 32
     },
     "internal/route": {
