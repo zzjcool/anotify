@@ -86,7 +86,7 @@ func scanSleeps(files []guardtest.Source) []string {
 			}
 			oneShot := !reused
 			handRolled := oneShot &&
-				(timer && (cancelled && cases == 2 || floor && cases <= 2 || !cancelled && cases <= 1 && received) ||
+				(timer && (cancelled && cases == 2 || floor && cases <= 2 || cases <= 1 && received) ||
 					after && cancelled && cases == 2 && !looping)
 			if !handRolled {
 				continue
@@ -207,6 +207,11 @@ func TestLocalSleepGuardCriteria(t *testing.T) {
 		{
 			name: "select 里只有一个 timer case",
 			body: "package x\n\nfunc pause(d time.Duration) {\n\ttimer := time.NewTimer(d)\n\tdefer timer.Stop()\n\tselect {\n\tcase <-timer.C:\n\t}\n}\n",
+			want: 1,
+		},
+		{
+			name: "ctx 非阻塞检查 + 裸 <-timer.C 的等待",
+			body: "package x\n\nfunc pause(ctx context.Context, d time.Duration) error {\n\ttimer := time.NewTimer(d)\n\tdefer timer.Stop()\n\tselect {\n\tcase <-ctx.Done():\n\t\treturn ctx.Err()\n\tdefault:\n\t}\n\t<-timer.C\n\treturn nil\n}\n",
 			want: 1,
 		},
 		{
