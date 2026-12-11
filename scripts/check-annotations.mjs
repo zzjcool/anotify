@@ -247,7 +247,7 @@ export const ANCHOR_MIN = ANNOTATION_MIN.anchors;
  * `internal/server/openapi_parity_test.go` 的说明段（它描述的就是自己实现的 OpenAPI
  * 对账）整份跳过 C，共跳过三十七行。边界是「文件里的说明段讲的是**本文件实现的检查**」，
  * 所以只标了真正会因此降数的这一份，没有顺手把「本来就该锚定的 claim 行」塞进标记。
- * 原计划同时标 `internal/playbook/mask_consistency_property_test.go`，但该文件今天
+ * 原计划同时标 `internal/pkgspec/mask_consistency_property_test.go`，但该文件今天
  * 一条 claim 行都没有（说明段里没有「声称有检查兜底」的句子），按 SPEC_DOC_STALE 加标记
  * 即红，故**未**加 —— 需豁免时先让它真的产生 noise，而不是给标记挖一个空容器。
  */

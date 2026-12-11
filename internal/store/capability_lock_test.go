@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zzjcool/anotify/internal/playbook"
+	"github.com/zzjcool/anotify/internal/pkgspec"
 )
 
 func clCap(nsID, name string, version int) *CapabilityVersion {
@@ -51,7 +51,7 @@ func TestPlaybookInstallRequiresWritesIndex(t *testing.T) {
 	if err != nil {
 		t.Fatalf("install: %v", err)
 	}
-	want := []playbook.Dependency{{Capability: "inventory", Version: 2}}
+	want := []pkgspec.Dependency{{Capability: "inventory", Version: 2}}
 	if !reflect.DeepEqual(rcpt.Dependencies, want) {
 		t.Fatalf("回执 dependencies = %+v, want %+v", rcpt.Dependencies, want)
 	}
@@ -189,8 +189,8 @@ func TestGetPlaybookInstallLegacyReceiptGetsEmptyDependencies(t *testing.T) {
 	if got.Dependencies == nil || len(got.Dependencies) != 0 {
 		t.Fatalf("旧回执的 Dependencies = %#v, want 非 nil 的空切片", got.Dependencies)
 	}
-	if !reflect.DeepEqual(got.Dependencies, []playbook.Dependency{}) {
-		t.Fatalf("旧回执的 Dependencies = %#v, want []playbook.Dependency{}", got.Dependencies)
+	if !reflect.DeepEqual(got.Dependencies, []pkgspec.Dependency{}) {
+		t.Fatalf("旧回执的 Dependencies = %#v, want []pkgspec.Dependency{}", got.Dependencies)
 	}
 }
 

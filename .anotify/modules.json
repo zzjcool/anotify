@@ -38,18 +38,20 @@
         "internal/store/**"
       ],
       "verify": [
-        "go test ./internal/store/... -count=1"
+        "go test ./internal/store/... -count=1",
+        "go test ./internal/archtest/... -count=1"
       ],
       "contractPaths": [
         "internal/store/schema.sql"
       ],
       "importAllow": [
         "internal/artifact",
-        "internal/playbook",
+        "internal/pkgspec",
         "internal/protocol",
         "internal/sourcespec"
       ],
       "importDeny": [
+        "internal/archtest",
         "internal/auth",
         "internal/auth/authtest",
         "internal/authn",
@@ -86,6 +88,22 @@
       ],
       "contractPaths": [
         "internal/server/mux.go"
+      ],
+      "importAllow": [
+        "internal/artifact",
+        "internal/auth",
+        "internal/authn",
+        "internal/inflight",
+        "internal/lease",
+        "internal/pkgspec",
+        "internal/protocol",
+        "internal/route",
+        "internal/source",
+        "internal/sourcespec",
+        "internal/store",
+        "internal/trigger",
+        "internal/ws",
+        "internal/yamldoc"
       ]
     },
     {
@@ -101,22 +119,35 @@
       ],
       "verify": [
         "go test ./internal/route/... ./internal/source/... ./internal/sourcespec/... ./internal/trigger/... ./internal/schema/... ./internal/lease/... -count=1"
+      ],
+      "importAllow": [
+        "internal/artifact",
+        "internal/inflight",
+        "internal/logging",
+        "internal/protocol",
+        "internal/store"
       ]
     },
     {
       "area": "playbook",
-      "agents": "internal/playbook/AGENTS.md",
+      "agents": "internal/pkgspec/AGENTS.md",
       "paths": [
-        "internal/playbook/**",
+        "internal/pkgspec/**",
         "internal/artifact/**",
         "examples/playbooks/**",
         "examples/capabilities/**"
       ],
       "verify": [
-        "go test ./internal/playbook/... ./internal/artifact/... -count=1",
+        "go test ./internal/pkgspec/... ./internal/artifact/... -count=1",
         "node scripts/check-examples.mjs",
         "node scripts/gen-module-capabilities.mjs --check",
-        "make check-guard-selftest"
+        "make check-guard-selftest",
+        "go test ./internal/archtest/... -count=1"
+      ],
+      "importAllow": [
+        "internal/protocol",
+        "internal/schema",
+        "internal/sourcespec"
       ]
     },
     {
@@ -130,6 +161,11 @@
       "verify": [
         "go test ./cmd/anode/... -count=1",
         "make check-anode-skill"
+      ],
+      "importAllow": [
+        "internal/artifact",
+        "internal/inflight",
+        "internal/protocol"
       ]
     },
     {
@@ -141,6 +177,12 @@
       ],
       "verify": [
         "go test ./internal/protocol/... ./internal/ws/... -count=1"
+      ],
+      "importAllow": [
+        "internal/inflight",
+        "internal/logging",
+        "internal/route",
+        "internal/store"
       ]
     },
     {
@@ -152,6 +194,10 @@
       ],
       "verify": [
         "go test ./internal/auth/... ./internal/authn/... -count=1"
+      ],
+      "importAllow": [
+        "internal/protocol",
+        "internal/store"
       ]
     },
     {
@@ -164,7 +210,8 @@
       "verify": [
         "make contract",
         "go test ./internal/yamldoc/... -count=1"
-      ]
+      ],
+      "importAllow": []
     },
     {
       "area": "web",
@@ -181,7 +228,8 @@
         "make check-dist-fresh",
         "make test-frontend",
         "make test-frontend-v4"
-      ]
+      ],
+      "importAllow": []
     },
     {
       "area": "e2e",
@@ -193,6 +241,15 @@
       "verify": [
         "make check-affected-map",
         "make check-e2e-lock"
+      ],
+      "importAllow": [
+        "internal/artifact",
+        "internal/auth",
+        "internal/protocol",
+        "internal/source",
+        "internal/sourcespec",
+        "internal/store",
+        "internal/version"
       ]
     },
     {
@@ -206,18 +263,21 @@
         "api/*.yaml",
         "scripts/e2e/affected-map.mjs",
         "scripts/check-comment-density.mjs",
+        "internal/archtest/**",
         "AGENTS.md",
         ".anotify/modules.json",
         "go.mod",
         "go.sum"
       ],
       "verify": [
-        "go build ./..."
+        "go build ./...",
+        "go test ./internal/archtest/... -count=1"
       ],
       "contractPaths": [
         "AGENTS.md",
         ".anotify/modules.json"
-      ]
+      ],
+      "importAllow": []
     }
   ]
 }

@@ -171,7 +171,7 @@ spec:
         fi
 
         modules=.anotify/modules.json
-        module_agents='internal/playbook/AGENTS.md'
+        module_agents='internal/pkgspec/AGENTS.md'
         if [ -n "$module_agents" ]; then
           area_agents="$module_agents"
           scope_note="这次改动归在模块 **$area**（全部涉及：$areas；共享热点：$touches_shared）。只改这个模块 paths 里的文件；要动别的模块或 .anotify/modules.json 里的 sharedHotspots，先在裁决里说明理由。"

@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zzjcool/anotify/internal/playbook"
+	"github.com/zzjcool/anotify/internal/pkgspec"
 )
 
 // pbAddlValuesSchema 是 F8 的两种形态 + 两条必须不误伤的反例（plainMap / tuple[1]）。
@@ -118,14 +118,14 @@ func TestInstallReceiptAdditionalPropertiesMaskedBeforePersist(t *testing.T) {
 	if len(receipt.Unapplied) != 1 {
 		t.Fatalf("应有且只有 1 条 unapplied: %+v", receipt.Unapplied)
 	}
-	if receipt.Unapplied[0].Reason != playbook.ReasonTargetsUnapplied {
+	if receipt.Unapplied[0].Reason != pkgspec.ReasonTargetsUnapplied {
 		t.Fatalf("unapplied reason = %q", receipt.Unapplied[0].Reason)
 	}
 	for _, key := range []string{"byKey", "byKeyOther", "nestedPin", "tuplePin"} {
-		if got := pbMaskTargetParams(t, receipt.Unapplied[0].Declared)[key]; got != playbook.MaskedValue {
+		if got := pbMaskTargetParams(t, receipt.Unapplied[0].Declared)[key]; got != pkgspec.MaskedValue {
 			t.Fatalf("安装回执 declared.params[%s] 没打码: %#v", key, got)
 		}
-		if got := pbMaskTargetParams(t, receipt.Unapplied[0].Actual)[key]; got != playbook.MaskedValue {
+		if got := pbMaskTargetParams(t, receipt.Unapplied[0].Actual)[key]; got != pkgspec.MaskedValue {
 			t.Fatalf("安装回执 actual.params[%s] 没打码: %#v", key, got)
 		}
 	}
@@ -171,7 +171,7 @@ func TestInstallReceiptAdditionalPropertiesMaskedBeforePersist(t *testing.T) {
 				t.Fatalf("回执原文泄露了明文 %q: %s", secret, rawReceipt)
 			}
 		}
-		if !strings.Contains(rawValues, playbook.MaskedValue) {
+		if !strings.Contains(rawValues, pkgspec.MaskedValue) {
 			t.Fatalf("落库 values 应有打码占位: %s", rawValues)
 		}
 	}
@@ -195,7 +195,7 @@ func TestInstallReceiptAdditionalPropertiesMaskedBeforePersist(t *testing.T) {
 		t.Fatalf("读回 values.secrets 形状不对: %#v", stored.Values["secrets"])
 	}
 	for _, key := range []string{"alpha", "beta"} {
-		if got := storedSecrets[key]; got != playbook.MaskedValue {
+		if got := storedSecrets[key]; got != pkgspec.MaskedValue {
 			t.Fatalf("读回 values.secrets[%s] 没打码: %#v", key, got)
 		}
 	}

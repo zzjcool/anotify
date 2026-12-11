@@ -20,7 +20,7 @@
 | `store` | `internal/store/` | [`internal/store/AGENTS.md`](internal/store/AGENTS.md) | ✅ 已写 |
 | `server` | `internal/server/`、`cmd/server/`、`internal/resultspool/` | [`internal/server/AGENTS.md`](internal/server/AGENTS.md) | ✅ 已写 |
 | `routing` | `internal/route/`、`internal/source/`、`internal/sourcespec/`、`internal/trigger/`、`internal/schema/`、`internal/lease/` | [`internal/route/AGENTS.md`](internal/route/AGENTS.md) | ✅ 已写 |
-| `playbook` | `internal/playbook/`、`internal/artifact/`、`examples/playbooks/` | [`internal/playbook/AGENTS.md`](internal/playbook/AGENTS.md) | ✅ 已写 |
+| `playbook` | `internal/pkgspec/`、`internal/artifact/`、`examples/playbooks/` | [`internal/pkgspec/AGENTS.md`](internal/pkgspec/AGENTS.md) | ✅ 已写 |
 | `node` | `cmd/anode/` | [`cmd/anode/AGENTS.md`](cmd/anode/AGENTS.md) | ✅ 已写 |
 | `edge` | `internal/protocol/`、`internal/ws/` | [`internal/protocol/AGENTS.md`](internal/protocol/AGENTS.md) | ✅ 已写 |
 | `auth` | `internal/auth/`、`internal/authn/` | [`internal/auth/AGENTS.md`](internal/auth/AGENTS.md) | ✅ 已写 |
@@ -132,9 +132,12 @@ DONE <任务ID>
 - **BackupEligible**：注册时必须持久化 `cred.Flags.BackupEligible`，否则登录校验不一致报错
 - **推送域已退役（V4-D7）**：`internal/push`、`devices` 表、`/v1/devices*`、VAPID、
   `notify:receive`/`devices:read` 都已删除，别再按旧记忆去改这些文件（它们不存在了）
-- **store 只依赖叶子包**：允许 `internal/artifact`/`internal/playbook`/`internal/protocol`/`internal/sourcespec`，
-  真源是 `.anotify/modules.json` 的 store `importAllow`/`importDeny`（`internal/store/imports_test.go` 与之对账，
-  覆盖非测试 import）。`server`/`ws`/`lease`/`auth`/`api` 是分层倒挂；`route`/`source` 反过来 import store，
+- **依赖边界对每个 area 都生效（#1164）**：真源是 `.anotify/modules.json` 每个模块的 `importAllow`
+  （`store` 另有 `importDeny` 做全量分类），执行者是 `internal/archtest`（`go test ./internal/archtest`），
+  双向判红：白名单外的本项目 import 红、白名单条目过期也红。`store` 只允许
+  `internal/artifact`/`internal/pkgspec`/`internal/protocol`/`internal/sourcespec` —— `internal/pkgspec` 是
+  目录安装包的**纯逻辑下沉层**（store 存包体/装计划/回执都要它），它不是「另一个 area 的领域包」；
+  `server`/`ws`/`lease`/`auth`/`api` 是分层倒挂；`route`/`source` 反过来 import store，
   写进白名单就是环 —— 别再照旧记忆把它们当「可依赖的叶子包」
 - **空列表返回 `[]`**：别返回 `null`，否则前端误判"未连接"
 - **schema 变更按 `internal/store/AGENTS.md` §3.2 走**：baseline 冻结，加列 = 追加 `-- +migration N` 块

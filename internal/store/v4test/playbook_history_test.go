@@ -9,7 +9,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/zzjcool/anotify/internal/playbook"
+	"github.com/zzjcool/anotify/internal/pkgspec"
 	"github.com/zzjcool/anotify/internal/store"
 )
 
@@ -215,7 +215,7 @@ func TestDeletePlaybookKeepsReceiptsAndResources(t *testing.T) {
 	if err != nil {
 		t.Fatalf("删包后单条回执应仍可读：%v", err)
 	}
-	if got.Values["slackToken"] != playbook.MaskedValue || got.Values["project"] != "a" {
+	if got.Values["slackToken"] != pkgspec.MaskedValue || got.Values["project"] != "a" {
 		t.Fatalf("历史回执 values 应保持打码：%v", got.Values)
 	}
 	if got.Playbook.Name != "project-chain" {

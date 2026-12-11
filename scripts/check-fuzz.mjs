@@ -36,7 +36,7 @@ export const TARGETS = [
 	{ pkg: "internal/protocol", name: "FuzzArtifactPathHeader" },
 	{ pkg: "internal/sourcespec", name: "FuzzParseCron" },
 	{ pkg: "internal/sourcespec", name: "FuzzParsePointer" },
-	{ pkg: "internal/playbook", name: "FuzzPlaybookParse" },
+	{ pkg: "internal/pkgspec", name: "FuzzPlaybookParse" },
 	{ pkg: "internal/yamldoc", name: "FuzzYAMLDecode" },
 	{ pkg: "internal/schema", name: "FuzzParseParams" },
 ];

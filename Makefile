@@ -361,7 +361,7 @@ test-race: ## 竞态检测：先证明检测器是活的，再用 -race 跑 goro
 	@sh scripts/test-race-detector.sh
 	go test -race -timeout 20m ./internal/ws/... ./cmd/anode/internal/runner/... ./internal/resultspool/... ./internal/source/... -count=1
 
-FUZZ_TARGETS ?= ./internal/protocol:FuzzProtocolDecode ./internal/protocol:FuzzArtifactPathHeader ./internal/sourcespec:FuzzParseCron ./internal/sourcespec:FuzzParsePointer ./internal/playbook:FuzzPlaybookParse ./internal/yamldoc:FuzzYAMLDecode ./internal/schema:FuzzParseParams
+FUZZ_TARGETS ?= ./internal/protocol:FuzzProtocolDecode ./internal/protocol:FuzzArtifactPathHeader ./internal/sourcespec:FuzzParseCron ./internal/sourcespec:FuzzParsePointer ./internal/pkgspec:FuzzPlaybookParse ./internal/yamldoc:FuzzYAMLDecode ./internal/schema:FuzzParseParams
 FUZZTIME ?= 60s
 
 fuzz: ## fuzz：每个登记目标跑 FUZZTIME（默认 60s，nightly；crasher 落 testdata/fuzz/，PR 只重放语料）
