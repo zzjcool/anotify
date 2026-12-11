@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"type\":\"task.dispatch\",\"taskId\":\"t1\",\"assignmentId\":\"a1\",\"proposedAttempt\":1,\"namespace\":\"ns\",\"capability\":{\"name\":\"c\",\"version\":1,\"digest\":\"sha256:ab\"},\"params\":{},\"namespaceVars\":{},\"configRevision\":\"r1\",\"assignmentExpiresAt\":\"2026-01-01T00:00:00Z\"}")

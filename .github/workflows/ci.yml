@@ -476,6 +476,23 @@ jobs:
         if: github.event_name == 'schedule' || startsWith(github.head_ref, 'release/')
         run: make test-race
 
+      - name: fuzz（每个登记目标 60s；语料由 go test 默认重放）
+        if: github.event_name == 'schedule' || startsWith(github.head_ref, 'release/')
+        run: |
+          set -euo pipefail
+          make fuzz 2>&1 | tee fuzz.log
+
+      - name: 上传 fuzz 语料与日志（总是上传：新增语料就是下一轮的输入）
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-corpus
+          path: |
+            **/testdata/fuzz/**
+            fuzz.log
+          retention-days: 7
+          if-no-files-found: ignore
+
       # 全量 e2e：**不经过 affected 选择器**。这条是「选择器漏了」的兜底网，
       # 也是「没有全量跑的地方就不许上线」的那条纪律。
       - name: 全量 e2e

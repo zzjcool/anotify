@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"type\":\"task.emit.ack\",\"requestId\":\"r1\",\"taskId\":\"t1\",\"attempt\":1,\"httpStatus\":200,\"response\":{}}")
