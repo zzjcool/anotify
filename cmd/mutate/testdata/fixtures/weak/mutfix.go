@@ -2,7 +2,7 @@ package mutfix
 
 var seen int
 
-func Bucket(n int) int {
+func bucket(n int) int {
 	record(n)
 	if n < 5 {
 		return 1

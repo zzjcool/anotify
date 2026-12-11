@@ -427,7 +427,7 @@ func (r *Runner) Recover() error {
 		if _, live := r.recovering[key]; !live {
 			r.recovering[key] = rec
 			r.wg.Add(1)
-			go r.watchRecovered(rec, r.clk.Now().Add(recoveredReclaimDeadline(rec)))
+			go r.watchRecovered(rec, r.clk.Now().Add(recoveredReclaimDeadline(rec))) // goroutine-owner: Recover(r.wg)
 		}
 		r.mu.Unlock()
 		r.logf("runner: 重启恢复：task=%s attempt=%d slot=%d 的进程组 %d 仍活着，保持 busy", rec.TaskID, rec.Attempt, *rec.Slot, rec.PGID)
@@ -578,7 +578,7 @@ func (r *Runner) reclaimGroup(pgid int, id resultstore.GroupIdentity) {
 		return
 	}
 	r.wg.Add(1)
-	go func() {
+	go func() { // goroutine-owner: reclaimGroup(r.wg)
 		defer r.wg.Done()
 		terminateGroup(pgid, terminatePlan{
 			Grace: r.termGrace(),
@@ -825,7 +825,7 @@ func (r *Runner) HandleLeaseGrant(f *protocol.LeaseGrantFrame) {
 	r.mu.Unlock()
 
 	r.wg.Add(1)
-	go func() {
+	go func() { // goroutine-owner: HandleLeaseGrant(r.wg)
 		defer r.wg.Done()
 		att.run()
 	}()
@@ -958,7 +958,7 @@ func (r *Runner) HandleCancel(f *protocol.TaskCancelFrame) {
 			}
 			r.wg.Add(1)
 			r.mu.Unlock()
-			go func() {
+			go func() { // goroutine-owner: HandleCancel(r.wg)
 				defer r.wg.Done()
 				<-att.done
 				r.sendCancelAck(&protocol.CancelAckFrame{
@@ -1177,7 +1177,7 @@ func (r *Runner) Close(ctx context.Context) {
 	}
 	r.mu.Unlock()
 	done := make(chan struct{})
-	go func() { r.wg.Wait(); close(done) }()
+	go func() { r.wg.Wait(); close(done) }() // goroutine-owner: Close(r.wg.Wait)
 	select {
 	case <-done:
 	case <-ctx.Done():
@@ -1377,7 +1377,7 @@ func (r *Runner) watchReapLocked(att *Attempt) {
 	}
 	att.reapWatchOnce.Do(func() {
 		r.wg.Add(1)
-		go func() {
+		go func() { // goroutine-owner: watchReapLocked(r.wg)
 			defer r.wg.Done()
 			if !waitGroupGone(pgid, reapWatchWindow, reapWatchInterval, r.recoveryStop, nil) {
 				select {
@@ -1665,7 +1665,7 @@ func (r *Runner) asyncMeta(fn func()) {
 	}
 	r.wg.Add(1)
 	r.mu.Unlock()
-	go func() {
+	go func() { // goroutine-owner: Runner.trackBackground(r.wg)
 		defer r.wg.Done()
 		fn()
 	}()

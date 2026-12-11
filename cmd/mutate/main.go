@@ -9,14 +9,16 @@ import (
 	"fmt"
 	"go/build"
 	"io"
-	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/zzjcool/anotify/internal/timefmt"
 )
 
 const (
@@ -24,11 +26,16 @@ const (
 	statusSurvived = "survived"
 	statusInvalid  = "invalid"
 	statusTimedOut = "timedOut"
-
-	minDenominator = 3
 )
 
-type survivor struct {
+const (
+	sampleFromBaseline = "baseline"
+	sampleFromFlag     = "flag"
+)
+
+const minScoredMutants = 6
+
+type mutantRef struct {
 	File string `json:"file"`
 	Line int    `json:"line"`
 	Op   string `json:"op"`
@@ -36,21 +43,25 @@ type survivor struct {
 }
 
 type packageReport struct {
-	Package    string     `json:"package"`
-	Total      int        `json:"total"`
-	Killed     int        `json:"killed"`
-	Survived   int        `json:"survived"`
-	Invalid    int        `json:"invalid"`
-	TimedOut   int        `json:"timedOut"`
-	Score      float64    `json:"score"`
-	Survivors  []survivor `json:"survivors"`
-	DurationMS int64      `json:"durationMs"`
+	Package        string      `json:"package"`
+	Total          int         `json:"total"`
+	SampleLimit    int         `json:"sampleLimit"`
+	SampleFrom     string      `json:"sampleFrom"`
+	Sampled        int         `json:"sampled"`
+	Killed         int         `json:"killed"`
+	Survived       int         `json:"survived"`
+	Invalid        int         `json:"invalid"`
+	TimedOut       int         `json:"timedOut"`
+	Score          float64     `json:"score"`
+	Survivors      []mutantRef `json:"survivors"`
+	InvalidMutants []mutantRef `json:"invalidMutants"`
+	DurationMS     int64       `json:"durationMs"`
 }
 
 type report struct {
 	SchemaVersion int             `json:"schemaVersion"`
 	GeneratedAt   string          `json:"generatedAt"`
-	MaxPerPackage int             `json:"maxPerPackage"`
+	DefaultSample int             `json:"defaultSample"`
 	Packages      []packageReport `json:"packages"`
 	Score         float64         `json:"score"`
 }
@@ -58,6 +69,7 @@ type report struct {
 type baselinePackage struct {
 	MinScore     float64 `json:"minScore"`
 	MaxSurvivors int     `json:"maxSurvivors"`
+	Sample       int     `json:"sample,omitempty"`
 }
 
 type baseline struct {
@@ -77,10 +89,11 @@ func run(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("mutate", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	pkgList := fs.String("pkgs", "", "空格分隔的包列表（与位置参数等价）")
-	maxMutants := fs.Int("max", 0, "每包变异上限（0 = 不限）")
+	maxMutants := fs.Int("max", 0, "每包变异上限（0 = 不限；基线里登记了 sample 的包以基线为准）")
 	dryRun := fs.Bool("dry-run", false, "只枚举变异体数量，不跑测试")
 	timeoutSeconds := fs.Int("timeout", 300, "单个变异体（及基线）的测试上界秒数")
 	jobs := fs.Int("jobs", 1, "并行槽数")
+	minScored := fs.Int("min-scored", minScoredMutants, "每包参与计分的最少变异体数（不足即判红：分母太小，分数不可信）")
 	out := fs.String("out", "mutation-report.json", "报告输出路径")
 	baselinePath := fs.String("baseline", ".anotify/mutation-baseline.json", "棘轮基线；空串跳过")
 	diffRef := fs.String("diff", "", "只变异该 git ref 以来改过文件的登记包")
@@ -92,8 +105,15 @@ func run(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	var base baseline
+	hasBaseline := *baselinePath != ""
+	if hasBaseline {
+		if base, err = loadBaseline(*baselinePath); err != nil {
+			return err
+		}
+	}
 	targets := append(fs.Args(), strings.Fields(*pkgList)...)
-	pkgs, err := resolvePackages(root, targets, *diffRef, *baselinePath)
+	pkgs, err := resolvePackages(root, targets, *diffRef, base)
 	if err != nil {
 		return err
 	}
@@ -106,12 +126,14 @@ func run(args []string, stdout io.Writer) error {
 	}
 
 	if *dryRun {
-		return dryRunPackages(root, pkgs, *maxMutants, stdout)
+		return dryRunPackages(root, pkgs, *maxMutants, base, stdout)
 	}
-	rep := report{SchemaVersion: 1, GeneratedAt: time.Now().UTC().Format(time.RFC3339), MaxPerPackage: *maxMutants}
+	rep := report{SchemaVersion: 1, GeneratedAt: timefmt.Time(time.Now().UTC()), DefaultSample: *maxMutants}
 	totalKilled, totalSurvived := 0, 0
 	for _, pkg := range pkgs {
-		pr, err := runPackage(root, pkg, *maxMutants, *jobs, *timeoutSeconds)
+		limit, from := sampleSize(base, pkg, *maxMutants)
+		opt := runOptions{sampleLimit: limit, sampleFrom: from, jobs: *jobs, timeout: *timeoutSeconds}
+		pr, err := runPackage(root, pkg, opt)
 		if err != nil {
 			return fmt.Errorf("%s: %w", pkg, err)
 		}
@@ -120,7 +142,7 @@ func run(args []string, stdout io.Writer) error {
 		totalSurvived += pr.Survived
 	}
 	if totalKilled+totalSurvived > 0 {
-		rep.Score = roundScore(float64(totalKilled) / float64(totalKilled+totalSurvived))
+		rep.Score = float64(totalKilled) / float64(totalKilled+totalSurvived)
 	}
 
 	payload, err := json.MarshalIndent(rep, "", "  ")
@@ -132,37 +154,66 @@ func run(args []string, stdout io.Writer) error {
 	}
 	writeSummary(stdout, rep, *out)
 
-	if *baselinePath == "" {
-		return nil
+	var problems []string
+	for _, p := range rep.Packages {
+		if err := scoredFloorProblem(p, *minScored); err != nil {
+			problems = append(problems, err.Error())
+		}
 	}
-	base, err := loadBaseline(*baselinePath)
-	if err != nil {
-		return err
+	if hasBaseline {
+		problems = append(problems, checkRatchet(rep, base)...)
 	}
-	if problems := checkRatchet(rep, base); len(problems) > 0 {
-		return errors.New("棘轮判红：\n  " + strings.Join(problems, "\n  "))
+	if len(problems) > 0 {
+		return errors.New("变异测试判红：\n  " + strings.Join(problems, "\n  "))
 	}
 	return nil
 }
 
-func dryRunPackages(root string, pkgs []string, maxMutants int, w io.Writer) error {
+func dryRunPackages(root string, pkgs []string, maxMutants int, base baseline, w io.Writer) error {
 	for _, pkg := range pkgs {
 		mutants, err := collectMutants(root, pkg)
 		if err != nil {
 			return fmt.Errorf("%s: %w", pkg, err)
 		}
-		fmt.Fprintf(w, "%-28s 变异体 %6d（本轮跑 %d）\n", pkg, len(mutants), len(sample(mutants, maxMutants)))
+		limit, _ := sampleSize(base, pkg, maxMutants)
+		fmt.Fprintf(w, "%-28s 变异体 %6d（本轮跑 %d，上限 %s）\n", pkg, len(mutants), len(sample(mutants, limit)), sampleLimitLabel(limit))
 	}
 	return nil
 }
 
+func sampleSize(base baseline, pkg string, def int) (int, string) {
+	if floor, ok := base.Packages[pkg]; ok && floor.Sample > 0 {
+		return floor.Sample, sampleFromBaseline
+	}
+	return def, sampleFromFlag
+}
+
+func sampleLimitLabel(limit int) string {
+	if limit <= 0 {
+		return "不限"
+	}
+	return strconv.Itoa(limit)
+}
+
 func writeSummary(w io.Writer, rep report, out string) {
-	fmt.Fprintf(w, "%-28s %6s %6s %7s %7s %6s  %s\n", "package", "total", "killed", "survived", "invalid", "score", "time")
+	fmt.Fprintf(w, "%-28s %6s %6s %7s %6s %8s %7s %6s  %s\n", "package", "total", "limit", "sampled", "killed", "survived", "invalid", "score", "time")
+	fromBaseline := false
 	for _, p := range rep.Packages {
-		fmt.Fprintf(w, "%-28s %6d %6d %7d %7d %6.2f  %s\n", p.Package, p.Total, p.Killed, p.Survived, p.Invalid, p.Score, time.Duration(p.DurationMS)*time.Millisecond)
+		limit := sampleLimitLabel(p.SampleLimit)
+		if p.SampleFrom == sampleFromBaseline {
+			limit += "*"
+			fromBaseline = true
+		}
+		fmt.Fprintf(w, "%-28s %6d %6s %7d %6d %8d %7d %6.2f  %s\n", p.Package, p.Total, limit, p.Sampled, p.Killed, p.Survived, p.Invalid, p.Score, time.Duration(p.DurationMS)*time.Millisecond)
 		for _, s := range p.Survivors {
 			fmt.Fprintf(w, "    存活 %s:%d %s（%s）\n", s.File, s.Line, s.Op, s.Desc)
 		}
+		for _, s := range p.InvalidMutants {
+			fmt.Fprintf(w, "    不可编译 %s:%d %s（%s，不计入分母）\n", s.File, s.Line, s.Op, s.Desc)
+		}
+	}
+	if fromBaseline {
+		fmt.Fprintf(w, "  * 上限来自基线登记的 sample；其余包用 -max 默认（%s）\n", sampleLimitLabel(rep.DefaultSample))
 	}
 	fmt.Fprintf(w, "总分 %.2f（报告：%s）\n", rep.Score, out)
 }
@@ -217,7 +268,7 @@ func moduleRoot() (string, error) {
 	}
 }
 
-func resolvePackages(root string, args []string, diffRef, baselinePath string) ([]string, error) {
+func resolvePackages(root string, args []string, diffRef string, base baseline) ([]string, error) {
 	var pkgs []string
 	for _, arg := range args {
 		rel, err := packageDir(root, arg)
@@ -234,10 +285,8 @@ func resolvePackages(root string, args []string, diffRef, baselinePath string) (
 		return nil, err
 	}
 	registered := append([]string(nil), pkgs...)
-	if base, err := loadBaseline(baselinePath); err == nil {
-		for name := range base.Packages {
-			registered = append(registered, name)
-		}
+	for name := range base.Packages {
+		registered = append(registered, name)
 	}
 	for _, dir := range changed {
 		for _, reg := range registered {
@@ -326,8 +375,8 @@ func collectMutants(root, pkg string) ([]mutant, error) {
 		if err != nil {
 			return nil, err
 		}
-		for index, cand := range src.candidates() {
-			out = append(out, mutant{file: entry.Name(), index: index, op: cand.op, line: cand.line, desc: cand.desc})
+		for i, cand := range src.candidates() {
+			out = append(out, mutant{file: entry.Name(), index: i, op: cand.op, line: cand.line, desc: cand.desc})
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool {
@@ -339,15 +388,24 @@ func collectMutants(root, pkg string) ([]mutant, error) {
 	return out, nil
 }
 
-func runPackage(root, pkg string, maxMutants, jobs, timeoutSeconds int) (packageReport, error) {
+type runOptions struct {
+	sampleLimit int
+	sampleFrom  string
+	jobs        int
+	timeout     int
+}
+
+func runPackage(root, pkg string, opt runOptions) (packageReport, error) {
 	start := time.Now()
-	rep := packageReport{Package: pkg, Survivors: []survivor{}}
+	rep := packageReport{Package: pkg, SampleLimit: opt.sampleLimit, SampleFrom: opt.sampleFrom, Survivors: []mutantRef{}, InvalidMutants: []mutantRef{}}
 	mutants, err := collectMutants(root, pkg)
 	if err != nil {
 		return rep, err
 	}
 	rep.Total = len(mutants)
-	mutants = sample(mutants, maxMutants)
+	mutants = sample(mutants, opt.sampleLimit)
+	rep.Sampled = len(mutants)
+	jobs := opt.jobs
 	if jobs < 1 {
 		jobs = 1
 	}
@@ -369,7 +427,7 @@ func runPackage(root, pkg string, maxMutants, jobs, timeoutSeconds int) (package
 		}
 		if i == 0 {
 			spec := "./" + filepath.ToSlash(strings.TrimPrefix(slot, root+string(filepath.Separator)))
-			if err := runGoTest(root, spec, timeoutSeconds); err != nil {
+			if err := runGoTest(root, spec, opt.timeout); err != nil {
 				return rep, fmt.Errorf("基线本身不绿，变异分数无意义: %w", err)
 			}
 		}
@@ -377,15 +435,17 @@ func runPackage(root, pkg string, maxMutants, jobs, timeoutSeconds int) (package
 	}
 
 	results := make([]string, len(mutants))
+	failures := make([]error, len(mutants))
 	queue := make(chan int)
 	var wg sync.WaitGroup
 	for slot := range slots {
 		wg.Add(1)
-		go func(slot int) {
+		go func(slot int) { // goroutine-owner: runPackage(wg.Wait)
 			defer wg.Done()
 			spec := "./" + filepath.ToSlash(strings.TrimPrefix(slots[slot], root+string(filepath.Separator)))
 			for index := range queue {
-				results[index] = applyAndTest(root, spec, filepath.Join(slots[slot], mutants[index].file), mutants[index], timeoutSeconds)
+				m := mutants[index]
+				results[index], failures[index] = applyAndTest(root, spec, filepath.Join(root, pkg, m.file), filepath.Join(slots[slot], m.file), m, opt.timeout)
 			}
 		}(slot)
 	}
@@ -394,33 +454,38 @@ func runPackage(root, pkg string, maxMutants, jobs, timeoutSeconds int) (package
 	}
 	close(queue)
 	wg.Wait()
+	if err := errors.Join(failures...); err != nil {
+		return rep, err
+	}
 
 	for i, m := range mutants {
+		ref := mutantRef{File: filepath.ToSlash(filepath.Join(pkg, m.file)), Line: m.line, Op: m.op, Desc: m.desc}
 		switch results[i] {
 		case statusKilled:
 			rep.Killed++
 		case statusSurvived:
 			rep.Survived++
-			rep.Survivors = append(rep.Survivors, survivor{File: filepath.ToSlash(filepath.Join(pkg, m.file)), Line: m.line, Op: m.op, Desc: m.desc})
+			rep.Survivors = append(rep.Survivors, ref)
 		case statusTimedOut:
 			rep.TimedOut++
 			rep.Killed++
 		default:
 			rep.Invalid++
+			rep.InvalidMutants = append(rep.InvalidMutants, ref)
 		}
 	}
 	if rep.Killed+rep.Survived > 0 {
-		rep.Score = roundScore(float64(rep.Killed) / float64(rep.Killed+rep.Survived))
+		rep.Score = float64(rep.Killed) / float64(rep.Killed+rep.Survived)
 	}
 	rep.DurationMS = time.Since(start).Milliseconds()
-	if rep.Killed+rep.Survived < minDenominator && rep.Invalid > 0 {
-		return rep, fmt.Errorf("有效变异体只有 %d 个（killed %d / survived %d / invalid %d）：分母太小，分数没有意义，调大 -max 或收窄算子", rep.Killed+rep.Survived, rep.Killed, rep.Survived, rep.Invalid)
-	}
 	return rep, nil
 }
 
-func roundScore(v float64) float64 {
-	return math.Round(v*100) / 100
+func scoredFloorProblem(rep packageReport, minScored int) error {
+	if scored := rep.Killed + rep.Survived; scored < minScored {
+		return fmt.Errorf("%s 参与计分的变异体只有 %d 个（抽样 %d，不可编译 %d，超时 %d）：分母太小，分数不可信；提高抽样或先修掉不可编译的算子", rep.Package, scored, rep.Sampled, rep.Invalid, rep.TimedOut)
+	}
+	return nil
 }
 
 func sample(mutants []mutant, maxMutants int) []mutant {
@@ -435,24 +500,24 @@ func sample(mutants []mutant, maxMutants int) []mutant {
 	return picked
 }
 
-func applyAndTest(root, spec, target string, m mutant, timeoutSeconds int) string {
-	src, err := parseSource(target)
+func applyAndTest(root, spec, source, target string, m mutant, timeoutSeconds int) (string, error) {
+	src, err := parseSource(source)
 	if err != nil {
-		return statusInvalid
+		return statusInvalid, err
 	}
 	cands := src.candidates()
-	if m.index < 0 || m.index >= len(cands) {
-		return statusInvalid
+	if m.index >= len(cands) || cands[m.index].op != m.op || cands[m.index].line != m.line {
+		return statusInvalid, fmt.Errorf("%s:%d 的 %s 与枚举时不一致（枚举后源文件变了？）", m.file, m.line, m.op)
 	}
 	cand := cands[m.index]
 	cand.apply()
 	rendered, err := src.render()
 	cand.undo()
 	if err != nil {
-		return statusInvalid
+		return statusInvalid, nil
 	}
 	if err := os.WriteFile(target, rendered, 0o644); err != nil {
-		return statusInvalid
+		return statusInvalid, err
 	}
 	defer func() { _ = os.WriteFile(target, src.orig, 0o644) }()
 
@@ -462,15 +527,15 @@ func applyAndTest(root, spec, target string, m mutant, timeoutSeconds int) strin
 	cmd.Dir = root
 	out, err := cmd.CombinedOutput()
 	if ctx.Err() != nil {
-		return statusTimedOut
+		return statusTimedOut, nil
 	}
 	if err == nil {
-		return statusSurvived
+		return statusSurvived, nil
 	}
 	if strings.Contains(string(out), "[build failed]") || strings.Contains(string(out), "setup failed") {
-		return statusInvalid
+		return statusInvalid, nil
 	}
-	return statusKilled
+	return statusKilled, nil
 }
 
 func runGoTest(root, spec string, timeoutSeconds int) error {

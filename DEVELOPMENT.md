@@ -598,60 +598,39 @@ cat mutation-report.json          # 分数 + 存活清单（file:line 与算子�
 ```
 
 - 登记包的变异体数量在几十到几千级（`go run ./cmd/mutate -dry-run` 复算），所以必须抽样：每轮等距抽 `MUTATION_MAX` 个，
-  抽到的集合只由 `-max` 决定，所以分数可复现；全量跑是小时级，不是 PR 面的事。
-- `-jobs`（`make mutate` 默认 4）不改变引擎给出的结论（套件自己的低频偶发失败另计，见下文 store 的记账），
-  前提是**引擎自己不带共享可变状态**：每个变异体在自己的槽位里
-  重新解析一份 AST，再 apply→render→undo，槽位之间不共享任何 AST 节点。第一版引擎按文件只解析一次、
-  该文件的全部变异体共享同一个 `*sourceFile`，`-jobs 4` 时 apply/render 在 goroutine 之间毫无同步：
-  `go run -race` 直接报 DATA RACE，分数与存活清单都不可复现 —— 最初那组 0.33 / 1.00 / 0.33 的抖动就是它，
-  **不是**「租约用例时序相关」。`TestParallelJobsProduceSameSurvivors` 用弱夹具逐条比对 `-jobs 1` 与
-  `-jobs 4` 的存活清单，`go test -race ./cmd/mutate` 守这条路径。
+  抽到的集合只由抽样规模决定，所以分数可复现；全量跑是小时级，不是 PR 面的事。基线里某个包可以单独用 `"sample"`
+  抬高自己的抽样规模（`internal/lease` 用它，理由见下条），默认取 `MUTATION_MAX`。报告把两处抽样规模分开写清：顶层
+  `defaultSample` 只是 `-max` 的值，每包的 `sampleLimit` + `sampleFrom`（`baseline` / `flag`）才是这一包实际用的上限与来源，
+  摘要也逐行打印上限（基线登记的打 `*`）—— 读报告不用猜「8 还是 32」。
+- **并行只影响墙钟，不影响判据**：每个变异体都从原始文件重新 parse，AST 只活在跑它的那个 goroutine 里（每个 slot 另有自己的
+  包副本），所以 `-jobs 4` 与 `-jobs 1` 的存活清单逐条相同（`TestConcurrentSlotsMatchSerialRun` 用弱夹具对照两轮），
+  `go test -race ./cmd/mutate` 无竞态。上一版是每个文件只 parse 一次、多个 worker 共享同一份 AST：`-race` 直接报 DATA RACE，
+  分数与存活清单随调度漂。`internal/lease` 曾经三次跑出 0.33/1.00/0.33，那就是这个竞态 —— **同一条命令两次跑分不同时先怀疑
+  引擎，别先把它算成「测试的性质」**。
 - 棘轮在 `.anotify/mutation-baseline.json`（每包 `minScore` 与 `maxSurvivors`，只能往上抬）。
   低于它 `make mutate` 直接非零退出，报告仍然写出——存活清单就是下一轮补断言的待办。
-  基线是引擎修好后按 `-max 8 -jobs 4` 在**当前 develop** 上重测的实测值，下限就是实测值本身，不再给「抖动余量」：
-  `internal/lease` 0.43（3 killed / 4 survived / 1 invalid，101 个变异体，重测两次一致）、
-  `internal/route` 0.86（6 / 1 / 1，503 个，重测两次一致）、
-  `internal/store` 0.67（4 / 2 / 2，7192 个）。
-  报告与基线的分数都先四舍五入到两位小数再比（4/6 → 0.67、3/7 → 0.43），
-  否则「实测 0.67」会被精确分数 0.6666… 判红（`TestScoreIsRoundedToTwoDecimals`）。
-  抽样集合由变异体总数与 `-max` 共同决定：登记包的产品代码一改，抽到的变异体就整批重排，分数会换一批样本
-  （合入 develop 前 lease 98 个变异体是 0.67，develop 加了 `lease.go#metrics` 后 101 个是 0.43，
-  两组各自重测一致）—— 这类变化要在同一个 PR 里重测并写进基线，不能用「调低下限」抹平。
-- 抽样会把编译不过的变异体（删语句后「declared and not used」）记为 `invalid` 并从分母剔除，
-  否则编译错误会被当成「测试杀死了变异体」这种假分。代价是分母缩水（`-max 8` 实测有效数：
-  lease 7 / route 7 / store 6）：`invalid > 0` 且有效变异体 < 3 时引擎**直接报错**，不给分数
-  （`TestSmallDenominatorIsAnError`）。`MUTATION_MAX` 保持 8 而不是调大：一轮抽样实测
-  lease 39s / route 40s / store 7分59s（`-jobs 4`），`-max 12` 只把分母抬 4 个左右，
-  却给最慢的 store 再加 ~4 分钟 —— 要真正抬分母得先消灭「删语句导致变量未使用」这类必然不编译的算子产形。
+- 分母守卫：`killed+survived` 不足最低线（`-min-scored`，默认 6）的包直接判红，而不是拿三条变异体算出「0.30」再让棘轮在抖动间
+  红绿翻转。报告的 `invalidMutants` 逐个列出不可编译的变异（文件、行、算子），该抬抽样还是该修算子有据可查——
+  `internal/lease` 的删语句变异大多不可编译，抽样规模 8 只剩三条进分母，所以它单独抽 32。
+- 基线是实测种下的（修好竞态后、`-jobs 4`；同一份代码连跑两次的存活清单逐条相同）：
+  `internal/route` 0.86 / 存活 1（抽样 8），`internal/lease` 0.37 / 存活 17（抽样 32），`internal/store` 0.67 / 存活 4（抽样 16）。
+  改抽样规模或改算子都会动分数，必须重测后一起改基线。
 - 引擎先确认**基线本身是绿的**：基线红时直接报错退出，否则每个变异体都像「被杀掉」，分数恒为 1。
-- 只在当前平台参与编译的文件才被变异：`build.Default.MatchFile` 先按 `_windows.go` / `//go:build` 过滤，
-  否则被排除的变异体恒为 survived、白拉低分数（`TestBuildConstraintExcludedFilesAreNotMutated`）。
-- `-diff` 选择器把 `_test.go` 的改动也算进它所在的登记包：只改/弱化断言的 PR 才会被 `make mutate-diff` 选中
-  （`TestDiffSelectorPicksRegisteredPackagesIncludingTestOnlyChanges`）；不认它，「删掉一条断言 ⇒ 存活清单出现该行」
-  这个最该被 diff 模式覆盖的场景会被过滤器整个略过。
+- 不编译的变异体（删语句后出现「declared and not used」）记为 `invalid` 并从分母剔除，
+  否则编译错误会被当成「测试杀死了变异体」这种假分。当前平台不编译的文件（`_windows.go`、`//go:build` 排除的）
+  在枚举阶段就被 `go/build` 的 `MatchFile` 滤掉，不会变成永远存活的假分数。
 - 「判据还在不在承重」的自证用例在 `cmd/mutate/mutate_test.go`：同一份产品代码配两套断言，
   强断言夹具一个都不留、弱断言夹具留存活变异 —— 删掉断言就会看见存活清单里出现对应行。
-- 已知（未修，记账）的套件弱点：合入 develop 前的那批 store 抽样三次是 0.80 / 0.80 / 1.00 —— 第三次把一条
-  **语义等价**的变异报成 killed（`orphan.go#ListOrphanPendingTasks` 的 `limit > 1000` 上限被改成 1001，
-  而调用方只传 0 或 200），即某一轮是套件自己偶发失败（同一变异也编译通过，不是 invalid/timeout）。
-  同一套件 4 路并发跑**未变异**版本连跑四次全绿，所以是低频偶发：`retention_index_test.go` 里
-  `DeleteExpiredTasks < 30ms` 这类墙钟断言是首要嫌疑。方向是「存活被判成 killed」（分数偏高、存活清单少报），
-  不是反向，所以棘轮下限取实测值仍然安全；但要保证存活清单完整，得把那条断言换成与负载无关的判据。
+- 真实包上的同一条验收：删掉 `internal/lease` 测试里对 `report.LedgersConverged` 的断言后重跑全量抽样，
+  存活清单里出现 `RunOnce` 中那条 `report.LedgersConverged = converged`（`stmt_delete`）—— 夹具级证据之外的实测。
+- `make mutate-diff` 的 `-diff` 选择器把 `_test.go` 改动也算命中：issue #1172 的验收场景（删断言）落在测试文件上，
+  略过它等于这类 PR 在 `make mutate-diff` 下什么都不跑。
+- 与 issue #1172 §3 的有意偏离（理由记在这里）：(a) 存活变异只登记每包条数上限 `maxSurvivors`，没有「逐条为什么可接受 +
+  到期日」——存活的每一行本来就在报告与日志里点名，逐条备注等它真要豁免时再加；(b) `mutate-diff` 没接进任何 CI：它在 PR 上
+  要跑整包测试套件，「PR 上 diff 模式 < 3 分钟」不成立（该目标一并放弃），nightly 只跑 `make mutate`。
+- 本地跑完 `git status` 干净：`mutation-report.json`（`make mutate` 的默认 `-out`）已进 `.gitignore`。
 - 接线（基线 / Makefile / nightly 工作流 / 算子清单 / artifact 文件名）由
   `node scripts/check-mutation.mjs` 五处对账，`--self-test` 让「判据坏了」与「接线坏了」不混为一种绿。
-- `mutation-report.json` 与 `.mutation-work-*` 都在 `.gitignore` 里：本地跑完 `git status` 应当干净
-  （`check-pr-comments.mjs` 会扫未跟踪文件，报告漏进去就会绊下一次 `make ci`）。
-
-issue #1172 §3 的三条**有意偏离**（review 已记录，不是漏做）：
-
-- 存活变异**按包登记上限**（`maxSurvivors`），没有逐行登记「为什么可接受 + 到期日」：存活清单带
-  `file:line` + 算子，本身就是补断言的待办；逐行豁免表会让「预期内的存活」无限累积，按包计数是硬上限 ——
-  任何新存活先撞 `maxSurvivors`，再谈豁免。
-- issue 的验收「删掉 `internal/lease` 一条断言 ⇒ 存活清单出现该行」做在**夹具层**（weak/strong 两套断言配
-  同一份产品代码，`TestWeakFixtureSurvivorsAreKilledByStrongFixture`），没有提交一次真实的破坏性改动：
-  真实包要临时删断言再回滚，不能进 CI；夹具走同一套算子与同一个引擎，判据等价。
-- **`make mutate-diff` 没接 CI**：PR 面已有 quick / e2e-affected / full-e2e，diff 模式在 store 上一次也要
-  几分钟，超出 PR 预算；它是本地工具（`make mutate-diff BASE=origin/develop`），nightly 跑全量 `make mutate`。
 
 ### 某个套件变慢了怎么查
 

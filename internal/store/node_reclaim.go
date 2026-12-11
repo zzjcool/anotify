@@ -43,7 +43,7 @@ func (d *DB) ReclaimSlotManually(ctx context.Context, nodeID string, slot int, n
 		return out, fmt.Errorf("manual reclaim: slot 必须 >= 0，得到 %d", slot)
 	}
 	if now == 0 {
-		now = Now()
+		now = d.now()
 	}
 	var retv0 ManualSlotReclaim
 	if err := d.writeTx(ctx, "manual reclaim", func(ex txExec) error {

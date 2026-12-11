@@ -26,6 +26,8 @@ anotify
 /agent
 /fe-preview
 /mutate
+# make mutate / mutate-diff 的默认报告输出（Makefile 的 -out 指向它）：跑完不留未跟踪文件
+/mutation-report.json
 dist/
 web/dist/
 internal/server/dist/

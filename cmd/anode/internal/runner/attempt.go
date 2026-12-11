@@ -171,7 +171,7 @@ func (a *Attempt) run() {
 	// Lease authorization spans preparation, execution and result submission,
 	// not merely the process lifetime: only trusted result ACK/cancel/expiry
 	// ends the authorization and permits the physically reaped slot to be freed.
-	go func() { defer close(a.leaseDone); a.leaseLoop() }()
+	go func() { defer close(a.leaseDone); a.leaseLoop() }() // goroutine-owner: run(defer <-a.leaseDone)
 	defer func() {
 		a.mu.Lock()
 		a.leaseOK = false
@@ -350,7 +350,7 @@ func (a *Attempt) runResumePreCheck(run string) (string, error) {
 		a.r.logf("runner: task=%s attempt=%d 落盘预检进程组失败（崩溃窗口里无法认领）：%v", a.taskID, a.attempt, err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	go func() { done <- cmd.Wait() }() // goroutine-owner: runResumePreCheck(done / time.After)
 	var runErr error
 	select {
 	case runErr = <-done:
@@ -548,7 +548,7 @@ func (a *Attempt) spawn() error {
 	a.mu.Unlock()
 	if terminating {
 		// grant 与 spawn 之间已经到了 cancel/timeout/lease 失效：立刻终止刚起来的进程组。
-		go a.terminate(a.pgid, termGrace)
+		go a.terminate(a.pgid, termGrace) // goroutine-owner: stop(terminate 自等进程组消失)
 	}
 	// 持久化 pgid：重启后靠它核查进程组是否真的回收（A3）。
 	if err := a.record.SetPGID(cmd.Process.Pid); err != nil {
@@ -557,9 +557,9 @@ func (a *Attempt) spawn() error {
 
 	var copies sync.WaitGroup
 	copies.Add(2)
-	go a.copyLog(a.stdoutR, a.record, resultstore.StdoutFileName, protocol.LogStreamStdout, recorder, &copies)
-	go a.copyLog(a.stderrR, a.record, resultstore.StderrFileName, protocol.LogStreamStderr, recorder, &copies)
-	go func() {
+	go a.copyLog(a.stdoutR, a.record, resultstore.StdoutFileName, protocol.LogStreamStdout, recorder, &copies) // goroutine-owner: spawn(copies.Wait -> copiesDone)
+	go a.copyLog(a.stderrR, a.record, resultstore.StderrFileName, protocol.LogStreamStderr, recorder, &copies) // goroutine-owner: spawn(copies.Wait -> copiesDone)
+	go func() {                                                                                                // goroutine-owner: spawn(copiesDone)
 		copies.Wait()
 		if err := recorder.Close(); err != nil {
 			a.r.logf("runner: 关闭日志记录索引失败：%v", err)
@@ -568,10 +568,10 @@ func (a *Attempt) spawn() error {
 	}()
 
 	if timeout := a.art.Spec.Lifecycle.EffectiveTimeoutSec(); timeout > 0 {
-		go a.timeoutLoop(time.Duration(timeout) * time.Second)
+		go a.timeoutLoop(time.Duration(timeout) * time.Second) // goroutine-owner: spawn(a.procDone 关闭后退出)
 	}
 	if idle := a.idleTimeout(); idle > 0 {
-		go a.idleLoop(idle)
+		go a.idleLoop(idle) // goroutine-owner: spawn(a.procDone 关闭后退出)
 	}
 	return nil
 }
@@ -876,7 +876,7 @@ func (a *Attempt) stop(reason string, grace time.Duration) {
 		return
 	}
 	if pgid > 0 && !a.groupReapedNow() {
-		go a.terminate(pgid, grace)
+		go a.terminate(pgid, grace) // goroutine-owner: stop(terminate 自等进程组消失)
 	}
 }
 

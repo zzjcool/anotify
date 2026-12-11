@@ -63,7 +63,7 @@ func startPprof(cfg server.Config) (io.Closer, string) {
 		return nil, ""
 	}
 	srv := &http.Server{Handler: server.NewPprofMux(), ReadHeaderTimeout: 10 * time.Second}
-	go func() {
+	go func() { // goroutine-owner: startPprof(ln 关闭 / ctx)
 		if serr := srv.Serve(ln); serr != nil && !errors.Is(serr, http.ErrServerClosed) {
 			slog.Error("pprof 监听退出（业务服务继续运行）",
 				"event", "server.pprof.serve_failed",
@@ -157,7 +157,7 @@ func main() {
 func serve(sigCtx context.Context, cancel context.CancelFunc, app *server.App, ln net.Listener, shutdownBudget time.Duration) error {
 	srv := server.NewHTTPServer(ln.Addr().String(), app.Handler)
 	serveErr := make(chan error, 1)
-	go func() { serveErr <- srv.Serve(ln) }()
+	go func() { serveErr <- srv.Serve(ln) }() // goroutine-owner: serve(serveErr select)
 
 	var runErr error
 	select {

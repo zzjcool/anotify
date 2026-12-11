@@ -49,6 +49,7 @@
         "internal/store/schema.sql"
       ],
       "importAllow": [
+        "internal/assert",
         "internal/artifact",
         "internal/backoff",
         "internal/jsonutil",

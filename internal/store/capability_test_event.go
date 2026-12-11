@@ -70,7 +70,7 @@ func (d *DB) AcceptTestEvent(ctx context.Context, in CapabilityTestInputs) (*Cap
 		return nil, fmt.Errorf("accept test event: no tasks（试跑必须建真任务）")
 	}
 	if in.Now == 0 {
-		in.Now = Now()
+		in.Now = d.now()
 	}
 
 	payload := string(in.Payload)

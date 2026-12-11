@@ -152,6 +152,9 @@ export function audit(root) {
 		if (!Number.isInteger(floor.maxSurvivors) || floor.maxSurvivors < 0) {
 			add(CODES.MUTATION_BASELINE_INVALID, `${pkg} 的 maxSurvivors 必须是非负整数，实际 ${floor.maxSurvivors}`);
 		}
+		if (floor.sample !== undefined && (!Number.isInteger(floor.sample) || floor.sample < 1)) {
+			add(CODES.MUTATION_BASELINE_INVALID, `${pkg} 的 sample 必须是正整数（每包抽样规模决定它的分母），实际 ${floor.sample}`);
+		}
 	}
 
 	const makefile = read(root, "Makefile");
@@ -377,6 +380,20 @@ export function selfTest() {
 		true,
 	);
 	expect("baseline missing", { ...goodTree(), [BASELINE]: undefined }, CODES.MUTATION_BASELINE_INVALID, true);
+	expect(
+		"per-package sample is not a positive integer",
+		{
+			...goodTree(),
+			[BASELINE]: JSON.stringify({
+				schemaVersion: 1,
+				measuredAt: "2026-12-11",
+				maxPerPackage: 12,
+				packages: { "internal/lease": { minScore: 0.5, maxSurvivors: 3, sample: 0 } },
+			}),
+		},
+		CODES.MUTATION_BASELINE_INVALID,
+		true,
+	);
 
 	let failed = 0;
 	for (const c of cases) {

@@ -366,6 +366,7 @@ def check_boundary() -> list[str]:
 
     deps = [line.strip() for line in out.splitlines() if line.strip()]
     allowed_central = {  # schema 是零依赖叶子包（只用标准库）：写入期与节点侧校验必须同一份语义
+        f"{MODULE}/internal/assert",
         f"{MODULE}/internal/protocol",
         f"{MODULE}/internal/artifact",
         f"{MODULE}/internal/schema",
@@ -378,7 +379,7 @@ def check_boundary() -> list[str]:
     extra = central - allowed_central
     if extra:
         errors.append(
-            "cmd/anode 依赖了中枢包（节点只能依赖零依赖叶子包 protocol / artifact / schema / inflight / backoff / jsonutil / timefmt）："
+            "cmd/anode 依赖了中枢包（节点只能依赖零依赖叶子包 assert / protocol / artifact / schema / inflight / backoff / jsonutil / timefmt）："
             + ", ".join(sorted(extra))
         )
     for forbidden in ("database/sql", "modernc.org/sqlite"):
@@ -501,7 +502,7 @@ def main(argv: list[str] | None = None) -> int:
         f"{len(sub_flags['install'])} 个 install flag、"
         f"版本 {TEST_LABEL}（--version JSON 与 install-anode.sh 的核对一致）；"
         "下发副本 web/install-anode.sh 与 scripts/install-anode.sh 字节一致；"
-        "边界：仅依赖零依赖叶子包 internal/protocol + internal/artifact + internal/schema + internal/inflight + internal/backoff + internal/jsonutil + internal/timefmt，不直连数据库"
+        "边界：仅依赖零依赖叶子包 internal/assert + internal/protocol + internal/artifact + internal/schema + internal/inflight + internal/backoff + internal/jsonutil + internal/timefmt，不直连数据库"
     )
     return 0
 
