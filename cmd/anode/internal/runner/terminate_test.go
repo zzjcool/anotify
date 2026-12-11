@@ -9,8 +9,8 @@ import (
 	"github.com/zzjcool/anotify/cmd/anode/internal/clock"
 )
 
-// startTermIgnoringGroup 起一个忽略 TERM 的组：只有 SIGKILL 能收掉，用来逼出 TERM→KILL 的升级。
-func startTermIgnoringGroup(t *testing.T) int {
+// startTermIgnoringGroup 起一个忽略 TERM 的组：只有 SIGKILL 能收掉，用来逼出 TERM→KILL 的升级；reapLeader=false 时组长不被 Wait 回收，会以僵尸留在组里，组因此永远「还在」。
+func startTermIgnoringGroup(t *testing.T, reapLeader bool) int {
 	t.Helper()
 	cmd := exec.Command("sh", "-c", `trap "" TERM; while :; do sleep 1; done & sleep 60`)
 	cmd.Env = []string{"PATH=/usr/bin:/bin"}
@@ -19,8 +19,15 @@ func startTermIgnoringGroup(t *testing.T) int {
 		t.Fatalf("start term-ignoring group: %v", err)
 	}
 	pgid := cmd.Process.Pid
-	go func() { _, _ = cmd.Process.Wait() }()
-	t.Cleanup(func() { signalGroup(pgid, syscall.SIGKILL) })
+	if reapLeader {
+		go func() { _, _ = cmd.Process.Wait() }()
+	}
+	t.Cleanup(func() {
+		signalGroup(pgid, syscall.SIGKILL)
+		if !reapLeader {
+			_, _ = cmd.Process.Wait()
+		}
+	})
 	deadline := time.Now().Add(5 * time.Second)
 	for !groupHasTermIgnoredMember(pgid) {
 		if time.Now().After(deadline) {
@@ -34,7 +41,7 @@ func startTermIgnoringGroup(t *testing.T) int {
 // TestTerminateGroupEscalatesToKillAndConfirms：单一入口必须 TERM → 宽限 → KILL → 确认组消失（#927）。
 // 组里有忽略 TERM 的成员时只发 TERM 会永远留着它，这正是五份抄写各自漏过的一步。
 func TestTerminateGroupEscalatesToKillAndConfirms(t *testing.T) {
-	pgid := startTermIgnoringGroup(t)
+	pgid := startTermIgnoringGroup(t, true)
 	if !terminateGroup(pgid, terminatePlan{Grace: 100 * time.Millisecond}) {
 		t.Fatal("忽略 TERM 的组必须升级到 SIGKILL 并确认消失")
 	}
@@ -44,9 +51,9 @@ func TestTerminateGroupEscalatesToKillAndConfirms(t *testing.T) {
 }
 
 // TestTerminateGroupUnconfirmedIsNotReaped：Stop 关闭 = 确认不了回收，必须返回 false 并回调，
-// 调用方据此保留槽位（#750 的「终态进程组活 10 小时仍占槽」就是从假报回收开始的）。
+// 调用方据此保留槽位（#750）；组必须真的还在（僵尸组长）：SIGKILL 后组几百微秒就消失，那时返回 true 是真话。
 func TestTerminateGroupUnconfirmedIsNotReaped(t *testing.T) {
-	pgid := startTermIgnoringGroup(t)
+	pgid := startTermIgnoringGroup(t, false)
 	stop := make(chan struct{})
 	close(stop)
 	unreaped := 0
@@ -56,8 +63,12 @@ func TestTerminateGroupUnconfirmedIsNotReaped(t *testing.T) {
 	if unreaped != 1 {
 		t.Fatalf("未确认回收必须回调一次（实际 %d 次）", unreaped)
 	}
-	if !waitGroupGone(pgid, 10*time.Second, 20*time.Millisecond, nil, nil) {
-		t.Fatal("Stop 关闭也必须把 SIGKILL 发出去（否则组永久残留）")
+	deadline := time.Now().Add(5 * time.Second)
+	for groupHasTermIgnoredMember(pgid) {
+		if time.Now().After(deadline) {
+			t.Fatal("Stop 关闭也必须把 SIGKILL 发出去（否则组永久残留）")
+		}
+		<-time.After(20 * time.Millisecond)
 	}
 }
 
