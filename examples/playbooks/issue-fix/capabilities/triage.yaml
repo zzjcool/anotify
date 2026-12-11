@@ -193,10 +193,16 @@ spec:
           if [ "$covered_gate" != 0 ]; then
             covered_red=$(printf '%s' "$covered_checks" \
               | jq -r '[.[]? | select(.state == "FAILURE" or .state == "ERROR") | .name] | join("；")' 2>/dev/null || true)
+            covered_branch=$(gh pr view "$covered_num" --repo "$repo" --json headRefName --jq '.headRefName' 2>/dev/null || true)
+            if [ -z "$covered_branch" ]; then
+              fail_record "覆盖 PR 门禁已红但读不到它的 head 分支：不猜分支名"
+            fi
             echo "覆盖 PR 的合并门禁已红，重入修复（第 1 轮）：$covered_red"
             jq -n --arg repo "$repo" --argjson issue "$issue" --arg pr "$covered_pr" \
-              --argjson round 1 --arg findings "重投时发现覆盖 PR 的合并门禁已红：$covered_red" \
-              '{repo: $repo, issue: $issue, pr: $pr, round: $round, findings: $findings}' > "$art_dir/emit.json"
+              --arg branch "$covered_branch" --argjson round 1 \
+              --arg findings "重投时发现覆盖 PR 的合并门禁已红：$covered_red" \
+              '{repo: $repo, issue: $issue, pr: $pr, branch: $branch, round: $round, findings: $findings}' \
+              > "$art_dir/emit.json"
             anode emit '{{values.project}}-fix' --id triage-red-fix --data-file "$art_dir/emit.json"
             exit 0
           fi
