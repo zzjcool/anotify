@@ -224,7 +224,7 @@ func (d *DB) SystemStats(ctx context.Context, sinceSec int64) (*SystemStats, err
 		        COALESCE((SELECT MAX(s.last_seen) FROM sessions s WHERE s.user_id = u.id), 0)
 		 FROM users u
 		 ORDER BY COALESCE((SELECT MAX(s2.last_seen) FROM sessions s2 WHERE s2.user_id = u.id), 0) DESC,
-		          u.created_at ASC
+		          u.created_at ASC, u.rowid ASC
 		 LIMIT 10`)
 	if err != nil {
 		return nil, fmt.Errorf("system stats top users: %w", err)
@@ -351,7 +351,7 @@ func (d *DB) ListGlobalEvents(ctx context.Context, limit int) ([]*AdminGlobalEve
 	rows, err := d.QueryContext(ctx,
 		`SELECT id, namespace_id, source, type, trace_id, COALESCE(delivery_id, ''), created_at
 		 FROM events
-		 ORDER BY created_at DESC
+		 ORDER BY created_at DESC, id DESC
 		 LIMIT ?`, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list global events: %w", err)
@@ -392,7 +392,7 @@ func (d *DB) ListAllSessions(ctx context.Context) ([]*AdminSessionRow, error) {
 		 FROM sessions s
 		 LEFT JOIN users u ON u.id = s.user_id
 		 WHERE s.expires_at > strftime('%s','now')
-		 ORDER BY s.last_seen DESC
+		 ORDER BY s.last_seen DESC, s.id DESC
 		 LIMIT 500`)
 	if err != nil {
 		return nil, fmt.Errorf("list all sessions: %w", err)

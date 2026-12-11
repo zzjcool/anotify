@@ -245,7 +245,7 @@ func (d *DB) CreateDeployments(ctx context.Context, namespaceID, capabilityID, d
 
 	out := make([]*Deployment, 0, len(seen))
 	rows, err := d.QueryContext(ctx,
-		deploymentSelect+` WHERE d.namespace_id = ? AND d.capability_id = ? ORDER BY d.node_id`, namespaceID, capabilityID)
+		deploymentSelect+` WHERE d.namespace_id = ? AND d.capability_id = ? ORDER BY d.node_id, d.id`, namespaceID, capabilityID)
 	if err != nil {
 		return nil, fmt.Errorf("read created deployments: %w", err)
 	}
