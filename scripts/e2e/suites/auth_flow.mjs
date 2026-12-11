@@ -625,7 +625,7 @@ async function main() {
 	await page.evaluate(() =>
 		document.querySelector('a[href="#logout"]')?.click(),
 	);
-	await page.waitForURL("**/login.html*", { timeout: 8000 });
+	await H.waitForUrl(page, /login\.html/, 8000);
 	H.check("点击退出后跳登录页", page.url().includes("login.html"), page.url());
 
 	// 13. 已知盲区记录（非断言）：虚拟认证器 BackupEligible 默认 false，无法覆盖
