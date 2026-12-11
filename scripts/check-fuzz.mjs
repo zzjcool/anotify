@@ -9,7 +9,7 @@
  *   ① 登记的每个目标都有 <pkg> 里的 `func Xxx(f *testing.F)`；
  *   ② 每个目标在 <pkg>/testdata/fuzz/<目标>/ 下有入库语料（`go test` 默认重放它们）；
  *   ③ Makefile 的 fuzz 目标把每个登记目标都跑一遍，且带 -fuzztime（没有上界的一次 fuzz 会挂住）；
- *   ④ 工作流的 full-e2e job 跑 make fuzz，并把 testdata/fuzz 留成 artifact；
+ *   ④ 工作流的 full-e2e job 跑 make fuzz，并把 testdata/fuzz 留成 artifact（反方向：别的 job 一律不得跑）；
  *   ⑤ 反方向：internal/ 里出现的任何 func Fuzz 都必须登记（否则它永远不在夜间探索里）。
  *
  * 判据坏了与接线坏了必须可区分：--self-test 在内存 fixture 上给每条判据各一个红/绿用例。
@@ -120,6 +120,18 @@ export function jobBlock(text, job) {
 	return out.join("\n");
 }
 
+export function jobNames(text) {
+	const lines = text.split("\n");
+	const at = lines.findIndex((line) => /^jobs:\s*$/.test(line));
+	if (at < 0) return [];
+	const out = [];
+	for (let i = at + 1; i < lines.length && !/^\S/.test(lines[i]); i++) {
+		const m = /^  ([A-Za-z0-9_.-]+):\s*$/.exec(lines[i]);
+		if (m) out.push(m[1]);
+	}
+	return out;
+}
+
 export function checkFuzz({ goFiles = [], corpus = new Map(), makefileText = "", workflowText = "", targets = TARGETS }) {
 	const findings = [];
 	const add = (code, detail) => findings.push({ code, detail });
@@ -167,6 +179,12 @@ export function checkFuzz({ goFiles = [], corpus = new Map(), makefileText = "",
 			if (!/upload-artifact/.test(job) || !/testdata\/fuzz/.test(job))
 				add(CODES.FUZZ_ARTIFACT_MISSING, `${CI_JOB} 没有把 testdata/fuzz 留成 artifact（新增语料与 crasher 都丢了）`);
 		}
+		for (const name of jobNames(workflowText)) {
+			if (name === CI_JOB) continue;
+			const block = jobBlock(workflowText, name);
+			if (block && new RegExp(`\\bmake\\s+${MAKE_TARGET}\\b`).test(block))
+				add(CODES.FUZZ_CI_UNWIRED, `${name} job 也跑了 make ${MAKE_TARGET}：随机探索只能留在 ${CI_JOB}，否则 PR 门禁会被拖长`);
+		}
 	}
 	return findings;
 }
@@ -181,7 +199,9 @@ function walk(dir, out = []) {
 }
 
 function repoInputs() {
-	const goFiles = walk(path.join(ROOT, "internal"))
+	const goFiles = ["internal", "cmd"]
+		.filter((dir) => fs.existsSync(path.join(ROOT, dir)))
+		.flatMap((dir) => walk(path.join(ROOT, dir)))
 		.filter((f) => f.endsWith("_test.go"))
 		.map((f) => ({ path: path.relative(ROOT, f).split(path.sep).join("/"), text: fs.readFileSync(f, "utf8") }));
 	const corpus = new Map();
@@ -278,9 +298,7 @@ function selfTest() {
 	);
 	run(
 		"⑫ make fuzz 跑到 PR 的 quick job 里 → 红",
-		{
-			workflowText: WORKFLOW_TEXT.replace("      - run: make ci", "      - run: make fuzz").replace("          make fuzz", "          make ci"),
-		},
+		{ workflowText: WORKFLOW_TEXT.replace("      - run: make ci", "      - run: make fuzz") },
 		CODES.FUZZ_CI_UNWIRED,
 	);
 	run(
