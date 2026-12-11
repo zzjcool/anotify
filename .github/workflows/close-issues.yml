@@ -3,6 +3,7 @@ name: close-issues
 on:
   push:
     branches: [develop]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -23,16 +24,29 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
         run: |
           set -euo pipefail
-          issues=$(printf '%s' "$COMMIT_MESSAGE" \
-            | grep -oiE '(fixes|closes|resolves)[[:space:]]+#[0-9]+' \
-            | grep -oE '[0-9]+' | sort -u || true)
+          if [ -n "${BEFORE:-}" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            shas=$(gh api "repos/$GH_REPO/compare/$BEFORE...$AFTER" --jq '.commits[].sha' 2>/dev/null || echo "$AFTER")
+          else
+            shas="$AFTER"
+          fi
+          : > /tmp/texts
+          for sha in $shas; do
+            gh api "repos/$GH_REPO/commits/$sha" --jq '.commit.message' >> /tmp/texts 2>/dev/null || true
+            gh api "repos/$GH_REPO/commits/$sha/pulls" \
+              --jq '.[] | select(.merged_at != null) | .body' >> /tmp/texts 2>/dev/null || true
+            printf '\n' >> /tmp/texts
+          done
+          issues=$(grep -oiE '(fixes|closes|resolves)[[:space:]]+#[0-9]+' /tmp/texts 2>/dev/null \
+            | grep -oE '[0-9]+' | sort -un || true)
           if [ -z "$issues" ]; then
-            echo "提交信息里没有 Fixes/Closes/Resolves，跳过"
+            echo "没有 Fixes/Closes/Resolves，跳过"
             exit 0
           fi
+          echo "候选：$(echo $issues)"
           for n in $issues; do
             state=$(gh issue view "$n" --json state -q .state 2>/dev/null || echo "")
             if [ "$state" != "OPEN" ]; then
