@@ -79,19 +79,22 @@ func pageProbeWalk(all []pageProbeRow, limits []int, afterFn func([]pageProbeRow
 		for _, r := range page {
 			entry.ids = append(entry.ids, r.id)
 		}
+		if token != "" {
+			keys, err := decodePageCursor(token, "probe", 2)
+			if err != nil {
+				return pages, fmt.Sprintf("游标解不回来: %v", err)
+			}
+			cursorAT, err := pageCursorInt64(keys[0])
+			if err != nil {
+				return pages, fmt.Sprintf("游标里的 at 解不回来: %v", err)
+			}
+			entry.cursorAT, entry.cursorID = cursorAT, keys[1]
+			at, id = cursorAT, keys[1]
+		}
 		pages = append(pages, entry)
 		if token == "" {
 			return pages, ""
 		}
-		keys, err := decodePageCursor(token, "probe", 2)
-		if err != nil {
-			return pages, fmt.Sprintf("游标解不回来: %v", err)
-		}
-		cursorAT, err := pageCursorInt64(keys[0])
-		if err != nil {
-			return pages, fmt.Sprintf("游标里的 at 解不回来: %v", err)
-		}
-		at, id = cursorAT, keys[1]
 	}
 	return pages, fmt.Sprintf("翻页没有终止（%d 页后 token 仍非空）", len(pages))
 }
@@ -127,6 +130,35 @@ func pageProbeCheck(all []pageProbeRow, pages []pageProbePage, limits []int) str
 		consumed += len(p.ids)
 		if (p.token == "") != (consumed == len(all)) {
 			return fmt.Sprintf("第 %d 页带了 token=%q，但已取 %d/%d 行（末页不该带游标，非末页必须带）", i, p.token, consumed, len(all))
+		}
+	}
+	byID := make(map[string]pageProbeRow, len(all))
+	for _, r := range all {
+		byID[r.id] = r
+	}
+	for i, p := range pages {
+		if p.token == "" {
+			continue
+		}
+		if len(p.ids) == 0 {
+			return fmt.Sprintf("第 %d 页没有行却带了 token=%q", i, p.token)
+		}
+		last, ok := byID[p.ids[len(p.ids)-1]]
+		if !ok {
+			return fmt.Sprintf("第 %d 页末行 %s 不在全量集合里", i, p.ids[len(p.ids)-1])
+		}
+		if last.at != p.cursorAT || last.id != p.cursorID {
+			return fmt.Sprintf("第 %d 页的游标 = (%d,%s)，不是本页末行的键 (%d,%s)", i, p.cursorAT, p.cursorID, last.at, last.id)
+		}
+	}
+	for i := 1; i < len(pages); i++ {
+		prev, cur := pages[i-1], pages[i]
+		if prev.token == "" {
+			break
+		}
+		if cur.cursorAT > prev.cursorAT || (cur.cursorAT == prev.cursorAT && cur.cursorID >= prev.cursorID) {
+			return fmt.Sprintf("跨页游标没有严格单调：第 %d 页 (%d,%s) 没有排在 (at DESC, id DESC) 的第 %d 页 (%d,%s) 之后",
+				i, cur.cursorAT, cur.cursorID, i-1, prev.cursorAT, prev.cursorID)
 		}
 	}
 	return ""

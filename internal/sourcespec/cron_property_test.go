@@ -58,6 +58,31 @@ func TestNextCronTimeMonotonicProperty(t *testing.T) {
 	})
 }
 
+func cronProbeDailyProblem(t *testing.T, tz, expr string, start time.Time, loc *time.Location, n int) string {
+	t.Helper()
+	cfg := cronProbeConfig(t, expr, tz)
+	fires := cronProbeNextN(t, cfg, start, n)
+	counts := map[string]int{}
+	for _, fire := range fires {
+		day := fire.In(loc).Format("2006-01-02")
+		counts[day]++
+		if counts[day] > 1 {
+			return fmt.Sprintf("%s/%s 在本地日 %s 触发了 %d 次（重复触发）: %v", tz, expr, day, counts[day], fires)
+		}
+	}
+	if len(counts) != len(fires) {
+		return fmt.Sprintf("%s/%s 的 %d 次触发只覆盖 %d 个本地日（丢日或重复日）: %v", tz, expr, len(fires), len(counts), fires)
+	}
+	first := fires[0].In(loc)
+	for i, fire := range fires {
+		want := time.Date(first.Year(), first.Month(), first.Day()+i, 12, 0, 0, 0, loc)
+		if got := fire.In(loc); got.Year() != want.Year() || got.Month() != want.Month() || got.Day() != want.Day() {
+			return fmt.Sprintf("%s/%s 第 %d 次触发的本地日 = %s, want %s（日期不连续）", tz, expr, i, got, want)
+		}
+	}
+	return ""
+}
+
 func TestNextCronTimeDailyFiresOncePerLocalDay(t *testing.T) {
 	exprs := []string{"0 3 * * *", "30 1 * * *", "30 2 * * *", "0 0 * * *"}
 	rapid.Check(t, func(rt *rapid.T) {
@@ -68,27 +93,41 @@ func TestNextCronTimeDailyFiresOncePerLocalDay(t *testing.T) {
 		if err != nil {
 			rt.Fatalf("load %s: %v", tz, err)
 		}
-		cfg := cronProbeConfig(t, expr, tz)
-		fires := cronProbeNextN(t, cfg, time.Unix(start, 0).UTC(), 10)
-		counts := map[string]int{}
-		for _, fire := range fires {
-			day := fire.In(loc).Format("2006-01-02")
-			counts[day]++
-			if counts[day] > 1 {
-				rt.Fatalf("%s/%s 在本地日 %s 触发了 %d 次（重复触发）: %v", tz, expr, day, counts[day], fires)
-			}
-		}
-		if len(counts) != len(fires) {
-			rt.Fatalf("%s/%s 的 %d 次触发只覆盖 %d 个本地日（丢日或重复日）: %v", tz, expr, len(fires), len(counts), fires)
-		}
-		first := fires[0].In(loc)
-		for i, fire := range fires {
-			want := time.Date(first.Year(), first.Month(), first.Day()+i, 12, 0, 0, 0, loc)
-			if got := fire.In(loc); got.Year() != want.Year() || got.Month() != want.Month() || got.Day() != want.Day() {
-				rt.Fatalf("%s/%s 第 %d 次触发的本地日 = %s, want %s（日期不连续）", tz, expr, i, got, want)
-			}
+		if problem := cronProbeDailyProblem(t, tz, expr, time.Unix(start, 0).UTC(), loc, 10); problem != "" {
+			rt.Fatalf("%s（起点 unix=%d）", problem, start)
 		}
 	})
+}
+
+var cronProbeDSTNights = []struct {
+	tz string
+	at string
+}{
+	{"America/New_York", "2026-03-08"},
+	{"Europe/London", "2026-03-29"},
+	{"Australia/Lord_Howe", "2026-10-04"},
+}
+
+func TestNextCronTimeDailyAcrossDSTNight(t *testing.T) {
+	exprs := []string{"0 3 * * *", "30 1 * * *", "30 2 * * *", "0 0 * * *"}
+	for _, night := range cronProbeDSTNights {
+		loc, err := time.LoadLocation(night.tz)
+		if err != nil {
+			t.Fatalf("load %s: %v", night.tz, err)
+		}
+		switchDay, err := time.ParseInLocation("2006-01-02", night.at, loc)
+		if err != nil {
+			t.Fatalf("parse %s/%s: %v", night.tz, night.at, err)
+		}
+		for offset := -1; offset <= 1; offset++ {
+			start := switchDay.AddDate(0, 0, offset).Add(-time.Hour)
+			for _, expr := range exprs {
+				if problem := cronProbeDailyProblem(t, night.tz, expr, start, loc, 4); problem != "" {
+					t.Fatalf("%s（跳变日 %s，起点本地 %s）", problem, night.at, start)
+				}
+			}
+		}
+	}
 }
 
 func TestNextCronTimeRejectsBadConfig(t *testing.T) {

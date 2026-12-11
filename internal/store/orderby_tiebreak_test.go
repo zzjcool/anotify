@@ -1773,11 +1773,7 @@ var orderByExemptions = []orderByExemption{
 	},
 }
 
-// orderByKnownGaps 是已确认的缺口（本轮不修，由协调者裁决）。
-//
-// 每一条都真的会坏：末键不唯一 ⇒ 并列行的先后由查询计划/插入序决定 ⇒
-// 「谁排第一」「LIMIT 边界取到谁」不是不变量。1461f7e4 修的是其中一条的分页版
-// （ListUsersWithStatsPage → ORDER BY created_at, rowid），本表是同一类问题的存量清单。
+// orderByKnownGaps 是未来缺口的登记表；当前为空，预算 0（#1171）。
 var orderByKnownGaps = []orderByKnownGap{}
 
 // orderByMatchExemption 在一张白名单表里找命中项（-1 = 没命中）。

@@ -14,6 +14,14 @@ type orderLayout struct {
 	read         func(t *testing.T, db *DB) []string
 	want         []string
 	wantByLayout func(reverse bool) []string
+	inserts      int
+}
+
+func (c orderLayout) insertCount() int {
+	if c.inserts > 0 {
+		return c.inserts
+	}
+	return len(c.want)
 }
 
 func orderLayoutIDs(prefix string, n int, desc bool) []string {
@@ -54,7 +62,7 @@ func orderLayoutProblem(fwd, rev []string) string {
 
 func orderLayoutCase(name string, c orderLayout) func(*testing.T) {
 	return func(t *testing.T) {
-		fwd, rev := orderLayoutSequences(t, c, len(c.want))
+		fwd, rev := orderLayoutSequences(t, c, c.insertCount())
 		if c.wantByLayout != nil {
 			if !pageTestEqualStrings(fwd, c.wantByLayout(false)) {
 				t.Fatalf("%s 正序插入的顺序 = %v, want %v", name, fwd, c.wantByLayout(false))
@@ -89,7 +97,11 @@ func orderLayoutExec(t *testing.T, db *DB, query string, args ...any) {
 	}
 }
 
-const orderLayoutRows = 8
+const (
+	orderLayoutRows          = 8
+	orderLayoutTopUsersRows  = 12
+	orderLayoutTopUsersLimit = 10
+)
 
 func orderLayoutEventsCase() orderLayout {
 	return orderLayout{
@@ -236,9 +248,10 @@ func orderLayoutTopUsersCase() orderLayout {
 			}
 			return pageTestIDs(stats.TopUsers, func(r UserMetric) string { return r.UserID })
 		},
-		want: orderLayoutIDs("usr", orderLayoutRows, false),
+		want:    orderLayoutIDs("usr", orderLayoutTopUsersLimit, false),
+		inserts: orderLayoutTopUsersRows,
 		wantByLayout: func(reverse bool) []string {
-			return orderLayoutIDs("usr", orderLayoutRows, reverse)
+			return orderLayoutIDs("usr", orderLayoutTopUsersRows, reverse)[:orderLayoutTopUsersLimit]
 		},
 	}
 }
@@ -349,7 +362,7 @@ func TestOrderByLayoutDifferentialSelfProof(t *testing.T) {
 			}
 			return out
 		}
-		fwd, rev := orderLayoutSequences(t, base, len(fixed.want))
+		fwd, rev := orderLayoutSequences(t, base, fixed.insertCount())
 		if orderLayoutProblem(fwd, rev) == "" {
 			t.Fatalf("判据对这个形状失明：%v 与 %v 相同也算「全序」", fwd, rev)
 		}
@@ -382,7 +395,7 @@ func TestOrderByLayoutDifferentialSelfProof(t *testing.T) {
 			}
 			return out
 		}
-		fwd, rev := orderLayoutSequences(t, base, len(fixed.want))
+		fwd, rev := orderLayoutSequences(t, base, fixed.insertCount())
 		if orderLayoutProblem(fwd, rev) == "" {
 			t.Fatalf("判据对这个形状失明：%v 与 %v 相同也算「全序」", fwd, rev)
 		}
