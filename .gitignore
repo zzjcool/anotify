@@ -13,6 +13,8 @@ subscriptions.json
 node_modules/
 
 # === 构建产物 ===
+# 变异测试的临时工作树（cmd/mutate 在模块根下建，跑完即删；崩溃残留也不该入库）
+/.mutation-work-*/
 anotify
 /anode
 /anotify-agent
@@ -21,6 +23,7 @@ anotify
 /server
 /agent
 /fe-preview
+/mutate
 dist/
 web/dist/
 internal/server/dist/

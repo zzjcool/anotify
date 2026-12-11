@@ -582,6 +582,37 @@ go test ./internal/protocol -run Fuzz -count=1      # 只重放某个包的语�
   四处缺一就失败，它的 `--self-test` 让「判据坏了」与「接线坏了」不混为一种绿。
 - nightly 把 `testdata/fuzz/**` 与 `fuzz.log` 上传成 `fuzz-corpus` artifact：新增语料就是下一轮的输入。
 
+### 变异测试：`make mutate` 回答「断言抓得住吗」（#1172）
+
+覆盖率只回答「这行执行了吗」。一条 `if got != want { t.Errorf }` 被删掉，覆盖率不变、测试仍然绿；
+变异测试把「改坏产品是否被判红」变成可测的数字：对登记包逐个注入变异，跑该包测试，测试红 = 杀死。
+
+登记包在 `Makefile` 的 `MUTATION_PACKAGES`（`internal/lease` / `internal/route` / `internal/store`），
+算子四种：条件取反（含 `&&`↔`||`）、返回值替换（bool 字面量与整型字面量）、删语句、边界 ±1。
+
+```bash
+make mutate                       # nightly：登记包各抽 MUTATION_MAX 个变异体，低于基线分即红
+make mutate-diff BASE=origin/develop   # 只跑改动涉及的登记包
+go run ./cmd/mutate -dry-run -max 12 ./internal/store   # 只看变异体数量
+cat mutation-report.json          # 分数 + 存活清单（file:line 与算子）
+```
+
+- 登记包的变异体数量在几十到几千级（`go run ./cmd/mutate -dry-run` 复算），所以必须抽样：每轮等距抽 `MUTATION_MAX` 个，
+  抽到的集合只由 `-max` 决定，所以分数可复现；全量跑是小时级，不是 PR 面的事。
+- 棘轮在 `.anotify/mutation-baseline.json`（每包 `minScore` 与 `maxSurvivors`，只能往上抬）。
+  低于它 `make mutate` 直接非零退出，报告仍然写出——存活清单就是下一轮补断言的待办。
+- 基线是实测种下的：`internal/route` 连测三次完全一致（0.71，存活 2），`internal/lease` 三次是
+  0.33、1.00、0.33——它的租约用例本身时序相关，同一个变异体时而杀死时而存活，所以下限取实测下界再留
+  一条余量。这类抖动是**测试的性质**，不是棘轮该吞的噪声：`internal/lease` 里一条 `||→&&` 条件变异与一条删语句
+  变异只在部分运行里被杀，属于待修的真实弱点（存活清单会点名 file:line）。
+- 引擎先确认**基线本身是绿的**：基线红时直接报错退出，否则每个变异体都像「被杀掉」，分数恒为 1。
+- 不编译的变异体（删语句后出现「declared and not used」）记为 `invalid` 并从分母剔除，
+  否则编译错误会被当成「测试杀死了变异体」这种假分。
+- 「判据还在不在承重」的自证用例在 `cmd/mutate/mutate_test.go`：同一份产品代码配两套断言，
+  强断言夹具一个都不留、弱断言夹具留存活变异 —— 删掉断言就会看见存活清单里出现对应行。
+- 接线（基线 / Makefile / nightly 工作流 / 算子清单 / artifact 文件名）由
+  `node scripts/check-mutation.mjs` 五处对账，`--self-test` 让「判据坏了」与「接线坏了」不混为一种绿。
+
 ### 某个套件变慢了怎么查
 
 `frontend` 套件曾经从 299s 掉到 151s，靠的不是猜，是**给它插桩看耗时分布**：
@@ -622,6 +653,8 @@ make pr-ready                                    # = make ci && make e2e-affecte
 `make ci` 的真正清单在 `Makefile` 的 `ci` 目标，不要按这里的旧口径记。它在 `go test` 之前就跑完契约、模块约定、gofmt / vet / staticcheck、`make fe`、注释棘轮、注解外键、文档链接与端点、样例、`check-affected-map`、`test-frontend`、`test-frontend-v4`、秘密扫描；测试之后还有两个带版本注入的生产二进制、`check-anode-skill`、基准冒烟、harness 与 e2e 锁自测。`go test` 是 `./... -count=1 -shuffle=on`。
 
 `make ci` 不跑 `make e2e`、`make integration`（要浏览器或已启动的服务）。PR 的第二条是 `make e2e-affected`：只跑这次改动选中的套件，不是全量。全量 `make e2e` 的出口是 nightly 与 PR 标签 `full-ci`，不经过选择器。名为 `*_e2e_test.go` 的 Go 测试走 `httptest`，不连外部服务，留在 `go test` 里。
+
+nightly 还有一条独立的 `mutation` job（`make mutate`，见上文「变异测试」）：它与 `full-e2e` 分开，因为变异测试要把登记包的测试套件跑十余遍，塞进 `full-e2e` 会挤占那条 60 分钟预算；`full-ci` 标签与 `release/*` 也会跑它，PR 默认不跑（预算）。
 
 分支保护只要求 `pr-ready（合并门禁）` 这一个检查名。docs-only 的 PR 会把 `quick` 和 `e2e（affected）` 标成 skipped，GitHub 把「必过但被跳过」一直当成未完成，所以不能直接要求这两个名字；四个分片 job 也不能要求，它们的步骤是 `continue-on-error`，分片绿、总判定红。收口 job 把 success 与 skipped 都算通过，failure / cancelled 才失败，并且要求 triage 成功。
 

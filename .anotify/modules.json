@@ -12,6 +12,7 @@
     "AGENTS.md",
     "CHANGELOG.md",
     "docs/README.md",
+    ".anotify/mutation-baseline.json",
     ".anotify/modules.json",
     ".anotify/retired.json",
     "go.mod",
@@ -24,6 +25,7 @@
     "node scripts/check-annotations.mjs",
     "node scripts/check-test-discipline.mjs",
     "node scripts/check-fuzz.mjs",
+    "node scripts/check-mutation.mjs",
     "node scripts/check-makefile.mjs",
     "node scripts/check-globals.mjs",
     "node scripts/check-error-envelopes.mjs",
@@ -257,6 +259,7 @@
       "area": "cross",
       "agents": "AGENTS.md",
       "paths": [
+        "cmd/mutate/**",
         "internal/store/schema.sql",
         "internal/store/migrate.go",
         "internal/server/mux.go",

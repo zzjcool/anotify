@@ -31,6 +31,7 @@ export const GUARD_SELFTESTS = [
 	{ script: "scripts/check-guards-manifest.mjs", mode: "self-test", target: "check-guard-manifest" },
 	{ script: "scripts/check-i18n-keys.mjs", mode: "self-test", target: "check-i18n-keys" },
 	{ script: "scripts/check-makefile.mjs", mode: "self-test", target: "check-makefile" },
+	{ script: "scripts/check-mutation.mjs", mode: "self-test", target: "check-mutation" },
 	{ script: "scripts/check-no-raw-errors.mjs", mode: "self-test", target: "check-no-raw-errors" },
 	{ script: "scripts/check-pr-comments.mjs", mode: "self-test", target: "check-pr-comments" },
 	{ script: "scripts/check-raw-fetch.mjs", mode: "self-test", target: "check-raw-fetch" },
