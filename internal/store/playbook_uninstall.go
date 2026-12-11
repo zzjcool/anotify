@@ -155,7 +155,7 @@ func (d *DB) UninstallPlaybookReleaseWithOptions(ctx context.Context, namespaceI
 			}
 		}
 
-		now := Now()
+		now := d.now()
 		kept := []PlaybookUninstallKept{}
 		added := map[string]bool{}
 		addKept := func(e PlaybookUninstallKept) {

@@ -177,7 +177,7 @@ func (d *DB) CreateDeployments(ctx context.Context, namespaceID, capabilityID, d
 	if len(nodeIDs) == 0 {
 		return []*Deployment{}, nil
 	}
-	now := Now()
+	now := d.now()
 
 	seen := make(map[string]bool, len(nodeIDs))
 	targets := make([]string, 0, len(nodeIDs))
@@ -484,7 +484,7 @@ func (d *DB) MarkDeployResult(ctx context.Context, namespaceID, deployID, state,
 	res, err := d.ExecContext(ctx,
 		`UPDATE deployments SET state = ?, reason = ?, updated_at = ?
 		  WHERE namespace_id = ? AND id = ?`,
-		state, reason, Now(), namespaceID, deployID)
+		state, reason, d.now(), namespaceID, deployID)
 	if err != nil {
 		return fmt.Errorf("mark deploy result: %w", err)
 	}
@@ -551,7 +551,7 @@ func (d *DB) MarkDeployResultAuthorized(ctx context.Context, auth NodeAuthorizat
 		return err
 	}
 	if in.Now == 0 {
-		in.Now = Now()
+		in.Now = d.now()
 	}
 
 	return d.writeTx(ctx, "mark deploy result "+in.DeploymentID, func(ex txExec) error {
@@ -656,7 +656,7 @@ func (d *DB) ReconcileHeldDigestDeployments(ctx context.Context, nodeID string, 
 		return stats, nil
 	}
 	if now == 0 {
-		now = Now()
+		now = d.now()
 	}
 	var retv0 HeldDigestStats
 	if err := d.writeTx(ctx, "reconcile held digests", func(ex txExec) error {

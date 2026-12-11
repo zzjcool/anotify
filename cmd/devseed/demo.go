@@ -849,7 +849,7 @@ func runDemo(ctx context.Context, db *store.DB, nsID, baseURL, apiKey string, fo
 		return err
 	}
 	defer node.close()
-	go node.watch(ctx)
+	go node.watch(ctx) // goroutine-owner: runDemo(ctx 取消)
 	log.Printf("  节点已上线（真实 WS 握手；capabilities=0 / slots=0）")
 
 	receipts, err := ingestDemo(ctx, base, ns.Slug, apiKey)
