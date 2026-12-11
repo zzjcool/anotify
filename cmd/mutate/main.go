@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/zzjcool/anotify/internal/timefmt"
 )
 
 const (
@@ -126,7 +128,7 @@ func run(args []string, stdout io.Writer) error {
 	if *dryRun {
 		return dryRunPackages(root, pkgs, *maxMutants, base, stdout)
 	}
-	rep := report{SchemaVersion: 1, GeneratedAt: time.Now().UTC().Format(time.RFC3339), DefaultSample: *maxMutants}
+	rep := report{SchemaVersion: 1, GeneratedAt: timefmt.Time(time.Now().UTC()), DefaultSample: *maxMutants}
 	totalKilled, totalSurvived := 0, 0
 	for _, pkg := range pkgs {
 		limit, from := sampleSize(base, pkg, *maxMutants)
@@ -438,7 +440,7 @@ func runPackage(root, pkg string, opt runOptions) (packageReport, error) {
 	var wg sync.WaitGroup
 	for slot := range slots {
 		wg.Add(1)
-		go func(slot int) {
+		go func(slot int) { // goroutine-owner: runPackage(wg.Wait)
 			defer wg.Done()
 			spec := "./" + filepath.ToSlash(strings.TrimPrefix(slots[slot], root+string(filepath.Separator)))
 			for index := range queue {
