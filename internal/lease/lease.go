@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/zzjcool/anotify/internal/store"
@@ -52,6 +53,9 @@ type Sweeper struct {
 	StatsInterval time.Duration
 	statsMu       sync.Mutex
 	lastStatsAt   int64
+
+	requeuedTotal  atomic.Int64
+	abandonedTotal atomic.Int64
 }
 
 func NewSweeper(db *store.DB, logger *slog.Logger) *Sweeper {
@@ -90,6 +94,8 @@ func (s *Sweeper) RunOnce(ctx context.Context, now int64) (Report, error) {
 	requeued, abandoned, err := s.db.RecoverLostLeasesTracking(ctx, now)
 	report.LeasesRequeued = requeued
 	report.LeasesAbandoned = len(abandoned)
+	s.requeuedTotal.Add(int64(requeued))
+	s.abandonedTotal.Add(int64(len(abandoned)))
 	if err != nil {
 		runErr = errors.Join(runErr, fmt.Errorf("lease: 回收过期租约: %w", err))
 	}

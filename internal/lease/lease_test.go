@@ -786,3 +786,43 @@ func TestRunOnceStatsMaintenanceHonorsInterval(t *testing.T) {
 		t.Fatalf("默认周期应为 6h（周期内不重复维护）: lastStatsAt=%d want %d", def.lastStatsAt, now)
 	}
 }
+
+func TestCountersAccumulateRequeuedAndAbandoned(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	now := store.Now()
+	sweeper := NewSweeper(f.db, nil)
+	if got := sweeper.Counters(); got.Requeued != 0 || got.Abandoned != 0 {
+		t.Fatalf("新构造的巡检器计数必须为 0：%+v", got)
+	}
+
+	forced := f.capability(t, "once", false, 1)
+	abandonTask := f.runningTask(t, forced, now)
+	running, err := f.db.GetTask(ctx, f.ns.ID, abandonTask.ID)
+	if err != nil || running.LeaseUntil == nil {
+		t.Fatalf("读 running 任务: %+v err=%v", running, err)
+	}
+	if _, err := sweeper.RunOnce(ctx, *running.LeaseUntil+1); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	if got := sweeper.Counters(); got.Abandoned != 1 || got.Requeued != 0 {
+		t.Fatalf("终局放弃必须计入 Abandoned：%+v", got)
+	}
+
+	retryable := f.capability(t, "script", false, 3)
+	requeueTask := f.runningTask(t, retryable, store.Now())
+	if _, err := f.db.Exec(`UPDATE tasks SET lease_until = ? WHERE id = ?`, store.Now()-1, requeueTask.ID); err != nil {
+		t.Fatalf("过期租约: %v", err)
+	}
+	if _, err := sweeper.RunOnce(ctx, store.Now()); err != nil {
+		t.Fatalf("第二轮 RunOnce: %v", err)
+	}
+	got := sweeper.Counters()
+	if got.Requeued != 1 || got.Abandoned != 1 {
+		t.Fatalf("重排必须计入 Requeued 且不重置 Abandoned（单调累计）：%+v", got)
+	}
+	var nilSweeper *Sweeper
+	if got := nilSweeper.Counters(); got.Requeued != 0 || got.Abandoned != 0 {
+		t.Fatalf("nil 巡检器必须零值：%+v", got)
+	}
+}

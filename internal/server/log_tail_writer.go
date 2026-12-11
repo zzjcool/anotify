@@ -54,6 +54,13 @@ func (w *logTailWriter) Submit(tail store.TaskLogTail) {
 	}
 }
 
+func (w *logTailWriter) Stats() inflight.Stats {
+	if w == nil || w.tails == nil {
+		return inflight.Stats{}
+	}
+	return w.tails.Stats()
+}
+
 func (w *logTailWriter) next() (store.TaskLogTail, bool) {
 	_, tail, ok := w.tails.TakeOldest()
 	return tail, ok

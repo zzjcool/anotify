@@ -175,6 +175,12 @@ export const ENV_DOCS = [
 		origin: "hub",
 	},
 	{
+		name: "ANOTIFY_METRICS_TOKEN",
+		def: "空（只放行回环来源）",
+		desc: "`/metrics` 的 Bearer token（#1173）：默认只允许回环来源读取（正文含节点标识）；跨机/容器外剪取时设它，并在 scraper 上带 `Authorization: Bearer <token>`",
+		origin: "hub",
+	},
+	{
 		name: "ANOTIFY_BOOT_ID",
 		def: "空（启动时随机 16 位十六进制）",
 		desc: "本次启动的身份标识（内部用）；只有需要跨重启保持同一身份时才固定它",
