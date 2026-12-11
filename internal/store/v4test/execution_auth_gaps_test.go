@@ -224,8 +224,9 @@ func TestExecutionGapsCompleteResultRejections(t *testing.T) {
 	if err != nil || leaseRow.LeaseUntil == nil {
 		t.Fatalf("read lease: %+v err=%v", leaseRow, err)
 	}
-	if _, err := db.Exec(`UPDATE tasks SET lease_until=? WHERE id=?`, *leaseRow.LeaseUntil, expired.ID); err != nil {
-		t.Fatalf("pin lease: %v", err)
+	expiredAt := *leaseRow.LeaseUntil - 1
+	if _, err := db.Exec(`UPDATE tasks SET lease_until=? WHERE id=?`, expiredAt, expired.ID); err != nil {
+		t.Fatalf("expire lease: %v", err)
 	}
 	if _, err := db.CompleteTaskClassifiedAuthorized(ctx, auth, expired.ID, expiredAttempt, expiredLease, *leaseRow.LeaseUntil,
 		store.TaskResult{Phase: store.TaskSucceeded}); !errors.Is(err, store.ErrLeaseMismatch) {

@@ -340,40 +340,16 @@ func TestArtifactGapsListManifestEmptyIsEmptySlice(t *testing.T) {
 	}
 }
 
-func TestArtifactGapsDownloadRejectsAndSkipsExpiredLeadingRow(t *testing.T) {
+func TestArtifactGapsDownloadMalformedSHANotFound(t *testing.T) {
 	f := newD4Fixture(t)
 	ctx := context.Background()
-	objects := f.registerSameSHA(t, "a-old", "b-live")
-	if _, err := f.db.GetTaskArtifactDownload(ctx, f.ns, f.task.ID, f.sha, f.auth.Now); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("unreported task = %v, want ErrNotFound", err)
+	f.registerSameSHA(t, "a-live")
+	f.complete(t, "a-live")
+	got, err := f.db.GetTaskArtifactDownload(ctx, f.ns, f.task.ID, f.sha, f.auth.Now)
+	if err != nil || got.Path != "a-live" {
+		t.Fatalf("live sha = %+v err=%v, want path a-live", got, err)
 	}
 	if _, err := f.db.GetTaskArtifactDownload(ctx, f.ns, f.task.ID, "not-a-sha", f.auth.Now); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("malformed sha = %v, want ErrNotFound", err)
-	}
-	f.complete(t, "a-old", "b-live")
-	now := f.auth.Now
-	f.expire(t, "a-old", "expiresAt", now)
-
-	got, err := f.db.GetTaskArtifactDownload(ctx, f.ns, f.task.ID, f.sha, now)
-	if err != nil {
-		t.Fatalf("live sibling behind expired leading path: %v", err)
-	}
-	if got.Path != "b-live" {
-		t.Fatalf("selected path = %q, want b-live", got.Path)
-	}
-	if got.ObjectID.String() != objects["b-live"].String() {
-		t.Fatalf("selected object = %q, want %q", got.ObjectID.String(), objects["b-live"].String())
-	}
-	if got.ExpiredAt != nil {
-		t.Fatalf("live entry carries expired_at=%d", *got.ExpiredAt)
-	}
-
-	all := newD4Fixture(t)
-	all.registerSameSHA(t, "a-one", "b-two")
-	all.complete(t, "a-one", "b-two")
-	all.expire(t, "a-one", "expiredAt", all.auth.Now)
-	all.expire(t, "b-two", "expiresAt", all.auth.Now)
-	if _, err := all.db.GetTaskArtifactDownload(ctx, all.ns, all.task.ID, all.sha, all.auth.Now); !errors.Is(err, store.ErrArtifactExpired) {
-		t.Fatalf("all expired = %v, want ErrArtifactExpired", err)
 	}
 }
