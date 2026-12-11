@@ -26,6 +26,7 @@ export const GUARD_SELFTESTS = [
 	{ script: "scripts/check-examples.mjs", mode: "self-test", target: "check-examples" },
 	{ script: "scripts/check-fuzz.mjs", mode: "self-test", target: "check-fuzz" },
 	{ script: "scripts/check-globals.mjs", mode: "self-test", target: "check-globals" },
+	{ script: "scripts/check-error-envelopes.mjs", mode: "self-test", target: "check-error-envelopes" },
 	{ script: "scripts/check-graph-access.mjs", mode: "self-test", target: AGGREGATE_TARGET },
 	{ script: "scripts/check-guards-manifest.mjs", mode: "self-test", target: "check-guard-manifest" },
 	{ script: "scripts/check-i18n-keys.mjs", mode: "self-test", target: "check-i18n-keys" },
@@ -48,6 +49,7 @@ export const GUARD_SELFTESTS = [
 	{ script: "scripts/check_envelope.py", mode: "inline", target: "contract", via: "scripts/check_contract.py" },
 	{ script: "scripts/check_openapi.py", mode: "inline", target: "contract" },
 	{ script: "scripts/lib/direct-run.test.mjs", mode: "node-test", target: AGGREGATE_TARGET },
+	{ script: "scripts/e2e/envelopes.test.mjs", mode: "node-test", target: "test-frontend" },
 ];
 
 export function commandFor(entry) {

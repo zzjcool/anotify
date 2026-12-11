@@ -28,6 +28,7 @@
  *    /v1/events、/v1/tasks、/v1/capabilities 全部 404（没有兼容分支）
  *  keys / 静态缓存：沿用保留域形状（v4 不改）
  */
+import * as E from "../lib/envelopes.mjs";
 import * as H from "../lib/harness.mjs";
 import * as V from "../lib/v4.mjs";
 
@@ -745,6 +746,76 @@ async function main() {
 			JSON.stringify(freshAudit.json),
 		);
 	}
+
+	const specs = E.loadSpecs();
+	H.eq("api/*.yaml 五份全部解析（错误体对账以 spec 为真源）", specs.problems.length, 0);
+	const specOps = E.enumerateOps(specs.docs);
+	H.check("枚举到 api/*.yaml 的 operation（下限 155）", specOps.length >= 155, `ops=${specOps.length}`);
+
+	const envelopeRows = [
+		["POST 建能力 body 空对象", "post", V.P.capabilities(NS), 400, { session, body: {} }],
+		["POST 建能力 未知字段", "post", V.P.capabilities(NS), 400, { session, body: { ...V.capabilityBody({ name: "envelope-probe", run: V.MIN_RUN }), bogusField: 1 } }],
+		["GET 不存在的能力", "get", V.P.capability(NS, "no-such-cap"), 404, { session }],
+		["POST 建源 空对象", "post", V.P.sources(NS), 400, { session, body: {} }],
+		["POST 建源 未知字段", "post", V.P.sources(NS), 400, { session, body: { ...V.sourceBody({ name: "envelope-probe", kind: "manual", config: {}, targets: [] }), bogus: 1 } }],
+		["DELETE 源 缺 resourceVersion", "delete", V.P.source(NS, "no-such-src"), 400, { session }],
+		["GET 不存在的节点", "get", V.P.node("no-such-node"), 404, { session }],
+		["GET 能力列表 limit 非法", "get", V.P.capabilities(NS) + "?limit=abc", 400, { session }],
+		["POST 源 YAML 语法错", "post", V.P.sources(NS) + "/yaml", 400, { session, body: { yaml: "a: [\n" } }],
+		["POST 能力 YAML 语法错", "post", V.P.capabilities(NS) + "/yaml", 400, { session, body: { yaml: "a: [\n" } }],
+		["PUT 不存在节点的 YAML", "put", V.P.node("no-such-node") + "/yaml", 400, { session, body: { yaml: "x: 1\n" } }],
+		["POST 登录（passkey）缺参数", "post", "/v1/auth/login", 401, { body: {} }],
+		["POST 注册（passkey）缺字段 / 注册关闭", "post", "/v1/auth/register", [400, 403], { body: {} }],
+		["GET keys 匿名", "get", "/v1/keys", 401, {}],
+	];
+	let envelopeRowsChecked = 0;
+	let envelopeRowsPassed = 0;
+	for (const [label, method, url, expectedStatus, opts] of envelopeRows) {
+		const res = await H.req(B, url, { ...opts, method: method.toUpperCase() });
+		const entry = E.matchOp(specOps, method, url);
+		if (!entry) {
+			H.bad(`${label}：spec 里没有 ${method.toUpperCase()} ${url}`);
+			continue;
+		}
+		const f = E.envelopeFindings({ docs: specs.docs, op: entry.op, file: entry.file, status: res.status, body: res.json });
+		const want = Array.isArray(expectedStatus) ? expectedStatus : [expectedStatus];
+		const rowOk = want.includes(res.status) && f.ok;
+		H.check(
+			`${label} → ${want.join("|")} 且正文是 spec 声明的 ${f.family || "未声明"} 信封`,
+			rowOk,
+			`${res.status} ${String(res.text).slice(0, 140)} ${f.detail}`,
+		);
+		envelopeRowsChecked++;
+		if (rowOk) envelopeRowsPassed++;
+	}
+	H.check(
+		"写路径错误体逐行覆盖（下限 14 行；每行都执行并按该行钉的状态码通过）",
+		envelopeRows.length >= 14 && envelopeRowsChecked === envelopeRows.length && envelopeRowsPassed >= 14,
+		`rows=${envelopeRowsChecked}/${envelopeRows.length} passed=${envelopeRowsPassed}`,
+	);
+
+	const anonOps = specOps.filter((o) => E.requiresAuth(o.op) && o.op.responses?.["401"]);
+	let anonProbes = 0;
+	let anonPassed = 0;
+	for (const entry of anonOps) {
+		const url = E.probePath(entry.path, { namespace: NS });
+		const res = await H.req(B, url, { method: entry.method.toUpperCase() });
+		const matched = E.matchOp(specOps, entry.method, url) || entry;
+		const f = E.envelopeFindings({ docs: specs.docs, op: matched.op, file: matched.file, status: res.status, body: res.json });
+		const probeOk = res.status === 401 && f.ok;
+		H.check(
+			`匿名 ${entry.method.toUpperCase()} ${entry.path} → 401 且正文是 ${f.family || "未声明"} 信封`,
+			probeOk,
+			`${res.status} ${String(res.text).slice(0, 120)} ${f.detail}`,
+		);
+		anonProbes++;
+		if (probeOk) anonPassed++;
+	}
+	H.check(
+		"匿名逐端点错误体对账覆盖面（实际执行且通过 ≥134 个端点，一条不少）",
+		anonProbes === anonOps.length && anonProbes >= 134 && anonPassed >= 134,
+		`probes=${anonProbes}/${anonOps.length} passed=${anonPassed}`,
+	);
 
 	const passed = H.summary("api_contract");
 	server.stop();

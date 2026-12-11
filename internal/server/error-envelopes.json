@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "why": "每个 internal/server 文件允许用哪一族错误信封（auth = AuthError {error} / status = Status 六键 / nodeUpload = A1 动作文档 {error:<协议码>}）。守卫 scripts/check-error-envelopes.mjs 扫 writeErr( / writeAPIError( / writeStatus( 等调用点，未登记的新文件、登记与实际不符、登记了却一条都没扫到都判红（#1165）。",
+  "families": {
+    "auth": {
+      "schema": "AuthError",
+      "outlets": ["writeErr", "writeInternal", "writeReadJSONErr"]
+    },
+    "status": {
+      "schema": "Status",
+      "outlets": ["writeAPIError", "writeStatus", "writeStatusDoc"]
+    },
+    "nodeUpload": {
+      "schema": "NodeUploadError",
+      "outlets": ["writeArtifactActionError"]
+    }
+  },
+  "files": {
+    "internal/server/admin_handlers.go": { "family": "auth" },
+    "internal/server/agent_binary.go": { "family": "status" },
+    "internal/server/api_cas.go": { "family": "status" },
+    "internal/server/api_status.go": { "family": "status" },
+    "internal/server/artifact_download.go": { "family": "status" },
+    "internal/server/artifact_support.go": {
+      "family": "nodeUpload",
+      "why": "A1 上行动作文档：节点侧 upload.go 只解析 {\"error\":\"<code>\"}，套 Status 会让 400/409/413 在节点侧降级成 transport"
+    },
+    "internal/server/artifact_upload.go": {
+      "family": "nodeUpload",
+      "why": "产物上传端点的错误体是 A1 封闭码（api/resource.yaml 的 NodeUploadError），不是资源域 Status"
+    },
+    "internal/server/auth_handlers.go": { "family": "auth" },
+    "internal/server/cli_auth_handlers.go": { "family": "auth" },
+    "internal/server/decision.go": { "family": "status" },
+    "internal/server/handlers.go": { "family": "auth" },
+    "internal/server/node_capability.go": { "family": "status" },
+    "internal/server/passkey_enroll_handlers.go": { "family": "auth" },
+    "internal/server/ratelimit.go": { "family": "auth" },
+    "internal/server/registration_policy.go": { "family": "auth" },
+    "internal/server/resource_capability.go": { "family": "status" },
+    "internal/server/resource_credential.go": { "family": "status" },
+    "internal/server/resource_event_ingest.go": { "family": "status" },
+    "internal/server/resource_event_replay.go": { "family": "status" },
+    "internal/server/resource_namespace.go": { "family": "status" },
+    "internal/server/resource_namespace_yaml.go": { "family": "status" },
+    "internal/server/resource_node.go": { "family": "status" },
+    "internal/server/resource_node_reclaim.go": { "family": "status" },
+    "internal/server/resource_node_yaml.go": { "family": "status" },
+    "internal/server/resource_playbook.go": { "family": "status" },
+    "internal/server/resource_playbook_restore.go": { "family": "status" },
+    "internal/server/resource_source.go": { "family": "status" },
+    "internal/server/resource_task.go": { "family": "status" },
+    "internal/server/resource_yaml.go": { "family": "status" },
+    "internal/server/retained_reads.go": { "family": "status" },
+    "internal/server/security.go": { "family": "auth" },
+    "internal/server/stepup.go": { "family": "auth" }
+  }
+}
