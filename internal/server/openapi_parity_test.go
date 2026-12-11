@@ -28,10 +28,10 @@ package server
 // `unpairedSchemas` / 三张 status 例外表）**过期即红**：某条例外不再需要（两边都有了 /
 // 都没有了 / spec 里那条 operation 没了 / 基线期望已经与例外同向）就失败，防止例外变成
 // 永久后门。
-// - **每个 component schema 都有归属**（F1）：230 个 schema 必须要么在 `parityPairs` 里，
+// - **每个 component schema 都有归属**（F1）：必须要么在 `parityPairs` 里，
 // 要么被某对 pair 顺着 `$ref` 递归比对到（`schemaReachability` 的真实可达集），要么在
 // `unpairedSchemas` 里（理由 + 源码证人）。Go 侧形状可以直接反射具名类型，也可以从
-// handler 源码里读（`goWire`：`writeJSON` 的 map 字面量 / 函数内的匿名 struct）。
+// handler 源码里读（`goWire`：`writeJSON` 的 map 字面量 / 函数内的匿名 struct）。实测 285 个 schema @count go test ./internal/server -run TestOpenAPIParityDTOFields -count=1 -v
 // - **宽投影不许静默退出比对**（F3）：`additionalProperties` 的 schema 必须登记在
 // `wideSchemas`（理由 + 证人），未登记 = 红；证人符号消失 = 红。
 // - **注册语句里有真实中间件**（F4）：adminSession / consoleKey / nodeToken 三种方案靠
@@ -124,9 +124,9 @@ const (
 	// parityPairsFloor 是 parityPairs() 的对数（历史区间见 git log）。
 	parityPairsFloor = 225
 	// bareMountFloor 是 bareMountSpec() 的条目数。
-	bareMountFloor = 25
+	bareMountFloor = 27
 	// muxPatternCount 是静态收集到的真实 mux pattern 总数（含裸挂载与兜底），历史见提交信息。
-	muxPatternCount = 147
+	muxPatternCount = 149
 	// bareOpFloor 是裸挂载表登记的 spec operation 总数。
 	bareOpFloor = 34
 	// specSchemaFloor 是五份 spec 的 components.schemas 总数（历史区间见 git log）。
@@ -2523,6 +2523,14 @@ func bareMountSpec() []bareMountEntry {
 		{
 			Pattern: "/health",
 			Reason:  "显式排除（g3c §5.5）：健康检查不在五份 spec 内（不属于 /v1 API 面）",
+		},
+		{
+			Pattern: "/readyz",
+			Reason:  "显式排除（#1173）：就绪探针（DB / schema / spool / quick_check）不探业务端点，不在五份 spec 内（不属于 /v1 API 面）；匿名挂载，故按 AGENTS.md §5 带 600/min/IP 限流 + 2 并发闸（每次探针会占一条 sqlite 连接，最长 2s）",
+		},
+		{
+			Pattern: "/metrics",
+			Reason:  "显式排除（#1173）：Prometheus 文本曝露面，供运维剪取，不在五份 spec 内（不属于 /v1 API 面）；正文含节点标识（anotify_ws_session_total），所以默认**只放行回环来源**，跨机剪取必须设 ANOTIFY_METRICS_TOKEN 并带 Authorization: Bearer（同 #624 对 pprof 的判定：ANOTIFY_ADDR 默认全接口，运维面不能裸挂）；另有 600/min/IP 限流",
 		},
 		{
 			Pattern: "/debug/pprof/",
