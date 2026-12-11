@@ -9,12 +9,12 @@
 //   ① 端口上跑着**别人**的服务（返回 200 但没有匹配的 boot）→ 必须拒绝，且报错要点名
 //   ② 端口空闲 → 正常起来，且 /health 回显的 boot 就是本进程的
 //
-// 运行：ANOTIFY_BIN=./anotify node scripts/e2e/harness_selftest.mjs
-// 由 `make ci` 调用（`make e2e` 里也会覆盖到，但那是十几分钟的反馈循环，
-// 这条是秒级，放在 PR 门禁里）。
+// 运行：ANOTIFY_BIN=./anotify node scripts/e2e/harness_selftest.mjs（`make ci` 调用；秒级）
+// 崩溃诊断的选择逻辑（#1194）在 ./crash_diagnosis.test.mjs，这里 import 进来一起跑。
 
 import http from "node:http";
 import { startServer } from "./lib/harness.mjs";
+import "./crash_diagnosis.test.mjs";
 
 const PORT = 6100; // 与 SUITE_PORTS 不重叠；连续 5 个端口会被假服务占满
 const ATTEMPTS = 5;

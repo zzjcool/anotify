@@ -48,6 +48,7 @@ let summaryCalled = false; // summary() 跑到过 = 套件正常收尾
 let resultsWritten = false;
 // 崩溃兜底用的套件名提示（argv 文件名取不到时才用得上）。
 let suiteNameHint = "";
+let pendingCrash = null;
 
 export function ok(name) {
 	passCount++;
@@ -171,6 +172,7 @@ export function writeResults(suiteName, durationMs) {
 		assertions: [...assertions],
 	};
 	if (retryStats) result.retries = retryStats;
+	if (pendingCrash) result.crash = pendingCrash;
 	writeFileSync(path.join(dir, `${suiteName}.json`), JSON.stringify(result, null, 2));
 }
 
@@ -197,35 +199,119 @@ function crashSuiteName() {
 	return suiteNameHint || "unknown_suite";
 }
 
-// crashReason 收集"崩在哪"（#215）：只记一句通用文案等于没诊断信息，
-// 真正要看到的是 「端口 5954 上跑着别的服务（boot=缺失）」这种。
-//
-// 用 uncaughtExceptionMonitor 而**不是** uncaughtException：
-// 后者一旦有监听器，Node 就不再走默认的"打栈 + 退出"，
-// 于是崩溃会被我们静默吞掉、进程挂着不退出 —— 那就把门禁变成永远不红。
-// Monitor 是只读观察者，不改默认行为。
-let crashReason = "";
+// 崩溃原因收集（#215 / #1194）：套件入口都是 `main().catch((e) => { console.error(e); …dump; process.exit(1) })`，
+// 异常被自己接住 → uncaughtExceptionMonitor 不触发，只能拦 console.error。拦截必须「第一条真异常优先」
+// 而不是「最后一次调用优先」：崩路线上异常之后紧跟 server 日志 dump，覆盖后失败名里只剩访问日志。
+// 判据：scripts/e2e/crash_diagnosis.test.mjs；返回 {capture, describe, reset, noteSignal, snapshot}，
+// describe(exitCode).name 即写进 results/<suite>.json 的失败名。
+const CRASH_DUMP_LINE = /^-{3,}(\s|$)/;
+const CRASH_STACK_LINE = /^\s+at\s+\S/;
+const CRASH_ERROR_SHAPE = /(^|\n)\s*(?:[A-Za-z_$][\w$]*)?Error:\s/;
+const CRASH_IGNORED_MAX = 5;
+
+function classifyCrashText(value, text) {
+	if (value instanceof Error) return "exception";
+	const lines = text.split("\n");
+	if (lines.some((l) => CRASH_STACK_LINE.test(l))) return "exception";
+	if (CRASH_ERROR_SHAPE.test(text)) return "exception";
+	if (lines.some((l) => CRASH_DUMP_LINE.test(l.trim()))) return "dump";
+	return "other";
+}
+
+export function createCrashDiagnosis() {
+	let reason = "";
+	let kind = "none";
+	let caughtBy = "none";
+	let signal = "";
+	let ignoredCount = 0;
+	const ignored = [];
+	const head = (t) => String(t).split("\n").filter(Boolean)[0].slice(0, 60);
+	const skip = (k, t) => {
+		ignoredCount++;
+		if (ignored.length < CRASH_IGNORED_MAX) ignored.push({ kind: k, preview: head(t) });
+	};
+	const capture = (value, by = "main().catch") => {
+		const raw =
+			value instanceof Error ? String(value.message || value) : String(value ?? "");
+		// 只留前两行：首行常是「服务启动失败（试 5 个端口均不可用）:」，有信息量的根因在第二行。
+		const text = raw.split("\n").filter(Boolean).slice(0, 2).join(" ⏎ ").slice(0, 300);
+		if (!text) return;
+		const next = classifyCrashText(value, raw);
+		if (!reason) {
+			reason = text;
+			kind = next;
+			caughtBy = next === "exception" ? by : "none";
+			return;
+		}
+		if (next === "exception" && kind !== "exception") {
+			skip(kind, reason);
+			reason = text;
+			kind = next;
+			caughtBy = by;
+			return;
+		}
+		skip(next, raw);
+	};
+	const exitPath = (code) => {
+		const parts = [`退出码 ${code === undefined || code === null ? "未知" : code}`];
+		if (signal) parts.push(`收到 ${signal}`);
+		if (caughtBy === "uncaught") parts.push("未捕获异常（uncaughtException）");
+		else if (caughtBy === "main().catch") parts.push("main().catch 已打印异常");
+		else parts.push("未见异常栈");
+		return parts.join(" / ");
+	};
+	const describe = (code) => {
+		const noException = kind !== "exception";
+		const why = reason ? `${noException ? "无异常信息·" : ""}${reason}` : "无异常信息";
+		let name = `套件异常终止（未跑到 summary，断言数不完整；${exitPath(code)}）：${why}`;
+		if (ignoredCount) {
+			const previews = ignored.map((i) => i.preview).join(" / ");
+			name += `（另有 ${ignoredCount} 条后续输出未采用：${previews}）`;
+		}
+		return {
+			name,
+			reason,
+			kind,
+			caughtBy,
+			signal,
+			noException,
+			exitCode: code ?? null,
+			ignored: [...ignored],
+		};
+	};
+	return {
+		capture,
+		describe,
+		reset: () => {
+			reason = "";
+			kind = "none";
+			caughtBy = "none";
+			signal = "";
+			ignoredCount = 0;
+			ignored.length = 0;
+		},
+		noteSignal: (sig) => {
+			signal = signal || String(sig);
+		},
+		snapshot: () => ({ reason, kind, caughtBy, signal, ignored: [...ignored] }),
+	};
+}
+
+export const crashDiagnosis = createCrashDiagnosis();
+
 process.on("uncaughtExceptionMonitor", (err) => {
-	crashReason = String((err && err.message) || err || "").split(/\n+/).filter(Boolean).slice(0, 2).join(" ⏎ ").slice(0, 300);
+	crashDiagnosis.capture(err, "uncaught");
 });
 
-// 光靠 monitor 不够：本仓库所有套件的入口都是
-//   main().catch((e) => { console.error(e); ...; process.exit(1) })
-// 异常被它们自己接住了，Node 不会发 uncaughtException → monitor 永远不触发，
-// 汇总里就只剩「套件异常终止」这句没有任何信息量的话。
-// 所以再拦一层 console.error：抓住"崩之前打印的那一行"。
-// 只在真的崩溃时才会用到它（正常收尾不看 crashReason），不会污染结果。
+const crashArg = (args) => {
+	const list = args.filter((a) => a !== undefined && a !== null);
+	return list.find((a) => classifyCrashText(a, a instanceof Error ? "" : String(a)) === "exception") ?? list[0];
+};
+
 const origConsoleError = console.error.bind(console);
 console.error = (...args) => {
 	try {
-		const first = args.find((a) => a !== undefined && a !== null);
-		const text =
-			first instanceof Error ? first.message : String(first ?? "");
-		if (text) {
-			// 只留前两行：第一行往往是"服务启动失败（试 5 个端口均不可用）:"，
-			// 真正有信息量的「端口 5954 上跑着别的服务（boot=缺失）」在第二行。
-			crashReason = text.split(/\n+/).filter(Boolean).slice(0, 2).join(" ⏎ ").slice(0, 300);
-		}
+		crashDiagnosis.capture(crashArg(args));
 	} catch {
 		/* 记录失败不影响日志输出 */
 	}
@@ -233,16 +319,30 @@ console.error = (...args) => {
 };
 
 let crashHookInstalled = false;
+let crashHookDisabled = false;
+
+export function markCleanExit() {
+	crashHookDisabled = true;
+}
+
 function installCrashResultsHook() {
 	if (crashHookInstalled) return;
 	crashHookInstalled = true;
-	process.on("exit", () => {
-		if (summaryCalled || resultsWritten) return; // 正常收尾，不插手
-		const why = crashReason ? `：${crashReason}` : "";
-		const name = `套件异常终止（未跑到 summary，断言数不完整）${why}`;
+	process.on("exit", (code) => {
+		if (crashHookDisabled || summaryCalled || resultsWritten) return;
+		const d = crashDiagnosis.describe(code);
 		failCount++;
-		failures.push(name);
-		assertions.push({ name, pass: false, detail: crashReason || "见本次运行的 stderr 异常栈" });
+		failures.push(d.name);
+		assertions.push({ name: d.name, pass: false, detail: d.reason || "见本次运行的 stderr 异常栈" });
+		pendingCrash = {
+			reason: d.reason,
+			kind: d.kind,
+			caughtBy: d.caughtBy,
+			signal: d.signal,
+			noException: d.noException,
+			exitCode: d.exitCode,
+			ignored: d.ignored,
+		};
 		try {
 			writeResults(crashSuiteName(), stopTimer());
 		} catch {
@@ -737,8 +837,8 @@ function installExitHook() {
 	};
 	// exit 只能做同步操作，正好 kill 是同步的
 	process.on("exit", killAll);
-	process.on("SIGTERM", () => { killAll(); process.exit(1); });
-	process.on("SIGINT", () => { killAll(); process.exit(1); });
+	process.on("SIGTERM", () => { crashDiagnosis.noteSignal("SIGTERM"); killAll(); process.exit(1); });
+	process.on("SIGINT", () => { crashDiagnosis.noteSignal("SIGINT"); killAll(); process.exit(1); });
 }
 
 // ---------- 服务生命周期 ----------
