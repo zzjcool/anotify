@@ -164,30 +164,6 @@ function sessionFromSetCookie(raw) {
 	return m ? m[1] : null;
 }
 
-// goto 的 ERR_ABORTED 重试。
-//
-// 为什么需要：登出后页面上还在跑的客户端守卫（partials.js 的 api() 401）会自己
-// 跳 login.html?next=…，与套件紧随其后的 page.goto 撞车时，Chrome 会把**前一次**
-// 导航 abort 掉（net::ERR_ABORTED）。这不是产品 bug，也不是断言该让步的地方——
-// 只对这一个错误重试，其它导航失败（404 / 连接失败）照常抛。
-async function goto(url, opts = {}) {
-	// 先等当前文档 load 完成：上一次导航（登录成功后的 navigate、受保护页守卫）
-	// 还在进行时直接 goto，会把那次导航 abort 掉；Chrome 的跨文档 View Transition
-	// 会把被 abort 的过渡报成 pageerror（"Transition was skipped. Navigation aborted"）。
-	// 等 load 是幂等的（已 load 立即返回），不改变任何断言。
-	await page.waitForLoadState("load").catch(() => {});
-	for (let attempt = 0; attempt < 3; attempt++) {
-		try {
-			await page.goto(url, { waitUntil: "load", ...opts });
-			return;
-		} catch (e) {
-			const msg = String((e && e.message) || e);
-			if (!msg.includes("ERR_ABORTED") || attempt === 2) throw e;
-			await page.waitForTimeout(300);
-		}
-	}
-}
-
 // fillStable 稳定地填密码弹层：Chrome 的密码管理器会与 fill 抢同一个字段
 // （实测：current-password 被自动填充/改写、new-password 被异步清空），
 // 单次 fill 之后回读可能拿到的不是我们写的值。这里「填 → 回读 → 不一致再填」，
@@ -292,7 +268,7 @@ async function main() {
 		if (/AbortError: Transition was skipped/.test(String(e))) return;
 		pageErrors.push(`${String(e)} @ ${page.url()}`);
 	});
-	await goto(server.base + "/login.html");
+	await H.gotoStable(page, server.base + "/login.html");
 	cdp = await ctx.newCDPSession(page);
 	await cdp.send("WebAuthn.enable");
 	await cdp.send("WebAuthn.addVirtualAuthenticator", {
@@ -333,7 +309,7 @@ async function main() {
 	);
 
 	// ---------- 4. UI：安全页设置密码 ----------
-	await goto(server.base + "/security.html");
+	await H.gotoStable(page, server.base + "/security.html");
 	await H.waitForAppReady(page, "workspace", { dataAnchor: "#password-status" });
 	let statusText = await waitForText("#password-status", "未设置");
 	H.check(
@@ -420,7 +396,7 @@ async function main() {
 		401,
 	);
 
-	await goto(server.base + "/login.html");
+	await H.gotoStable(page, server.base + "/login.html");
 	await H.waitForAppReady(page, "login");
 	// #381：首次访问（本浏览器没有本站登录记录）+ 401 时，登录页默认落在「注册」
 	// tab（见 web-src/pages/login.html 的 applyFirstRunDefault）。这里要测的是密码
@@ -510,7 +486,7 @@ async function main() {
 		).status,
 		200,
 	);
-	await goto(server.base + "/login.html");
+	await H.gotoStable(page, server.base + "/login.html");
 	H.eq(
 		"Passkey 登录仍然 → 200（两套模型并存）",
 		await webauthnLogin(username),
@@ -524,7 +500,7 @@ async function main() {
 	);
 
 	// ---------- 8. UI：安全页改密码（修改态必须填当前密码） ----------
-	await goto(server.base + "/security.html");
+	await H.gotoStable(page, server.base + "/security.html");
 	await H.waitForAppReady(page, "workspace", { dataAnchor: "#password-status" });
 	statusText = await waitForText("#password-status", "已设置");
 	H.check(
@@ -694,7 +670,7 @@ async function main() {
 		method: "POST",
 	});
 
-	await goto(server.base + "/login.html");
+	await H.gotoStable(page, server.base + "/login.html");
 	await H.waitForAppReady(page, "login");
 	await page.click("#tab-signup");
 	await page.waitForSelector("#signup-panel:not(.hidden)", { timeout: 5000 });
@@ -939,7 +915,7 @@ async function main() {
 	// 以前只有 Go 的软件认证器覆盖，解码回归发现不了（#886 review #3）。
 	{
 		const stepupUser = "stepup_" + Date.now();
-		await goto(server.base + "/login.html");
+		await H.gotoStable(page, server.base + "/login.html");
 		H.eq(
 			"#598⑤ 注册一个无密码、有 Passkey 的账号",
 			await webauthnRegister(stepupUser),
@@ -948,7 +924,7 @@ async function main() {
 		const stepupSess = await cookieVal();
 		H.check("#598⑤ 注册后会话 Cookie 已建立", !!stepupSess);
 
-		await goto(server.base + "/security.html");
+		await H.gotoStable(page, server.base + "/security.html");
 		await H.waitForAppReady(page, "workspace", { dataAnchor: "#password-status" });
 		await waitForText("#password-status", "未设置");
 		const pkLoaded = await page

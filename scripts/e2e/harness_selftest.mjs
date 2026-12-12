@@ -15,6 +15,7 @@
 import http from "node:http";
 import { startServer } from "./lib/harness.mjs";
 import "./crash_diagnosis.test.mjs";
+import "./goto_stable.test.mjs";
 
 const PORT = 6100; // 与 SUITE_PORTS 不重叠；连续 5 个端口会被假服务占满
 const ATTEMPTS = 5;

@@ -656,6 +656,61 @@ export async function waitForUrl(page, pattern, timeout = 8000) {
 	return last;
 }
 
+const NAVIGATION_INTERRUPTED = /is interrupted by another navigation|ERR_ABORTED/;
+
+function documentKey(url) {
+	try {
+		const u = new URL(url);
+		return u.origin + (u.pathname === "/index.html" ? "/" : u.pathname);
+	} catch {
+		return "";
+	}
+}
+
+async function settledUrl(page, before, deadline, quietMs) {
+	let seen = "";
+	let since = Date.now();
+	while (Date.now() < deadline) {
+		let now = "";
+		try {
+			now = page.url();
+		} catch {
+			now = "";
+		}
+		if (now !== seen) {
+			seen = now;
+			since = Date.now();
+		}
+		const ready = await page.evaluate(() => document.readyState).catch(() => "");
+		if (seen && seen !== before && ready && ready !== "loading" && Date.now() - since >= quietMs) {
+			return seen;
+		}
+		await new Promise((r) => setTimeout(r, 50));
+	}
+	return seen;
+}
+
+export async function gotoStable(page, url, opts = {}) {
+	const { attempts = 3, settleMs = 8000, quietMs = 250, ...gotoOpts } = opts;
+	const deadline = Date.now() + settleMs;
+	const target = documentKey(url);
+	await page.waitForLoadState("load").catch(() => false);
+	let interruption = null;
+	for (let attempt = 0; attempt < attempts; attempt++) {
+		const before = page.url();
+		try {
+			await page.goto(url, { waitUntil: "domcontentloaded", ...gotoOpts });
+			return page.url();
+		} catch (e) {
+			if (!NAVIGATION_INTERRUPTED.test(String((e && e.message) || e))) throw e;
+			interruption = e;
+		}
+		const landed = await settledUrl(page, before, deadline, quietMs);
+		if (landed && documentKey(landed) === target) return landed;
+	}
+	throw interruption;
+}
+
 export async function waitForAppReady(page, pageType, opts = {}) {
 	const timeout = 10000;
 	try {
