@@ -667,48 +667,59 @@ function documentKey(url) {
 	}
 }
 
+async function currentUrl(page) {
+	try {
+		return page.url();
+	} catch {
+		return "";
+	}
+}
+
 async function settledUrl(page, before, deadline, quietMs) {
+	const started = Date.now();
 	let seen = "";
-	let since = Date.now();
+	let since = started;
 	while (Date.now() < deadline) {
-		let now = "";
-		try {
-			now = page.url();
-		} catch {
-			now = "";
-		}
+		const now = await currentUrl(page);
 		if (now !== seen) {
 			seen = now;
 			since = Date.now();
 		}
 		const ready = await page.evaluate(() => document.readyState).catch(() => "");
-		if (seen && seen !== before && ready && ready !== "loading" && Date.now() - since >= quietMs) {
+		const quiet = Date.now() - since >= quietMs;
+		const moved = seen && seen !== before;
+		if (seen && ready && ready !== "loading" && quiet && (moved || Date.now() - started >= quietMs)) {
 			return seen;
 		}
 		await new Promise((r) => setTimeout(r, 50));
 	}
-	return seen;
+	return "";
 }
 
 export async function gotoStable(page, url, opts = {}) {
 	const { attempts = 3, settleMs = 8000, quietMs = 250, ...gotoOpts } = opts;
 	const deadline = Date.now() + settleMs;
+	const left = () => deadline - Date.now();
 	const target = documentKey(url);
-	await page.waitForLoadState("load").catch(() => false);
 	let interruption = null;
-	for (let attempt = 0; attempt < attempts; attempt++) {
-		const before = page.url();
+	let landed = "";
+	await page.waitForLoadState("load", { timeout: Math.max(1, left()) }).catch(() => false);
+	for (let attempt = 0; attempt < attempts && left() > 0; attempt++) {
+		if (left() < quietMs) break;
+		const before = await currentUrl(page);
 		try {
-			await page.goto(url, { waitUntil: "domcontentloaded", ...gotoOpts });
-			return page.url();
+			await page.goto(url, { waitUntil: "domcontentloaded", ...gotoOpts, timeout: Math.max(1, left()) });
 		} catch (e) {
 			if (!NAVIGATION_INTERRUPTED.test(String((e && e.message) || e))) throw e;
 			interruption = e;
 		}
-		const landed = await settledUrl(page, before, deadline, quietMs);
-		if (landed && documentKey(landed) === target) return landed;
+		landed = await settledUrl(page, before, deadline, quietMs);
+		if (!landed || documentKey(landed) !== target) continue;
+		await page.waitForLoadState("load", { timeout: Math.max(1, left()) }).catch(() => false);
+		landed = await currentUrl(page);
+		if (documentKey(landed) === target) return landed;
 	}
-	throw interruption;
+	throw interruption || new Error(`page.goto: ${settleMs}ms 预算内没有落定到 ${target}（最后停在 ${landed || "未落定的页面"}）`);
 }
 
 export async function waitForAppReady(page, pageType, opts = {}) {
