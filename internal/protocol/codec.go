@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"sync"
 	"time"
 )
 
@@ -124,6 +125,35 @@ func Decode(data []byte) (any, error) {
 	return target, nil
 }
 
+var (
+	timeType = reflect.TypeOf(time.Time{})
+
+	timeFieldMu   sync.RWMutex
+	timeFieldIdxs = map[reflect.Type][]int{}
+)
+
+func timeFieldsOf(typ reflect.Type) []int {
+	timeFieldMu.RLock()
+	cached, ok := timeFieldIdxs[typ]
+	timeFieldMu.RUnlock()
+	if ok {
+		return cached
+	}
+	idx := make([]int, 0, 2)
+	for i := 0; i < typ.NumField(); i++ {
+		if field := typ.Field(i); field.PkgPath == "" && field.Type == timeType {
+			idx = append(idx, i)
+		}
+	}
+	timeFieldMu.Lock()
+	defer timeFieldMu.Unlock()
+	if cached, ok := timeFieldIdxs[typ]; ok {
+		return cached
+	}
+	timeFieldIdxs[typ] = idx
+	return idx
+}
+
 func checkFrameTimes(frameType string, frame any) error {
 	v := reflect.ValueOf(frame)
 	if v.Kind() != reflect.Pointer || v.IsNil() {
@@ -132,17 +162,10 @@ func checkFrameTimes(frameType string, frame any) error {
 	if v = v.Elem(); v.Kind() != reflect.Struct {
 		return nil
 	}
-	for i := 0; i < v.NumField(); i++ {
-		field := v.Field(i)
-		if !field.CanInterface() {
-			continue
-		}
-		at, ok := field.Interface().(time.Time)
-		if !ok {
-			continue
-		}
-		if utc := at.UTC(); utc.Year() < 0 || utc.Year() > 9999 {
-			return fmt.Errorf("protocol: 解码 %s: 字段 %s 的时刻 %s 的 UTC 年份超出 [0,9999]，编码不出 RFC3339", frameType, v.Type().Field(i).Name, utc)
+	typ := v.Type()
+	for _, i := range timeFieldsOf(typ) {
+		if utc := v.Field(i).Interface().(time.Time).UTC(); utc.Year() < 0 || utc.Year() > 9999 {
+			return fmt.Errorf("protocol: 解码 %s: 字段 %s 的时刻 %s 的 UTC 年份超出 [0,9999]，编码不出 RFC3339", frameType, typ.Field(i).Name, utc)
 		}
 	}
 	return nil
