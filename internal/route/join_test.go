@@ -22,11 +22,20 @@ type joinFixture struct {
 
 func newJoinFixture(t *testing.T, policy string, collectorParams string) *joinFixture {
 	t.Helper()
+	return newJoinFixtureTo(t, policy, "collector", collectorParams)
+}
+
+func newJoinFixtureTo(t *testing.T, policy, to string, collectorParams string) *joinFixture {
+	t.Helper()
 	db := testDB(t)
 	ns := testNamespace(t, db)
+	next := []string{"collector"}
+	if to != "collector" {
+		next = append(next, to)
+	}
 	producer := testCapability(t, db, ns.ID, "producer", 1, capOpts{
-		Next: []string{"collector"},
-		Join: &artifact.Join{Policy: policy, To: "collector"},
+		Next: next,
+		Join: &artifact.Join{Policy: policy, To: to},
 	})
 	if collectorParams == "" {
 		collectorParams = `{"type":"object"}`
@@ -343,5 +352,31 @@ func TestDispatchJoinPayloadTooLargeIsTerminal(t *testing.T) {
 	}
 	if !strings.Contains(detail, "params too large") {
 		t.Fatalf("观察行没说明原因: %q", detail)
+	}
+}
+
+func TestDispatchJoinUnresolvedTargetRecordsFailure(t *testing.T) {
+	f := newJoinFixtureTo(t, "all_settled", "ghost", "")
+	child := f.emitChild(t, `{}`)
+	f.phase(t, child, store.TaskSucceeded)
+	f.phase(t, f.parent.ID, store.TaskSucceeded)
+
+	if err := f.router.DispatchJoin(testCtx(), f.parent.ID); err != nil {
+		t.Fatalf("DispatchJoin: %v", err)
+	}
+	if aggregate := f.aggregate(t); aggregate != nil {
+		t.Fatalf("目标解析不到不该建汇聚任务: %s", aggregate.ID)
+	}
+	var failed []*store.Task
+	for _, task := range traceTasks(t, f.db, f.namespace.ID, f.parent.TraceID) {
+		if task.Phase == store.TaskFailed && task.Capability == "ghost" {
+			failed = append(failed, task)
+		}
+	}
+	if len(failed) != 1 {
+		t.Fatalf("解析不到的扇入目标必须落 1 条失败事实，得到 %d 条", len(failed))
+	}
+	if failed[0].Error != protocol.ReasonDownstreamMissing {
+		t.Fatalf("失败原因 = %q，want %q", failed[0].Error, protocol.ReasonDownstreamMissing)
 	}
 }
