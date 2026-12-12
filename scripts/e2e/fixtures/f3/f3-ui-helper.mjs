@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
+import { gotoStable } from "../../lib/harness.mjs";
 import { openDriver } from "./f3-driver.mjs";
 
 export const LANGS = Object.freeze(["zh-CN", "en", "ja", "es"]);
@@ -142,11 +143,18 @@ const authFlag = async (d, guest, member) => {
   if (guest) await greetGuest(d); if (member) await greetMember(d);
 };
 
+export const LOGIN_LANDED = /\/login\.html(\?|$)/;
+export async function gotoGuarded(page, url, opts = {}) {
+  return gotoStable(page, url, { expect: LOGIN_LANDED, ...opts });
+}
+
 // One real navigation of one page view; errors are attributed per view.
 export async function gotoPage(d, page, f, lang, { guest = false, member = false } = {}) {
   await authFlag(d, guest, member);
   await d.archive();
-  await d.page.goto(viewUrl(d, page, f, lang, guest), { waitUntil: "domcontentloaded" });
+  const target = viewUrl(d, page, f, lang, guest);
+  if (guest && page !== "login") await gotoGuarded(d.page, target);
+  else await d.page.goto(target, { waitUntil: "domcontentloaded" });
   if (!STANDALONE.includes(page))
     await d.page.waitForFunction(() => !!window.Anotify && !document.querySelector('[aria-busy="true"]'), null, { timeout: 7000 }).catch(() => { /* audit reports the consequence */ });
   else await d.page.waitForFunction(() => document.readyState === "complete", null, { timeout: 8000 }).catch(() => {});

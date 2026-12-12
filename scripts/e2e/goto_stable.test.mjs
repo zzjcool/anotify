@@ -6,8 +6,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { gotoStable } from "./lib/harness.mjs";
+import { gotoGuarded, gotoPage } from "./fixtures/f3/f3-ui-helper.mjs";
 
 const SUITE_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "suites");
+const FIXTURE_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
 
 const interrupted = (url, other) =>
 	new Error(`page.goto: Navigation to "${url}" is interrupted by another navigation to "${other}"`);
@@ -37,6 +39,12 @@ function makePage(plan = {}) {
 			loads.push({ state, opts, seq: ++seq });
 			if (plan.onLoad) plan.onLoad(page, loads.length);
 			return "complete";
+		},
+		waitForFunction: async () => null,
+		waitForTimeout: async () => {},
+		waitForURL: async () => {
+			if (plan.waitForUrlError) throw plan.waitForUrlError;
+			return current;
 		},
 		evaluate: async () => (typeof plan.readyState === "function" ? plan.readyState(ticks) : plan.readyState || "complete"),
 		goto: async (target, opts) => {
@@ -241,6 +249,109 @@ test("[#1215] evaluate 迟迟不返回（导航没 commit）→ 到 settleMs 收
 	);
 	const elapsed = Date.now() - started;
 	assert.ok(elapsed < 300 + 500, `evaluate 没有超时兜底，越过了 settleMs 预算：${elapsed}ms`);
+});
+
+const racePage = () =>
+	makePage({
+		url: "http://localhost/index.html",
+		waitForUrlError: interrupted("http://localhost/login.html", "http://localhost/login.html?next=index.html"),
+		steps: [
+			{
+				to: "http://localhost/login.html?next=index.html",
+				after: 1,
+				thenTo: "http://localhost/login.html?next=keys.html",
+				thenAfter: 2,
+				error: interrupted("http://localhost/index.html", "http://localhost/login.html?next=index.html"),
+			},
+		],
+	});
+
+const legacyWaitLogin = async (page) => {
+	try {
+		await page.waitForURL("**/login.html**", { waitUntil: "domcontentloaded" });
+	} catch (error) {
+		if (!/ERR_ABORTED/.test(String(error))) throw error;
+		await page.waitForURL("**/login.html**", { waitUntil: "domcontentloaded" });
+	}
+};
+
+test("[#1217] expect 换判据：落点不是入参 URL（guest 401 自跳）也算成功，且不重抢导航", async () => {
+	const page = racePage();
+	const landed = await gotoGuarded(page, "http://localhost/index.html");
+	assert.equal(landed, "http://localhost/login.html?next=keys.html");
+	assert.equal(page.calls.length, 1, "页面自己跳到 login.html 就算落定（重抢一次导航会把 ?next= 丢掉）");
+	assert.equal(page.loads[0].state, "load", "打断容忍与 gotoStable 共用：goto 前仍等上一个文档 load 收尾");
+});
+
+test("[#1217] expect 落点始终没出现 → 有界抛出并报出期望落点，不死等也不无限重抢", async () => {
+	const page = makePage({ url: "http://localhost/index.html", steps: [{ to: "http://localhost/other.html" }] });
+	const started = Date.now();
+	await assert.rejects(
+		() => gotoGuarded(page, "http://localhost/index.html", { settleMs: 400, quietMs: 20 }),
+		/400ms 预算内没有落定到 .*login/,
+	);
+	assert.equal(page.calls.length, 1, "落点已稳在另一份文档时，只花完这一轮预算，不靠重抢碰运气");
+	assert.ok(Date.now() - started < 400 + 500, "预算必须真住在 settleMs 里");
+});
+
+test("[#1217] expect 模式不吞真实导航失败（连接被拒照常抛，不等到落点）", async () => {
+	const page = makePage({ steps: [{ error: new Error("page.goto: net::ERR_CONNECTION_REFUSED at http://localhost/index.html") }] });
+	await assert.rejects(() => gotoGuarded(page, "http://localhost/index.html", { settleMs: 8000, quietMs: 20 }), /ERR_CONNECTION_REFUSED/);
+	assert.equal(page.calls.length, 1);
+});
+
+test("[#1217] fixtures 的 401 竞态：旧 helper（赌一次 waitForURL、只认 ERR_ABORTED）必红，gotoGuarded 绿", async () => {
+	const legacy = makePage({
+		url: "http://localhost/index.html",
+		waitForUrlError: interrupted("http://localhost/login.html", "http://localhost/login.html?next=index.html"),
+		steps: [{ to: "http://localhost/login.html?next=index.html" }],
+	});
+	await legacy.goto("http://localhost/index.html", { waitUntil: "domcontentloaded" });
+	await assert.rejects(
+		() => legacyWaitLogin(legacy),
+		/is interrupted by another navigation/,
+		"旧 helper 的 catch 只认 ERR_ABORTED，而 Playwright 报的是 interrupted by another navigation",
+	);
+	const landed = await gotoGuarded(racePage(), "http://localhost/index.html");
+	assert.equal(landed, "http://localhost/login.html?next=keys.html", "同一竞态下 gotoGuarded 取静默后的最终落点");
+});
+
+test("[#1217] f3-ui-helper.gotoPage 的 guest 守卫视图停在 login.html，不因 401 自跳打断而抛", async () => {
+	const page = racePage();
+	const d = { base: "http://localhost", mock: false, page, archive: async () => {}, report: { errors: [] } };
+	await gotoPage(d, "index", {}, "zh-CN", { guest: true });
+	assert.equal(new URL(page.url()).pathname, "/login.html");
+	assert.equal(page.calls.length, 1);
+	assert.equal(page.calls[0].target, "http://localhost/index.html?namespace=default", "guard 入口仍去自己声明的地址，只是落点判据换了");
+});
+
+function walkMjs(dir) {
+	const out = [];
+	for (const entry of readdirSync(dir, { withFileTypes: true })) {
+		const full = path.join(dir, entry.name);
+		if (entry.isDirectory()) out.push(...walkMjs(full));
+		else if (entry.name.endsWith(".mjs")) out.push(full);
+	}
+	return out;
+}
+
+test("[#1217] 接线：fixtures 里不再自带打断判据，三处 guest 守卫导航改走 gotoGuarded", () => {
+	const files = walkMjs(FIXTURE_DIR);
+	assert.ok(files.length >= 30, `固件目录只解析到 ${files.length} 个 .mjs，判据可能已失明`);
+	const source = new Map(files.map((f) => [f, readFileSync(f, "utf8")]));
+	const basenames = (list) => list.map((f) => path.basename(f));
+	const narrow = files.filter((f) =>
+		/\/(?:[^/\n\\]|\\.)*(?:ERR_ABORTED|is interrupted by another navigation)(?:[^/\n\\]|\\.)*\/\.test\(/.test(source.get(f)),
+	);
+	assert.deepEqual(basenames(narrow), [], "固件自己写打断判据（#1215 的错误文案里没有 ERR_ABORTED）");
+	const betOnOneNavigation = files.filter((f) => /waitForURL\([^)]*login\.html/.test(source.get(f)));
+	assert.deepEqual(basenames(betOnOneNavigation), [], "401 落点不许再赌一次 waitForURL 导航事件（并发 401 会打断它）");
+	const helper = source.get(path.join(FIXTURE_DIR, "f3", "f3-ui-helper.mjs"));
+	assert.match(helper, /gotoStable\(page, url, \{ expect: LOGIN_LANDED/, "gotoGuarded 必须把落点判据交给 gotoStable 的 expect，而不是另写一份打断重试");
+	assert.match(helper, /if \(guest && page !== "login"\) await gotoGuarded\(d\.page, target\)/, "gotoPage 的 guest 守卫分支必须走 gotoGuarded");
+	for (const name of ["f3-cases.mjs", "f3-ui-cases.mjs"]) {
+		assert.match(source.get(path.join(FIXTURE_DIR, "f3", name)), /gotoGuarded\(/, name + " 的 guest 守卫导航没有走 gotoGuarded");
+	}
 });
 
 test("[#1215] 接线：scripts/e2e/suites/ 下不再自带「只认 ERR_ABORTED」的 goto 重试，改走 H.gotoStable", () => {
