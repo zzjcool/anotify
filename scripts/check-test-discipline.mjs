@@ -85,12 +85,12 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
  */
 export const BASELINE = {
 	// grep -rn 'waitForTimeout(' scripts/e2e --include='*.mjs' | wc -l  → 21；
-	// V4-D7 删掉 receivers 页用例后为 19（真实减少，同批下调）
-	waitForTimeout: 19,
+	// V4-D7 删掉 receivers 页用例后为 19（真实减少，同批下调）；#1215 删掉套件里「只认 ERR_ABORTED」的重试退避后为 18
+	waitForTimeout: 18,
 	// grep -rn 'catch(() => {})' → 33，'catch(() => null)' → 7，共 40；其中 3 条出现在
 	// 注释里（harness.mjs:285 的 `.catch(() => {})`，f3-ui-cases.mjs:854/859 的
-	// `.catch(()=>{})`）都在解释反例 —— 剥注释后 32 + 7 = 39；V4-D7 后 34，#591 后 33
-	swallowCatch: 33,
+	// `.catch(()=>{})`）都在解释反例 —— 剥注释后 32 + 7 = 39；V4-D7 后 34，#591 后 33；#1215 后 32
+	swallowCatch: 32,
 	// grep -rnE 't\.Skipf?\(' internal --include='*_test.go' | wc -l → 1（#965 把 dist 缺失从静默跳过改成默认失败，只剩 SKIP_DIST=1）
 	testSkip: 1,
 	// grep -rn 'time.Sleep(' internal --include='*_test.go' | wc -l → 23，剥掉

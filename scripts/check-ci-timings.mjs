@@ -11,7 +11,7 @@
  *   TIMINGS_PACKAGE_OVER   单包超出上限 → 只告警（上限来自单机实测，CI 4 vCPU 未验证；拿到 artifact 数字前不挡合入）
  *   @guard scripts/check-ci-timings.mjs#TIMINGS_PACKAGE_MISSING  预算登记过的包没出现在日志里 → 失败
  *   @guard scripts/check-ci-timings.mjs#TIMINGS_NO_EVIDENCE      包为零，或包只有 start 没有终止事件（截断/中断）→ 失败（没有证据不是绿）
- *   @guard scripts/check-ci-timings.mjs#TIMINGS_TEST_FAILED      日志里有失败用例 / 包的 build-fail → 失败（替 `make test` 收口退出码；t.Skip 不算失败）
+ *   @guard scripts/check-ci-timings.mjs#TIMINGS_TEST_FAILED      日志里有失败用例 / 包的 build-fail → 失败（替 `make test` 收口退出码；t.Skip 不算失败），并把每个失败用例的 output 尾部（`FAILURE_TAIL_LINES` / `FAILURE_TAIL_BYTES`）打出来——只有用例名的 `--- FAIL` 说不清挂在哪个断言（#1210）
  *   TIMINGS_WALL_SOFT / TIMINGS_CASE_SLOW → 只告警（软预算，不挡合入）
  *   @guard scripts/check-ci-timings.mjs#TIMINGS_BUDGET_INVALID   预算文件不可解析或缺字段 → 退出码 2（判据缺失不是绿）
  *
@@ -37,6 +37,8 @@ export const MODULE_PREFIX = "github.com/zzjcool/anotify/";
 export const BUDGET_PATH = ".anotify/timings-budget.json";
 export const DEFAULT_TOP = 10;
 export const PACKAGE_FLOOR_SEC = 0.05;
+export const FAILURE_TAIL_LINES = 15;
+export const FAILURE_TAIL_BYTES = 4096;
 
 export const CODES = {
 	TIMINGS_PACKAGE_OVER: "TIMINGS_PACKAGE_OVER",
@@ -66,6 +68,34 @@ export function normalizePkg(name) {
 function tail(lines, n = 20) {
 	const out = (lines ?? []).map((l) => String(l).replace(/\n$/, ""));
 	return out.slice(Math.max(0, out.length - n)).join("\n");
+}
+
+const NO_FAILURE_OUTPUT = "（没有 output 事件：失败正文不可得，看 .ci-timings/ 里的原始日志）";
+
+function trimToBytes(text, maxBytes) {
+	const buf = Buffer.from(text, "utf8");
+	if (buf.length <= maxBytes) return { text, truncated: false };
+	let cut = buf.length - maxBytes;
+	while (cut < buf.length && (buf[cut] & 0xc0) === 0x80) cut++;
+	return { text: buf.subarray(cut).toString("utf8"), truncated: true };
+}
+
+export function failureTail(value) {
+	const lines = Array.isArray(value) ? value : String(value ?? "").split("\n");
+	const kept = lines.map((l) => String(l).replace(/\n$/, ""));
+	const cut = trimToBytes(kept.slice(-FAILURE_TAIL_LINES).join("\n").trim(), FAILURE_TAIL_BYTES);
+	return { text: cut.text, truncated: kept.length > FAILURE_TAIL_LINES || cut.truncated };
+}
+
+export function formatFailureBlocks(failures) {
+	const blocks = (failures ?? []).map((f) => {
+		const named = f.test || f.name || "";
+		const label = [f.package, named].filter(Boolean).join(" ") || "（未命名）";
+		const bounded = typeof f.outputTruncated === "boolean" ? { text: String(f.output ?? ""), truncated: f.outputTruncated } : failureTail(f.output);
+		const head = bounded.truncated ? `…（只保留尾部：最后 ${FAILURE_TAIL_LINES} 行 / ${FAILURE_TAIL_BYTES} 字节）\n` : "";
+		return `  ── ${label}${named ? "" : "（包级）"} ──\n${head}${bounded.text || NO_FAILURE_OUTPUT}`;
+	});
+	return blocks.join("\n");
 }
 
 export function parseGoTestJSON(text) {
@@ -239,7 +269,10 @@ export function summarize({ go, node = null, generatedAt = "", top = DEFAULT_TOP
 			testCount: packages.reduce((s, p) => s + p.testCount, 0),
 			skippedCount: (go?.packages ?? []).reduce((s, p) => s + (p.skippedCount ?? 0), 0),
 			packages,
-			failedTests: (go?.failures ?? []).map((f) => ({ package: f.package, test: f.name, action: f.action })),
+			failedTests: (go?.failures ?? []).map((f) => {
+				const out = failureTail(f.output);
+				return { package: f.package, test: f.name, action: f.action, output: out.text, outputTruncated: out.truncated };
+			}),
 		},
 		node: node ? { totalSec: round(node.totalSec ?? 0), suiteCount: suiteList.length, suites: suiteList, failedTests: node.failures ?? [] } : null,
 		slowestCases: cases.slice(0, top),
@@ -282,7 +315,7 @@ export function judgeTimings(summary, budget) {
 	const failed = [...(summary?.go?.failedTests ?? []), ...(summary?.node?.failedTests ?? [])];
 	if (failed.length) {
 		const names = failed.map((f) => (f.test ? `${f.package} ${f.test}` : f.package || f.name)).join(", ");
-		failures.push({ code: CODES.TIMINGS_TEST_FAILED, message: `${failed.length} 项失败：${names}` });
+		failures.push({ code: CODES.TIMINGS_TEST_FAILED, message: `${failed.length} 项失败：${names}\n${formatFailureBlocks(failed)}` });
 	}
 	const known = new Map(packages.map((p) => [normalizePkg(p.name), p]));
 	for (const [name, cap] of Object.entries(budget?.packages ?? {})) {
@@ -452,6 +485,47 @@ function selfTest() {
 	const failV = judgeTimings(failSum, baseBudget);
 	verdictOf("⑦ 失败用例 → TIMINGS_TEST_FAILED，且点名用例并带日志尾行", failV.failures.some((f) => f.code === CODES.TIMINGS_TEST_FAILED && f.message.includes("TestBroken")) && failGo.failures.some((f) => f.output.includes("want 1, got 2")), JSON.stringify(failGo.failures));
 
+	const failMsg = failV.failures.find((f) => f.code === CODES.TIMINGS_TEST_FAILED)?.message ?? "";
+	verdictOf("⑦d 失败正文进日志：TIMINGS_TEST_FAILED 里能读到 t.Fatalf 文本（不是只有用例名）", failMsg.includes("TestBroken") && failMsg.includes("want 1, got 2") && failMsg.includes("──"), failMsg);
+
+	const failedEvent = (test) => JSON.stringify({ Time: "2026-12-11T00:00:01.000Z", Action: "fail", Package: "github.com/zzjcool/anotify/internal/protocol", Test: test, Elapsed: 0.2 });
+	const failureMessage = (log) => {
+		const v = judgeTimings(summarize({ go: parseGoTestJSON(log), generatedAt: "t0" }), baseBudget);
+		return v.failures.find((f) => f.code === CODES.TIMINGS_TEST_FAILED)?.message ?? "";
+	};
+
+	const verboseLog = [
+		ev({ Action: "run", Test: "TestVerbose" }),
+		...Array.from({ length: 40 }, (_, i) => ev({ Action: "output", Test: "TestVerbose", Output: `    verbose_test.go:${i + 1}: 第 ${i + 1} 行\n` })),
+		failedEvent("TestVerbose"),
+	].join("\n");
+	const verboseMsg = failureMessage(verboseLog);
+	verdictOf(
+		"⑦e 正文只留最后 15 行：早期行被砍掉，并明说只保留了尾部",
+		verboseMsg.includes("第 40 行") && verboseMsg.includes("第 26 行") && !verboseMsg.includes("第 25 行") && !verboseMsg.includes("第 1 行") && verboseMsg.includes("只保留尾部"),
+		verboseMsg.slice(0, 400),
+	);
+
+	const hugeLog = [
+		ev({ Action: "run", Test: "TestHuge" }),
+		ev({ Action: "output", Test: "TestHuge", Output: `${"x".repeat(8000)}\n` }),
+		ev({ Action: "output", Test: "TestHuge", Output: "    huge_test.go:9: TAIL-MARKER 正文尾部\n" }),
+		failedEvent("TestHuge"),
+	].join("\n");
+	const hugeMsg = failureMessage(hugeLog);
+	verdictOf(
+		"⑦f 超长正文按 4KB 上限截断（不切坏 UTF-8），尾部标记仍在",
+		hugeMsg.includes("TAIL-MARKER") && hugeMsg.includes("只保留尾部") && Buffer.byteLength(hugeMsg, "utf8") <= FAILURE_TAIL_BYTES + 400,
+		`bytes=${Buffer.byteLength(hugeMsg, "utf8")}`,
+	);
+
+	const silentMsg = failureMessage([ev({ Action: "run", Test: "TestSilent" }), failedEvent("TestSilent")].join("\n"));
+	verdictOf(
+		"⑦g 没有 output 事件时不是静默空白：明说正文不可得，失败仍然成立",
+		silentMsg.includes("没有 output 事件") && silentMsg.includes("TestSilent"),
+		silentMsg,
+	);
+
 	const skipLog = [
 		ev({ Action: "start" }),
 		ev({ Action: "run", Test: "TestNeedsDist" }),
@@ -563,7 +637,7 @@ function selfTest() {
 		const failFile = path.join(dir, "fail.json");
 		writeFileSync(failFile, failLog);
 		const red = run(["--go-log", failFile, "--no-budget", "--out", path.join(dir, "red.json")]);
-		verdictOf("⑰b CLI 红：失败用例 exit 1 且打出 TIMINGS_TEST_FAILED（替 make test 收口退出码）", red.status === 1 && `${red.stdout}${red.stderr}`.includes(CODES.TIMINGS_TEST_FAILED), `status=${red.status} out=${red.stdout.slice(-300)}`);
+		verdictOf("⑰b CLI 红：失败用例 exit 1，且失败正文（t.Fatalf 文本）进 CI 日志", red.status === 1 && `${red.stdout}${red.stderr}`.includes(CODES.TIMINGS_TEST_FAILED) && `${red.stdout}${red.stderr}`.includes("want 1, got 2"), `status=${red.status} out=${red.stdout.slice(-300)} err=${red.stderr.slice(-300)}`);
 
 		const truncFile = path.join(dir, "trunc.json");
 		writeFileSync(truncFile, truncLog);
@@ -701,7 +775,7 @@ function main(argv) {
 		const verdict = judgeTimings(summary, budget ?? { packages: {}, wallSoftSec: 0, caseSoftSec: 0 });
 		console.log(formatReport(summary, { budget, verdict, top: opts.top }));
 		if (go.malformed) console.error(`⚠️  ${go.malformed} 行无法解析成 go test 事件（已跳过，若数量与输出同量级说明日志被截断）`);
-		for (const f of go.failures) console.error(`❌ ${f.package} ${f.name || "(package)"} ${f.action}\n${f.output}`);
+		for (const f of go.failures) console.error(`❌ ${f.package} ${f.name || "(package)"} ${f.action}\n${failureTail(f.output).text || NO_FAILURE_OUTPUT}`);
 		for (const f of node?.failures ?? []) console.error(`❌ ${f.name} not ok`);
 		if (opts.out) {
 			const prevFile = `${opts.out}.prev`;

@@ -29,6 +29,14 @@ POST /v1/hooks/<token>  {"payload":{"issue":649}}
 
 装一次 = 一条仓库的修复线（`repo` 是安装参数），触发时只给 issue 号。
 
+**已有覆盖 PR 时不重开工**，按那条 PR 的 `pr-ready` 三态收尾（#1213）：
+
+* 已红 → 带 findings 重入 `fix`（第 1 轮）
+* 已绿且未合并 → 直接 `gh pr merge --squash`，再按 `record(covered)` 收尾（门禁绿了却没人回来合，
+  PR 会一直开着——重跑把 CI 跑绿之后没有任何一跳会回来看它）
+* 仍 pending → `record(covered)` 交回人，不碰 PR；已合并则直接收尾，不再合一次（否则变成重投环）
+* 合并被拒（冲突 / 分支保护）或状态读不到 → 显式红：`record(failure)` + 非零退出，不静默放过
+
 **仓库目录不是安装参数**：它走节点变量 `spec.vars.REPO_DIR`，每台节点配自己的路径。
 
 ## 装包不会覆盖已存在的对象

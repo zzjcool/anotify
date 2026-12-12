@@ -1,0 +1,313 @@
+package pkgspec
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/zzjcool/anotify/internal/protocol"
+)
+
+const triageGhStub = `#!/bin/sh
+printf '%s\n' "$*" >> "$GH_LOG"
+case "$1 $2" in
+  'issue view') printf '%s\n' "${GH_ISSUE_STATE:-OPEN}" ;;
+  'pr checks')
+    printf '%s\n' "${GH_PR_CHECKS:-[]}"
+    [ "${GH_CHECKS_EXIT:-0}" -eq 0 ] || exit "${GH_CHECKS_EXIT}"
+    ;;
+  'pr merge')
+    if [ "${GH_MERGE_EXIT:-0}" -ne 0 ]; then
+      printf '%s\n' "${GH_MERGE_ERR:-merge rejected}" >&2
+      exit "${GH_MERGE_EXIT}"
+    fi
+    ;;
+  'pr view')
+    if [ "${GH_PR_STATE_EXIT:-0}" -ne 0 ]; then exit "${GH_PR_STATE_EXIT}"; fi
+    case "$*" in
+      *"--json headRefName"*) printf '%s\n' "${GH_PR_HEAD:-issue-1213-r1}" ;;
+      *"--json state"*) printf '%s\n' "${GH_PR_STATE:-OPEN}" ;;
+    esac
+    ;;
+esac
+exit 0
+`
+
+const triageGitStub = `#!/bin/sh
+printf '%s\n' "$*" >> "$GIT_LOG"
+exit 0
+`
+
+const triageAnodeStub = `#!/bin/sh
+cmd=$1
+target=$2
+shift 2
+[ "$cmd" = emit ] || exit 2
+datafile=
+id=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --data-file) datafile=$2; shift 2 ;;
+    --id) id=$2; shift 2 ;;
+    *) shift ;;
+  esac
+done
+mkdir -p "$EMIT_DIR"
+i=0
+while [ -e "$EMIT_DIR/$i.target" ]; do i=$((i + 1)); done
+printf '%s\n' "$target" > "$EMIT_DIR/$i.target"
+printf '%s\n' "$id" > "$EMIT_DIR/$i.id"
+if [ -n "$datafile" ]; then cp "$datafile" "$EMIT_DIR/$i.json"; fi
+exit 0
+`
+
+const triageAgentStub = `#!/bin/sh
+printf '%s' "${TRIAGE_VERDICT:?}" > "$ANOTIFY_ARTIFACT_DIR/agent-verdict.json"
+exit 0
+`
+
+type triageRun struct {
+	exit    int
+	output  string
+	emits   []prTriageEmit
+	ghCalls []string
+}
+
+func triageLogLines(t *testing.T, path string) []string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		t.Fatalf("读 %s: %v", path, err)
+	}
+	var out []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		if line != "" {
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
+func runIssueFixTriage(t *testing.T, extra map[string]string) triageRun {
+	t.Helper()
+	for _, cmd := range []string{"git", "jq"} {
+		if _, err := exec.LookPath(cmd); err != nil {
+			t.Fatalf("没有 %s，无法实跑 triage 的脚本: %v", cmd, err)
+		}
+	}
+	res := loadExample(t, "../../examples/playbooks/issue-fix")
+	capability := findCap(res.Capabilities, "anotify-triage")
+	if capability == nil {
+		t.Fatalf("渲染后找不到 anotify-triage（有：%v）", capNames(res.Capabilities))
+	}
+	root := t.TempDir()
+	bin := filepath.Join(root, "bin")
+	emitDir := filepath.Join(root, "emit")
+	artDir := filepath.Join(root, "artifacts")
+	tmpDir := filepath.Join(root, "tmp")
+	repoDir := filepath.Join(root, "repo")
+	ghLog := filepath.Join(root, "gh.log")
+	gitLog := filepath.Join(root, "git.log")
+	for _, dir := range []string{bin, emitDir, artDir, tmpDir, repoDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("建 %s: %v", dir, err)
+		}
+	}
+	for _, stub := range []struct{ name, body string }{
+		{"gh", triageGhStub},
+		{"git", triageGitStub},
+		{"anode", triageAnodeStub},
+		{"pi", triageAgentStub},
+	} {
+		if err := os.WriteFile(filepath.Join(bin, stub.name), []byte(stub.body), 0o755); err != nil {
+			t.Fatalf("写 %s stub: %v", stub.name, err)
+		}
+	}
+	script := filepath.Join(root, "run.sh")
+	body := capability.Spec.Run.Files[capability.Spec.Run.Entrypoint]
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatalf("写 run.sh: %v", err)
+	}
+	env := map[string]string{
+		"PATH":                         bin + ":" + os.Getenv("PATH"),
+		"HOME":                         root,
+		"TMPDIR":                       tmpDir,
+		"REPO_DIR":                     repoDir,
+		"ANOTIFY_ARTIFACT_DIR":         artDir,
+		"EMIT_DIR":                     emitDir,
+		"GH_LOG":                       ghLog,
+		"GIT_LOG":                      gitLog,
+		"AGENT_CMD":                    "pi",
+		"AGENT_ARGS":                   "",
+		"BASE_BRANCH":                  "develop",
+		protocol.ParamEnvName("repo"):  "acme/repo",
+		protocol.ParamEnvName("issue"): "1213",
+	}
+	for _, key := range sortedKeys(extra) {
+		env[key] = extra[key]
+	}
+	shell := openShell(t)
+	cmd := exec.Command(shell.path, script)
+	cmd.Dir = root
+	for _, key := range sortedKeys(env) {
+		cmd.Env = append(cmd.Env, key+"="+env[key])
+	}
+	out, err := runStrict(t, shell, capability.Metadata.Name, cmd)
+	run := triageRun{output: out, emits: prTriageNotifyEmits(t, emitDir), ghCalls: triageLogLines(t, ghLog)}
+	if err != nil {
+		exitErr, ok := err.(*exec.ExitError)
+		if !ok {
+			t.Fatalf("triage 起不来: %v", err)
+		}
+		run.exit = exitErr.ExitCode()
+	}
+	return run
+}
+
+func triageMerges(run triageRun) []string {
+	var out []string
+	for _, call := range run.ghCalls {
+		if strings.HasPrefix(call, "pr merge ") {
+			out = append(out, call)
+		}
+	}
+	return out
+}
+
+const triageCoveredVerdict = `{"valid": true, "covered": true, "pr": "https://github.com/acme/repo/pull/1208", "reason": "已有 PR 在修"}`
+
+func TestIssueFixTriageCoveredGreenMerges(t *testing.T) {
+	run := runIssueFixTriage(t, map[string]string{
+		"TRIAGE_VERDICT": triageCoveredVerdict,
+		"GH_PR_CHECKS":   `[{"name":"pr-ready","state":"SUCCESS"},{"name":"unit","state":"SUCCESS"}]`,
+		"GH_PR_STATE":    "OPEN",
+	})
+	if run.exit != 0 {
+		t.Fatalf("pr-ready 已全绿的覆盖 PR：triage 退出 %d，期望 0\n%s", run.exit, run.output)
+	}
+	merges := triageMerges(run)
+	if len(merges) != 1 {
+		t.Fatalf("pr-ready 已全绿却没有（唯一一次）调 gh pr merge：%d 次，gh 调用记录=%v\n%s",
+			len(merges), run.ghCalls, run.output)
+	}
+	if !strings.Contains(merges[0], "1208") || !strings.Contains(merges[0], "--squash") {
+		t.Fatalf("合并调用不是对覆盖 PR 1208 的 squash：%q", merges[0])
+	}
+	if len(run.emits) != 1 {
+		t.Fatalf("合并后应当只 emit 一条收尾，实际 %d 条：%+v", len(run.emits), run.emits)
+	}
+	if got := run.emits[0]; got.target != "anotify-record" || got.id != "triage-covered" {
+		t.Fatalf("合并后 emit %q（id=%q），期望 anotify-record（id=triage-covered）：不许重新开工\n%s",
+			got.target, got.id, run.output)
+	}
+	if outcome, _ := run.emits[0].data["outcome"].(string); outcome != "covered" {
+		t.Fatalf("收尾 outcome = %q，期望 covered", outcome)
+	}
+}
+
+func TestIssueFixTriageCoveredPendingLeavesPRAlone(t *testing.T) {
+	run := runIssueFixTriage(t, map[string]string{
+		"TRIAGE_VERDICT": triageCoveredVerdict,
+		"GH_PR_CHECKS":   `[{"name":"pr-ready","state":"PENDING"},{"name":"unit","state":"SUCCESS"}]`,
+		"GH_CHECKS_EXIT": "8",
+		"GH_PR_STATE":    "OPEN",
+	})
+	if run.exit != 0 {
+		t.Fatalf("门禁仍 pending 的覆盖 PR：triage 退出 %d，期望 0\n%s", run.exit, run.output)
+	}
+	if merges := triageMerges(run); len(merges) != 0 {
+		t.Fatalf("门禁还 pending 就调了 gh pr merge：%v\n%s", merges, run.output)
+	}
+	if len(run.emits) != 1 || run.emits[0].target != "anotify-record" {
+		t.Fatalf("pending 时应当只 emit record 交回人，实际：%+v\n%s", run.emits, run.output)
+	}
+}
+
+func TestIssueFixTriageCoveredRedReentersFix(t *testing.T) {
+	run := runIssueFixTriage(t, map[string]string{
+		"TRIAGE_VERDICT": triageCoveredVerdict,
+		"GH_PR_CHECKS":   `[{"name":"pr-ready","state":"FAILURE"}]`,
+		"GH_CHECKS_EXIT": "1",
+		"GH_PR_HEAD":     "issue-1213-r1",
+		"GH_PR_STATE":    "OPEN",
+	})
+	if run.exit != 0 {
+		t.Fatalf("门禁已红的覆盖 PR：triage 退出 %d，期望 0\n%s", run.exit, run.output)
+	}
+	if merges := triageMerges(run); len(merges) != 0 {
+		t.Fatalf("门禁已红却调了 gh pr merge：%v\n%s", merges, run.output)
+	}
+	if len(run.emits) != 1 || run.emits[0].target != "anotify-fix" || run.emits[0].id != "triage-red-fix" {
+		t.Fatalf("门禁已红时应当重入 fix，实际 emit：%+v\n%s", run.emits, run.output)
+	}
+	if branch, _ := run.emits[0].data["branch"].(string); branch != "issue-1213-r1" {
+		t.Fatalf("重入 fix 时带上分支 %q，期望 issue-1213-r1", branch)
+	}
+}
+
+func TestIssueFixTriageCoveredMergeFailureIsRed(t *testing.T) {
+	const why = "Pull request is not mergeable: required status check is expected"
+	run := runIssueFixTriage(t, map[string]string{
+		"TRIAGE_VERDICT": triageCoveredVerdict,
+		"GH_PR_CHECKS":   `[{"name":"pr-ready","state":"SUCCESS"}]`,
+		"GH_PR_STATE":    "OPEN",
+		"GH_MERGE_EXIT":  "1",
+		"GH_MERGE_ERR":   why,
+	})
+	if run.exit != 1 {
+		t.Fatalf("合并被拒时 triage 退出 %d，期望 1（显式红，不静默放过）\n%s", run.exit, run.output)
+	}
+	if len(run.emits) != 1 {
+		t.Fatalf("合并被拒时应当只 emit 一条 record 兜底，实际 %d 条：%+v\n%s", len(run.emits), run.emits, run.output)
+	}
+	got := run.emits[0]
+	if got.target != "anotify-record" || got.id != "triage-failed" {
+		t.Fatalf("合并被拒时 emit %q（id=%q），期望 anotify-record（id=triage-failed）", got.target, got.id)
+	}
+	if outcome, _ := got.data["outcome"].(string); outcome != "failure" {
+		t.Fatalf("合并被拒时 outcome = %q，期望 failure", outcome)
+	}
+	findings, _ := got.data["findings"].(string)
+	if !strings.Contains(findings, "合并失败") || !strings.Contains(findings, "required status check") {
+		t.Fatalf("findings 没有带上 gh 的拒绝原因（%q）：红得没有线索\n%s", findings, run.output)
+	}
+}
+
+func TestIssueFixTriageCoveredAlreadyMergedDoesNotMergeAgain(t *testing.T) {
+	run := runIssueFixTriage(t, map[string]string{
+		"TRIAGE_VERDICT": triageCoveredVerdict,
+		"GH_PR_CHECKS":   `[{"name":"pr-ready","state":"SUCCESS"}]`,
+		"GH_PR_STATE":    "MERGED",
+	})
+	if run.exit != 0 {
+		t.Fatalf("覆盖 PR 已合并：triage 退出 %d，期望 0\n%s", run.exit, run.output)
+	}
+	if merges := triageMerges(run); len(merges) != 0 {
+		t.Fatalf("覆盖 PR 已合并还再调一次 gh pr merge（活性变成重投环）：%v\n%s", merges, run.output)
+	}
+	if len(run.emits) != 1 || run.emits[0].target != "anotify-record" || run.emits[0].id != "triage-covered" {
+		t.Fatalf("已合并时应直接按已覆盖收尾，实际 emit：%+v\n%s", run.emits, run.output)
+	}
+}
+
+func TestIssueFixTriageCoveredUnknownStateIsRed(t *testing.T) {
+	run := runIssueFixTriage(t, map[string]string{
+		"TRIAGE_VERDICT":   triageCoveredVerdict,
+		"GH_PR_CHECKS":     `[{"name":"pr-ready","state":"SUCCESS"}]`,
+		"GH_PR_STATE_EXIT": "1",
+	})
+	if run.exit != 1 {
+		t.Fatalf("读不到覆盖 PR 状态时 triage 退出 %d，期望 1（不猜结论）\n%s", run.exit, run.output)
+	}
+	if merges := triageMerges(run); len(merges) != 0 {
+		t.Fatalf("状态读不到就调了 gh pr merge：%v\n%s", merges, run.output)
+	}
+	if len(run.emits) != 1 || run.emits[0].id != "triage-failed" {
+		t.Fatalf("状态读不到时应当 emit record 兜底（id=triage-failed），实际：%+v\n%s", run.emits, run.output)
+	}
+}

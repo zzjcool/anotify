@@ -656,6 +656,86 @@ export async function waitForUrl(page, pattern, timeout = 8000) {
 	return last;
 }
 
+const NAVIGATION_INTERRUPTED = /is interrupted by another navigation|ERR_ABORTED/;
+
+function documentKey(url) {
+	try {
+		const u = new URL(url);
+		return u.origin + (u.pathname === "/index.html" ? "/" : u.pathname);
+	} catch {
+		return "";
+	}
+}
+
+async function currentUrl(page) {
+	try {
+		return page.url();
+	} catch {
+		return "";
+	}
+}
+
+async function readyStateWithin(page, ms) {
+	let timer;
+	try {
+		return await Promise.race([
+			page.evaluate(() => document.readyState).catch(() => ""),
+			new Promise((resolve) => {
+				timer = setTimeout(() => resolve(""), Math.max(1, ms));
+			}),
+		]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+async function settledUrl(page, before, deadline, quietMs) {
+	const started = Date.now();
+	let seen = "";
+	let since = started;
+	while (Date.now() < deadline) {
+		const now = await currentUrl(page);
+		if (now !== seen) {
+			seen = now;
+			since = Date.now();
+		}
+		const ready = await readyStateWithin(page, deadline - Date.now());
+		const quiet = Date.now() - since >= quietMs;
+		const moved = seen && seen !== before;
+		if (seen && ready && ready !== "loading" && quiet && (moved || Date.now() - started >= quietMs)) {
+			return seen;
+		}
+		await new Promise((r) => setTimeout(r, 50));
+	}
+	return "";
+}
+
+export async function gotoStable(page, url, opts = {}) {
+	const { attempts = 3, settleMs = 8000, quietMs = 250, ...gotoOpts } = opts;
+	const deadline = Date.now() + settleMs;
+	const left = () => deadline - Date.now();
+	const target = documentKey(url);
+	let interruption = null;
+	let landed = "";
+	await page.waitForLoadState("load", { timeout: Math.max(1, left()) }).catch(() => false);
+	for (let attempt = 0; attempt < attempts && left() > 0; attempt++) {
+		if (left() < quietMs) break;
+		const before = await currentUrl(page);
+		try {
+			await page.goto(url, { waitUntil: "domcontentloaded", ...gotoOpts, timeout: Math.max(1, left()) });
+		} catch (e) {
+			if (!NAVIGATION_INTERRUPTED.test(String((e && e.message) || e))) throw e;
+			interruption = e;
+		}
+		landed = await settledUrl(page, before, deadline, quietMs);
+		if (!landed || documentKey(landed) !== target) continue;
+		await page.waitForLoadState("load", { timeout: Math.max(1, left()) }).catch(() => false);
+		landed = await currentUrl(page);
+		if (documentKey(landed) === target) return landed;
+	}
+	throw interruption || new Error(`page.goto: ${settleMs}ms 预算内没有落定到 ${target}（最后停在 ${landed || "未落定的页面"}）`);
+}
+
 export async function waitForAppReady(page, pageType, opts = {}) {
 	const timeout = 10000;
 	try {

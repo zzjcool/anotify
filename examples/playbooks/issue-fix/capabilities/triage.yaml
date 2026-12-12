@@ -206,6 +206,26 @@ spec:
             anode emit '{{values.project}}-fix' --id triage-red-fix --data-file "$art_dir/emit.json"
             exit 0
           fi
+          covered_state=$(gh pr view "$covered_num" --repo "$repo" --json state -q .state 2>/dev/null) || covered_state=""
+          if [ -z "$covered_state" ]; then
+            fail_record "读不到覆盖 PR $covered_pr 的状态（gh pr view 失败）：不猜它合没合"
+          fi
+          if [ "$covered_state" = "MERGED" ]; then
+            echo "覆盖 PR 已经合并：按已覆盖收尾，不再合并一次：$covered_pr"
+          elif [ "$covered_state" = "CLOSED" ]; then
+            fail_record "覆盖 PR $covered_pr 已关闭且未合并：这条覆盖不再成立，交回人"
+          else
+            covered_ready=$(printf '%s' "$covered_checks" \
+              | jq -r '[.[]? | select(.name // "" | startswith("pr-ready"))] | if length > 0 and (map(select(.state != "SUCCESS")) | length) == 0 then 1 else 0 end' 2>/dev/null || echo 0)
+            if [ "$covered_ready" = 1 ]; then
+              if ! gh pr merge "$covered_num" --repo "$repo" --squash > "$art_dir/merge.log" 2>&1; then
+                fail_record "覆盖 PR $covered_pr 的 pr-ready 已全绿，但 squash 合并失败（冲突/分支保护）：$(tail -n 3 "$art_dir/merge.log" 2>/dev/null | tr '\n' ' ')"
+              fi
+              echo "覆盖 PR 的 pr-ready 已全绿，直接 squash 合并（按 case closed 收尾）：$covered_pr"
+            else
+              echo "覆盖 PR 的 pr-ready 还没绿（pending）：保持不动，交回人：$covered_pr"
+            fi
+          fi
           jq -n --arg repo "$repo" --argjson issue "$issue" --arg outcome covered --arg pr "$covered_pr" \
             '{repo: $repo, issue: $issue, outcome: $outcome, pr: $pr}' > "$art_dir/emit.json"
           anode emit '{{values.project}}-record' --id triage-covered --data-file "$art_dir/emit.json"

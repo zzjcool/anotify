@@ -203,6 +203,11 @@ func TestNormalSuccessOwesNoAck(t *testing.T) {
 		t.Fatalf("脚本应成功：%+v", res)
 	}
 
+	h.waitUntil(t, "这条 attempt 的 result.ack 记账已落盘", func() bool {
+		owed, err := h.results.PendingResultAckRecords()
+		return err == nil && len(owed) == 0
+	}, testWaitLimit)
+
 	pending, err := h.results.PendingAckRecords()
 	if err != nil {
 		t.Fatalf("PendingAckRecords: %v", err)

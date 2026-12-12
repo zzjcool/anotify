@@ -7,8 +7,6 @@ import (
 	"time"
 )
 
-var timeType = reflect.TypeOf(time.Time{})
-
 func normalizeTimesToUTC(frame any) {
 	v := reflect.ValueOf(frame)
 	if v.Kind() != reflect.Pointer || v.IsNil() {
