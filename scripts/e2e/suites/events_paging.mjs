@@ -35,7 +35,6 @@
  *   F. #377 列表规模化：sources/nodes 的 limit/continue 翻页（与一次性全量逐条相等、
  *      末页无游标、非法 limit/跨命名空间游标 400）+ sources 页「首屏 20 行 + 加载更多 + 本地搜索」。
  */
-import { chromium } from "playwright-core";
 import { DatabaseSync } from "node:sqlite";
 import * as H from "../lib/harness.mjs";
 import * as V from "../lib/v4.mjs";
@@ -491,7 +490,7 @@ async function main() {
 	// ① 行序与 API 游标序列**逐条相等**（无重复、无遗漏、无换序）；
 	// ② 到底后 #ev-more 被禁用、计数文案等于总数。
 	console.log(`--- C. events 页 UI 加载更多（Chrome 1280×800，${UI_PAGES} 页 × ${UI_PAGE_SIZE}）---`);
-	browser = await chromium.launch({ channel: "chrome", headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
+	browser = await H.launchBrowser({ args: ["--no-sandbox", "--disable-dev-shm-usage"] });
 	const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
 	await H.mockExternalCdn(ctx);
 	await injectSession(ctx, s.session, base);

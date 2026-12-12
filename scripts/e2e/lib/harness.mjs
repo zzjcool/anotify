@@ -8,9 +8,18 @@
  * 断言器 API（ok/bad/check/eq/summary）签名不变，向后兼容。 */
 import { spawn, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import {
+	mkdtempSync,
+	rmSync,
+	mkdirSync,
+	writeFileSync,
+	readFileSync,
+	existsSync,
+	readdirSync,
+} from "node:fs";
+import { tmpdir, homedir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
+import { createRequire } from "node:module";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,6 +37,225 @@ export const DEVSEED_BIN =
 export const ANODE_BIN =
 	process.env.ANODE_BIN || path.join(ROOT, ".e2e-bin/anode");
 export const ROOT_DIR = ROOT;
+
+const PLAYWRIGHT_CACHE = path.join(homedir(), ".cache/ms-playwright");
+const HEADLESS_SHELL_INSTALL = "npx playwright-core install chromium-headless-shell";
+const HEADLESS_SHELL_INSTALL_ALT = "npx playwright install chromium-headless-shell";
+const SYSTEM_CHROME_CANDIDATES = [
+	"/usr/bin/google-chrome",
+	"/usr/bin/google-chrome-stable",
+	"/opt/google/chrome/chrome",
+	"/usr/bin/chromium",
+	"/usr/bin/chromium-browser",
+	"/snap/bin/chromium",
+	"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+];
+const HEADLESS_SHELL_BINARIES = [
+	"chrome-headless-shell-linux64/chrome-headless-shell",
+	"chrome-linux/headless_shell",
+	"chrome-linux64/headless_shell",
+];
+const CHROMIUM_BINARIES = ["chrome-linux/chrome", "chrome-linux64/chrome"];
+
+function firstExisting(files) {
+	for (const file of files) if (file && existsSync(file)) return file;
+	return "";
+}
+
+function playwrightRevision(name) {
+	try {
+		const pkg = path.dirname(
+			createRequire(import.meta.url).resolve("playwright-core/package.json"),
+		);
+		const meta = JSON.parse(
+			readFileSync(path.join(pkg, "browsers.json"), "utf8"),
+		);
+		const hit = (meta.browsers || []).find((b) => b.name === name);
+		return hit && hit.revision !== undefined ? String(hit.revision) : "";
+	} catch {
+		return "";
+	}
+}
+
+function cacheBrowsers(prefix, pinnedRevision, relatives) {
+	let names = [];
+	try {
+		names = readdirSync(PLAYWRIGHT_CACHE);
+	} catch {
+		return [];
+	}
+	const revision = (name) => name.slice(prefix.length);
+	const dirs = names
+		.filter((name) => name.startsWith(prefix) && /^\d+$/.test(revision(name)))
+		.sort((a, b) => Number(revision(b)) - Number(revision(a)));
+	const pinned = pinnedRevision ? prefix + pinnedRevision : "";
+	const at = dirs.indexOf(pinned);
+	if (at > 0) dirs.unshift(dirs.splice(at, 1)[0]);
+	return dirs.flatMap((dir) =>
+		relatives.map((rel) => path.join(PLAYWRIGHT_CACHE, dir, rel)),
+	);
+}
+
+function systemChrome() {
+	return firstExisting(SYSTEM_CHROME_CANDIDATES);
+}
+
+function missingBrowserError() {
+	return new Error(
+		`找不到 e2e 浏览器：${PLAYWRIGHT_CACHE} 里没有 chromium_headless_shell-*／chromium-*，` +
+			`系统 Chrome 也不在 ${SYSTEM_CHROME_CANDIDATES.join(" / ")}。` +
+			`修复：${HEADLESS_SHELL_INSTALL}（等价：${HEADLESS_SHELL_INSTALL_ALT}；本仓只装了 playwright-core，前者装的 rev 与它登记的 revision 一致）`,
+	);
+}
+
+export function browserSelection(env = process.env) {
+	const explicit = env.E2E_CHROME_PATH;
+	if (explicit) {
+		if (!existsSync(explicit))
+			throw new Error(
+				`E2E_CHROME_PATH 指向的文件不存在：${explicit}（改对它，或 unset 掉改用默认的 chrome-headless-shell）`,
+			);
+		return {
+			kind: "env-chrome-path",
+			label: "E2E_CHROME_PATH",
+			target: explicit,
+			executablePath: explicit,
+		};
+	}
+	const wanted = String(env.E2E_BROWSER || "").trim();
+	if (wanted && wanted !== "chrome")
+		throw new Error(
+			`E2E_BROWSER=${wanted} 不认识：只接受 chrome（排查渲染差异用的系统 Chrome）；不设就是 Playwright 自带的 chrome-headless-shell`,
+		);
+	if (wanted === "chrome") {
+		const found = systemChrome();
+		if (!found)
+			throw new Error(
+				`E2E_BROWSER=chrome 但找不到系统 Chrome（试过 ${SYSTEM_CHROME_CANDIDATES.join(" / ")}）：装上它，或 unset E2E_BROWSER 改用 ${HEADLESS_SHELL_INSTALL}`,
+			);
+		return {
+			kind: "chrome-channel",
+			label: "E2E_BROWSER=chrome（系统 Chrome）",
+			target: `channel: chrome → ${found}`,
+			channel: "chrome",
+		};
+	}
+	const shell = firstExisting(
+		cacheBrowsers(
+			"chromium_headless_shell-",
+			playwrightRevision("chromium-headless-shell"),
+			HEADLESS_SHELL_BINARIES,
+		),
+	);
+	if (shell)
+		return {
+			kind: "headless-shell",
+			label: "Playwright 自带 chrome-headless-shell",
+			target: shell,
+			executablePath: shell,
+		};
+	const chromium = firstExisting(
+		cacheBrowsers(
+			"chromium-",
+			playwrightRevision("chromium"),
+			CHROMIUM_BINARIES,
+		),
+	);
+	if (chromium)
+		return {
+			kind: "chromium",
+			label: "Playwright 自带 chromium（没装 chrome-headless-shell）",
+			target: chromium,
+			executablePath: chromium,
+		};
+	const system = systemChrome();
+	if (system)
+		return {
+			kind: "system-chrome",
+			label: "系统 Chrome（Playwright 浏览器没装，也没设 E2E_BROWSER）",
+			target: system,
+			executablePath: system,
+		};
+	throw missingBrowserError();
+}
+
+export function chromePath() {
+	const selection = browserSelection();
+	if (!selection.executablePath)
+		throw new Error(
+			`${selection.label} 没有可执行文件路径（${selection.target}）：要固定路径就设 E2E_CHROME_PATH`,
+		);
+	return selection.executablePath;
+}
+
+let browserBannerShown = false;
+
+export function printBrowserBanner(selection, reason = "") {
+	if (browserBannerShown) return selection;
+	browserBannerShown = true;
+	console.log(
+		`🖥️  e2e 浏览器：${selection.label}${reason ? `（${reason}）` : ""} — ${selection.target}`,
+	);
+	return selection;
+}
+
+function launchPlan(opts) {
+	const { args = [], reason = "", executablePath, channel, ...rest } = opts;
+	if (executablePath) {
+		if (!existsSync(executablePath))
+			throw new Error(
+				`浏览器可执行文件不存在：${executablePath}${reason ? `（${reason}）` : ""}`,
+			);
+		return {
+			selection: {
+				kind: "explicit-path",
+				label: "调用方指定的 executablePath",
+				target: executablePath,
+				executablePath,
+			},
+			reason,
+			args,
+			rest,
+		};
+	}
+	if (channel) {
+		const found = channel === "chrome" ? systemChrome() : "";
+		if (channel === "chrome" && !found)
+			throw new Error(
+				`channel: "chrome" 需要系统 Chrome（试过 ${SYSTEM_CHROME_CANDIDATES.join(" / ")}）：装上它，或改用默认的 ${HEADLESS_SHELL_INSTALL}`,
+			);
+		return {
+			selection: {
+				kind: "explicit-channel",
+				label: `调用方指定 channel: ${channel}`,
+				target: `channel: ${channel}${found ? ` → ${found}` : ""}`,
+				channel,
+			},
+			reason,
+			args,
+			rest,
+		};
+	}
+	return { selection: browserSelection(), reason, args, rest };
+}
+
+export async function launchBrowser(opts = {}) {
+	const plan = launchPlan(opts);
+	printBrowserBanner(plan.selection, plan.reason);
+	let chromium;
+	try {
+		({ chromium } = await import("playwright-core"));
+	} catch (e) {
+		throw new Error(
+			`launchBrowser 需要 playwright-core（npm ci）：${e && e.message ? e.message : e}`,
+		);
+	}
+	const launchOpts = { headless: true, ...plan.rest, args: [...plan.args] };
+	if (plan.selection.executablePath)
+		launchOpts.executablePath = plan.selection.executablePath;
+	if (plan.selection.channel) launchOpts.channel = plan.selection.channel;
+	return chromium.launch(launchOpts);
+}
 
 /* E2E 默认浏览器语言 = 站点默认语言（zh-CN）。
  *
@@ -1036,6 +1264,21 @@ export function seed(dbPath, username = "e2e", opts = {}) {
 		session,
 		password: get("PASSWORD") || opts.password || "",
 	};
+}
+
+const HARNESS_ENTRY = fileURLToPath(import.meta.url);
+if (
+	process.argv[1] &&
+	path.resolve(process.argv[1]) === HARNESS_ENTRY &&
+	process.argv.includes("--print-browser")
+) {
+	try {
+		printBrowserBanner(browserSelection());
+	} catch (e) {
+		console.error(`❌ ${e && e.message ? e.message : e}`);
+		process.exitCode = 1;
+	}
+	markCleanExit();
 }
 
 // ---------- 常用构造 ----------

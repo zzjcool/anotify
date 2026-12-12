@@ -10,7 +10,6 @@
  * regenerate 都打成 500，锁死「失败只报错、页面上不出现任何码」；成功路径仍走真
  * 后端，断言渲染的码不是占位。
  */
-import { chromium } from "playwright-core";
 import * as H from "../lib/harness.mjs";
 
 const RP = "localhost";
@@ -77,9 +76,7 @@ async function main() {
 		rpId: RP,
 		extraEnv: { ANOTIFY_REGISTRATION: "open" },
 	});
-	browser = await chromium.launch({
-		channel: "chrome",
-		headless: true,
+	browser = await H.launchBrowser({
 		args: ["--no-sandbox", "--disable-dev-shm-usage"],
 	});
 

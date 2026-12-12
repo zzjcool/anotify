@@ -10,7 +10,6 @@
  *
  * 造数全走真实产品路径（能力 → 节点 → 命名空间默认 vars）；不直插库、不 mock 端点、不拿 `.config` 写入口"造"状态。
  */
-import { chromium } from "playwright-core";
 import * as H from "../lib/harness.mjs";
 import * as V from "../lib/v4.mjs";
 
@@ -328,7 +327,7 @@ async function main() {
 	H.eq("SOURCE_ROOT 来自节点层", effective.SOURCE_ROOT?.source, "node");
 	H.eq("NS_ONLY 来自命名空间层", effective.NS_ONLY?.source, "namespace");
 
-	browser = await chromium.launch({ channel: "chrome", headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
+	browser = await H.launchBrowser({ args: ["--no-sandbox", "--disable-dev-shm-usage"] });
 
 	/* ================= 阶段 1：节点页只读表 ================= */
 	console.log("--- 阶段 1：节点页 vars 表（值 / 来源 / 谁要 / 缺）---");

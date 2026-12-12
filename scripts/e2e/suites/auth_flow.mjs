@@ -9,7 +9,6 @@
  *  登出：logout → 会话失效 → 401
  *  登录：未注册用户登录 → 400/401
  */
-import { chromium } from "playwright-core";
 import * as H from "../lib/harness.mjs";
 import * as V from "../lib/v4.mjs";
 
@@ -463,9 +462,7 @@ async function main() {
 	H.startTimer();
 	console.log("=== SUITE: auth_flow（Passkey 全流程 · 虚拟认证器）===");
 	server = await H.startServer({ suiteName: "auth_flow", rpId: RP, extraEnv: { ANOTIFY_REGISTRATION: "open" } });
-	browser = await chromium.launch({
-		channel: "chrome",
-		headless: true,
+	browser = await H.launchBrowser({
 		args: ["--no-sandbox", "--disable-dev-shm-usage"],
 	});
 	ctx = await browser.newContext();
