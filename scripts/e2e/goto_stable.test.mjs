@@ -125,6 +125,7 @@ test("[#1215] goto 成功但落定在别的文档（页面自己的 401 守卫�
 	const landed = await gotoStable(page, "http://localhost/login.html", { settleMs: 3000, quietMs: 20 });
 	assert.equal(landed, "http://localhost/login.html");
 	assert.equal(page.calls.length, 2, "成功分支也必须校验落点，落点不是目标就要重试");
+	assert.equal(page.loads.length, 2, "落点不是目标要立刻重试，不能再白等一次 load 才回头");
 });
 
 test("[#1215] goto 成功、落定在目标，随后在 load 收尾期间又被跳走 → 不算成功，重试后返回目标", async () => {
@@ -228,12 +229,26 @@ test("[#1215] 预算口径：goto 与等 load 都在 settleMs 之内（不再各
 	}
 });
 
+test("[#1215] evaluate 迟迟不返回（导航没 commit）→ 到 settleMs 收手，不被它拖过预算", async () => {
+	const page = makePage({
+		readyState: () => new Promise((r) => setTimeout(() => r("complete"), 3000).unref()),
+		steps: [{ to: "http://localhost/login.html" }],
+	});
+	const started = Date.now();
+	await assert.rejects(
+		() => gotoStable(page, "http://localhost/login.html", { attempts: 2, settleMs: 300, quietMs: 20 }),
+		/300ms 预算内没有落定到 http:\/\/localhost\/login\.html/,
+	);
+	const elapsed = Date.now() - started;
+	assert.ok(elapsed < 300 + 500, `evaluate 没有超时兜底，越过了 settleMs 预算：${elapsed}ms`);
+});
+
 test("[#1215] 接线：scripts/e2e/suites/ 下不再自带「只认 ERR_ABORTED」的 goto 重试，改走 H.gotoStable", () => {
 	const files = readdirSync(SUITE_DIR).filter((f) => f.endsWith(".mjs"));
 	assert.ok(files.length >= 20, `套件目录只解析到 ${files.length} 个文件，判据可能已失明`);
 	const source = new Map(files.map((f) => [f, readFileSync(path.join(SUITE_DIR, f), "utf8")]));
-	const narrow = files.filter((f) => source.get(f).includes("ERR_ABORTED"));
-	assert.deepEqual(narrow, [], "仍有套件用 ERR_ABORTED 当唯一的重试判据（#1215 的错误文案里没有它）");
+	const narrow = files.filter((f) => source.get(f).includes("ERR_ABORTED") && /\bgoto\s*\(/.test(source.get(f)));
+	assert.deepEqual(narrow, [], "仍有套件把 ERR_ABORTED 当成 goto 的重试判据（#1215 的错误文案里没有它）");
 	const wired = files.filter((f) => source.get(f).includes("H.gotoStable("));
 	assert.ok(wired.length >= 1, "没有任何套件使用 H.gotoStable —— 修复没有接线");
 });

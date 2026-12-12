@@ -675,6 +675,20 @@ async function currentUrl(page) {
 	}
 }
 
+async function readyStateWithin(page, ms) {
+	let timer;
+	try {
+		return await Promise.race([
+			page.evaluate(() => document.readyState).catch(() => ""),
+			new Promise((resolve) => {
+				timer = setTimeout(() => resolve(""), Math.max(1, ms));
+			}),
+		]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
 async function settledUrl(page, before, deadline, quietMs) {
 	const started = Date.now();
 	let seen = "";
@@ -685,7 +699,7 @@ async function settledUrl(page, before, deadline, quietMs) {
 			seen = now;
 			since = Date.now();
 		}
-		const ready = await page.evaluate(() => document.readyState).catch(() => "");
+		const ready = await readyStateWithin(page, deadline - Date.now());
 		const quiet = Date.now() - since >= quietMs;
 		const moved = seen && seen !== before;
 		if (seen && ready && ready !== "loading" && quiet && (moved || Date.now() - started >= quietMs)) {
