@@ -5,7 +5,7 @@ import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import {
   ANCHORS, DATA_PAGES, KEY_PAGES, LANGS, MATRIX_VIEWS, PAGES, STANDALONE, TABLET_VIEW, THEMES, VIEWPORTS,
-  auditPage, fixtures, gotoPage, matrixCases, openDriver, shoot, viewUrl, greetGuest, greetMember, passiveUiProbe,
+  auditPage, fixtures, gotoGuarded, gotoPage, matrixCases, openDriver, shoot, viewUrl, greetGuest, greetMember, passiveUiProbe,
 } from "./f3-ui-helper.mjs";
 
 export const GRID = matrixCases();
@@ -1043,7 +1043,7 @@ async function guardsGuest(c, pages = GUARDED) {
     for (const page of pages) {
       const errorsFrom = d.report.errors.length;
       await greetGuest(d);
-      await d.page.goto(viewUrl(d, page, {}, "zh-CN", true), { waitUntil: "domcontentloaded" });
+      await gotoGuarded(d.page, viewUrl(d, page, {}, "zh-CN", true));
       await waitGuestPasswordForm(d.page, page);
       const state = await d.page.evaluate(() => ({ path: location.pathname + location.search, panel: !!document.getElementById("login-panel"), fields: document.querySelectorAll("#login-panel input").length, sidebar: !!document.getElementById("sidebar") }));
       assert.match(state.path, /login\.html/, "guest " + page + " redirected to the password login, not a blank shell: " + state.path);
