@@ -17,6 +17,7 @@ func newLoggedTable[V any](t *testing.T, buf *bytes.Buffer, opts ...Option) *Tab
 }
 
 func TestTableTryAcquireIsPerKeyAndReleasesOnSeam(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	tbl := newLoggedTable[struct{}](t, &buf)
 
@@ -41,6 +42,7 @@ func TestTableTryAcquireIsPerKeyAndReleasesOnSeam(t *testing.T) {
 }
 
 func TestTableMaxRejectsWithCountedWarn(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	tbl := newLoggedTable[struct{}](t, &buf, WithMax(2))
 
@@ -73,6 +75,7 @@ func TestTableMaxRejectsWithCountedWarn(t *testing.T) {
 }
 
 func TestTableTTLReclaimsAndWarns(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	tbl := newLoggedTable[struct{}](t, &buf, WithTTL(30*time.Second))
 	now := time.Unix(1_700_000_000, 0)
@@ -104,6 +107,7 @@ func TestTableTTLReclaimsAndWarns(t *testing.T) {
 }
 
 func TestTableEvictOldestKeepsFIFOOrder(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	tbl := newLoggedTable[string](t, &buf, WithMax(2), WithEvictOldest())
 
@@ -135,6 +139,7 @@ func TestTableEvictOldestKeepsFIFOOrder(t *testing.T) {
 }
 
 func TestTableTakeWhereIsSelectiveAndEmptiesMatched(t *testing.T) {
+	t.Parallel()
 	tbl := New[string, int](WithName("test.table"))
 	tbl.Put("a", 1)
 	tbl.Put("b", 2)
@@ -156,6 +161,7 @@ func TestTableTakeWhereIsSelectiveAndEmptiesMatched(t *testing.T) {
 }
 
 func TestTableConcurrentAcquireKeepsSingleFlight(t *testing.T) {
+	t.Parallel()
 	tbl := New[string, int](WithName("test.table"), WithMax(64))
 	var wg sync.WaitGroup
 	var mu sync.Mutex
@@ -182,6 +188,7 @@ func TestTableConcurrentAcquireKeepsSingleFlight(t *testing.T) {
 }
 
 func TestAcquireDistinguishesExistsFromFull(t *testing.T) {
+	t.Parallel()
 	tbl := New[string, int](WithName("test.table"), WithMax(1))
 	if err := tbl.Acquire("a", 1); err != nil {
 		t.Fatalf("上限内的第一条必须抢得到: %v", err)
@@ -198,6 +205,7 @@ func TestAcquireDistinguishesExistsFromFull(t *testing.T) {
 }
 
 func TestTableTTLSweepReclaimsSlotsForUniqueKeys(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	tbl := newLoggedTable[struct{}](t, &buf, WithMax(2), WithTTL(30*time.Second))
 	now := time.Unix(1_700_000_000, 0)
@@ -223,6 +231,7 @@ func TestTableTTLSweepReclaimsSlotsForUniqueKeys(t *testing.T) {
 }
 
 func TestTableTakeOldestExpiresBeyondTTL(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	tbl := newLoggedTable[string](t, &buf, WithMax(2), WithTTL(30*time.Second), WithEvictOldest())
 	now := time.Unix(1_700_000_000, 0)
@@ -239,5 +248,39 @@ func TestTableTakeOldestExpiresBeyondTTL(t *testing.T) {
 	out := buf.String()
 	if !strings.Contains(out, "event=inflight.expired") || !strings.Contains(out, "expired_total=1") {
 		t.Fatalf("TakeOldest 的过期分支必须打带计数的 WARN：%s", out)
+	}
+}
+
+func TestStatsCountsEveryDropReason(t *testing.T) {
+	t.Parallel()
+	var buf bytes.Buffer
+	now := time.Unix(1_700_000_000, 0)
+	tbl := newLoggedTable[struct{}](t, &buf, WithMax(2), WithEvictOldest(), WithTTL(30*time.Second))
+	tbl.cfg.now = func() time.Time { return now }
+	if got := tbl.Stats(); got.Name != "test.table" || got.Len != 0 || got.Rejected+got.Expired+got.Evicted != 0 {
+		t.Fatalf("空表的 Stats 必须是零值（Name 取自 WithName）：%+v", got)
+	}
+
+	tbl.Put("a", struct{}{})
+	tbl.Put("b", struct{}{})
+	tbl.Put("c", struct{}{})
+	if got := tbl.Stats(); got.Evicted != 1 || got.Len != 2 {
+		t.Fatalf("挤掉最旧必须计入 Evicted：%+v", got)
+	}
+	now = now.Add(time.Minute)
+	tbl.Put("d", struct{}{})
+	if got := tbl.Stats(); got.Expired == 0 {
+		t.Fatalf("超过 TTL 的条目必须计入 Expired：%+v", got)
+	}
+
+	full := newLoggedTable[struct{}](t, &buf, WithMax(1))
+	full.Put("a", struct{}{})
+	full.Put("b", struct{}{})
+	if got := full.Stats(); got.Rejected != 1 {
+		t.Fatalf("满表拒绝必须计入 Rejected：%+v", got)
+	}
+	var nilTable *Table[string, struct{}]
+	if got := nilTable.Stats(); got.Name != "" || got.Len != 0 {
+		t.Fatalf("nil 表的 Stats 必须零值而不是 panic：%+v", got)
 	}
 }

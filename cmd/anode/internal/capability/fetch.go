@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -157,7 +158,9 @@ func (f *Fetcher) Fetch(ctx context.Context, ref protocol.DeployRefs) (*artifact
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		// 有界丢弃正文，错误只含固定类别/状态，不回显上游内容。
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+		if _, err := io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10)); err != nil {
+			slog.Warn("capability: 丢弃错误响应体失败", "event", "capability.drain_body_failed", "error", err.Error())
+		}
 		return nil, "", &Error{Code: statusCode(resp.StatusCode), Status: resp.StatusCode,
 			Message: http.StatusText(resp.StatusCode)}
 	}

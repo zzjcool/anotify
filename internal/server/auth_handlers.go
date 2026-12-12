@@ -547,7 +547,12 @@ func (h *authHandler) addPasskeyFinish(w http.ResponseWriter, r *http.Request) {
 		CurrentPassword string `json:"currentPassword"`
 		StepUpToken     string `json:"stepUpToken"`
 	}
-	_ = json.Unmarshal(raw, &proof)
+	if len(bytes.TrimSpace(raw)) > 0 {
+		if err := json.Unmarshal(raw, &proof); err != nil {
+			writeErr(w, http.StatusBadRequest, "请求体解析失败")
+			return
+		}
+	}
 	proven, ok := verifyStepUpOrReject(w, r, h.svc, h.rl, uid, "passkey.add", StepUpProof{
 		CurrentPassword: proof.CurrentPassword,
 		StepUpToken:     proof.StepUpToken,

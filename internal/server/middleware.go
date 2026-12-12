@@ -119,7 +119,7 @@ func accessLog(next http.Handler, trustProxy bool) http.Handler {
 		}
 
 		// 健康检查降级为 DEBUG（避免探针刷屏）
-		if path == "/health" {
+		if path == "/health" || path == "/readyz" || path == "/metrics" {
 			slog.Debug("request", args...)
 			return
 		}
@@ -397,7 +397,7 @@ func (w *gzipResponseWriter) commit(compress bool) {
 
 	if !compress {
 		if len(w.buf) > 0 {
-			_, _ = w.ResponseWriter.Write(w.buf)
+			writeRawBody(w.ResponseWriter, w.buf)
 			w.buf = nil
 		}
 		return
@@ -407,7 +407,9 @@ func (w *gzipResponseWriter) commit(compress bool) {
 	w.gz = gzipWriterPool.Get().(*gzip.Writer)
 	w.gz.Reset(w.ResponseWriter)
 	if len(w.buf) > 0 {
-		_, _ = w.gz.Write(w.buf)
+		if _, err := w.gz.Write(w.buf); err != nil {
+			logResponseWriteFailed(w.ResponseWriter, err)
+		}
 		w.buf = nil
 	}
 }

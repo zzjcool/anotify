@@ -4,8 +4,8 @@
 
 ## 0.5 v4 的形状（先读这一节，否则会拿 v3 的心智读代码）
 
-v4 把「中枢」和「节点」做成**两个独立产品**；v3 的 `cmd/agent`（已删除）、`internal/broker`、
-中央执行域（`internal/executor` / `internal/ws` 的 NodeHandler，均已删除）不保留兼容层。
+v4 把「中枢」和「节点」做成**两个独立产品**；v3 的 `cmd/agent`（已删除；agents-ref-ignore）、`internal/broker`（agents-ref-ignore）、
+v3 中央执行域（`internal/executor` / `internal/ws` 的 NodeHandler，均已删除；agents-ref-ignore）不保留兼容层。
 
 | 进程 | 入口 | 职责 |
 | --- | --- | --- |
@@ -34,7 +34,7 @@ v3 的 `skill.md` / `--skill` / `anotify-agent <sub>` 命令全部退役。
 Anotify 是「Agent 完成即通知」平台：Agent 任务结束后通过事件 Hook 上报，中枢按你定义的链路在节点上执行后续能力（分析、留证、告警脚本……），全过程在控制台可查（事件 → 任务链 → 日志）。Passkey 无密码登录（可选密码登录作为第二套模型），单 Go 二进制 + SQLite，易自托管。
 
 > **推送域已整体退役**（决策 V4-D7，`docs/contracts/v4/CONTRACT.md`）：中枢不再向手机推送，
-> `internal/push`、`devices` 表、`/v1/devices*`、`/v1/vapid-public-key`、`ANOTIFY_VAPID_*`、
+> `internal/push`（agents-ref-ignore：已删除）、`devices` 表、`/v1/devices*`、`/v1/vapid-public-key`、`ANOTIFY_VAPID_*`、
 > `notify:receive` / `devices:read` 两个 scope 与 `receivers` 页都已删除。不要把这条产品线当成
 > 「暂时隐藏」再加回来；"设备"只剩**设备授权**（CLI 登录 / Passkey 补建）这一义。
 
@@ -64,7 +64,7 @@ Anotify 是「Agent 完成即通知」平台：Agent 任务结束后通过事件
 执行器只在 `cmd/anode/internal/runner`；节点用同一条 WS 长连接上报 hello/心跳/结果，
 中枢通过下行帧反向发起动作：`config.changed`（配置）/ `task.dispatch` + `lease.grant`（派发与授权）/
 `task.cancel`（取消）/ `upgrade`（升级）/ `logs_request`（历史日志）/ `capability.deploy`（人工部署）；
-帧方向表是 `internal/protocol/codec.go` 的 `upstreamFrames` / `downstreamFrames`。v3 的 `internal/broker`
+帧方向表是 `internal/protocol/codec.go` 的 `upstreamFrames` / `downstreamFrames`。v3 的 `internal/broker`（agents-ref-ignore）
 （SQLite 队列 + WS/Push 两个消费者）与 NodeHandler 已删除，不保留兼容层。
 
 ### 派发规则（任务 → 节点 ⟺ 六条件全满足）
@@ -138,7 +138,7 @@ Anotify 是「Agent 完成即通知」平台：Agent 任务结束后通过事件
 export GOPROXY=direct GOSUMDB=sum.golang.org GOTOOLCHAIN=auto
 
 # 依赖（前端测试用）
-npm install  # playwright-core + web-push
+npm install  # playwright-core（E2E 无头驱动）
 
 # Docker（可选，构建镜像用）
 docker info  # 确认 daemon 在跑
@@ -271,7 +271,7 @@ quick tunnel 的新域名要下发到边缘节点，实测 60~90 秒才稳定，
 
 #### 免 passkey 登录（换域名时很省事）
 
-`make dev` 会顺手播种一个开发账号，并在 `web/__dev_login.html` 生成一个
+`make dev` 会顺手播种一个开发账号，并在 `web/__dev_login.html` 生成一个（运行时生成物，仓库里没有这个文件；agents-ref-ignore）
 **自动登录页**：
 
 ```
@@ -519,10 +519,10 @@ v4 的能力是**中枢资源**（`POST/PUT /v1/namespaces/{ns}/capabilities`，
 
 ## 5. 测试体系（固化门禁）
 
-> **规则：每次开发完成后，必须跑 `make e2e` 全绿才算完成。** 见 `E2E_TESTING.md`。
+> **何时跑哪一档 e2e，唯一权威口径在 [`AGENTS.md`](AGENTS.md) §7**（全量只在 nightly / `full-ci`；PR 用 `make pr-ready`）。
 
 ```bash
-make e2e              # 全量：构建三个二进制 + 28 个 E2E 套件（不含 Go 单测，单测是 make test）
+make e2e              # 全量：构建三个二进制 + 注册表里的全部套件（数量见 E2E_TESTING.md 的 @count 锚点；不含 Go 单测）
 make e2e-quick        # 合并前快检（~25s）：真机执行 + 派发 + 部署 + 契约
 make e2e-one S=auth_flow  # 只跑某个套件
 make ci               # PR 快门禁（契约、棘轮、lint、fe、单测、基准冒烟；不含 e2e / integration）
@@ -565,6 +565,74 @@ shuffle 失败时 `go test` 会把种子打在 `-test.shuffle <seed>` 那一行�
 4. **反假绿**：把期望帧类型临时改成永不出现的类型，用例必须红（超时 + 帧序）；还原必须
    绿。两次输出都要贴进交付报告——看不到红，就不知道检查还在不在承重。
 
+### Fuzz 目标：`make fuzz` 只在夜间随机探索，PR 重放语料
+
+外部输入解析器（协议帧 / artifact 路径头 / cron / JSON Pointer / playbook / yamldoc / params schema）
+各有 `Fuzz*` 目标，种子在 `<pkg>/testdata/fuzz/<目标名>/`。`go test ./...` 会把它们当普通测试跑一遍
+**入库语料**（毫秒级）：crasher 一旦落进语料目录，任何 `go test` 都失败 —— 不需要有人再补用例。
+
+```bash
+make fuzz                                          # 逐个登记目标跑 -fuzztime=60s（FUZZTIME=... 可改）
+go test ./internal/protocol -run Fuzz -count=1      # 只重放某个包的语料
+```
+
+- 目标登记在 `Makefile` 的 `FUZZ_TARGETS`（`<pkg>:FuzzName`）。新增目标的顺序：先写
+  `func FuzzXxx(f *testing.F)`，再放语料，最后登记；漏登记会被 `node scripts/check-fuzz.mjs` 点名。
+- 同一个脚本还核对语料目录、`make fuzz` 的覆盖、nightly 工作流里的 `make fuzz` 与 artifact：
+  四处缺一就失败，它的 `--self-test` 让「判据坏了」与「接线坏了」不混为一种绿。
+- nightly 把 `testdata/fuzz/**` 与 `fuzz.log` 上传成 `fuzz-corpus` artifact：新增语料就是下一轮的输入。
+
+### 变异测试：`make mutate` 回答「断言抓得住吗」（#1172）
+
+覆盖率只回答「这行执行了吗」。一条 `if got != want { t.Errorf }` 被删掉，覆盖率不变、测试仍然绿；
+变异测试把「改坏产品是否被判红」变成可测的数字：对登记包逐个注入变异，跑该包测试，测试红 = 杀死。
+
+登记包在 `Makefile` 的 `MUTATION_PACKAGES`（`internal/lease` / `internal/route` / `internal/store`），
+算子四种：条件取反（含 `&&`↔`||`）、返回值替换（bool 字面量与整型字面量）、删语句、边界 ±1。
+
+```bash
+make mutate                       # nightly：登记包各抽 MUTATION_MAX 个变异体，低于基线分即红
+make mutate-diff BASE=origin/develop   # 只跑改动涉及的登记包
+go run ./cmd/mutate -dry-run -max 12 ./internal/store   # 只看变异体数量
+cat mutation-report.json          # 分数 + 存活清单（file:line 与算子）
+```
+
+- 登记包的变异体数量在几十到几千级（`go run ./cmd/mutate -dry-run` 复算），所以必须抽样：每轮等距抽 `MUTATION_MAX` 个，
+  抽到的集合只由抽样规模决定，所以分数可复现；全量跑是小时级，不是 PR 面的事。基线里某个包可以单独用 `"sample"`
+  抬高自己的抽样规模（`internal/lease` 用它，理由见下条），默认取 `MUTATION_MAX`。报告把两处抽样规模分开写清：顶层
+  `defaultSample` 只是 `-max` 的值，每包的 `sampleLimit` + `sampleFrom`（`baseline` / `flag`）才是这一包实际用的上限与来源，
+  摘要也逐行打印上限（基线登记的打 `*`）—— 读报告不用猜「8 还是 32」。
+- **并行只影响墙钟，不影响判据**：每个变异体都从原始文件重新 parse，AST 只活在跑它的那个 goroutine 里（每个 slot 另有自己的
+  包副本），所以 `-jobs 4` 与 `-jobs 1` 的存活清单逐条相同（`TestConcurrentSlotsMatchSerialRun` 用弱夹具对照两轮），
+  `go test -race ./cmd/mutate` 无竞态。上一版是每个文件只 parse 一次、多个 worker 共享同一份 AST：`-race` 直接报 DATA RACE，
+  分数与存活清单随调度漂。`internal/lease` 曾经三次跑出 0.33/1.00/0.33，那就是这个竞态 —— **同一条命令两次跑分不同时先怀疑
+  引擎，别先把它算成「测试的性质」**。
+- 棘轮在 `.anotify/mutation-baseline.json`（每包 `minScore` 与 `maxSurvivors`，只能往上抬）。
+  低于它 `make mutate` 直接非零退出，报告仍然写出——存活清单就是下一轮补断言的待办。
+- 分母守卫：`killed+survived` 不足最低线（`-min-scored`，默认 6）的包直接判红，而不是拿三条变异体算出「0.30」再让棘轮在抖动间
+  红绿翻转。报告的 `invalidMutants` 逐个列出不可编译的变异（文件、行、算子），该抬抽样还是该修算子有据可查——
+  `internal/lease` 的删语句变异大多不可编译，抽样规模 8 只剩三条进分母，所以它单独抽 32。
+- 基线是实测种下的（修好竞态后、`-jobs 4`；同一份代码连跑两次的存活清单逐条相同）：
+  `internal/route` 0.86 / 存活 1（抽样 8），`internal/lease` 1.00 / 存活 0（抽样 32），`internal/store` 0.67 / 存活 4（抽样 16）。
+  改抽样规模或改算子都会动分数，必须重测后一起改基线。分数与基线都只记两位小数：引擎先四舍五入再写报告、再比棘轮
+  （12/32 记 0.38），否则从摘要抄下来的数字会被精确分数 0.375 判红（`TestScoreIsRoundedToTwoDecimals`）。
+- 引擎先确认**基线本身是绿的**：基线红时直接报错退出，否则每个变异体都像「被杀掉」，分数恒为 1。
+- 不编译的变异体（删语句后出现「declared and not used」）记为 `invalid` 并从分母剔除，
+  否则编译错误会被当成「测试杀死了变异体」这种假分。当前平台不编译的文件（`_windows.go`、`//go:build` 排除的）
+  在枚举阶段就被 `go/build` 的 `MatchFile` 滤掉，不会变成永远存活的假分数。
+- 「判据还在不在承重」的自证用例在 `cmd/mutate/mutate_test.go`：同一份产品代码配两套断言，
+  强断言夹具一个都不留、弱断言夹具留存活变异 —— 删掉断言就会看见存活清单里出现对应行。
+- 真实包上的同一条验收：删掉 `internal/lease` 测试里对 `report.LedgersConverged` 的断言后重跑全量抽样，
+  存活清单里出现 `RunOnce` 中那条 `report.LedgersConverged = converged`（`stmt_delete`）—— 夹具级证据之外的实测。
+- `make mutate-diff` 的 `-diff` 选择器把 `_test.go` 改动也算命中：issue #1172 的验收场景（删断言）落在测试文件上，
+  略过它等于这类 PR 在 `make mutate-diff` 下什么都不跑。
+- 与 issue #1172 §3 的有意偏离（理由记在这里）：(a) 存活变异只登记每包条数上限 `maxSurvivors`，没有「逐条为什么可接受 +
+  到期日」——存活的每一行本来就在报告与日志里点名，逐条备注等它真要豁免时再加；(b) `mutate-diff` 没接进任何 CI：它在 PR 上
+  要跑整包测试套件，「PR 上 diff 模式 < 3 分钟」不成立（该目标一并放弃），nightly 只跑 `make mutate`。
+- 本地跑完 `git status` 干净：`mutation-report.json`（`make mutate` 的默认 `-out`）已进 `.gitignore`。
+- 接线（基线 / Makefile / nightly 工作流 / 算子清单 / artifact 文件名）由
+  `node scripts/check-mutation.mjs` 五处对账，`--self-test` 让「判据坏了」与「接线坏了」不混为一种绿。
+
 ### 某个套件变慢了怎么查
 
 `frontend` 套件曾经从 299s 掉到 151s，靠的不是猜，是**给它插桩看耗时分布**：
@@ -602,9 +670,11 @@ git merge-base --is-ancestor origin/main HEAD   # 非 0 就先合入 main，不�
 make pr-ready                                    # = make ci && make e2e-affected
 ```
 
-`make ci` 的真正清单在 `Makefile` 的 `ci` 目标，不要按这里的旧口径记。它在 `go test` 之前就跑完契约、模块约定、gofmt / vet / staticcheck、`make fe`、注释棘轮、注解外键、文档链接与端点、样例、`check-affected-map`、`test-frontend`、`test-frontend-v4`、秘密扫描；测试之后还有两个带版本注入的生产二进制、`check-anode-skill`、基准冒烟、harness 与 e2e 锁自测。`go test` 是 `./... -count=1 -shuffle=on`。
+`make ci` 的真正清单在 `Makefile` 的 `ci` 目标，别按旧口径记。它在 `go test` 之前就跑完契约、模块约定、gofmt / vet / staticcheck / errcheck、`make fe`、注释棘轮、注解外键、文档链接与端点、样例、`check-affected-map`、`test-frontend`、`test-frontend-v4`、秘密扫描；测试之后还有两个带版本注入的生产二进制、`check-anode-skill`、基准冒烟、harness 与 e2e 锁自测。`go test` 是 `./... -count=1 -shuffle=on`。
 
 `make ci` 不跑 `make e2e`、`make integration`（要浏览器或已启动的服务）。PR 的第二条是 `make e2e-affected`：只跑这次改动选中的套件，不是全量。全量 `make e2e` 的出口是 nightly 与 PR 标签 `full-ci`，不经过选择器。名为 `*_e2e_test.go` 的 Go 测试走 `httptest`，不连外部服务，留在 `go test` 里。
+
+nightly 还有一条独立的 `mutation` job（`make mutate`，见上文「变异测试」）：它与 `full-e2e` 分开，因为变异测试要把登记包的测试套件跑十余遍，塞进 `full-e2e` 会挤占那条 60 分钟预算；`full-ci` 标签与 `release/*` 也会跑它，PR 默认不跑（预算）。
 
 分支保护只要求 `pr-ready（合并门禁）` 这一个检查名。docs-only 的 PR 会把 `quick` 和 `e2e（affected）` 标成 skipped，GitHub 把「必过但被跳过」一直当成未完成，所以不能直接要求这两个名字；四个分片 job 也不能要求，它们的步骤是 `continue-on-error`，分片绿、总判定红。收口 job 把 success 与 skipped 都算通过，failure / cancelled 才失败，并且要求 triage 成功。
 
@@ -661,17 +731,17 @@ Playwright CDP 虚拟认证器（`WebAuthn.addVirtualAuthenticator`）让 WebAut
 2. `make mock-local MOCK_PORT=7799`，Playwright 同视口截 dark/light；或直接看 dev
 3. 若改到 DOM/交互契约，单跑 `./scripts/e2e/run_all.sh --serial frontend`（约 4min）；纯 CSS 可跳过
 4. 预览部署：`make dev-reset`（不要 `WIPE=1`，保留 `anotify-dev-data`）
-5. **push / merge 前**再跑一次全量 `make e2e`（28 套件 = 13 HTTP + 15 Chrome；断言数每轮都在变，以执行器汇总行为准）
+5. **push / merge 前**跑一次 `make pr-ready`（含按改动选择的 e2e）；套件数与断言数以 `E2E_TESTING.md` 的 `@count` 锚点为准
 
 `make e2e` 现状（`scripts/e2e/run_all.sh`）：自己构建 `.e2e-bin/anotify` + `devseed` + `anode`
-三个真实二进制，**节点侧只有 `cmd/anode`**（`cmd/agent` / `AGENT_BIN` 已随协议 v4 退役，
+三个真实二进制，**节点侧只有 `cmd/anode`**（`cmd/agent` / `AGENT_BIN` 已随协议 v4 退役，agents-ref-ignore
 不再有第二套节点 CLI）；不跑 `go test`（单测在 `make test`），也不要求先 `make build`。
 
 同机有两份 e2e 同时跑会抢端口/DB（随机假红的来源），所以入口有**机器级 flock**：等锁上限
 `E2E_LOCK_WAIT`（默认 900s），超时 exit 75 并打印持锁者；`E2E_LOCK=0` 是显式逃生口。锁的粒度是
 **矩阵**（`--parallel` 的套件照旧并发），口径见 `E2E_TESTING.md`「机器级互斥」。
 
-红线不变：改 Go/API/schema/DOM 契约或新功能，仍按 §5 跑相关测试 + 全量。常见失败：check-classes 的死类（加到 ui.css 或换 Tailwind）；light 截图出现脏阴影（`sl-under` opacity、卡片 `backdrop-filter`、trigger 光晕）；`i18n_coverage` 偶发（单跑确认后再全量）。`real_backend` 已在 #338 删文件（既不在注册表也没有套件脚本），它「跑不起来」是预期，不是失败（退役理由见 `E2E_TESTING.md`）。
+红线不变：改 Go/API/schema/DOM 契约或新功能，仍按 `AGENTS.md` §7 跑相关测试 + `make e2e-affected`。常见失败：check-classes 的死类（加到 ui.css 或换 Tailwind）；light 截图出现脏阴影（`sl-under` opacity、卡片 `backdrop-filter`、trigger 光晕）；`i18n_coverage` 偶发（单跑确认后再全量）。`real_backend` 已在 #338 删文件（既不在注册表也没有套件脚本），它「跑不起来」是预期，不是失败（退役理由见 `E2E_TESTING.md`）。
 
 ## 6. 目录结构
 
@@ -703,8 +773,8 @@ scripts/
 ## 7. 贡献规范
 
 1. **改代码前**：读 `AGENTS.md`（子 Agent 约定）+ 相关包的 `*_test.go`
-2. **改完必须**：`make e2e` 全绿才算完成
-3. **提交信息**：`type(scope): 中文描述`，如 `feat(server): 资源面接入 lease` / `fix(push): 修双重 mailto 前缀`
+2. **改完必须**：`make pr-ready` 退出码 0（什么时候跑全量见 `AGENTS.md` §7，不在本文件复述）
+3. **提交信息**：`type(scope): 中文描述`，如 `feat(server): 资源面接入 lease` / `fix(auth): 登录失败不再区分原因`
 4. **发现 bug**：先加能复现的测试，再修产品代码（测试驱动回归防护）
 5. **新增 API**：同步更新 `api/` 下的对应 spec（五份 exact-five）+ 给响应 DTO 加 `json` tag（统一 camelCase）
 
@@ -720,7 +790,7 @@ Go nil slice 序列化成 `null`，前端 `Array.isArray(null)` 为 false → �
 
 ### store import 循环（v3 历史，文件已删除；教训保留）
 
-`store/messages.go` 引用 `broker.Message`，而 `broker/sqlite.go` 引用 `store.DB` → 循环。修复：store 定义本地 `MessageRow`，broker 做适配。**教训**：store 是底层，不应依赖上层包的类型（v4 里 `internal/broker` 已删除，但「store 不反向依赖上层」仍是硬边界）。
+`store/messages.go` 引用 `broker.Message`，而 `broker/sqlite.go` 引用 `store.DB` → 循环。修复：store 定义本地 `MessageRow`，broker 做适配。**教训**：store 是底层，不应依赖上层包的类型（v4 里 `internal/broker` 已删除，但「store 不反向依赖上层」仍是硬边界）。（agents-ref-ignore：本节是 v3 事故复盘）
 
 ### schema 变更：baseline 冻结，只追加迁移块
 
@@ -826,7 +896,7 @@ make test-race       # 夜间：-race 跑 goroutine 密集包（ws / runner / re
 make ci              # PR 快门禁：契约 + 棘轮 + lint + fe + 单测 + 基准冒烟（不含 e2e）
 make pr-ready        # 推送前放行：make ci + make e2e-affected（先合入 origin/main）
 make contract        # 契约静态断言 + 五 spec 一致性 + anode 可编译
-make e2e             # 全量端到端（固化门禁）
+make e2e             # 全量端到端
 make e2e-one S=routing  # 单套件
 make docker          # 构建中枢镜像（server + 内置 anode 升级源）
 make docker-anode    # 构建节点镜像（anode）

@@ -13,7 +13,7 @@ func (d *DB) InsertUser(ctx context.Context, id, username, displayName string) (
 	}
 	if _, err := d.ExecContext(ctx,
 		`INSERT INTO users (id, username, display_name, created_at) VALUES (?,?,?,?)`,
-		id, username, displayName, Now()); err != nil {
+		id, username, displayName, d.now()); err != nil {
 		return "", fmt.Errorf("insert user: %w", err)
 	}
 	return id, nil

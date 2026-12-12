@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"type\":\"lease.grant\",\"taskId\":\"t1\",\"attempt\":1,\"leaseId\":\"l1\",\"attemptToken\":\"k\",\"expiresAt\":\"2026-01-01T00:00:00+24:00\"}")

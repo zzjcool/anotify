@@ -288,8 +288,10 @@ spec:
           num=${pr##*/}
           if gh pr merge "$num" --repo "$repo" --auto --squash >/dev/null 2>&1; then
             echo "已开启自动合并：$pr（等 pr-ready 门禁）"
+          elif gh pr merge "$num" --repo "$repo" --squash >/dev/null 2>&1; then
+            echo "门禁已全绿，直接合并：$pr"
           else
-            echo "开启自动合并失败（PR 可能已合并/已关闭，或仓库没开 auto-merge）：$pr" >&2
+            echo "合并未生效（PR 可能已关闭/有冲突/门禁未过）：$pr" >&2
           fi
         fi
 

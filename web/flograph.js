@@ -2319,6 +2319,7 @@
 		let animated = false;
 		let lastStepMs = 0;
 		let ticker = null;
+		let unmatchedFires = [];
 		const timers = new Set();
 
 		function clearTimers() {
@@ -2502,6 +2503,7 @@
 		function resetReveal() {
 			clearTimers();
 			container.classList.remove("is-playing", "is-growing");
+			unmatchedFires = [];
 			for (const rec of nodeEls.values()) {
 				rec.el.classList.remove("is-pre", "is-hot", "is-pulse");
 				if (!rec.participates) rec.el.classList.add("is-in");
@@ -2633,21 +2635,6 @@
 			later(() => el.classList.remove("is-pulse"), 480);
 		}
 
-		/** 画"进入这一拍"的边：按 (from,to[,port]) 匹配，触发器那条按 to 匹配。 */
-		function drawIncoming(b) {
-			const from = b.from || "";
-			for (const e of edgeItems) {
-				if (!e.walked) continue;
-				if (from) {
-					if (e.from !== from || e.to !== b.cap) continue;
-					if (b.port && e.port && e.port !== b.port) continue;
-				} else if (e.from !== ROOT_ID || e.to !== b.cap) {
-					continue;
-				}
-				drawEdge(e);
-			}
-		}
-
 		function showFinal() {
 			resetReveal();
 			container.classList.remove("is-growing");
@@ -2732,9 +2719,10 @@
 			animated = true;
 
 			/* 出边按 from 归并：节点点亮时把它的所有出边一起发出去（1:N 同步画）。 */
+			const beatFrom = (b) => b.from || ROOT_ID;
 			const outsOf = new Map();
 			for (const b of beats) {
-				const k = b.from || ROOT_ID;
+				const k = beatFrom(b);
 				if (!outsOf.has(k)) outsOf.set(k, []);
 				outsOf.get(k).push(b);
 			}
@@ -2753,7 +2741,7 @@
 						if (pending === 0 && !fired) settle();
 					};
 					for (const b of outs) {
-						const from = b.from || "";
+						const from = beatFrom(b);
 						let matched = 0;
 						for (const e of edgeItems) {
 							if (!e.walked || e.from !== from || e.to !== b.cap) continue;
@@ -2762,7 +2750,10 @@
 							e.onDrawn = arrived;
 							drawEdge(e);
 						}
-						if (!matched) arrived();
+						if (!matched) {
+							unmatchedFires.push(from + "->" + b.cap);
+							arrived();
+						}
 					}
 				}, stepMs * 0.6);
 			};
@@ -2886,6 +2877,7 @@
 				animated: () => animated,
 				preview: () => preview,
 				revealStep: () => lastStepMs,
+				unmatchedFires: () => unmatchedFires.slice(),
 				scale: () => zoom,
 				contentSize: () => ({ w: geo ? geo.contentW : 0, h: geo ? geo.contentH : 0 }),
 			},

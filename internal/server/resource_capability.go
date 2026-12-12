@@ -27,13 +27,13 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/zzjcool/anotify/internal/artifact"
 	"github.com/zzjcool/anotify/internal/auth"
 	"github.com/zzjcool/anotify/internal/protocol"
 	"github.com/zzjcool/anotify/internal/route"
 	"github.com/zzjcool/anotify/internal/store"
+	"github.com/zzjcool/anotify/internal/timefmt"
 	"github.com/zzjcool/anotify/internal/ws"
 	"github.com/zzjcool/anotify/internal/yamldoc"
 )
@@ -1074,7 +1074,7 @@ func (a *capabilityAPI) audit(w http.ResponseWriter, r *http.Request) {
 			ID:     e.ID,
 			Action: e.Action,
 			Actor:  e.ActorID,
-			At:     time.Unix(e.CreatedAt, 0).UTC().Format(time.RFC3339),
+			At:     timefmt.Unix(e.CreatedAt),
 			Detail: json.RawMessage(detail),
 		})
 	}
@@ -1128,7 +1128,7 @@ func (a *capabilityAPI) envelopeFor(ctx context.Context, facts *capabilityFacts,
 		Version:         metaVersion(row.Version),
 		ResourceVersion: store.ResourceVersion(row.ID, row.ResourceVersion),
 		// created_at 是秒级时刻（store.Now），wire 上是 RFC3339。
-		CreationTimestamp: time.Unix(row.CreatedAt, 0).UTC().Format(time.RFC3339),
+		CreationTimestamp: timefmt.Unix(row.CreatedAt),
 		DisplayName:       row.DisplayName,
 	}
 	return newEnvelope(kindCapability, meta, capabilitySpecView(row.Spec, includeBody), status), nil
@@ -1788,10 +1788,14 @@ func peekCapabilityWriteBody(r *http.Request) (capabilityWritePeek, error) {
 		return peek, nil
 	}
 	if spec, ok := top["spec"]; ok && !isEmptyJSON(spec) {
-		_ = json.Unmarshal(spec, &peek.Spec) // spec 不是对象时忽略；严格解码会报错
+		if err := json.Unmarshal(spec, &peek.Spec); err != nil {
+			peek.Spec = nil
+		}
 	}
 	if meta, ok := top["metadata"]; ok && !isEmptyJSON(meta) {
-		_ = json.Unmarshal(meta, &peek.Meta)
+		if err := json.Unmarshal(meta, &peek.Meta); err != nil {
+			peek.Meta = nil
+		}
 	}
 	return peek, nil
 }

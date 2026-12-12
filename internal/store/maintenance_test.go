@@ -128,6 +128,50 @@ func TestIntegrityCheckOnFreshDatabase(t *testing.T) {
 	}
 }
 
+func TestQuickCheckOnFreshDatabase(t *testing.T) {
+	db, _ := newTestDBFile(t)
+	rep, err := db.QuickCheck(context.Background())
+	if err != nil {
+		t.Fatalf("QuickCheck: %v", err)
+	}
+	if !rep.OK || len(rep.IntegrityIssues) != 0 || rep.ForeignKeyIssues != 0 {
+		t.Fatalf("新库 quick_check 必须干净，得到 %+v", rep)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	if _, err := db.QuickCheck(context.Background()); err == nil {
+		t.Fatal("关库后 QuickCheck 必须报错")
+	}
+}
+
+func TestQuickCheckSkipsForeignKeyScan(t *testing.T) {
+	db, _ := newTestDBFile(t)
+	if _, err := db.Exec(`PRAGMA foreign_keys=OFF`); err != nil {
+		t.Fatalf("foreign_keys=OFF: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO task_artifact_uploads
+	   (id,task_id,attempt,path,sha256,size,object_id,expires_at)
+	   VALUES (?,?,?,?,?,?,?,?)`,
+		"upl_orphan", "tsk_missing", 1, "reports/a.md", strings.Repeat("b", 64), 3, "obj_missing", Now()); err != nil {
+		t.Fatalf("insert violating row: %v", err)
+	}
+	quick, err := db.QuickCheck(context.Background())
+	if err != nil {
+		t.Fatalf("QuickCheck: %v", err)
+	}
+	if !quick.OK || quick.ForeignKeyIssues != 0 {
+		t.Fatalf("quick_check 不跑外键全表扫描，外键违规不计入：%+v", quick)
+	}
+	full, err := db.IntegrityCheck(context.Background())
+	if err != nil {
+		t.Fatalf("IntegrityCheck: %v", err)
+	}
+	if full.OK || full.ForeignKeyIssues == 0 {
+		t.Fatalf("IntegrityCheck 必须仍然报出外键违规：%+v", full)
+	}
+}
+
 func TestKnownArtifactObjectIDs(t *testing.T) {
 	ctx := context.Background()
 	db, _ := newTestDBFile(t)

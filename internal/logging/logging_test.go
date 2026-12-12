@@ -161,3 +161,21 @@ func TestInit_JSONOutput(t *testing.T) {
 		t.Errorf("JSON output missing key field: %s", output)
 	}
 }
+
+func TestInitFallsBackOnIllegalLevelAndFormat(t *testing.T) {
+	previous := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	Init("bogus", "xml")
+	if !slog.Default().Enabled(t.Context(), slog.LevelInfo) {
+		t.Fatal("非法 level 应回退到 info，Info 却被过滤")
+	}
+	if slog.Default().Enabled(t.Context(), slog.LevelDebug) {
+		t.Fatal("非法 level 回退到 info 后仍放行 Debug")
+	}
+
+	Init("debug", "text")
+	if !slog.Default().Enabled(t.Context(), slog.LevelDebug) {
+		t.Fatal(`Init("debug", "text") 后 Debug 仍被过滤`)
+	}
+}

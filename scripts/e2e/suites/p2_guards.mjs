@@ -17,7 +17,6 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { chromium } from "playwright-core";
 import * as H from "../lib/harness.mjs";
 
 const RP = "localhost";
@@ -345,9 +344,9 @@ async function main() {
 		"=== SUITE: p2_guards（字体自托管 / 抽屉 a11y / reduce 语义 / View Transitions）===",
 	);
 	server = await H.startServer({ suiteName: "p2_guards", rpId: RP });
-	browser = await chromium.launch({
+	browser = await H.launchBrowser({
 		channel: "chrome",
-		headless: true,
+		reason: "#489 的决定性变量是浏览器版本：CI 157 / 本地 153 必现，Chromium 140 不复现",
 		args: ["--no-sandbox", "--disable-dev-shm-usage"],
 	});
 	const s = H.seed(server.dbPath, "p2_guards");
@@ -877,9 +876,9 @@ async function main() {
 		// 同一组断言在原版本上跑一遍 = 「老浏览器行为没被这次改动改坏」。
 		const bundled = bundledChromium140();
 		if (bundled) {
-			const oldBrowser = await chromium.launch({
+			const oldBrowser = await H.launchBrowser({
 				executablePath: bundled,
-				headless: true,
+				reason: "#489 对照腿：Chromium 140 从未复现",
 				args: ["--no-sandbox", "--disable-dev-shm-usage"],
 			});
 			const oldVersion = oldBrowser.version();

@@ -15,7 +15,6 @@
  * 全部走真后端 + 真 Chrome（CDP 虚拟认证器），没有 mock。
  * 密码登录尝试合计 6 次（服务端限速 10/min/IP + 10/min/username，留足余量）。
  */
-import { chromium } from "playwright-core";
 import * as H from "../lib/harness.mjs";
 import * as V from "../lib/v4.mjs";
 
@@ -279,9 +278,7 @@ async function main() {
 		"=== SUITE: password_login（密码登录 · 真后端 + 真 Chrome · 虚拟认证器）===",
 	);
 	server = await H.startServer({ suiteName: SUITE, rpId: RP, extraEnv: { ANOTIFY_REGISTRATION: "open" } });
-	browser = await chromium.launch({
-		channel: "chrome",
-		headless: true,
+	browser = await H.launchBrowser({
 		args: ["--no-sandbox", "--disable-dev-shm-usage"],
 	});
 	// 根路径页面是 zh-CN（<html lang="zh-CN"> + /i18n.zh-CN.js），

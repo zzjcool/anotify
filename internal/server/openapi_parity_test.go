@@ -28,10 +28,10 @@ package server
 // `unpairedSchemas` / 三张 status 例外表）**过期即红**：某条例外不再需要（两边都有了 /
 // 都没有了 / spec 里那条 operation 没了 / 基线期望已经与例外同向）就失败，防止例外变成
 // 永久后门。
-// - **每个 component schema 都有归属**（F1）：230 个 schema 必须要么在 `parityPairs` 里，
+// - **每个 component schema 都有归属**（F1）：必须要么在 `parityPairs` 里，
 // 要么被某对 pair 顺着 `$ref` 递归比对到（`schemaReachability` 的真实可达集），要么在
 // `unpairedSchemas` 里（理由 + 源码证人）。Go 侧形状可以直接反射具名类型，也可以从
-// handler 源码里读（`goWire`：`writeJSON` 的 map 字面量 / 函数内的匿名 struct）。
+// handler 源码里读（`goWire`：`writeJSON` 的 map 字面量 / 函数内的匿名 struct）。实测 285 个 schema @count go test ./internal/server -run TestOpenAPIParityDTOFields -count=1 -v
 // - **宽投影不许静默退出比对**（F3）：`additionalProperties` 的 schema 必须登记在
 // `wideSchemas`（理由 + 证人），未登记 = 红；证人符号消失 = 红。
 // - **注册语句里有真实中间件**（F4）：adminSession / consoleKey / nodeToken 三种方案靠
@@ -78,7 +78,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/zzjcool/anotify/internal/artifact"
-	"github.com/zzjcool/anotify/internal/playbook"
+	"github.com/zzjcool/anotify/internal/pkgspec"
 	"github.com/zzjcool/anotify/internal/protocol"
 	"github.com/zzjcool/anotify/internal/route"
 	"github.com/zzjcool/anotify/internal/source"
@@ -124,9 +124,9 @@ const (
 	// parityPairsFloor 是 parityPairs() 的对数（历史区间见 git log）。
 	parityPairsFloor = 225
 	// bareMountFloor 是 bareMountSpec() 的条目数。
-	bareMountFloor = 25
+	bareMountFloor = 27
 	// muxPatternCount 是静态收集到的真实 mux pattern 总数（含裸挂载与兜底），历史见提交信息。
-	muxPatternCount = 147
+	muxPatternCount = 149
 	// bareOpFloor 是裸挂载表登记的 spec operation 总数。
 	bareOpFloor = 34
 	// specSchemaFloor 是五份 spec 的 components.schemas 总数（历史区间见 git log）。
@@ -523,7 +523,7 @@ func TestOpenAPIParityMutations(t *testing.T) {
 		}
 		wide["resource.yaml:RenderedCapability"] = schemaWitness{
 			Reason:  "变异用：证人指向一个不存在的符号",
-			Witness: "internal/playbook/playbook.go:NoSuchSymbolAnyMore",
+			Witness: "internal/pkgspec/playbook.go:NoSuchSymbolAnyMore",
 		}
 		problems := wideSchemaProblems(docs, wide)
 		requireProblem(t, "证人失效", problems, "证人")
@@ -2525,6 +2525,14 @@ func bareMountSpec() []bareMountEntry {
 			Reason:  "显式排除（g3c §5.5）：健康检查不在五份 spec 内（不属于 /v1 API 面）",
 		},
 		{
+			Pattern: "/readyz",
+			Reason:  "显式排除（#1173）：就绪探针（DB / schema / spool / quick_check）不探业务端点，不在五份 spec 内（不属于 /v1 API 面）；匿名挂载，故按 AGENTS.md §5 带 600/min/IP 限流 + 2 并发闸（每次探针会占一条 sqlite 连接，最长 2s）",
+		},
+		{
+			Pattern: "/metrics",
+			Reason:  "显式排除（#1173）：Prometheus 文本曝露面，供运维剪取，不在五份 spec 内（不属于 /v1 API 面）；正文含节点标识（anotify_ws_session_total），所以默认**只放行回环来源**，跨机剪取必须设 ANOTIFY_METRICS_TOKEN 并带 Authorization: Bearer（同 #624 对 pprof 的判定：ANOTIFY_ADDR 默认全接口，运维面不能裸挂）；另有 600/min/IP 限流",
+		},
+		{
 			Pattern: "/debug/pprof/",
 			Reason:  "显式排除（g3c §5.5 / #624）：pprof 由独立监听 ANOTIFY_PPROF_ADDR（默认 127.0.0.1:6060）提供，不挂在业务 mux 上，不是 API",
 		},
@@ -3480,12 +3488,12 @@ func parityPairs() []parityPair {
 		{GoLabel: "playbookCondition", File: "resource.yaml", Schema: "PlaybookCondition", Sample: playbookCondition{}},
 		{GoLabel: "playbookItem", File: "resource.yaml", Schema: "PlaybookItem", Sample: playbookItem{}},
 		{GoLabel: "playbookSourceStatus", File: "resource.yaml", Schema: "PlaybookSourceStatus", Sample: playbookSourceStatus{}},
-		{GoLabel: "playbook.UnappliedEntry", File: "resource.yaml", Schema: "PlaybookUnappliedEntry", Sample: playbook.UnappliedEntry{}},
-		{GoLabel: "playbook.Receipt", File: "resource.yaml", Schema: "PlaybookReceipt", Sample: playbook.Receipt{}},
-		{GoLabel: "playbook.PinnedRef", File: "resource.yaml", Schema: "PlaybookPinnedRef", Sample: playbook.PinnedRef{}},
-		{GoLabel: "playbook.RenderResult", File: "resource.yaml", Schema: "PlaybookRenderResult", Sample: playbook.RenderResult{}},
-		{GoLabel: "playbook.Requirement", File: "resource.yaml", Schema: "PlaybookRequirement", Sample: playbook.Requirement{}},
-		{GoLabel: "playbook.Dependency", File: "resource.yaml", Schema: "PlaybookDependency", Sample: playbook.Dependency{}},
+		{GoLabel: "pkgspec.UnappliedEntry", File: "resource.yaml", Schema: "PlaybookUnappliedEntry", Sample: pkgspec.UnappliedEntry{}},
+		{GoLabel: "pkgspec.Receipt", File: "resource.yaml", Schema: "PlaybookReceipt", Sample: pkgspec.Receipt{}},
+		{GoLabel: "pkgspec.PinnedRef", File: "resource.yaml", Schema: "PlaybookPinnedRef", Sample: pkgspec.PinnedRef{}},
+		{GoLabel: "pkgspec.RenderResult", File: "resource.yaml", Schema: "PlaybookRenderResult", Sample: pkgspec.RenderResult{}},
+		{GoLabel: "pkgspec.Requirement", File: "resource.yaml", Schema: "PlaybookRequirement", Sample: pkgspec.Requirement{}},
+		{GoLabel: "pkgspec.Dependency", File: "resource.yaml", Schema: "PlaybookDependency", Sample: pkgspec.Dependency{}},
 		{GoLabel: "store.PlaybookInstallList", File: "resource.yaml", Schema: "PlaybookInstallList", Sample: store.PlaybookInstallList{}},
 		{GoLabel: "store.PlaybookVersionList", File: "resource.yaml", Schema: "PlaybookVersionList", Sample: store.PlaybookVersionList{}},
 		{GoLabel: "store.PlaybookVersionEntry", File: "resource.yaml", Schema: "PlaybookVersionEntry", Sample: store.PlaybookVersionEntry{}},
@@ -4739,11 +4747,11 @@ var wideSchemas = map[string]schemaWitness{
 	"resource.yaml:RenderedCapability": {
 		Reason: "渲染后的能力文档 = 用户 playbook 里的任意 YAML（字段集由用户的模板决定，不是中枢的类型）；" +
 			"中枢只做 JSON 层面的归一化，所以 schema 只能声明 additionalProperties",
-		Witness: "internal/playbook/playbook.go:RenderResult",
+		Witness: "internal/pkgspec/playbook.go:RenderResult",
 	},
 	"resource.yaml:RenderedSource": {
 		Reason:  "渲染后的源文档 = 用户 playbook 里的任意 YAML（同 RenderedCapability）；字段集由模板决定",
-		Witness: "internal/playbook/playbook.go:RenderResult",
+		Witness: "internal/pkgspec/playbook.go:RenderResult",
 	},
 	"resource.yaml:path:components.schemas.NodeStatus.properties.effectiveVars.additionalProperties": {
 		Reason: "effectiveVars 的 value 是 {value,source}，但 spec 用 additionalProperties: true 表达" +
@@ -4753,7 +4761,7 @@ var wideSchemas = map[string]schemaWitness{
 	"resource.yaml:PlaybookUpgradedEntry": {
 		Reason: "「已存在且被本次安装升级」的一条 = {name@version} 的任意投影（同 Rendered*：由用户包决定）；" +
 			"Go 侧是 []map[string]any / []string 的并集，没有固定字段",
-		Witness: "internal/playbook/playbook.go:Receipt",
+		Witness: "internal/pkgspec/playbook.go:Receipt",
 	},
 }
 
@@ -6106,7 +6114,7 @@ func setRef(t *testing.T, docs specDocs, file, path, ref string) {
 }
 
 // requireProblem 断言 problems 里有一条包含 wantSubstr 的消息（变异必须被打红）。
-func requireProblem(t *testing.T, mutation string, problems []string, wantSubstr string) {
+func requireProblem(t testFailer, mutation string, problems []string, wantSubstr string) {
 	t.Helper()
 	for _, p := range problems {
 		if strings.Contains(p, wantSubstr) {

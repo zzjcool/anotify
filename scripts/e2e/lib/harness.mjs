@@ -8,9 +8,18 @@
  * 断言器 API（ok/bad/check/eq/summary）签名不变，向后兼容。 */
 import { spawn, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import {
+	mkdtempSync,
+	rmSync,
+	mkdirSync,
+	writeFileSync,
+	readFileSync,
+	existsSync,
+	readdirSync,
+} from "node:fs";
+import { tmpdir, homedir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
+import { createRequire } from "node:module";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,6 +37,225 @@ export const DEVSEED_BIN =
 export const ANODE_BIN =
 	process.env.ANODE_BIN || path.join(ROOT, ".e2e-bin/anode");
 export const ROOT_DIR = ROOT;
+
+const PLAYWRIGHT_CACHE = path.join(homedir(), ".cache/ms-playwright");
+const HEADLESS_SHELL_INSTALL = "npx playwright-core install chromium-headless-shell";
+const HEADLESS_SHELL_INSTALL_ALT = "npx playwright install chromium-headless-shell";
+const SYSTEM_CHROME_CANDIDATES = [
+	"/usr/bin/google-chrome",
+	"/usr/bin/google-chrome-stable",
+	"/opt/google/chrome/chrome",
+	"/usr/bin/chromium",
+	"/usr/bin/chromium-browser",
+	"/snap/bin/chromium",
+	"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+];
+const HEADLESS_SHELL_BINARIES = [
+	"chrome-headless-shell-linux64/chrome-headless-shell",
+	"chrome-linux/headless_shell",
+	"chrome-linux64/headless_shell",
+];
+const CHROMIUM_BINARIES = ["chrome-linux/chrome", "chrome-linux64/chrome"];
+
+function firstExisting(files) {
+	for (const file of files) if (file && existsSync(file)) return file;
+	return "";
+}
+
+function playwrightRevision(name) {
+	try {
+		const pkg = path.dirname(
+			createRequire(import.meta.url).resolve("playwright-core/package.json"),
+		);
+		const meta = JSON.parse(
+			readFileSync(path.join(pkg, "browsers.json"), "utf8"),
+		);
+		const hit = (meta.browsers || []).find((b) => b.name === name);
+		return hit && hit.revision !== undefined ? String(hit.revision) : "";
+	} catch {
+		return "";
+	}
+}
+
+function cacheBrowsers(prefix, pinnedRevision, relatives) {
+	let names = [];
+	try {
+		names = readdirSync(PLAYWRIGHT_CACHE);
+	} catch {
+		return [];
+	}
+	const revision = (name) => name.slice(prefix.length);
+	const dirs = names
+		.filter((name) => name.startsWith(prefix) && /^\d+$/.test(revision(name)))
+		.sort((a, b) => Number(revision(b)) - Number(revision(a)));
+	const pinned = pinnedRevision ? prefix + pinnedRevision : "";
+	const at = dirs.indexOf(pinned);
+	if (at > 0) dirs.unshift(dirs.splice(at, 1)[0]);
+	return dirs.flatMap((dir) =>
+		relatives.map((rel) => path.join(PLAYWRIGHT_CACHE, dir, rel)),
+	);
+}
+
+function systemChrome() {
+	return firstExisting(SYSTEM_CHROME_CANDIDATES);
+}
+
+function missingBrowserError() {
+	return new Error(
+		`找不到 e2e 浏览器：${PLAYWRIGHT_CACHE} 里没有 chromium_headless_shell-*／chromium-*，` +
+			`系统 Chrome 也不在 ${SYSTEM_CHROME_CANDIDATES.join(" / ")}。` +
+			`修复：${HEADLESS_SHELL_INSTALL}（等价：${HEADLESS_SHELL_INSTALL_ALT}；本仓只装了 playwright-core，前者装的 rev 与它登记的 revision 一致）`,
+	);
+}
+
+export function browserSelection(env = process.env) {
+	const explicit = env.E2E_CHROME_PATH;
+	if (explicit) {
+		if (!existsSync(explicit))
+			throw new Error(
+				`E2E_CHROME_PATH 指向的文件不存在：${explicit}（改对它，或 unset 掉改用默认的 chrome-headless-shell）`,
+			);
+		return {
+			kind: "env-chrome-path",
+			label: "E2E_CHROME_PATH",
+			target: explicit,
+			executablePath: explicit,
+		};
+	}
+	const wanted = String(env.E2E_BROWSER || "").trim();
+	if (wanted && wanted !== "chrome")
+		throw new Error(
+			`E2E_BROWSER=${wanted} 不认识：只接受 chrome（排查渲染差异用的系统 Chrome）；不设就是 Playwright 自带的 chrome-headless-shell`,
+		);
+	if (wanted === "chrome") {
+		const found = systemChrome();
+		if (!found)
+			throw new Error(
+				`E2E_BROWSER=chrome 但找不到系统 Chrome（试过 ${SYSTEM_CHROME_CANDIDATES.join(" / ")}）：装上它，或 unset E2E_BROWSER 改用 ${HEADLESS_SHELL_INSTALL}`,
+			);
+		return {
+			kind: "chrome-channel",
+			label: "E2E_BROWSER=chrome（系统 Chrome）",
+			target: `channel: chrome → ${found}`,
+			channel: "chrome",
+		};
+	}
+	const shell = firstExisting(
+		cacheBrowsers(
+			"chromium_headless_shell-",
+			playwrightRevision("chromium-headless-shell"),
+			HEADLESS_SHELL_BINARIES,
+		),
+	);
+	if (shell)
+		return {
+			kind: "headless-shell",
+			label: "Playwright 自带 chrome-headless-shell",
+			target: shell,
+			executablePath: shell,
+		};
+	const chromium = firstExisting(
+		cacheBrowsers(
+			"chromium-",
+			playwrightRevision("chromium"),
+			CHROMIUM_BINARIES,
+		),
+	);
+	if (chromium)
+		return {
+			kind: "chromium",
+			label: "Playwright 自带 chromium（没装 chrome-headless-shell）",
+			target: chromium,
+			executablePath: chromium,
+		};
+	const system = systemChrome();
+	if (system)
+		return {
+			kind: "system-chrome",
+			label: "系统 Chrome（Playwright 浏览器没装，也没设 E2E_BROWSER）",
+			target: system,
+			executablePath: system,
+		};
+	throw missingBrowserError();
+}
+
+export function chromePath() {
+	const selection = browserSelection();
+	if (!selection.executablePath)
+		throw new Error(
+			`${selection.label} 没有可执行文件路径（${selection.target}）：要固定路径就设 E2E_CHROME_PATH`,
+		);
+	return selection.executablePath;
+}
+
+let browserBannerShown = false;
+
+export function printBrowserBanner(selection, reason = "") {
+	if (browserBannerShown) return selection;
+	browserBannerShown = true;
+	console.log(
+		`🖥️  e2e 浏览器：${selection.label}${reason ? `（${reason}）` : ""} — ${selection.target}`,
+	);
+	return selection;
+}
+
+function launchPlan(opts) {
+	const { args = [], reason = "", executablePath, channel, ...rest } = opts;
+	if (executablePath) {
+		if (!existsSync(executablePath))
+			throw new Error(
+				`浏览器可执行文件不存在：${executablePath}${reason ? `（${reason}）` : ""}`,
+			);
+		return {
+			selection: {
+				kind: "explicit-path",
+				label: "调用方指定的 executablePath",
+				target: executablePath,
+				executablePath,
+			},
+			reason,
+			args,
+			rest,
+		};
+	}
+	if (channel) {
+		const found = channel === "chrome" ? systemChrome() : "";
+		if (channel === "chrome" && !found)
+			throw new Error(
+				`channel: "chrome" 需要系统 Chrome（试过 ${SYSTEM_CHROME_CANDIDATES.join(" / ")}）：装上它，或改用默认的 ${HEADLESS_SHELL_INSTALL}`,
+			);
+		return {
+			selection: {
+				kind: "explicit-channel",
+				label: `调用方指定 channel: ${channel}`,
+				target: `channel: ${channel}${found ? ` → ${found}` : ""}`,
+				channel,
+			},
+			reason,
+			args,
+			rest,
+		};
+	}
+	return { selection: browserSelection(), reason, args, rest };
+}
+
+export async function launchBrowser(opts = {}) {
+	const plan = launchPlan(opts);
+	printBrowserBanner(plan.selection, plan.reason);
+	let chromium;
+	try {
+		({ chromium } = await import("playwright-core"));
+	} catch (e) {
+		throw new Error(
+			`launchBrowser 需要 playwright-core（npm ci）：${e && e.message ? e.message : e}`,
+		);
+	}
+	const launchOpts = { headless: true, ...plan.rest, args: [...plan.args] };
+	if (plan.selection.executablePath)
+		launchOpts.executablePath = plan.selection.executablePath;
+	if (plan.selection.channel) launchOpts.channel = plan.selection.channel;
+	return chromium.launch(launchOpts);
+}
 
 /* E2E 默认浏览器语言 = 站点默认语言（zh-CN）。
  *
@@ -48,6 +276,7 @@ let summaryCalled = false; // summary() 跑到过 = 套件正常收尾
 let resultsWritten = false;
 // 崩溃兜底用的套件名提示（argv 文件名取不到时才用得上）。
 let suiteNameHint = "";
+let pendingCrash = null;
 
 export function ok(name) {
 	passCount++;
@@ -171,6 +400,7 @@ export function writeResults(suiteName, durationMs) {
 		assertions: [...assertions],
 	};
 	if (retryStats) result.retries = retryStats;
+	if (pendingCrash) result.crash = pendingCrash;
 	writeFileSync(path.join(dir, `${suiteName}.json`), JSON.stringify(result, null, 2));
 }
 
@@ -197,35 +427,119 @@ function crashSuiteName() {
 	return suiteNameHint || "unknown_suite";
 }
 
-// crashReason 收集"崩在哪"（#215）：只记一句通用文案等于没诊断信息，
-// 真正要看到的是 「端口 5954 上跑着别的服务（boot=缺失）」这种。
-//
-// 用 uncaughtExceptionMonitor 而**不是** uncaughtException：
-// 后者一旦有监听器，Node 就不再走默认的"打栈 + 退出"，
-// 于是崩溃会被我们静默吞掉、进程挂着不退出 —— 那就把门禁变成永远不红。
-// Monitor 是只读观察者，不改默认行为。
-let crashReason = "";
+// 崩溃原因收集（#215 / #1194）：套件入口都是 `main().catch((e) => { console.error(e); …dump; process.exit(1) })`，
+// 异常被自己接住 → uncaughtExceptionMonitor 不触发，只能拦 console.error。拦截必须「第一条真异常优先」
+// 而不是「最后一次调用优先」：崩路线上异常之后紧跟 server 日志 dump，覆盖后失败名里只剩访问日志。
+// 判据：scripts/e2e/crash_diagnosis.test.mjs；返回 {capture, describe, reset, noteSignal, snapshot}，
+// describe(exitCode).name 即写进 results/<suite>.json 的失败名。
+const CRASH_DUMP_LINE = /^-{3,}(\s|$)/;
+const CRASH_STACK_LINE = /^\s+at\s+\S/;
+const CRASH_ERROR_SHAPE = /(^|\n)\s*(?:[A-Za-z_$][\w$]*)?Error:\s/;
+const CRASH_IGNORED_MAX = 5;
+
+function classifyCrashText(value, text) {
+	if (value instanceof Error) return "exception";
+	const lines = text.split("\n");
+	if (lines.some((l) => CRASH_STACK_LINE.test(l))) return "exception";
+	if (CRASH_ERROR_SHAPE.test(text)) return "exception";
+	if (lines.some((l) => CRASH_DUMP_LINE.test(l.trim()))) return "dump";
+	return "other";
+}
+
+export function createCrashDiagnosis() {
+	let reason = "";
+	let kind = "none";
+	let caughtBy = "none";
+	let signal = "";
+	let ignoredCount = 0;
+	const ignored = [];
+	const head = (t) => String(t).split("\n").filter(Boolean)[0].slice(0, 60);
+	const skip = (k, t) => {
+		ignoredCount++;
+		if (ignored.length < CRASH_IGNORED_MAX) ignored.push({ kind: k, preview: head(t) });
+	};
+	const capture = (value, by = "main().catch") => {
+		const raw =
+			value instanceof Error ? String(value.message || value) : String(value ?? "");
+		// 只留前两行：首行常是「服务启动失败（试 5 个端口均不可用）:」，有信息量的根因在第二行。
+		const text = raw.split("\n").filter(Boolean).slice(0, 2).join(" ⏎ ").slice(0, 300);
+		if (!text) return;
+		const next = classifyCrashText(value, raw);
+		if (!reason) {
+			reason = text;
+			kind = next;
+			caughtBy = next === "exception" ? by : "none";
+			return;
+		}
+		if (next === "exception" && kind !== "exception") {
+			skip(kind, reason);
+			reason = text;
+			kind = next;
+			caughtBy = by;
+			return;
+		}
+		skip(next, raw);
+	};
+	const exitPath = (code) => {
+		const parts = [`退出码 ${code === undefined || code === null ? "未知" : code}`];
+		if (signal) parts.push(`收到 ${signal}`);
+		if (caughtBy === "uncaught") parts.push("未捕获异常（uncaughtException）");
+		else if (caughtBy === "main().catch") parts.push("main().catch 已打印异常");
+		else parts.push("未见异常栈");
+		return parts.join(" / ");
+	};
+	const describe = (code) => {
+		const noException = kind !== "exception";
+		const why = reason ? `${noException ? "无异常信息·" : ""}${reason}` : "无异常信息";
+		let name = `套件异常终止（未跑到 summary，断言数不完整；${exitPath(code)}）：${why}`;
+		if (ignoredCount) {
+			const previews = ignored.map((i) => i.preview).join(" / ");
+			name += `（另有 ${ignoredCount} 条后续输出未采用：${previews}）`;
+		}
+		return {
+			name,
+			reason,
+			kind,
+			caughtBy,
+			signal,
+			noException,
+			exitCode: code ?? null,
+			ignored: [...ignored],
+		};
+	};
+	return {
+		capture,
+		describe,
+		reset: () => {
+			reason = "";
+			kind = "none";
+			caughtBy = "none";
+			signal = "";
+			ignoredCount = 0;
+			ignored.length = 0;
+		},
+		noteSignal: (sig) => {
+			signal = signal || String(sig);
+		},
+		snapshot: () => ({ reason, kind, caughtBy, signal, ignored: [...ignored] }),
+	};
+}
+
+export const crashDiagnosis = createCrashDiagnosis();
+
 process.on("uncaughtExceptionMonitor", (err) => {
-	crashReason = String((err && err.message) || err || "").split(/\n+/).filter(Boolean).slice(0, 2).join(" ⏎ ").slice(0, 300);
+	crashDiagnosis.capture(err, "uncaught");
 });
 
-// 光靠 monitor 不够：本仓库所有套件的入口都是
-//   main().catch((e) => { console.error(e); ...; process.exit(1) })
-// 异常被它们自己接住了，Node 不会发 uncaughtException → monitor 永远不触发，
-// 汇总里就只剩「套件异常终止」这句没有任何信息量的话。
-// 所以再拦一层 console.error：抓住"崩之前打印的那一行"。
-// 只在真的崩溃时才会用到它（正常收尾不看 crashReason），不会污染结果。
+const crashArg = (args) => {
+	const list = args.filter((a) => a !== undefined && a !== null);
+	return list.find((a) => classifyCrashText(a, a instanceof Error ? "" : String(a)) === "exception") ?? list[0];
+};
+
 const origConsoleError = console.error.bind(console);
 console.error = (...args) => {
 	try {
-		const first = args.find((a) => a !== undefined && a !== null);
-		const text =
-			first instanceof Error ? first.message : String(first ?? "");
-		if (text) {
-			// 只留前两行：第一行往往是"服务启动失败（试 5 个端口均不可用）:"，
-			// 真正有信息量的「端口 5954 上跑着别的服务（boot=缺失）」在第二行。
-			crashReason = text.split(/\n+/).filter(Boolean).slice(0, 2).join(" ⏎ ").slice(0, 300);
-		}
+		crashDiagnosis.capture(crashArg(args));
 	} catch {
 		/* 记录失败不影响日志输出 */
 	}
@@ -233,16 +547,30 @@ console.error = (...args) => {
 };
 
 let crashHookInstalled = false;
+let crashHookDisabled = false;
+
+export function markCleanExit() {
+	crashHookDisabled = true;
+}
+
 function installCrashResultsHook() {
 	if (crashHookInstalled) return;
 	crashHookInstalled = true;
-	process.on("exit", () => {
-		if (summaryCalled || resultsWritten) return; // 正常收尾，不插手
-		const why = crashReason ? `：${crashReason}` : "";
-		const name = `套件异常终止（未跑到 summary，断言数不完整）${why}`;
+	process.on("exit", (code) => {
+		if (crashHookDisabled || summaryCalled || resultsWritten) return;
+		const d = crashDiagnosis.describe(code);
 		failCount++;
-		failures.push(name);
-		assertions.push({ name, pass: false, detail: crashReason || "见本次运行的 stderr 异常栈" });
+		failures.push(d.name);
+		assertions.push({ name: d.name, pass: false, detail: d.reason || "见本次运行的 stderr 异常栈" });
+		pendingCrash = {
+			reason: d.reason,
+			kind: d.kind,
+			caughtBy: d.caughtBy,
+			signal: d.signal,
+			noException: d.noException,
+			exitCode: d.exitCode,
+			ignored: d.ignored,
+		};
 		try {
 			writeResults(crashSuiteName(), stopTimer());
 		} catch {
@@ -737,8 +1065,8 @@ function installExitHook() {
 	};
 	// exit 只能做同步操作，正好 kill 是同步的
 	process.on("exit", killAll);
-	process.on("SIGTERM", () => { killAll(); process.exit(1); });
-	process.on("SIGINT", () => { killAll(); process.exit(1); });
+	process.on("SIGTERM", () => { crashDiagnosis.noteSignal("SIGTERM"); killAll(); process.exit(1); });
+	process.on("SIGINT", () => { crashDiagnosis.noteSignal("SIGINT"); killAll(); process.exit(1); });
 }
 
 // ---------- 服务生命周期 ----------
@@ -936,6 +1264,21 @@ export function seed(dbPath, username = "e2e", opts = {}) {
 		session,
 		password: get("PASSWORD") || opts.password || "",
 	};
+}
+
+const HARNESS_ENTRY = fileURLToPath(import.meta.url);
+if (
+	process.argv[1] &&
+	path.resolve(process.argv[1]) === HARNESS_ENTRY &&
+	process.argv.includes("--print-browser")
+) {
+	try {
+		printBrowserBanner(browserSelection());
+	} catch (e) {
+		console.error(`❌ ${e && e.message ? e.message : e}`);
+		process.exitCode = 1;
+	}
+	markCleanExit();
 }
 
 // ---------- 常用构造 ----------

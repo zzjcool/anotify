@@ -46,7 +46,14 @@ ANODE_OUT ?= anode
 # 临时目录泄漏守卫（#326）：本机 /tmp 是 tmpfs，测试漏下的目录吃的是**内存**。
 TMP_GUARD := node scripts/check-tmp-leaks.mjs
 
-.PHONY: help build build-server anode e2e-bins manifest fe dist contract fe-clean check-wire-fields check-agents check-makefile check-module-capabilities sitegen test test-repeat test-race bench bench-dispatch bench-report run dev dev-local dev-env dev-up dev-down dev-reset dev-wipe dev-logs dev-seed dev-demo dev-sh dev-node dev-tunnel-setup dev-tunnel-quick doctor audit-mobile docker docker-anode docker-run up down push integration tunnel tunnel-url clean check-classes check-tailwind check-graph-access check-anode-skill tmp-leak-guard tailwind ci mock mock-local fe-preview fe-preview-port check-css check-i18n-keys check-ui-copy check-contrast check-dist-fresh check-test-discipline check-no-raw-errors check-comment-density check-globals check-guard-selftest check-annotations check-release-injection check-doc-links check-doc-endpoints check-doc-index check-retired check-examples check-secrets check-config-writes check-raw-fetch check-yaml-doc check-doc-fields check-affected-map check-e2e-lock hooks lint-go tools test-frontend test-frontend-v4 test-affected e2e e2e-parallel e2e-serial e2e-one e2e-quick e2e-affected plan-affected pr-ready check-pr-comments check-guard-manifest check-env-docs env-docs
+# #1175：反馈回路的长度要先有数字可比 —— `make test` 落一份 go test -json，
+# 出表与预算判定在 `make timings`（上限真源 .anotify/timings-budget.json）。
+TIMINGS_DIR ?= .ci-timings
+TIMINGS_GO := $(TIMINGS_DIR)/go.json
+TIMINGS_OUT := $(TIMINGS_DIR)/summary.json
+NODE_TEST_TAP = node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=tap --test-reporter-destination
+
+.PHONY: help build build-server anode e2e-bins manifest fe dist contract fe-clean check-wire-fields check-agents agent-context check-makefile check-module-capabilities check-dom-contract sitegen test test-repeat test-race test-property cover-report cover-update fuzz check-fuzz bench bench-dispatch bench-report run dev dev-local dev-env dev-up dev-down dev-reset dev-wipe dev-logs dev-seed dev-demo dev-sh dev-node dev-tunnel-setup dev-tunnel-quick doctor audit-mobile docker docker-anode docker-run up down push integration tunnel tunnel-url clean check-classes check-tailwind check-graph-access check-anode-skill tmp-leak-guard check-reap tailwind ci mock mock-local fe-preview fe-preview-port check-css check-i18n-keys check-ui-copy check-contrast check-dist-fresh check-test-discipline check-no-raw-errors check-comment-density check-globals check-error-envelopes check-guard-selftest check-annotations check-release-injection check-doc-links check-doc-endpoints check-doc-index check-retired check-examples check-secrets check-config-writes check-raw-fetch check-yaml-doc check-doc-fields check-affected-map check-e2e-lock hooks lint-go lint-go-core agent-gate check-errcheck tools test-frontend test-frontend-v4 test-affected e2e e2e-parallel e2e-serial e2e-one e2e-quick e2e-affected plan-affected pr-ready check-pr-comments check-guard-manifest check-env-docs env-docs mutate mutate-diff check-mutation check-timings timings
 
 help: ## 显示帮助
 	@grep -E '^[a-zA-Z0-9_.-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -61,6 +68,9 @@ check-agents: ## 模块约定检查：AGENTS.md 的 path:line 引用 / 索引表
 	@node scripts/check-agents.mjs --self-test
 	@node scripts/check-agents.mjs
 
+agent-context: ## 重新生成 docs/agent-context.md（智能体上下文索引）
+	@node scripts/check-agents.mjs --emit-context
+
 # @guard scripts/check-makefile.mjs#PHONY_MISSING
 # @guard scripts/check-makefile.mjs#HELP_HIDDEN
 check-makefile: ## Makefile 结构：.PHONY 全覆盖 / 幽灵项 / make help 可见性 / 递归 make 引用 / 构建命令只一份
@@ -73,6 +83,16 @@ check-module-capabilities: ## 模块能力：每模块一个 implement-<area>，
 check-wire-fields: ## 契约字段守卫：前端 model 读的 spec./status. 字段必须是服务端真的会发的
 	@node scripts/check-wire-fields.mjs --self-test
 	node scripts/check-wire-fields.mjs
+
+# #1178：e2e 用 [data-*] / #id 定位页面，页面删一个属性没有任何静态反馈，只能在分钟级 e2e 里红。
+# 清单由抽取器生成（scripts/e2e/dom-selectors.json），页面侧的缺席与清单腐烂都在 make fe 阶段判红。
+# @guard scripts/check-dom-contract.mjs#SELECTOR_UNRESOLVED
+# @guard scripts/check-dom-contract.mjs#MANIFEST_STALE
+# @guard scripts/check-dom-contract.mjs#ALLOW_STALE
+# @guard scripts/check-dom-contract.mjs#SCAN_TOO_SMALL
+check-dom-contract: ## DOM 契约守卫：e2e 的 [data-*] / #id 选择器必须在页面/脚本里命中，清单与豁免不许腐烂（#1178）
+	@node scripts/check-dom-contract.mjs --self-test
+	node scripts/check-dom-contract.mjs
 
 # #476：`/config` 降级成**读投影**（YAML 是唯一编辑面）。页面再出现 `PUT …/config`
 # 就是同一份事实的第二条写路径 —— 运行期两边各自 200，只有用户看到的值对不上
@@ -144,6 +164,12 @@ check-globals: ## 全局可变状态检查：internal/server 的包级 var 只�
 	node scripts/check-globals.mjs --self-test
 	node scripts/check-globals.mjs
 
+# @guard scripts/check-error-envelopes.mjs#FAMILY_MISMATCH
+# @guard scripts/check-error-envelopes.mjs#UNREGISTERED_FILE
+check-error-envelopes: ## 错误信封归属：每个 server 文件写哪族信封（auth/status/nodeUpload）必须登记且与调用点一致（#1165）
+	node scripts/check-error-envelopes.mjs --self-test
+	node scripts/check-error-envelopes.mjs
+
 check-no-raw-errors: ## 错误响应脱敏：500/401 与信封 500 不回 err.Error()、adminErr 的 500 必带 cause（#624：库层原文只进日志）
 	node scripts/check-no-raw-errors.mjs --self-test
 	node scripts/check-no-raw-errors.mjs
@@ -168,6 +194,7 @@ check-guard-manifest: ## 元守卫：每个守卫都有自测、都登记在同�
 check-annotations: ## 注解即外键：文档/注释里的 scripts、make、npm 引用与 @guard/@decision 锚点必须解析（docs/lint-guards.md §3）
 	node scripts/check-annotations.mjs --self-test
 	node scripts/check-annotations.mjs
+	node scripts/check-annotations.mjs --counts
 
 check-release-injection: ## 发布通道（#960）：docker.yml 的 build-args 三件齐，版本注入只有一处定义
 	node scripts/check-release-injection.mjs --self-test
@@ -230,28 +257,31 @@ test-frontend: ## 前端单测（node:test）：事件流字段映射（#456）+
 	@# 为什么必须接进 ci：这页的事故是「页面读的字段名服务端从不发」，静态检查
 	@# （check-classes / check-i18n-keys）和 e2e（只看端点 200 + 数组）当时都通过了，
 	@# 只有真的把一条事件送进渲染路径才会失败。
-	node --test scripts/admin-messages.test.mjs
+	@mkdir -p $(TIMINGS_DIR)
+	$(NODE_TEST_TAP)=$(TIMINGS_DIR)/node-admin-messages.tap scripts/admin-messages.test.mjs
+	$(NODE_TEST_TAP)=$(TIMINGS_DIR)/node-e2e-envelopes.tap scripts/e2e/envelopes.test.mjs
 	@# #473：文档层的转义/字段顺序/空集合/省略规则 + 「读 → 表单编辑 → 写 → 再读」字段保真，
 	@# 并把「换回页面各自拼一份」写成同一份测试里的变异自证（旧实现必须让保真判据红）。
-	node --test scripts/yamldoc.test.mjs
+	$(NODE_TEST_TAP)=$(TIMINGS_DIR)/node-yamldoc.tap scripts/yamldoc.test.mjs
 	@# #906：playbook 页的包文档解析器 —— 它 2026-11-26 起把合法折行标量判成
 	@# 「unexpected indentation at line 27」，整个 playbook 页打不开，而服务端 install 一直 200。
-	node --test scripts/playbook-yaml.test.mjs
+	$(NODE_TEST_TAP)=$(TIMINGS_DIR)/node-playbook-yaml.tap scripts/playbook-yaml.test.mjs
 	@# #476：表格的行聚合 / 「缺但被要求」判据（含变异自证）。
-	node --test scripts/vars-table.test.mjs
+	$(NODE_TEST_TAP)=$(TIMINGS_DIR)/node-vars-table.tap scripts/vars-table.test.mjs
 	@# #631：命名空间列表的阻塞清单 / 清理目标 / 范围自愈（含变异自证）。
-	node --test scripts/namespace-list.test.mjs
+	$(NODE_TEST_TAP)=$(TIMINGS_DIR)/node-namespace-list.tap scripts/namespace-list.test.mjs
 	@# #649：指纹脚本的真磁盘 prune —— 残留消失、其它阶段产物保留、写盘集与 dist-stamp 的期望集相等。
-	node --test scripts/hash.test.mjs
-	node --test scripts/v4-causes.test.mjs
-	node --test scripts/source-preset.test.mjs
+	$(NODE_TEST_TAP)=$(TIMINGS_DIR)/node-hash.tap scripts/hash.test.mjs
+	$(NODE_TEST_TAP)=$(TIMINGS_DIR)/node-v4-causes.tap scripts/v4-causes.test.mjs
+	$(NODE_TEST_TAP)=$(TIMINGS_DIR)/node-source-preset.tap scripts/source-preset.test.mjs
 
 # 页面控制器的回归面（2026-11-25 清零基线红后接进 ci）。
 # 跑真实页面内联脚本（vm + 记录型 DOM + 真 mock）：命名空间 CAS/ABA、链路图底图语义、
 # node YAML 写入口、错误分级、注册表唯一性。go 单测与静态检查都看不见这些面；
 # 未接线期间它烂过一轮，还长出三处静默假绿（自动造节点让「不存在」断言恒真）。
 test-frontend-v4: ## 前端页面控制器单测（scripts/v4-frontend.test.mjs）
-	node --test scripts/v4-frontend.test.mjs
+	@mkdir -p $(TIMINGS_DIR)
+	$(NODE_TEST_TAP)=$(TIMINGS_DIR)/node-v4-frontend.tap scripts/v4-frontend.test.mjs
 
 # GitHub 上那条 `GitGuardian Security Checks` 是**服务端 App**：推上去之后才扫 PR diff。
 # 本地这一道才是推之前的防线；它同时也盯「被跟踪的 .env / *.pem / *.key」。
@@ -276,7 +306,7 @@ hooks: ## 安装本地 git 钩子：pre-commit 跑 check-secrets --staged（不�
 tailwind: ## 重新生成 web/tailwind.css（改了工具类后执行；需要 npm install）
 	node scripts/build-tailwind.mjs
 
-fe: check-classes check-wire-fields check-config-writes check-raw-fetch check-css check-i18n-keys check-ui-copy check-contrast sitegen ## 前端指纹：sitegen 生成 web/ 后 → internal/server/dist/（content-hash + 引用改写，供 embed）
+fe: check-classes check-wire-fields check-dom-contract check-config-writes check-raw-fetch check-css check-i18n-keys check-ui-copy check-contrast sitegen ## 前端指纹：sitegen 生成 web/ 后 → internal/server/dist/（content-hash + 引用改写，供 embed）
 	node scripts/hash.mjs web internal/server/dist
 	@# 产物指纹落好之后记下输入面指纹（dist/.source-stamp）：e2e 前置据此判定 dist 是否陈旧。
 	node scripts/dist-stamp.mjs --write
@@ -340,9 +370,18 @@ manifest: build ## 打印构建产物对账信息（二进制 sha256 / 版本 / 
 	@printf 'spec:     %s  (api/*.yaml)\n' "$$(cat api/*.yaml | sha256sum | cut -d' ' -f1)"
 	@printf 'fe:       %s  (internal/server/dist/manifest.json)\n' "$$(sha256sum internal/server/dist/manifest.json | cut -d' ' -f1)"
 
-test: ## 运行全部单元测试（前置 dist 新鲜度；缺产物/陈旧即红，SKIP_DIST=1 显式跳过）
+test: ## 运行全部单元测试（前置 dist 新鲜度；缺产物/陈旧即红，SKIP_DIST=1 显式跳过；落 .ci-timings/go.json 并出耗时表）
 	@if [ "$$SKIP_DIST" = "1" ]; then echo "⚠️  SKIP_DIST=1：跳过 dist 新鲜度前置（产物级守卫会跳过并打印缺了什么）"; else $(MAKE) --no-print-directory check-dist-fresh; fi
-	go test ./... -count=1 -shuffle=on
+	@mkdir -p $(TIMINGS_DIR)
+	@go test ./... -count=1 -shuffle=on -json > $(TIMINGS_GO); node scripts/check-ci-timings.mjs --go-log $(TIMINGS_GO)
+
+# 一次性出表 + 预算判定：`make test` 只保证 go 侧数字落盘，这里把 node 单测的 TAP 也合进来，
+# 并把这次的 summary 轮转成下一份对比基准（.ci-timings/summary.json.prev）。
+timings: ## 汇总耗时（每包 + 最慢用例 + 预算判定 + 与上一份对比），写 .ci-timings/summary.json
+	node scripts/check-ci-timings.mjs --go-log $(TIMINGS_GO) --out $(TIMINGS_OUT) $(if $(wildcard $(TIMINGS_DIR)/node-*.tap),--node-logs $(wildcard $(TIMINGS_DIR)/node-*.tap),)
+
+check-timings: ## 耗时判据自测：解析 / 预算 / top-N / 差异表的红绿双侧
+	@node scripts/check-ci-timings.mjs --self-test
 
 # 为什么 `make test` 也带 shuffle：Go 默认**固定**测试顺序，于是「用例 A 污染的全局
 # 状态只有 B 才看得见」这类顺序耦合在固定顺序下永远不会暴露。
@@ -360,6 +399,69 @@ test-repeat: ## 合并前/夜间用：go test ./... -shuffle=on -count=2，专�
 test-race: ## 竞态检测：先证明检测器是活的，再用 -race 跑 goroutine 密集包（nightly，不进 PR）
 	@sh scripts/test-race-detector.sh
 	go test -race -timeout 20m ./internal/ws/... ./cmd/anode/internal/runner/... ./internal/resultspool/... ./internal/source/... -count=1
+
+# 覆盖率口径（#1170）：`go test ./internal/store/...` 只统计「本包测试覆盖本包非测试文件」，v4test 这类
+# 测试包对被测包的覆盖在默认口径下整段消失（store 单跑 72.8%、漏掉 v4test 的 46.7%）。
+# -coverpkg 把跨包覆盖合进一份 profile，scripts/check-coverage.mjs 按包打印并按包级下限判红（只许升）。
+COVER_PROFILE ?= $${TMPDIR:-/tmp}/anotify-coverage.cover
+cover-report: ## 覆盖率（-coverpkg 合并口径 + 包级下限，nightly）：按包打印真实数字并判红
+	@# 只把「有测试文件的包」交给 go test：没有测试文件的包在 -coverpkg 下会去打一个空的覆盖
+	@# 测试二进制，go1.25 在那种形态上报 "no such tool covdata" 然后整条命令 exit 1。
+	@# 它们的覆盖由 import 它们的那些包提供，不进目标列表不影响数字。
+	@# -skip 只留给「判据是绝对耗时」的用例：覆盖率的插桩会把它拖到预算之外（实测 55ms > 25ms），
+	@# 那条用例的判据（#953 保留期删除的成本）与覆盖率无关，在 make test 里照旧跑。
+	@pkgs=$$(go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' ./internal/... ./cmd/...); \
+	go test $$pkgs -count=1 -skip 'TestDeleteExpiredEventsSteadyStateCost' -covermode=count -coverpkg=./internal/... -coverprofile=$(COVER_PROFILE)
+	node scripts/check-coverage.mjs --files $(COVER_PROFILE)
+
+cover-update: ## 覆盖率下限落地（只许上调）：把上一次 cover-report 的 profile 写进 docs/coverage-baseline.json
+	node scripts/check-coverage.mjs --update $(COVER_PROFILE)
+
+test-property: ## 属性测试加深（nightly）：-rapid.checks=1000 跑分页/ORDER BY/CAS/幂等/cron 性质（PR 上是 rapid 默认 100）
+	go test -timeout 40m -count=1 -run 'Property|Differential|CAS|ResourceVersion|Emit|Cron' ./internal/store/ ./internal/server/ ./internal/sourcespec/ -rapid.checks=1000
+
+FUZZ_TARGETS ?= ./internal/protocol:FuzzProtocolDecode ./internal/protocol:FuzzArtifactPathHeader ./internal/sourcespec:FuzzParseCron ./internal/sourcespec:FuzzParsePointer ./internal/pkgspec:FuzzPlaybookParse ./internal/yamldoc:FuzzYAMLDecode ./internal/schema:FuzzParseParams
+FUZZTIME ?= 60s
+
+fuzz: ## fuzz：每个登记目标跑 FUZZTIME（默认 60s，nightly；crasher 落 testdata/fuzz/，PR 只重放语料）
+	@set -e; start=$$(date +%s); \
+	for spec in $(FUZZ_TARGETS); do \
+	  pkg=$${spec%%:*}; name=$${spec##*:}; \
+	  echo "== fuzz $$name ($$pkg) -fuzztime=$(FUZZTIME)"; \
+	  go test "$$pkg" -run "^$$name$$" -fuzz "^$$name$$" -fuzztime=$(FUZZTIME); \
+	done; \
+	echo "✅ fuzz 完成：$$(( $$(date +%s) - start ))s"
+
+check-fuzz: ## fuzz 接线检查：目标 / 语料 / Makefile / nightly 工作流四处同时成立（#1169）
+	@node scripts/check-fuzz.mjs --self-test
+	@node scripts/check-fuzz.mjs
+
+# #1172：变异测试回答「断言抓得住吗」，覆盖率回答不了。登记包的变异体数量是
+# lease 98 / route 503 / store 7180，全量跑一次是小时级，所以每轮只抽 MUTATION_MAX 个
+# @count go run ./cmd/mutate -dry-run -max $(MUTATION_MAX) $(MUTATION_PACKAGES)
+# （等距抽样，跨文件分布；抽到的集合由抽样规模完全决定，因此分数可复现；
+# 基线里某个包可以用 "sample" 抬高自己的抽样规模——lease 的删语句变异大多不可编译，
+# 抽样 8 只剩三条进分母，所以它抽 32）。MUTATION_JOBS 只影响墙钟：每个变异体各自 parse，
+# jobs=4 与 jobs=1 的存活清单逐条相同（cmd/mutate 的并发用例对照）。
+# 分数与存活清单落在 mutation-report.json；低于 .anotify/mutation-baseline.json 的
+# minScore / maxSurvivors 即判红 —— 棘轮只能往上抬。
+MUTATION_PACKAGES ?= ./internal/lease ./internal/route ./internal/store
+MUTATION_MAX ?= 8
+MUTATION_JOBS ?= 4
+
+# @guard scripts/check-mutation.mjs#MUTATION_MAKE_MISMATCH
+# @guard scripts/check-mutation.mjs#MUTATION_ARTIFACT_MISMATCH
+mutate: ## 变异测试（nightly）：登记包抽样注入变异并跑该包测试，低于基线分即红
+	go run ./cmd/mutate -pkgs "$(MUTATION_PACKAGES)" -max $(MUTATION_MAX) -jobs $(MUTATION_JOBS) -out mutation-report.json
+
+mutate-diff: ## 变异测试（局部）：只跑 BASE 以来改过的登记包（BASE 缺省 origin/develop）
+	go run ./cmd/mutate -pkgs "$(MUTATION_PACKAGES)" -diff $(or $(BASE),origin/develop) -max $(MUTATION_MAX) -jobs $(MUTATION_JOBS) -out mutation-report.json
+
+# @guard scripts/check-mutation.mjs#MUTATION_CI_UNWIRED
+# @guard scripts/check-mutation.mjs#MUTATION_OPERATOR_DRIFT
+check-mutation: ## 变异测试接线检查：基线 / Makefile / nightly 工作流 / 算子 / artifact 五处一致（#1172）
+	@node scripts/check-mutation.mjs --self-test
+	node scripts/check-mutation.mjs
 
 # contract: 契约 §9 的静态断言。这几条不依赖运行期，放在 CI 里最快。
 #
@@ -408,6 +510,12 @@ tmp-leak-guard: ## 临时目录泄漏守卫：自测 + 静态检查（毫秒级�
 	$(TMP_GUARD) --self-test
 	$(TMP_GUARD) --lint
 
+# 节点自清理（issue-fix nightly 的 reap 步骤）：/tmp 是 tmpfs，被 SIGKILL 的 nightly
+# 留下的 go-build* / Test* / anotify-* 吃的是内存，且会让下一次更容易被 kill。
+# 判据本身要有执行者：fixture 沙箱里真 git init + commit，把「该删 / 不该删」两侧都跑一遍。
+check-reap: ## 节点自清理脚本（scripts/reap-node.sh）：fixture 沙箱真跑 git，dry-run 与 --apply 两侧
+	bash scripts/reap-node.selftest.sh
+
 # Go 静态门禁（docs/lint-guards.md §1 的 L7）：把「AGENTS.md 写了但从没人查」的两条纪律
 # 变成可执行断言（gofmt / 包注释），再用 staticcheck 兜住真正确性类问题
 # （nil 解引用、无效 break、append 结果丢弃、误用 deprecated API…）。
@@ -427,13 +535,25 @@ tmp-leak-guard: ## 临时目录泄漏守卫：自测 + 静态检查（毫秒级�
 # GOTOOLCHAIN 必须钉住：`go run pkg@version` 按**那个模块**的 go 指令选工具链，默认会拿到
 # 1.23.x，而 staticcheck 2025.1.1 分析 go1.25 的模块会报 "was built with go1.23.4"。
 STATICCHECK_VERSION ?= 2025.1.1
+ERRCHECK_VERSION ?= v1.9.0
 GOTOOLCHAIN_PIN := go1.25.0
 # staticcheck 装在仓库内的 .bin/（gitignore），而不是每次 `go run pkg@version`：
 # 后者每次都要向 honnef.co 做一次 go-get 解析，网络抖一下就让整条检查随机红
 # （2026-11-16 实测过一次 `https fetch: EOF`，把一个与代码无关的失败伪装成代码失败）。
 STATICCHECK_BIN := $(CURDIR)/.bin/staticcheck
+ERRCHECK_BIN := $(CURDIR)/.bin/errcheck
 
-lint-go: ## Go 静态检查：gofmt + 包注释 + vet + staticcheck SA*,U1000 + 零引用导出函数·方法/死依赖（正确性类 + 未使用符号）
+# @guard scripts/check-errcheck.mjs#ERRCHECK_FINDINGS
+# @guard scripts/check-errcheck.mjs#ERRCHECK_EXCLUDE_STALE
+check-errcheck: ## 丢弃返回值检查：errcheck -blank + 排除表（每条带理由/到期日；过期与失效条目都报错）(#1167)
+	@if [ ! -x "$(ERRCHECK_BIN)" ]; then \
+		echo "errcheck 未安装，先装一次（之后离线可用）：make tools"; \
+		$(MAKE) tools; \
+	fi
+	@node scripts/check-errcheck.mjs --self-test
+	@node scripts/check-errcheck.mjs
+
+lint-go-core: ## Go 基础静态检查（gofmt/包注释/vet/staticcheck/死导出），不含 errcheck（节点上可能没有 .bin/errcheck）
 	@unformatted=$$(git ls-files '*.go' | xargs -r gofmt -l 2>/dev/null); \
 	if [ -n "$$unformatted" ]; then \
 		printf '%s\n' "未通过 gofmt，请执行 gofmt -w：" "$$unformatted"; \
@@ -453,10 +573,26 @@ lint-go: ## Go 静态检查：gofmt + 包注释 + vet + staticcheck SA*,U1000 + 
 	@node scripts/check-dead-exports.mjs --self-test
 	@node scripts/check-dead-exports.mjs
 
+lint-go: lint-go-core ## Go 静态检查：gofmt + 包注释 + vet + staticcheck SA*,U1000 + errcheck 丢弃返回值 + 零引用导出函数·方法/死依赖（正确性类 + 未使用符号）
+	@$(MAKE) check-errcheck
+
+agent-gate: ## 智能体推前自检（约 2 分钟，implement 跳内自测用）：gofmt/vet/staticcheck/死导出 + 变更包测试 + 自测 + 注释纪律
+	@$(MAKE) --no-print-directory lint-go-core
+	@node scripts/e2e/affected.mjs --run-go --base "origin/$${BASE_BRANCH:-main}"
+	@$(MAKE) --no-print-directory check-guard-selftest
+	@$(MAKE) --no-print-directory check-guard-manifest
+	@$(MAKE) --no-print-directory check-module-capabilities
+	@$(MAKE) --no-print-directory check-agents
+	@node scripts/check-pr-comments.mjs
+	@node scripts/check-comment-density.mjs
+	@echo "✅ agent-gate 通过"
+
 tools: ## 安装 Go 静态检查工具到 .bin/（版本钉在 Makefile；装一次后 lint-go 不再走网络）
 	@mkdir -p .bin
 	GOBIN=$(CURDIR)/.bin GOTOOLCHAIN=$(GOTOOLCHAIN_PIN) go install honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION)
+	GOBIN=$(CURDIR)/.bin GOTOOLCHAIN=$(GOTOOLCHAIN_PIN) go install github.com/kisielk/errcheck@$(ERRCHECK_VERSION)
 	@echo "✅ $(STATICCHECK_BIN) $$( $(STATICCHECK_BIN) -version 2>/dev/null | head -1 )"
+	@echo "✅ $(ERRCHECK_BIN) $(ERRCHECK_VERSION)"
 
 ci: contract ## PR 门禁：契约静态断言、gofmt、前端 embed 产物、vet、build、单元测试、基准冒烟（不含 e2e / integration）
 	@# 模块约定漂移检查：AGENTS.md 里的 `mux.go:69` 这类引用一旦指向不存在的行，
@@ -467,8 +603,7 @@ ci: contract ## PR 门禁：契约静态断言、gofmt、前端 embed 产物、v
 	$(MAKE) check-module-capabilities
 	$(MAKE) lint-go
 	$(MAKE) fe
-	@# dist 里出现「源已不存在」的残留就判红（#649：删掉的页面被 embed 后继续 200）
-	$(MAKE) check-dist-fresh
+	@# dist 新鲜度/残留（#649）只跑一次：在下面 `$(MAKE) test` 的前置里（#1168：同一门禁跑两次既费时又让「恰好一次」失守）
 	@# 守卫自测 + 测试纪律棘轮（docs/lint-guards.md）：毫秒级，放在最便宜的位置，
 	@# 让"检查本身坏了"和"测试纪律倒退"在 PR 里第一批就红。
 	$(MAKE) check-guard-selftest
@@ -476,7 +611,12 @@ ci: contract ## PR 门禁：契约静态断言、gofmt、前端 embed 产物、v
 	@# 文档层（#473）：前端只有一份 YAML 序列化，且它的字段顺序与服务端文档结构体对齐。
 	$(MAKE) check-yaml-doc
 	$(MAKE) check-test-discipline
+	@# 耗时判据（#1175）：`make test` 把 go test -json 落盘后，这里出表 + 按预算判红。
+	$(MAKE) check-timings
+	$(MAKE) check-fuzz
+	$(MAKE) check-mutation
 	$(MAKE) check-globals
+	$(MAKE) check-error-envelopes
 	$(MAKE) check-no-raw-errors
 	@# 注释密度棘轮（#495）：`check-annotations` 只管「注释不许说谎」，这里管「注释不该存在」——
 	@# 两者不打架：前者管极少数留下者的可追溯性，后者管总量只许降。
@@ -520,7 +660,12 @@ ci: contract ## PR 门禁：契约静态断言、gofmt、前端 embed 产物、v
 	@# 本机可能同时有别的 e2e / 测试在跑（并行子 agent、另一个 worktree 的
 	@# make ci），集合差会把别人漏的算到本次头上（实测发生过）。
 	$(MAKE) tmp-leak-guard
+	@# 回收面的判据（issue-fix nightly 的 reap 步骤）：白名单 / 已合并 / 干净 / 保留期四道闸门，
+	@# 每一道都要有 fixture 证据，否则脚本会安静地删掉别人的工作树。
+	$(MAKE) check-reap
 	$(TMP_GUARD) -- $(MAKE) test
+	@# 耗时表与预算判定（#1175）：`make test` 落的 go 日志 + 上面 node 单测的 TAP 一起出表。
+	$(MAKE) timings
 	@# 基准冒烟（#315 ③）：基准烂掉比测试烂掉更隐蔽——没人跑，坏了也没人知道，
 	@# 等真要用时拿到的是错数（#264 就撞过一次：夹具缺 EntryFromKey/EntryFromPort，
 	@# 基准静默一条都派不出去，还在打印正常的 ns/op）。

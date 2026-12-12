@@ -27,6 +27,9 @@ const (
 type Authenticator struct {
 	key    *ecdsa.PrivateKey
 	credID []byte
+
+	SignCount  uint32
+	UserHandle []byte
 }
 
 // New 生成一枚随机凭证（P-256 / ES256）。
@@ -96,7 +99,7 @@ func (a *Authenticator) Assertion(options *protocol.CredentialAssertion) ([]byte
 	authData := make([]byte, 37)
 	copy(authData, rpIDHash[:])
 	authData[32] = 0x01 | 0x04
-	binary.BigEndian.PutUint32(authData[33:], 0)
+	binary.BigEndian.PutUint32(authData[33:], a.SignCount)
 
 	clientDataHash := sha256.Sum256(clientDataJSON)
 	signed := append(append([]byte{}, authData...), clientDataHash[:]...)
@@ -119,6 +122,7 @@ func (a *Authenticator) Assertion(options *protocol.CredentialAssertion) ([]byte
 			AuthenticatorResponse: protocol.AuthenticatorResponse{ClientDataJSON: clientDataJSON},
 			AuthenticatorData:     authData,
 			Signature:             sig,
+			UserHandle:            protocol.URLEncodedBase64(a.UserHandle),
 		},
 	})
 }

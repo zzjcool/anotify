@@ -10,15 +10,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/zzjcool/anotify/internal/auth"
-	"github.com/zzjcool/anotify/internal/playbook"
+	"github.com/zzjcool/anotify/internal/pkgspec"
 	"github.com/zzjcool/anotify/internal/protocol"
 	"github.com/zzjcool/anotify/internal/store"
+	"github.com/zzjcool/anotify/internal/timefmt"
 )
 
 // kindPlaybook 是资源 kind（与包内 `kind: Playbook` 同字面，便于 e2e 断言）。
@@ -516,13 +517,13 @@ func (s playbookWriteSpec) packageBody() (map[string]string, string, error) {
 	source := strings.TrimSpace(s.Source)
 	switch {
 	case files != nil && source != "":
-		return nil, "", errStatus(http.StatusBadRequest, playbook.CodeInvalidPlaybook,
+		return nil, "", errStatus(http.StatusBadRequest, pkgspec.CodeInvalidPlaybook,
 			"spec.files 与 spec.source 只能给一个（当前两个都给了）")
 	case files == nil && source == "":
-		return nil, "", errStatus(http.StatusBadRequest, playbook.CodeInvalidPlaybook,
+		return nil, "", errStatus(http.StatusBadRequest, pkgspec.CodeInvalidPlaybook,
 			"spec.files 或 spec.source 必须给一个（包体是必填）")
 	case files == nil:
-		return nil, "", errStatus(http.StatusBadRequest, playbook.CodeOCIUnsupported,
+		return nil, "", errStatus(http.StatusBadRequest, pkgspec.CodeOCIUnsupported,
 			"spec.source（OCI 拉取）在 v4 一期未实现：请直接上传 spec.files")
 	}
 	return files, source, nil
@@ -545,7 +546,7 @@ func (b playbookActionBody) pinnedVersion() (int, error) {
 		return 0, nil
 	}
 	if *b.Version < 1 {
-		return 0, errStatus(http.StatusBadRequest, playbook.CodeInvalidPlaybook,
+		return 0, errStatus(http.StatusBadRequest, pkgspec.CodeInvalidPlaybook,
 			"version 必须 >= 1（缺省 = 当前版本）")
 	}
 	return *b.Version, nil
@@ -572,13 +573,13 @@ func decodePlaybookAction(r *http.Request) (playbookActionBody, error) {
 // lastInstallId / unapplied 来自回执，ready 由 conditions + unapplied 派生。
 // 刻意**没有** `blocker`：条件拿不到时给一个 blocker 就是纯编造，故省略该键。
 type playbookStatus struct {
-	Ready       bool                      `json:"ready"`
-	Unapplied   []playbook.UnappliedEntry `json:"unapplied"`
-	Total       int                       `json:"total"`
-	Conditions  []playbookCondition       `json:"conditions"`
-	Items       []playbookItem            `json:"items"`
-	Sources     playbookSourceStatus      `json:"sources"`
-	LastInstall string                    `json:"lastInstallId"`
+	Ready       bool                     `json:"ready"`
+	Unapplied   []pkgspec.UnappliedEntry `json:"unapplied"`
+	Total       int                      `json:"total"`
+	Conditions  []playbookCondition      `json:"conditions"`
+	Items       []playbookItem           `json:"items"`
+	Sources     playbookSourceStatus     `json:"sources"`
+	LastInstall string                   `json:"lastInstallId"`
 	// Source 是 OCI 来源的只读投影：手传包体时是 null（不是空串，§7.3）。
 	Source *string `json:"source"`
 }
@@ -639,7 +640,7 @@ func (a *playbookAPI) envelopeWithStatus(ctx context.Context, ns string, row *st
 		Version:   metaVersion(row.Version),
 		// resourceVersion = rv1:<uid>:<rev>（store 已有实现；HTTP 只透传与比较）。
 		ResourceVersion:   store.ResourceVersion(row.ID, row.ResourceVersion),
-		CreationTimestamp: time.Unix(row.CreatedAt, 0).UTC().Format(time.RFC3339),
+		CreationTimestamp: timefmt.Unix(row.CreatedAt),
 		DisplayName:       row.DisplayName,
 	}
 	var spec any = struct{}{} // 默认空投影：不泄露包体全文（W3）
@@ -667,7 +668,7 @@ func (a *playbookAPI) statusForWith(ctx context.Context, ns string, row *store.P
 	list *store.PlaybookInstallList, memberFacts *capabilityFacts, memberRows []*store.CapabilityVersion) (playbookStatus, error) {
 	var capStates map[string]string
 	st := playbookStatus{
-		Unapplied:  []playbook.UnappliedEntry{},
+		Unapplied:  []pkgspec.UnappliedEntry{},
 		Conditions: []playbookCondition{},
 		Items:      []playbookItem{},
 	}
@@ -921,7 +922,7 @@ func playbookItemsFromInstalls(groups []store.PlaybookInstallGroup) []playbookIt
 // playbookReady 是对「四条 condition 全 True 且 unapplied 为空」的唯一实现（§6.2）。
 //
 // 拿不到四条 condition（成员能力读模型缺失）时 ready 必须是 false：把「不知道」 报成「就绪」会让前端把没部署的包显示成全绿。
-func playbookReady(conditions []playbookCondition, unapplied []playbook.UnappliedEntry) bool {
+func playbookReady(conditions []playbookCondition, unapplied []pkgspec.UnappliedEntry) bool {
 	if len(unapplied) > 0 || len(conditions) != 4 {
 		return false
 	}
@@ -948,12 +949,12 @@ func (a *playbookAPI) row(r *http.Request, ns string) (*store.PlaybookRow, error
 //
 // 为什么不用 statusDetails：它只有 causes / current / retryAfterSeconds 三个槽，装不下 12 格矩阵的 conflicts[]。把 conflicts 压成 causes 人话会丢掉 declaredDigest / actualDigest / fields —— 而客户端判「能不能改包解决」正是靠这些结构化字段。
 type playbookConflictDetails struct {
-	ValuesDigest string              `json:"valuesDigest"`
-	Conflicts    []playbook.Conflict `json:"conflicts"`
-	Hint         string              `json:"hint,omitempty"`
+	ValuesDigest string             `json:"valuesDigest"`
+	Conflicts    []pkgspec.Conflict `json:"conflicts"`
+	Hint         string             `json:"hint,omitempty"`
 }
 
-func statusCausesOf(e *playbook.Error) []statusCause {
+func statusCausesOf(e *pkgspec.Error) []statusCause {
 	if e == nil || len(e.Causes) == 0 {
 		return nil
 	}
@@ -964,7 +965,7 @@ func statusCausesOf(e *playbook.Error) []statusCause {
 	return out
 }
 
-func statusDetailsOf(e *playbook.Error) *statusDetails {
+func statusDetailsOf(e *pkgspec.Error) *statusDetails {
 	causes := statusCausesOf(e)
 	if len(causes) == 0 {
 		return nil
@@ -973,30 +974,30 @@ func statusDetailsOf(e *playbook.Error) *statusDetails {
 }
 
 // writePlaybookAPIError 是 Playbook 端点错误映射的唯一实现。
-// 顺序：领域冲突（要带结构化 details）→ 依赖类 409（requires 未满足 / 能力被锁）→ 其它 playbook.Error（封闭码表 → 400/404） → store 哨兵（slug_mismatch）→ 通用 writeAPIError（含 CAS 家族与 404）。
+// 顺序：领域冲突（要带结构化 details）→ 依赖类 409（requires 未满足 / 能力被锁）→ 其它 pkgspec.Error（封闭码表 → 400/404） → store 哨兵（slug_mismatch）→ 通用 writeAPIError（含 CAS 家族与 404）。
 func writePlaybookAPIError(w http.ResponseWriter, err error) {
 	if err == nil {
 		return
 	}
-	var pbErr *playbook.Error
+	var pbErr *pkgspec.Error
 	if errors.As(err, &pbErr) {
 		// #534 D5：requires 的两种结论是「声明与现状不符」（409），不是「你输入写错了」（400）。
-		if pbErr.Code == playbook.CodeDependencyMissing || pbErr.Code == playbook.CodeDependencyLocked {
+		if pbErr.Code == pkgspec.CodeDependencyMissing || pbErr.Code == pkgspec.CodeDependencyLocked {
 			writeStatus(w, http.StatusConflict, pbErr.Code, pbErr.Message, statusDetailsOf(pbErr))
 			return
 		}
-		if pbErr.Code == playbook.CodeReleaseConflict {
+		if pbErr.Code == pkgspec.CodeReleaseConflict {
 			// 409（不是 400）：这不是「你输入的内容有问题」，而是「这个对象已经有主人」。
 			// details 指认到 owner（release + 回执 id），两条出路在 hint 里。
 			writeStatusDoc(w, newStatusDocWithDetails(http.StatusConflict, pbErr.Code, pbErr.Message, playbookReleaseConflictDetailsOf(pbErr)))
 			return
 		}
-		if pbErr.Code == playbook.CodePlaybookConflict || pbErr.Code == playbook.CodeVersionContentImmutable {
+		if pbErr.Code == pkgspec.CodePlaybookConflict || pbErr.Code == pkgspec.CodeVersionContentImmutable {
 			writeStatusDoc(w, newStatusDocWithDetails(http.StatusBadRequest, pbErr.Code, pbErr.Message, playbookConflictDetailsOf(pbErr)))
 			return
 		}
 		code := http.StatusBadRequest
-		if pbErr.Code == playbook.CodeNotFound {
+		if pbErr.Code == pkgspec.CodeNotFound {
 			code = http.StatusNotFound
 		}
 		writeStatus(w, code, pbErr.Code, pbErr.Message, statusDetailsOf(pbErr))
@@ -1004,7 +1005,7 @@ func writePlaybookAPIError(w http.ResponseWriter, err error) {
 	}
 	if errors.Is(err, store.ErrPlaybookSlugMismatch) {
 		// 路径 slug 与包内 metadata.name 不一致：这是调用方把包和 URL 拼错了，不是服务端故障（api_status.go 未注册该哨兵，默认会落 500）。
-		writeStatus(w, http.StatusBadRequest, playbook.CodeInvalidPlaybook, err.Error(), nil)
+		writeStatus(w, http.StatusBadRequest, pkgspec.CodeInvalidPlaybook, err.Error(), nil)
 		return
 	}
 	writeAPIError(w, err)
@@ -1014,19 +1015,19 @@ func writePlaybookAPIError(w http.ResponseWriter, err error) {
 //
 // 与 400 的 playbook_conflict 分开：那是「内容覆盖」被拒（改版本号/改名字），这是 「认领」被拒（换 release / 把 release 写进名字模板）——状态码和处置都不一样。
 type playbookReleaseConflictDetails struct {
-	Name           string                     `json:"name"`
-	Kind           string                     `json:"kind"`
-	OwnerRelease   string                     `json:"ownerRelease"`
-	OwnerInstallID string                     `json:"ownerInstallId"`
-	Conflicts      []playbook.ReleaseConflict `json:"conflicts"`
-	Hint           string                     `json:"hint,omitempty"`
+	Name           string                    `json:"name"`
+	Kind           string                    `json:"kind"`
+	OwnerRelease   string                    `json:"ownerRelease"`
+	OwnerInstallID string                    `json:"ownerInstallId"`
+	Conflicts      []pkgspec.ReleaseConflict `json:"conflicts"`
+	Hint           string                    `json:"hint,omitempty"`
 }
 
-// playbookReleaseConflictDetailsOf 从 *playbook.Error.Details 里取出认领冲突的形状。
+// playbookReleaseConflictDetailsOf 从 *pkgspec.Error.Details 里取出认领冲突的形状。
 //
 // 取不到结构化字段时**不编造**：name/kind/owner 留空、conflicts 是 []（空列表纪律），至少 message 还在（调用方仍能看到人话）。
-func playbookReleaseConflictDetailsOf(e *playbook.Error) playbookReleaseConflictDetails {
-	d := playbookReleaseConflictDetails{Conflicts: []playbook.ReleaseConflict{}}
+func playbookReleaseConflictDetailsOf(e *pkgspec.Error) playbookReleaseConflictDetails {
+	d := playbookReleaseConflictDetails{Conflicts: []pkgspec.ReleaseConflict{}}
 	if e == nil {
 		return d
 	}
@@ -1046,24 +1047,28 @@ func playbookReleaseConflictDetailsOf(e *playbook.Error) playbookReleaseConflict
 		d.Hint = v
 	}
 	switch raw := e.Details["conflicts"].(type) {
-	case []playbook.ReleaseConflict:
+	case []pkgspec.ReleaseConflict:
 		d.Conflicts = raw
 	case nil:
 		// 保持 []。
 	default:
 		if b, err := json.Marshal(raw); err == nil {
-			_ = json.Unmarshal(b, &d.Conflicts)
+			if uerr := json.Unmarshal(b, &d.Conflicts); uerr != nil {
+				slog.Warn("playbook release conflict decode failed",
+					"event", "server.playbook.conflict_details_decode_failed",
+					"error", uerr.Error())
+			}
 		}
 	}
 	if d.Conflicts == nil {
-		d.Conflicts = []playbook.ReleaseConflict{}
+		d.Conflicts = []pkgspec.ReleaseConflict{}
 	}
 	return d
 }
 
-// playbookConflictDetailsOf 从 *playbook.Error.Details 里取出 W3 要求的三个字段。
-func playbookConflictDetailsOf(e *playbook.Error) playbookConflictDetails {
-	d := playbookConflictDetails{Conflicts: []playbook.Conflict{}}
+// playbookConflictDetailsOf 从 *pkgspec.Error.Details 里取出 W3 要求的三个字段。
+func playbookConflictDetailsOf(e *pkgspec.Error) playbookConflictDetails {
+	d := playbookConflictDetails{Conflicts: []pkgspec.Conflict{}}
 	if e == nil {
 		return d
 	}
@@ -1074,18 +1079,22 @@ func playbookConflictDetailsOf(e *playbook.Error) playbookConflictDetails {
 		d.Hint = v
 	}
 	switch raw := e.Details["conflicts"].(type) {
-	case []playbook.Conflict:
+	case []pkgspec.Conflict:
 		d.Conflicts = raw
 	case nil:
 		// 没有明细就保持空数组（空列表纪律）。
 	default:
 		// 兜底：万一将来 Details 换成了 map/list 的泛型形态，仍然按 JSON 形状搬过来，而不是把结构化明细静默丢掉。
 		if b, err := json.Marshal(raw); err == nil {
-			_ = json.Unmarshal(b, &d.Conflicts)
+			if uerr := json.Unmarshal(b, &d.Conflicts); uerr != nil {
+				slog.Warn("playbook conflict decode failed",
+					"event", "server.playbook.conflict_details_decode_failed",
+					"error", uerr.Error())
+			}
 		}
 	}
 	if d.Conflicts == nil {
-		d.Conflicts = []playbook.Conflict{}
+		d.Conflicts = []pkgspec.Conflict{}
 	}
 	return d
 }

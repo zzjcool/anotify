@@ -203,7 +203,9 @@ func (g *backpressureGuard) Run(ctx context.Context) {
 		case <-timer.C:
 		}
 		// sample 自己负责记日志（含 sample_failed）；Run 只负责节奏。
-		_ = g.sample(ctx)
+		if err := g.sample(ctx); errors.Is(err, context.Canceled) {
+			return
+		}
 		timer.Reset(g.nextInterval())
 	}
 }
@@ -385,4 +387,21 @@ func (g *backpressureGuard) nextInterval() time.Duration {
 		return d
 	}
 	return g.opts.FastEvery
+}
+
+type backpressureSnapshot struct {
+	AgeSec    int64
+	Rejected  int64
+	Rejecting bool
+}
+
+func (g *backpressureGuard) snapshot() backpressureSnapshot {
+	if g == nil {
+		return backpressureSnapshot{}
+	}
+	return backpressureSnapshot{
+		AgeSec:    g.lastAgeSec.Load(),
+		Rejected:  g.rejectedTotal.Load(),
+		Rejecting: g.rejecting.Load(),
+	}
 }

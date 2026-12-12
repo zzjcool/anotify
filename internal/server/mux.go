@@ -324,7 +324,7 @@ func NewApp(ctx context.Context, cfg Config) *App {
 		MaxAge: cfg.PendingMaxAge(),
 	})
 	doneBP := app.trackBackground()
-	go func() {
+	go func() { // goroutine-owner: App.trackBackground(doneBP)
 		defer doneBP()
 		bp.Run(ctx)
 	}()
@@ -459,6 +459,8 @@ func NewApp(ctx context.Context, cfg Config) *App {
 	app.runBackgroundLoop(ctx, "join", func(loopCtx context.Context) error {
 		return runJoinSweeper(loopCtx, router, joinSweepInterval)
 	})
+	integrity := newIntegrityProbe(db, slog.Default())
+	app.runBackgroundLoop(ctx, "readiness-integrity", integrity.Run)
 	// 派发预算（CONTRACT.md A7）：route.Router 每次派发都判，这里把生效值写进启动日志。
 	slog.Info("dispatch budgets configured",
 		"event", "server.budget.configured",
@@ -620,12 +622,26 @@ func NewApp(ctx context.Context, cfg Config) *App {
 	if bootID == "" {
 		bootID = "unknown"
 	}
-	healthBody, _ := json.Marshal(map[string]any{"ok": true, "boot": bootID})
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
+		healthBody, err := json.Marshal(map[string]any{"ok": true, "boot": bootID})
+		if err != nil {
+			slog.Error("health body marshal failed",
+				"event", "server.response_write_failed",
+				"error", err.Error())
+			http.Error(w, "health: 服务内部错误", http.StatusInternalServerError)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(healthBody)
+		writeRawBody(w, healthBody)
 	})
+	mux.Handle("/readyz", noStore(newReadinessChecker(db, spool, integrity, bootID, lims)))
+	mux.Handle("/metrics", noStore(&metricsGuard{
+		next:       &metricsCollector{bp: bp, hub: hub, sweeper: sweeper, tails: deps.LogTails, poll: poller},
+		rl:         lims.metrics,
+		token:      cfg.MetricsToken,
+		trustProxy: lims.trustProxy,
+	}))
 
 	// 性能评估（ANOTIFY_PPROF=1）：/debug/pprof/* **不在这里**（#624）。
 	//
@@ -675,7 +691,7 @@ func NewApp(ctx context.Context, cfg Config) *App {
 // 否则每次优雅停机都会在日志里留下三条像故障的 WARN。
 func (a *App) runBackgroundLoop(ctx context.Context, name string, run func(context.Context) error) {
 	done := a.trackBackground()
-	go func() {
+	go func() { // goroutine-owner: App.trackBackground(done)
 		defer done()
 		err := run(ctx)
 		if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {

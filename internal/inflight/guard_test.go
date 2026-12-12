@@ -2,12 +2,11 @@ package inflight
 
 import (
 	"fmt"
-	"io/fs"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/zzjcool/anotify/internal/guardtest"
 )
 
 var (
@@ -17,43 +16,27 @@ var (
 	exemptMarker    = "inflight-exempt"
 )
 
-type goSource struct {
-	path string
-	body string
-}
-
-func stripLineComment(line string) string {
-	if i := strings.Index(line, "//"); i >= 0 {
-		return line[:i]
-	}
-	return line
-}
-
-func exemptAt(lines []string, i int) bool {
-	return strings.Contains(lines[i], exemptMarker) || (i > 0 && strings.Contains(lines[i-1], exemptMarker))
-}
-
-func scanHandRolledTables(files []goSource) []string {
+func scanHandRolledTables(files []guardtest.Source) []string {
 	var bad []string
 	for _, f := range files {
-		lines := strings.Split(f.body, "\n")
+		lines := strings.Split(f.Body, "\n")
 		hasMap := false
 		for i, line := range lines {
-			code := stripLineComment(line)
+			code := guardtest.StripComment(line)
 			if anyMapField.MatchString(code) {
 				hasMap = true
 			}
-			if namedTableField.MatchString(code) && !exemptAt(lines, i) {
-				bad = append(bad, fmt.Sprintf("%s:%d 命名在飞表", f.path, i+1))
+			if namedTableField.MatchString(code) && !guardtest.ExemptNear(lines, i, exemptMarker) {
+				bad = append(bad, fmt.Sprintf("%s:%d 命名在飞表", f.Path, i+1))
 			}
 		}
 		if !hasMap {
 			continue
 		}
 		for i, line := range lines {
-			code := stripLineComment(line)
-			if gateCall.MatchString(code) && !exemptAt(lines, i) {
-				bad = append(bad, fmt.Sprintf("%s:%d %s", f.path, i+1, strings.TrimSpace(code)))
+			code := guardtest.StripComment(line)
+			if gateCall.MatchString(code) && !guardtest.ExemptNear(lines, i, exemptMarker) {
+				bad = append(bad, fmt.Sprintf("%s:%d %s", f.Path, i+1, strings.TrimSpace(code)))
 			}
 		}
 	}
@@ -61,39 +44,8 @@ func scanHandRolledTables(files []goSource) []string {
 }
 
 func TestNoHandRolledInFlightTables(t *testing.T) {
-	root := filepath.Join("..", "..")
-	self := filepath.Join(root, "internal", "inflight")
-	var files []goSource
-	for _, area := range []string{"internal", "cmd"} {
-		walkErr := filepath.WalkDir(filepath.Join(root, area), func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if d.IsDir() {
-				if path == self {
-					return fs.SkipDir
-				}
-				return nil
-			}
-			if filepath.Ext(path) != ".go" || strings.HasSuffix(path, "_test.go") {
-				return nil
-			}
-			raw, readErr := os.ReadFile(path)
-			if readErr != nil {
-				return readErr
-			}
-			rel, relErr := filepath.Rel(root, path)
-			if relErr != nil {
-				return relErr
-			}
-			files = append(files, goSource{path: filepath.ToSlash(rel), body: string(raw)})
-			return nil
-		})
-		if walkErr != nil {
-			t.Fatalf("扫描 %s/ 失败: %v", area, walkErr)
-		}
-	}
-	if bad := scanHandRolledTables(files); len(bad) > 0 {
+	t.Parallel()
+	if bad := scanHandRolledTables(guardtest.Scan(t, "internal/inflight")); len(bad) > 0 {
 		t.Fatalf(`手写单飞/在飞表（#952）：这些形状必须改用 inflight.Table，否则上限、TTL 与"超限/过期打 WARN"各写一遍：
   %s
 合法的一次性非阻塞试锁点（不建表）用 `+"`// inflight-exempt: <理由>`"+` 显式豁免。`, strings.Join(bad, "\n  "))
@@ -101,6 +53,7 @@ func TestNoHandRolledInFlightTables(t *testing.T) {
 }
 
 func TestHandRolledTableGuardCriteria(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		body string
@@ -138,7 +91,7 @@ func TestHandRolledTableGuardCriteria(t *testing.T) {
 		},
 	}
 	for _, tc := range cases {
-		got := scanHandRolledTables([]goSource{{path: tc.name + ".go", body: tc.body}})
+		got := scanHandRolledTables([]guardtest.Source{{Path: tc.name + ".go", Body: tc.body}})
 		if len(got) != tc.want {
 			t.Fatalf("%s：命中 %d 条（want %d）：%v", tc.name, len(got), tc.want, got)
 		}

@@ -33,13 +33,16 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
  *   ⑥ BUILD_DUP         产出二进制的 `go build -o … ./cmd/<x>` 在 Makefile 与
  *                       `scripts/**\/*.sh` 里各只允许一份（`-o /dev/null` 是编译冒烟，不算；
  *                       `scripts/perf/` 是量性能的夹具，它把源码拷到临时目录自己构建）
+ *   ⑦ TEST_REPORTER_DEV  `--test-reporter-destination` 不许指向 `/dev/*`：node 走文件流并在关闭时
+ *                       fsync，stdout 是管道时 EINVAL ⇒ 用例全绿而进程 exit 1（CI 与 `| tee` 都中）
+ *   ⑧ TIMINGS_DIR_MISSING 写 `$(NODE_TEST_TAP)=<file>` 的 target 必须先 `mkdir -p $(TIMINGS_DIR)`
  *
  * 用法：
  *   node scripts/check-makefile.mjs              检查本仓 Makefile（`make ci` 用这个）
  *   node scripts/check-makefile.mjs --self-test  判据自己的通过/失败双侧自证（内存 fixture）
  *   node scripts/check-makefile.mjs --help
  *
- * 退出码：0 六条全部成立 / 1 有违规 / 2 用法错误或扫描面为空。
+ * 退出码：0 八条全部成立 / 1 有违规 / 2 用法错误或扫描面为空。
  *
  * 边界（明确不做）：
  *   · 不执行 make：它的 `-n` 模式会真的展开 shell 与 include，而判据要的是文本事实；
@@ -54,6 +57,8 @@ export const CODES = {
 	HELP_HIDDEN: "HELP_HIDDEN",
 	HELP_PATTERN: "HELP_PATTERN",
 	BUILD_DUP: "BUILD_DUP",
+	TEST_REPORTER_DEV: "TEST_REPORTER_DEV",
+	TIMINGS_DIR_MISSING: "TIMINGS_DIR_MISSING",
 	ALLOW_STALE: "ALLOW_STALE",
 	SURFACE_EMPTY: "SURFACE_EMPTY",
 };
@@ -72,17 +77,20 @@ export const SHELL_BUILD_ALLOW = [
 /** `make help` 里那条 grep 的正则：从 Makefile 读，不在本文件复制一份。 */
 export const HELP_RECIPE_RE = /grep\s+-E\s+'([^']+)'/;
 
-/** `$(MAKE)` 后面跟的（可选 `--no-print-directory`）目标名；变量/重定向一律不算目标。 */
 export const MAKE_REF_RE = /\$\(MAKE\)\s+(?:--no-print-directory\s+)?([^\s;\\|&()]+)/g;
 
 /** 产出二进制的构建行；`-o /dev/null`（编译冒烟）不算产物。 */
 export const BUILD_ARTIFACT_RE = /go build\b[^\n]*?\s-o\s+(?!\/dev\/null\s)\S+\s+\.\/cmd\/([a-z][a-z0-9]*)/g;
 
-/** make 的内建特殊目标：它们不是「用户敲的 target」。 */
 export const SPECIAL_TARGET = /^\.(?:PHONY|DEFAULT|SUFFIXES|INTERMEDIATE|SECONDARY|NOTPARALLEL|ONESHELL|POSIX|EXPORT_ALL_VARIABLES|DELETE_ON_ERROR|IGNORE|SILENT|PRECIOUS|LOW_RESOLUTION_TIME|SECONDEXPANSION)$/;
 
-/** 含这些字符的「目标」是变量/模式/路径，不是本仓登记的 target。 */
 export const NOT_A_TARGET = /[%$\\/(){}]/;
+
+export const TEST_REPORTER_DEV_RE = /--test-reporter-destination=\/dev\/\S+/;
+
+export const NODE_TEST_TAP_ASSIGN_RE = /\$\(NODE_TEST_TAP\)\s*=/;
+
+export const TIMINGS_MKDIR_RE = /mkdir\s+-p\s+\$\(TIMINGS_DIR\)/;
 
 /** 一行是不是注释（含 recipe 里的 `@#` 与续行注释）。 */
 export const COMMENT_LINE = /^\s*@?#/;
@@ -207,6 +215,33 @@ export function buildHits(text) {
 	return hits;
 }
 
+export function timingsWiringFindings(text) {
+	const findings = [];
+	const lines = text.split("\n");
+	const starts = [...new Set(parseMakefile(text).targets.map((t) => t.line))].sort((a, b) => a - b);
+	const blockOf = (line) => {
+		let start = null;
+		for (const s of starts) {
+			if (s > line) break;
+			start = s;
+		}
+		if (start === null) return [];
+		const next = starts.find((s) => s > start) ?? lines.length + 1;
+		return lines.slice(start - 1, next - 1);
+	};
+	for (const [i, raw] of lines.entries()) {
+		if (COMMENT_LINE.test(raw)) continue;
+		if (TEST_REPORTER_DEV_RE.test(raw)) {
+			findings.push({ code: CODES.TEST_REPORTER_DEV, message: `${raw.trim()}（Makefile:${i + 1}）—— /dev/* 被当文件流打开并在关闭时 fsync，stdout 是管道时 EINVAL` });
+		}
+		if (!NODE_TEST_TAP_ASSIGN_RE.test(raw)) continue;
+		if (!blockOf(i + 1).some((l) => TIMINGS_MKDIR_RE.test(l))) {
+			findings.push({ code: CODES.TIMINGS_DIR_MISSING, message: `$(NODE_TEST_TAP)=… 之前没有 mkdir -p $(TIMINGS_DIR)（Makefile:${i + 1}）—— 干净 checkout 上单跑这个 target 直接 ENOENT` });
+		}
+	}
+	return findings;
+}
+
 export function checkMakefileText(text, scripts = [], allow = SHELL_BUILD_ALLOW) {
 	const findings = [];
 	const add = (code, message) => findings.push({ code, message });
@@ -277,6 +312,7 @@ export function checkMakefileText(text, scripts = [], allow = SHELL_BUILD_ALLOW)
 	for (const a of allow) {
 		if (!touched.has(a.prefix)) add(CODES.ALLOW_STALE, `例外表里的 ${a.prefix} 已经没有构建行了 —— 删掉这条登记：${a.why}`);
 	}
+	for (const f of timingsWiringFindings(text)) add(f.code, f.message);
 	return findings;
 }
 
@@ -388,11 +424,18 @@ function selfTest() {
 		"⑱ .PHONY 行尾注释是注释 → 不产生 PHONY_GHOST / PHONY_MISSING 假红",
 		codes(green.replace(".PHONY: help build e2e-quick", ".PHONY: help build e2e-quick # 全部目标")).length === 0,
 	);
+	const tapTarget = (mkdir) => [".PHONY: help t", "help: ## 显示帮助", "\t@grep -E '^[a-zA-Z0-9_.-]+:.*?## ' $(MAKEFILE_LIST)", "t: ## 前端单测", ...(mkdir ? ["\t@mkdir -p $(TIMINGS_DIR)"] : []), "\t$(NODE_TEST_TAP)=$(TIMINGS_DIR)/x.tap scripts/x.test.mjs", ""].join("\n");
+	check(
+		"⑲ --test-reporter-destination=/dev/stdout → TEST_REPORTER_DEV（管道下 fsync EINVAL，用例全绿也 exit 1）",
+		codes(green.replace("\t$(MAKE) build", "\tnode --test --test-reporter-destination=/dev/stdout x.test.mjs")).includes(CODES.TEST_REPORTER_DEV),
+	);
+	check("⑳ 写 $(NODE_TEST_TAP) 的 target 没有 mkdir -p $(TIMINGS_DIR) → TIMINGS_DIR_MISSING", codes(tapTarget(false)).includes(CODES.TIMINGS_DIR_MISSING), codes(tapTarget(false)).join(","));
+	check("㉑ 同一 target 先 mkdir -p $(TIMINGS_DIR) → 放行（test-frontend 的形态）", codes(tapTarget(true)).length === 0, codes(tapTarget(true)).join(","));
 	if (failed) {
 		console.error(`\n❌ 自测 ${failed} 组不通过 —— 判据本身坏了，先修判据`);
 		return 1;
 	}
-	console.log("\n✅ 自测通过（六条判据 + 注释/正则/编译冒烟/空扫描面/例外表/逻辑行六类边界）");
+	console.log("\n✅ 自测通过（八条判据 + 注释/正则/编译冒烟/空扫描面/例外表/逻辑行/耗时表接线六类边界）");
 	return 0;
 }
 

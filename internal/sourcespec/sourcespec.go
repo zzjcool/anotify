@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/zzjcool/anotify/internal/jsonutil"
 )
 
 // 校验错误域。调用方（store / server）把它们翻译成 `invalid_source_kind` /
@@ -165,16 +167,16 @@ func ParseConfig(kind string, raw json.RawMessage) Config {
 		return cfg
 	}
 	if v, ok := fields["expr"]; ok {
-		_ = json.Unmarshal(v, &cfg.Expr)
+		decodeLenient(v, &cfg.Expr)
 	}
 	if v, ok := fields["tz"]; ok {
-		_ = json.Unmarshal(v, &cfg.TZ)
+		decodeLenient(v, &cfg.TZ)
 	}
 	if v, ok := fields["token"]; ok {
-		_ = json.Unmarshal(v, &cfg.Token)
+		decodeLenient(v, &cfg.Token)
 	}
 	if v, ok := fields["secret"]; ok {
-		_ = json.Unmarshal(v, &cfg.Secret)
+		decodeLenient(v, &cfg.Secret)
 	}
 	if v, ok := fields["payloadSchema"]; ok && !isNull(v) {
 		if _, isObj := decodeObject(v); isObj {
@@ -203,9 +205,9 @@ func ParseConfig(kind string, raw json.RawMessage) Config {
 		}
 	}
 	if kind == KindPoll {
-		_ = json.Unmarshal(fields["url"], &cfg.URL)
+		decodeLenient(fields["url"], &cfg.URL)
 		if v, ok := fields["headers"]; ok {
-			_ = json.Unmarshal(v, &cfg.Headers)
+			decodeLenient(v, &cfg.Headers)
 		}
 		if v, ok := fields["secretRef"]; ok {
 			var ref SecretRef
@@ -214,14 +216,14 @@ func ParseConfig(kind string, raw json.RawMessage) Config {
 			}
 		}
 		if v, ok := fields["secretAllowedHosts"]; ok {
-			_ = json.Unmarshal(v, &cfg.SecretAllowedHosts)
+			decodeLenient(v, &cfg.SecretAllowedHosts)
 		}
 		if v, ok := fields["schedule"]; ok {
-			_ = json.Unmarshal(v, &cfg.Schedule)
+			decodeLenient(v, &cfg.Schedule)
 		}
-		_ = json.Unmarshal(fields["timeoutMs"], &cfg.TimeoutMs)
-		_ = json.Unmarshal(fields["maxItems"], &cfg.MaxItems)
-		_ = json.Unmarshal(fields["allowInsecure"], &cfg.AllowInsecure)
+		decodeLenient(fields["timeoutMs"], &cfg.TimeoutMs)
+		decodeLenient(fields["maxItems"], &cfg.MaxItems)
+		decodeLenient(fields["allowInsecure"], &cfg.AllowInsecure)
 		if cfg.TimeoutMs <= 0 {
 			cfg.TimeoutMs = DefaultPollTimeoutMs
 		}
@@ -291,15 +293,19 @@ func isNull(raw json.RawMessage) bool {
 	return string(bytes.TrimSpace(raw)) == "null"
 }
 
+func decodeLenient(raw json.RawMessage, dst any) {
+	if err := json.Unmarshal(raw, dst); err != nil {
+		return
+	}
+}
+
 // decodeObject 把 raw 解成 JSON 对象；不存在/不是对象（含 null、数组、标量）→ false。
 func decodeObject(raw json.RawMessage) (map[string]any, bool) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return nil, false
 	}
-	var probe any
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	if err := dec.Decode(&probe); err != nil {
+	probe, err := jsonutil.Value(raw)
+	if err != nil {
 		return nil, false
 	}
 	obj, ok := probe.(map[string]any)

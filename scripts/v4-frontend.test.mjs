@@ -9373,6 +9373,160 @@ function loadFlowGraph() {
 	return base.sandbox;
 }
 
+function loadFlowGraphAnimated() {
+	const base = makeSandbox({});
+	const ctx = vm.createContext(base.sandbox);
+	vm.runInContext("globalThis.window = globalThis; globalThis.self = globalThis;", ctx);
+	vm.runInContext(PARTIALS_SRC, ctx, { filename: "web/partials.js" });
+	const timers = new Map();
+	const animations = [];
+	let seq = 0;
+	base.sandbox.setTimeout = (fn, ms) => {
+		seq += 1;
+		timers.set(seq, { fn, ms });
+		return seq;
+	};
+	base.sandbox.clearTimeout = (id) => timers.delete(id);
+	base.sandbox.setInterval = () => {
+		seq += 1;
+		return seq;
+	};
+	base.sandbox.clearInterval = () => {};
+	base.sandbox.document.createElementNS = (_ns, tag) => {
+		const n = fakeNode(tag);
+		if (tag === "path") {
+			n.getTotalLength = () => 100;
+			n.animate = () => {
+				const anim = { onfinish: null, cancel() {} };
+				animations.push(anim);
+				return anim;
+			};
+		}
+		return n;
+	};
+	vm.runInContext(FLOGRAPH_SRC, ctx, { filename: "web/flograph.js" });
+	return {
+		sandbox: base.sandbox,
+		animations,
+		advance(ms) {
+			for (const [id, timer] of [...timers]) {
+				if (timer.ms > ms) continue;
+				timers.delete(id);
+				timer.fn();
+			}
+		},
+	};
+}
+
+function silkWalk(root, out = []) {
+	for (const child of (root && root.children) || []) {
+		out.push(child);
+		silkWalk(child, out);
+	}
+	return out;
+}
+
+function silkEdge(host, from, to) {
+	for (const g of silkWalk(host)) {
+		if (!String(g.className).split(" ").includes("sl-edge")) continue;
+		const core = g.children.find((c) => String(c.className).split(" ").includes("sl-core"));
+		if (core && core.dataset.from === from && core.dataset.to === to) return { g, core };
+	}
+	return null;
+}
+
+function silkCard(host, id) {
+	return silkWalk(host).find((n) => n.dataset && n.dataset.nodeId === id) || null;
+}
+
+function mountAnimatedChain(flow, beats) {
+	const host = flow.sandbox.document.createElement("div");
+	const api = flow.sandbox.FlowGraph.mount(host, {
+		nodes: [
+			{ id: "__trigger__", label: "deploy-hook", kind: "trigger", root: true },
+			{ id: "a", label: "analyze", sub: "succeeded", kind: "succeeded" },
+			{ id: "b", label: "test", sub: "succeeded", kind: "succeeded" },
+		],
+		edges: [
+			{ from: "__trigger__", to: "a", port: "", times: 1, muted: false },
+			{ from: "a", to: "b", port: "", times: 1, muted: false },
+		],
+		root: "__trigger__",
+		beats,
+		animate: true,
+		t: stubT,
+	});
+	return { host, api, src: silkEdge(host, "__trigger__", "a") };
+}
+
+test('#1161 回放中源→首个能力边按调度描出：根拍 from:"" 归一到触发器，首节点等边画完才亮', () => {
+	const flow = loadFlowGraphAnimated();
+	const { host, api, src } = mountAnimatedChain(flow, [
+		{ cap: "a", from: "", port: "", kind: "pipe" },
+		{ cap: "b", from: "a", port: "", kind: "pipe" },
+	]);
+	assert.ok(src, '源边必须有 DOM（from __trigger__ → a）');
+	const cardA = silkCard(host, "a");
+	assert.equal(cardA.classList.contains("is-pre"), true, '回放起手：首个能力节点还没亮');
+	assert.equal(src.core.dataset.animated, undefined, '回放起手：源边还没开始描');
+
+	flow.advance(540);
+	assert.equal(host.classList.contains("is-playing"), true, '第一拍出边时才刚到 0.6 拍');
+	assert.equal(src.core.dataset.animated, "1", '源边被调度去描出（dashoffset 动画在跑）');
+	assert.equal(src.g.classList.contains("is-on"), true, '边组先 is-on');
+	assert.equal(src.core.hasAttribute("marker-end"), false, '箭头等线画完才出现');
+	assert.equal(cardA.classList.contains("is-pre"), true, '线还没画完，首个能力节点不许点亮');
+	assert.deepEqual(plain(api._debug.unmatchedFires()), [], '调度层没有「匹配不到边」的兜底点亮');
+
+	flow.animations.at(-1).onfinish();
+	assert.equal(src.core.hasAttribute("marker-end"), true, '画完才挂箭头');
+	assert.equal(cardA.classList.contains("is-pre"), false, '边画完 → 首个能力节点点亮');
+	assert.equal(cardA.classList.contains("is-in"), true);
+	assert.equal(silkCard(host, "b").classList.contains("is-pre"), true, '下游仍在线后等着');
+
+	flow.advance(540);
+	const ab = silkEdge(host, "a", "b");
+	assert.equal(ab.core.dataset.animated, "1", '能力→能力边照旧描出');
+	assert.equal(silkCard(host, "b").classList.contains("is-pre"), true, '下游节点等它自己的边');
+	flow.animations.at(-1).onfinish();
+	assert.equal(silkCard(host, "b").classList.contains("is-pre"), false);
+	assert.equal(host.classList.contains("is-playing"), false, '最后一拍画完才 settle');
+	assert.equal(src.g.classList.contains("is-on"), true, 'settle 后源边仍在，无需刷新/重挂载');
+	assert.equal(src.core.dataset.animated, "1");
+	api.destroy();
+});
+
+test('#1161 根任务带 rerunOf / 单任务 trace 同样先画源边，重跑拍不抢源边', () => {
+	const rerun = loadFlowGraphAnimated();
+	const rerunChain = mountAnimatedChain(rerun, [
+		{ cap: "a", from: "", port: "", kind: "failed" },
+		{ cap: "a", from: "a", port: "", kind: "succeeded" },
+		{ cap: "b", from: "a", port: "", kind: "pipe" },
+	]);
+	rerun.advance(540);
+	assert.equal(rerunChain.src.core.dataset.animated, "1", '重跑形状的根拍同样描出源边');
+	assert.equal(silkCard(rerunChain.host, "a").classList.contains("is-pre"), true, '线未画完不点首节点');
+	assert.deepEqual(plain(rerunChain.api._debug.unmatchedFires()), [], '第一拍命中源边，兜底未被使用');
+	rerun.animations.at(-1).onfinish();
+	rerun.advance(540);
+	assert.equal(silkEdge(rerunChain.host, "a", "b").core.dataset.animated, "1", '重跑拍之后的能力边照常描出');
+	assert.deepEqual(plain(rerunChain.api._debug.unmatchedFires()), ["a->a"], '折叠视图下同一能力的重跑没有边可画 —— 兜底要点亮节点并留下可观测记录');
+	rerunChain.api.replay();
+	assert.deepEqual(plain(rerunChain.api._debug.unmatchedFires()), [], '重播从零开始，不背上一轮的兜底记录');
+	rerunChain.api.destroy();
+
+	const single = loadFlowGraphAnimated();
+	const singleChain = mountAnimatedChain(single, [{ cap: "a", from: "", port: "", kind: "succeeded" }]);
+	single.advance(540);
+	assert.equal(singleChain.src.core.dataset.animated, "1", '单任务 trace 重播也要有源边动画');
+	assert.equal(silkCard(singleChain.host, "a").classList.contains("is-pre"), true);
+	single.animations.at(-1).onfinish();
+	assert.equal(silkCard(singleChain.host, "a").classList.contains("is-pre"), false, '单拍：边画完才点亮唯一的能力节点');
+	assert.equal(singleChain.host.classList.contains("is-playing"), false, '单拍也要能 settle，不会永久转圈');
+	assert.equal(singleChain.src.g.classList.contains("is-on"), true);
+	singleChain.api.destroy();
+});
+
 test('#934 纵向 silk 舞台能真的挂载并路由回边（EDGE_GAP 回归）', () => {
 	const sandbox = loadFlowGraph();
 	const host = sandbox.document.createElement("div");

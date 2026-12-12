@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
 	"time"
@@ -129,7 +130,7 @@ func (d *DB) ObservedForCapability(ctx context.Context, namespaceID, capability 
 		return out, fmt.Errorf("observed %s/%s: 读最近任务: %w", namespaceID, capability, err)
 	}
 
-	windowStart := Now() - protocol.Seconds(ObservedWindow)
+	windowStart := d.now() - protocol.Seconds(ObservedWindow)
 	if err := d.queryRowContext(ctx, observedCountsSQL, namespaceID, capability, windowStart).
 		Scan(&out.Total, &out.Failed); err != nil {
 		return out, fmt.Errorf("observed %s/%s: 窗口计数: %w", namespaceID, capability, err)
@@ -200,7 +201,7 @@ func (d *DB) ObservedForCapabilities(ctx context.Context, namespaceID string, ca
 	}
 	taskPlaceholders := strings.TrimSuffix(strings.Repeat("?,", len(tasks)), ",")
 
-	windowStart := Now() - protocol.Seconds(ObservedWindow)
+	windowStart := d.now() - protocol.Seconds(ObservedWindow)
 	countArgs := append(append([]any{}, args...), windowStart)
 	crows, err := d.queryContext(ctx,
 		`SELECT capability, count(*), count(CASE WHEN phase = 'failed' THEN 1 END)
@@ -348,7 +349,9 @@ func (d *DB) ObservedForCapabilities(ctx context.Context, namespaceID string, ca
 			Capability string `json:"capability"`
 			Detail     string `json:"detail"`
 		}
-		_ = json.Unmarshal([]byte(row.payload), &body)
+		if err := json.Unmarshal([]byte(row.payload), &body); err != nil {
+			slog.Warn("observed prune payload 解析失败", "event", "store.observed_prune_payload_failed", "task", row.pair.taskID, "error", err.Error())
+		}
 		item := out[capability]
 		item.Pruned = append(item.Pruned, CapabilityObservedPrune{
 			To:     body.Capability,
@@ -414,7 +417,9 @@ func (d *DB) observedPrunes(ctx context.Context, namespaceID, traceID, taskID st
 		}
 		// 坏 payload 只丢 detail/capability，不丢这条事实：reason 来自 events.type，
 		// 那才是判断依据；payload 只是展示补充。
-		_ = json.Unmarshal([]byte(payload), &body)
+		if err := json.Unmarshal([]byte(payload), &body); err != nil {
+			slog.Warn("observed prune payload 解析失败", "event", "store.observed_prune_payload_failed", "task", taskID, "error", err.Error())
+		}
 		out.Pruned = append(out.Pruned, CapabilityObservedPrune{
 			To:     body.Capability,
 			Reason: eventType,

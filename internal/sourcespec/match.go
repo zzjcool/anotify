@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/zzjcool/anotify/internal/jsonutil"
 )
 
 // 叶子的封闭 op 词表（与 #512 规则表逐字一致）。
@@ -65,7 +67,9 @@ func (m *Match) UnmarshalJSON(data []byte) error {
 	// 尽力回填已知字段；坏形状留给 normalizeMatch 按路径报（这里解码失败不改变结论）。
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
-	_ = dec.Decode(&wire)
+	if err := dec.Decode(&wire); err != nil {
+		return nil
+	}
 	m.Types, m.All, m.Any = wire.Types, wire.All, wire.Any
 	return nil
 }
@@ -424,7 +428,7 @@ func (c *matchCheck) leaf(raw json.RawMessage, path string) (MatchLeaf, bool) {
 	if rawValue, hasValue := fields["value"]; leaf.Op != MatchOpExists && isMatchOp(leaf.Op) {
 		if !hasValue {
 			c.add(path+".value", CauseReasonValueInvalid, "op %q 需要 value", leaf.Op)
-		} else if value, err := decodeAny(rawValue); err != nil {
+		} else if value, err := jsonutil.Value(rawValue); err != nil {
 			c.add(path+".value", CauseReasonValueInvalid, "%v", err)
 		} else if c.checkValue(leaf.Op, value, path+".value") {
 			leaf.Value = value

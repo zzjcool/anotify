@@ -16,11 +16,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/zzjcool/anotify/cmd/anode/internal/backoff"
 	"github.com/zzjcool/anotify/cmd/anode/internal/execenv"
 	"github.com/zzjcool/anotify/cmd/anode/internal/resultstore"
 	"github.com/zzjcool/anotify/cmd/anode/internal/upload"
 	"github.com/zzjcool/anotify/internal/artifact"
+	"github.com/zzjcool/anotify/internal/backoff"
 	"github.com/zzjcool/anotify/internal/protocol"
 )
 
@@ -171,7 +171,7 @@ func (a *Attempt) run() {
 	// Lease authorization spans preparation, execution and result submission,
 	// not merely the process lifetime: only trusted result ACK/cancel/expiry
 	// ends the authorization and permits the physically reaped slot to be freed.
-	go func() { defer close(a.leaseDone); a.leaseLoop() }()
+	go func() { defer close(a.leaseDone); a.leaseLoop() }() // goroutine-owner: run(defer <-a.leaseDone)
 	defer func() {
 		a.mu.Lock()
 		a.leaseOK = false
@@ -350,7 +350,7 @@ func (a *Attempt) runResumePreCheck(run string) (string, error) {
 		a.r.logf("runner: task=%s attempt=%d 落盘预检进程组失败（崩溃窗口里无法认领）：%v", a.taskID, a.attempt, err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	go func() { done <- cmd.Wait() }() // goroutine-owner: runResumePreCheck(done / time.After)
 	var runErr error
 	select {
 	case runErr = <-done:
@@ -364,7 +364,9 @@ func (a *Attempt) runResumePreCheck(run string) (string, error) {
 		runErr = fmt.Errorf("超时（%s）", resumePreCheckTimeout)
 	}
 	if !groupAlive(cmd.Process.Pid) {
-		a.record.ClearPreCheckPGID()
+		if err := a.record.ClearPreCheckPGID(); err != nil {
+			a.r.logf("runner: task=%s attempt=%d 清除预检进程组记录失败（重启只能按 unknown 处理）：%v", a.taskID, a.attempt, err)
+		}
 	}
 	return out.String(), runErr
 }
@@ -397,8 +399,11 @@ func (l *limitedWriter) Write(p []byte) (int, error) {
 		if len(chunk) > l.left {
 			chunk = chunk[:l.left]
 		}
-		l.w.Write(chunk)
-		l.left -= len(chunk)
+		n, err := l.w.Write(chunk)
+		l.left -= n
+		if err != nil {
+			return n, err
+		}
 	}
 	return len(p), nil
 }
@@ -478,7 +483,7 @@ func (a *Attempt) start(entry string, stdout, stderr *os.File) (*exec.Cmd, error
 		delay := schedule.Delay(retry)
 		a.r.logf("runner: task=%s attempt=%d 启动遇到 ETXTBSY（并发 fork 继承了脚本写句柄），%s 后重试：%v",
 			a.taskID, a.attempt, delay, err)
-		time.Sleep(delay)
+		time.Sleep(delay) // backoff-exempt: exec 之前的 ETXTBSY 重试是微秒级表、无 ctx 可取消，且不阻塞派发循环
 	}
 }
 
@@ -523,7 +528,9 @@ func (a *Attempt) spawn() error {
 		_ = stderrR.Close()
 		_ = stdoutLog.Close()
 		_ = stderrLog.Close()
-		_ = recorder.Close()
+		if cerr := recorder.Close(); cerr != nil {
+			a.r.logf("runner: task=%s attempt=%d 关闭日志记录索引失败：%v", a.taskID, a.attempt, cerr)
+		}
 		return fmt.Errorf("启动 %s: %w", entry, err)
 	}
 	a.groupMu.Lock()
@@ -548,7 +555,7 @@ func (a *Attempt) spawn() error {
 	a.mu.Unlock()
 	if terminating {
 		// grant 与 spawn 之间已经到了 cancel/timeout/lease 失效：立刻终止刚起来的进程组。
-		go a.terminate(a.pgid, termGrace)
+		go a.terminate(a.pgid, termGrace) // goroutine-owner: stop(terminate 自等进程组消失)
 	}
 	// 持久化 pgid：重启后靠它核查进程组是否真的回收（A3）。
 	if err := a.record.SetPGID(cmd.Process.Pid); err != nil {
@@ -557,9 +564,9 @@ func (a *Attempt) spawn() error {
 
 	var copies sync.WaitGroup
 	copies.Add(2)
-	go a.copyLog(a.stdoutR, a.record, resultstore.StdoutFileName, protocol.LogStreamStdout, recorder, &copies)
-	go a.copyLog(a.stderrR, a.record, resultstore.StderrFileName, protocol.LogStreamStderr, recorder, &copies)
-	go func() {
+	go a.copyLog(a.stdoutR, a.record, resultstore.StdoutFileName, protocol.LogStreamStdout, recorder, &copies) // goroutine-owner: spawn(copies.Wait -> copiesDone)
+	go a.copyLog(a.stderrR, a.record, resultstore.StderrFileName, protocol.LogStreamStderr, recorder, &copies) // goroutine-owner: spawn(copies.Wait -> copiesDone)
+	go func() {                                                                                                // goroutine-owner: spawn(copiesDone)
 		copies.Wait()
 		if err := recorder.Close(); err != nil {
 			a.r.logf("runner: 关闭日志记录索引失败：%v", err)
@@ -568,10 +575,10 @@ func (a *Attempt) spawn() error {
 	}()
 
 	if timeout := a.art.Spec.Lifecycle.EffectiveTimeoutSec(); timeout > 0 {
-		go a.timeoutLoop(time.Duration(timeout) * time.Second)
+		go a.timeoutLoop(time.Duration(timeout) * time.Second) // goroutine-owner: spawn(a.procDone 关闭后退出)
 	}
 	if idle := a.idleTimeout(); idle > 0 {
-		go a.idleLoop(idle)
+		go a.idleLoop(idle) // goroutine-owner: spawn(a.procDone 关闭后退出)
 	}
 	return nil
 }
@@ -586,7 +593,9 @@ func (a *Attempt) copyLog(src *os.File, rec *resultstore.Attempt, name, stream s
 	dst, err := rec.OpenLogFile(name)
 	if err != nil {
 		a.r.logf("runner: 打开日志 %s 失败：%v", name, err)
-		_, _ = io.Copy(io.Discard, src)
+		if _, drainErr := io.Copy(io.Discard, src); drainErr != nil {
+			a.r.logf("runner: 丢弃 %s 未落盘日志失败：%v", name, drainErr)
+		}
 		a.noteCopyErr(fmt.Errorf("打开 %s: %w", name, err))
 		return
 	}
@@ -792,7 +801,7 @@ func (a *Attempt) workActivity() string {
 	}
 	var b strings.Builder
 	seen := 0
-	_ = filepath.WalkDir(a.workDir, func(path string, d fs.DirEntry, err error) error {
+	if err := filepath.WalkDir(a.workDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return nil
 		}
@@ -806,7 +815,9 @@ func (a *Attempt) workActivity() string {
 			return fs.SkipAll
 		}
 		return nil
-	})
+	}); err != nil {
+		a.r.logf("runner: task=%s attempt=%d 采样 workDir 失败：%v", a.taskID, a.attempt, err)
+	}
 	return b.String()
 }
 
@@ -816,7 +827,7 @@ func (a *Attempt) artifactActivity() string { // 路径 + 大小 + mtime 指纹�
 		return ""
 	}
 	var b strings.Builder
-	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+	if err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return nil
 		}
@@ -826,7 +837,9 @@ func (a *Attempt) artifactActivity() string { // 路径 + 大小 + mtime 指纹�
 		}
 		fmt.Fprintf(&b, "%s:%d:%d;", path, info.Size(), info.ModTime().UnixNano())
 		return nil
-	})
+	}); err != nil {
+		a.r.logf("runner: task=%s attempt=%d 采样导出目录 %s 失败：%v", a.taskID, a.attempt, dir, err)
+	}
 	return b.String()
 }
 
@@ -876,7 +889,7 @@ func (a *Attempt) stop(reason string, grace time.Duration) {
 		return
 	}
 	if pgid > 0 && !a.groupReapedNow() {
-		go a.terminate(pgid, grace)
+		go a.terminate(pgid, grace) // goroutine-owner: stop(terminate 自等进程组消失)
 	}
 }
 
@@ -906,7 +919,9 @@ func (a *Attempt) waitProcess() {
 		pgid := a.pgid
 		a.mu.Unlock()
 		if pgid > 0 {
-			_ = signalGroup(pgid, syscall.SIGKILL)
+			if sigErr := signalGroup(pgid, syscall.SIGKILL); sigErr != nil && !errors.Is(sigErr, syscall.ESRCH) {
+				a.r.logf("runner: task=%s attempt=%d 对进程组 %d 发 SIGKILL 失败：%v", a.taskID, a.attempt, pgid, sigErr)
+			}
 		}
 		a.closePipes()
 		<-a.copiesDone

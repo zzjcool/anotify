@@ -10,6 +10,7 @@ import (
 // 这些名字是协议：能力脚本、节点注入、文档三方必须逐字一致；改一个字就是
 // 「脚本读不到端点」。所以连值一起快照，不接受「反正 Go 常量两边都用」。
 func TestEnvContractVariables(t *testing.T) {
+	t.Parallel()
 	if EnvEmitEndpoint != "ANOTIFY_EMIT_ENDPOINT" {
 		t.Fatalf("EnvEmitEndpoint = %q", EnvEmitEndpoint)
 	}
@@ -45,6 +46,7 @@ func TestEnvContractVariables(t *testing.T) {
 
 // TestParamEnvNameUppercase 大写规则：a-z 抬成 A-Z；已经是 A-Z 的原样保留。
 func TestParamEnvNameUppercase(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"sha":  "ANOTIFY_PARAM_SHA",
 		"SHA":  "ANOTIFY_PARAM_SHA",
@@ -60,6 +62,7 @@ func TestParamEnvNameUppercase(t *testing.T) {
 
 // TestParamEnvNameDigits 数字原样保留，且不插任何分隔。
 func TestParamEnvNameDigits(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"sha256": "ANOTIFY_PARAM_SHA256",
 		"v2":     "ANOTIFY_PARAM_V2",
@@ -75,6 +78,7 @@ func TestParamEnvNameDigits(t *testing.T) {
 
 // TestParamEnvNameSymbols 符号规则：非 [A-Z0-9] 的字符替换成一个 '_'。
 func TestParamEnvNameSymbols(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"repo-url": "ANOTIFY_PARAM_REPO_URL",
 		"a.b c":    "ANOTIFY_PARAM_A_B_C",
@@ -100,6 +104,7 @@ func TestParamEnvNameSymbols(t *testing.T) {
 // 有同样的样例）：两处必须同一行为，否则「写入期算的 env 名」和「运行期注入的
 // env 名」会分叉，脚本读不到参数。
 func TestParamEnvNameNoCamelBoundary(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"repoUrl":     "ANOTIFY_PARAM_REPOURL",
 		"workDirPath": "ANOTIFY_PARAM_WORKDIRPATH",
@@ -120,6 +125,7 @@ func TestParamEnvNameNoCamelBoundary(t *testing.T) {
 //
 // 共享函数只负责规则一致；「谁覆盖谁」这种隐式行为不允许进入运行期。
 func TestParamEnvNameCollisions(t *testing.T) {
+	t.Parallel()
 	groups := [][]string{
 		{"sha", "SHA", "Sha"},
 		{"repo-url", "repo.url", "repo_url", "repo url", "REPO-URL"},

@@ -46,7 +46,7 @@ func (d *DB) SaveTaskLogTail(ctx context.Context, tail TaskLogTail) error {
 	}
 	storedAt := tail.StoredAt
 	if storedAt <= 0 {
-		storedAt = Now()
+		storedAt = d.now()
 	}
 	return d.writeTx(ctx, "save task log tail "+tail.TaskID, func(ex txExec) error {
 		var oldBytes int
@@ -69,7 +69,7 @@ func (d *DB) SaveTaskLogTail(ctx context.Context, tail TaskLogTail) error {
 		      truncated = excluded.truncated,
 		      byte_size = excluded.byte_size,
 		      -- 内容没变就不推进 stored_at（#810 review）：终态任务每被读一次都会重写同一份
-		      -- 快照，每次都取 Now() 会让 snapshotAt 从「快照有多旧」漂成「最后一次打开页面」。
+		      -- 快照，每次都取 d.now() 会让 snapshotAt 从「快照有多旧」漂成「最后一次打开页面」。
 		      stored_at = CASE
 		            WHEN task_log_tails.lines = excluded.lines
 		             AND task_log_tails.truncated = excluded.truncated

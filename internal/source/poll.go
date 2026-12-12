@@ -12,6 +12,7 @@ import (
 
 	"log/slog"
 
+	"github.com/zzjcool/anotify/internal/backoff"
 	"github.com/zzjcool/anotify/internal/inflight"
 	"github.com/zzjcool/anotify/internal/logging"
 	"github.com/zzjcool/anotify/internal/sourcespec"
@@ -173,7 +174,7 @@ func (r *Poller) Sweep(ctx context.Context) (int, error) {
 			continue
 		}
 		started++
-		go r.runRound(ctx, src, lease)
+		go r.runRound(ctx, src, lease) // goroutine-owner: Poller.Run(rounds WaitGroup)
 	}
 	return started, nil
 }
@@ -283,6 +284,13 @@ func (r *Poller) done(id string) {
 	r.inflight.Release(id)
 }
 
+func (r *Poller) InflightStats() inflight.Stats {
+	if r == nil {
+		return inflight.Stats{}
+	}
+	return r.inflight.Stats()
+}
+
 // ErrPollInFlight 表示该源已有一轮在飞（调度器或另一次手动触发）：本轮未执行，也不排队。
 var ErrPollInFlight = errors.New("source: 该源已有一轮在飞")
 
@@ -321,7 +329,9 @@ func (r *Poller) PollOnce(ctx context.Context, src *store.Source) (PollResult, e
 }
 
 func (r *Poller) round(ctx context.Context, src *store.Source, lease *pollLease) {
-	_, _ = r.roundOnce(ctx, src, false, lease)
+	if _, err := r.roundOnce(ctx, src, false, lease); err != nil {
+		r.log.Warn("poll round failed", "source", src.Name, "namespace", src.NamespaceID, "err", err)
+	}
 }
 
 // roundOnce 是一轮拉取的**唯一实现**（定时轮询与「立即拉取一次」都走这里）；manual 只改
@@ -376,11 +386,8 @@ func (r *Poller) failureNextFire(src *store.Source, now time.Time, failures int,
 	if retry > 0 {
 		return now.Add(capDelay(retry)).Unix()
 	}
-	delay := pollInterval(src, now)
-	for i := 1; i < failures && delay < pollBackoffCap; i++ {
-		delay *= 2
-	}
-	delay = capDelay(delay) // 30min 先作用于基数，否则失败次数继续翻倍后 ±10% 也拉不回封顶以内（抖动在封顶档全被裁掉）
+	curve := backoff.Options{Base: pollInterval(src, now), Max: pollBackoffCap, Factor: 2}
+	delay := capDelay(curve.Delay(max(failures, 1) - 1)) // 30min 先作用于基数，否则失败次数继续翻倍后 ±10% 也拉不回封顶以内（抖动在封顶档全被裁掉）
 	delay += time.Duration(int64(delay) * pollJitterPermille(src) / 1000)
 	return now.Add(capDelay(delay)).Unix()
 }

@@ -10,7 +10,6 @@
  *  防误操作：不能改自己角色(409)；不能禁用自己(409)；不能降权最后一个 admin(409)
  *  前端：admin.html 页面渲染，侧栏对 admin 显示「管理后台」入口
  */
-import { chromium } from "playwright-core";
 import * as H from "../lib/harness.mjs";
 import * as V from "../lib/v4.mjs";
 
@@ -85,9 +84,7 @@ async function main() {
 	H.startTimer();
 	console.log("=== SUITE: admin_flow（管理后台 · 首用户自动 admin）===");
 	server = await H.startServer({ suiteName: "admin_flow", rpId: RP });
-	browser = await chromium.launch({
-		channel: "chrome",
-		headless: true,
+	browser = await H.launchBrowser({
 		args: ["--no-sandbox", "--disable-dev-shm-usage"],
 	});
 	ctx = await browser.newContext();

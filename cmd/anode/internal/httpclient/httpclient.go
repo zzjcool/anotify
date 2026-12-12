@@ -2,14 +2,14 @@
 package httpclient
 
 import (
-	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"time"
 
-	"github.com/zzjcool/anotify/cmd/anode/internal/backoff"
+	"github.com/zzjcool/anotify/internal/backoff"
 )
 
 const (
@@ -66,7 +66,7 @@ func Do(client *http.Client, p Policy, req *http.Request) (*http.Response, error
 			if err != nil {
 				return nil, err
 			}
-			if err := sleep(req.Context(), p.Backoff.Wait(attempt-1)); err != nil {
+			if err := backoff.SleepCtx(req.Context(), p.Backoff.Wait(attempt-1)); err != nil {
 				if next.Body != nil {
 					_ = next.Body.Close()
 				}
@@ -126,20 +126,8 @@ func rebuild(req *http.Request) (*http.Request, error) {
 }
 
 func drain(resp *http.Response) {
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxRetryBodyDrain))
+	if _, err := io.Copy(io.Discard, io.LimitReader(resp.Body, maxRetryBodyDrain)); err != nil {
+		slog.Warn("httpclient: 重试前丢弃响应体失败", "event", "httpclient.drain_body_failed", "error", err.Error())
+	}
 	_ = resp.Body.Close()
-}
-
-func sleep(ctx context.Context, d time.Duration) error {
-	if d <= 0 {
-		return nil
-	}
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case <-timer.C:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
 }

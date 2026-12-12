@@ -32,7 +32,9 @@ func emit(args []string, out, errOut io.Writer) int {
 	return emitWithTimeout(args, out, errOut, 30*time.Second)
 }
 func emitFailure(out, errOut io.Writer, reason, message string, code int) int {
-	_ = json.NewEncoder(out).Encode(protocol.EmitError{Error: reason, Message: message})
+	if err := json.NewEncoder(out).Encode(protocol.EmitError{Error: reason, Message: message}); err != nil {
+		fmt.Fprintf(errOut, "emit: 写错误回执失败: %v\n", err)
+	}
 	fmt.Fprintln(errOut, strings.ReplaceAll(strings.ReplaceAll(message, "\n", " "), "\r", " "))
 	return code
 }
@@ -124,7 +126,10 @@ func emitWithTimeout(args []string, out, errOut io.Writer, timeout time.Duration
 	default:
 		return emitFailure(out, errOut, protocol.ReasonEmitUnreachable, "emit endpoint unavailable; result unknown", 5)
 	}
-	raw, _ := json.Marshal(protocol.EmitRequest{To: *to, ID: *id, Data: json.RawMessage(payload)})
+	raw, err := json.Marshal(protocol.EmitRequest{To: *to, ID: *id, Data: json.RawMessage(payload)})
+	if err != nil {
+		return emitFailure(out, errOut, protocol.ReasonParamType, "encode emit request: "+err.Error(), 2)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, address, bytes.NewReader(raw))
@@ -150,7 +155,10 @@ func emitWithTimeout(args []string, out, errOut io.Writer, timeout time.Duration
 		if err := json.Unmarshal(body, &success); err != nil || success.To == "" || (success.TaskID == nil && success.Pruned == nil) {
 			return emitFailure(out, errOut, protocol.ReasonEmitUnreachable, "invalid success receipt; result unknown", 5)
 		}
-		_ = json.NewEncoder(out).Encode(success)
+		if err := json.NewEncoder(out).Encode(success); err != nil {
+			fmt.Fprintf(errOut, "emit: 写成功回执失败（result unknown）: %v\n", err)
+			return 5
+		}
 		return 0
 	}
 	var failure protocol.EmitError

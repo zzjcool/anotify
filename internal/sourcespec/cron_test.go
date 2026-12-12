@@ -10,6 +10,7 @@ import (
 
 // TestCronDomDowStep 对照 cronie 的 dom/dow 判据：`*/N` 的步长必须进位图，不能当纯 `*`（#610）。
 func TestCronDomDowStep(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		expr  string
 		after string
@@ -83,6 +84,7 @@ func TestCronDomDowStep(t *testing.T) {
 
 // 春季跳格的墙钟不存在 → 顺延到跳格结束后第一个存在的时刻（当天仍触发一次，不是整天跳过）；秋季回拨里重复的墙钟只按第一次出现触发一次（#603）。
 func TestCronNextDST(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		cfg  string
@@ -143,5 +145,45 @@ func TestCronNextDST(t *testing.T) {
 				t.Fatalf("%s 从 %s 起的连续触发 = %v, want %v", c.cfg, c.from, got, c.want)
 			}
 		})
+	}
+}
+
+func TestCronStepWiderThanField(t *testing.T) {
+	t.Parallel()
+	for _, expr := range []string{
+		"1/9223372036854775807 * * * *",
+		"59/9223372036854775807 * * * *",
+		"*/61 * * * *",
+		"0 0 */32 * *",
+		"0 0 * */13 *",
+		"0 0 * * */9",
+		"0 0 1-5/6 * *",
+	} {
+		if s, err := ParseCron(expr); err == nil {
+			t.Fatalf("ParseCron(%q) 应该拒绝：步长超过字段宽度，得到 minute=%v dom=%v dow=%v", expr, s.Minute, s.Dom, s.Dow)
+		}
+	}
+	for _, expr := range []string{"*/60 * * * *", "0 0 */31 * *", "0 0 * * */8"} {
+		s, err := ParseCron(expr)
+		if err != nil {
+			t.Fatalf("ParseCron(%q) 步长正好等于字段宽度，应当接受: %v", expr, err)
+		}
+		if len(s.Minute)+len(s.Dom)+len(s.Dow) == 0 {
+			t.Fatalf("ParseCron(%q) 没有产出任何取值", expr)
+		}
+	}
+}
+
+func TestCronNextNeverFires(t *testing.T) {
+	t.Parallel()
+	base := time.Date(2024, 3, 9, 22, 0, 0, 0, time.UTC)
+	for _, expr := range []string{"0 0 30 2 *", "0 0 31 2 *", "0 0 31 4 *"} {
+		s, err := ParseCron(expr)
+		if err != nil {
+			t.Fatalf("ParseCron(%q): %v", expr, err)
+		}
+		if next := s.Next(base); !next.IsZero() {
+			t.Fatalf("%q 永不成立却给出 %v", expr, next)
+		}
 	}
 }

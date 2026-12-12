@@ -1,9 +1,12 @@
 package lease
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -188,12 +191,16 @@ func TestRunOnceRequeuesLostLeaseWithinBudget(t *testing.T) {
 	if _, err := f.db.Exec(`UPDATE tasks SET lease_until = ? WHERE id = ?`, now-1, task.ID); err != nil {
 		t.Fatalf("过期租约: %v", err)
 	}
-	report, err := NewSweeper(f.db, nil).RunOnce(ctx, now)
+	var logs bytes.Buffer
+	report, err := NewSweeper(f.db, slog.New(slog.NewTextHandler(&logs, nil))).RunOnce(ctx, now)
 	if err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 	if report.LeasesRequeued != 1 || report.LeasesAbandoned != 0 {
 		t.Fatalf("还有预算的过期租约应回 pending 重试: %+v", report)
+	}
+	if !strings.Contains(logs.String(), "lease sweep recovered lost leases") {
+		t.Fatalf("重排 1 条也必须留一条巡检日志（requeued>0 不能写成 >1）：%s", logs.String())
 	}
 	stored, err := f.db.GetTask(ctx, f.ns.ID, task.ID)
 	if err != nil {
@@ -470,7 +477,8 @@ func TestRunOnceCompensatesPendingTerminalDispatch(t *testing.T) {
 		t.Fatalf("置终态: %v", err)
 	}
 	var got []string
-	sweeper := NewSweeper(f.db, nil)
+	var logs bytes.Buffer
+	sweeper := NewSweeper(f.db, slog.New(slog.NewTextHandler(&logs, nil)))
 	sweeper.OnTerminalPending(func(ctx context.Context, task *store.Task) error {
 		got = append(got, task.ID)
 		return f.db.MarkOutcomeDispatched(ctx, task.ID, store.Now())
@@ -490,6 +498,9 @@ func TestRunOnceCompensatesPendingTerminalDispatch(t *testing.T) {
 	if report.TerminalCompensated != 0 || len(got) != 1 {
 		t.Fatalf("已落账的任务不该再补：report=%d got=%v", report.TerminalCompensated, got)
 	}
+	if !strings.Contains(logs.String(), "compensated=1") {
+		t.Fatalf("补成 1 条（放弃 0 条）也必须留一条带 compensated=1 的汇总日志（>0 || >0 不能写成 &&/<=）：%s", logs.String())
+	}
 }
 
 // TestRunOnceCountsOnlyLandedCompensations 钉住 #802：回调 nil 不算补成（判据是标记），到上限放弃。
@@ -504,7 +515,8 @@ func TestRunOnceCountsOnlyLandedCompensations(t *testing.T) {
 		t.Fatalf("置终态: %v", err)
 	}
 	calls := 0
-	sweeper := NewSweeper(f.db, nil)
+	var logs bytes.Buffer
+	sweeper := NewSweeper(f.db, slog.New(slog.NewTextHandler(&logs, nil)))
 	sweeper.OnTerminalPending(func(ctx context.Context, task *store.Task) error {
 		calls++
 		return errors.New("boom")
@@ -528,6 +540,9 @@ func TestRunOnceCountsOnlyLandedCompensations(t *testing.T) {
 	if calls != store.OutcomeDispatchMaxAttempts {
 		t.Fatalf("补偿回调调用次数 = %d，want %d", calls, store.OutcomeDispatchMaxAttempts)
 	}
+	if !strings.Contains(logs.String(), "gaveUp=1") {
+		t.Fatalf("放弃 1 条（补成 0 条）也必须留一条带 gaveUp=1 的汇总日志（>0 || >0 的第二个分支不能写成 <=）：%s", logs.String())
+	}
 	report, err := sweeper.RunOnce(ctx, now)
 	if err != nil {
 		t.Fatalf("放弃后的 RunOnce: %v", err)
@@ -542,6 +557,14 @@ func TestRunOnceCountsOnlyLandedCompensations(t *testing.T) {
 	}
 	if n != 1 {
 		t.Fatalf("放弃必须在 trace 上留一条 outcome_error，得到 %d", n)
+	}
+	var payload string
+	if err := f.db.QueryRow(`SELECT payload FROM events WHERE trace_id = ? AND type = ?`,
+		task.TraceID, protocol.ReasonOutcomeError).Scan(&payload); err != nil {
+		t.Fatalf("读 outcome_error payload: %v", err)
+	}
+	if !strings.Contains(payload, "boom") {
+		t.Fatalf("放弃事件必须带回调的真实失败原因，实际 payload=%s", payload)
 	}
 }
 
@@ -784,5 +807,45 @@ func TestRunOnceStatsMaintenanceHonorsInterval(t *testing.T) {
 	}
 	if def.lastStatsAt != now {
 		t.Fatalf("默认周期应为 6h（周期内不重复维护）: lastStatsAt=%d want %d", def.lastStatsAt, now)
+	}
+}
+
+func TestCountersAccumulateRequeuedAndAbandoned(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	now := store.Now()
+	sweeper := NewSweeper(f.db, nil)
+	if got := sweeper.Counters(); got.Requeued != 0 || got.Abandoned != 0 {
+		t.Fatalf("新构造的巡检器计数必须为 0：%+v", got)
+	}
+
+	forced := f.capability(t, "once", false, 1)
+	abandonTask := f.runningTask(t, forced, now)
+	running, err := f.db.GetTask(ctx, f.ns.ID, abandonTask.ID)
+	if err != nil || running.LeaseUntil == nil {
+		t.Fatalf("读 running 任务: %+v err=%v", running, err)
+	}
+	if _, err := sweeper.RunOnce(ctx, *running.LeaseUntil+1); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	if got := sweeper.Counters(); got.Abandoned != 1 || got.Requeued != 0 {
+		t.Fatalf("终局放弃必须计入 Abandoned：%+v", got)
+	}
+
+	retryable := f.capability(t, "script", false, 3)
+	requeueTask := f.runningTask(t, retryable, store.Now())
+	if _, err := f.db.Exec(`UPDATE tasks SET lease_until = ? WHERE id = ?`, store.Now()-1, requeueTask.ID); err != nil {
+		t.Fatalf("过期租约: %v", err)
+	}
+	if _, err := sweeper.RunOnce(ctx, store.Now()); err != nil {
+		t.Fatalf("第二轮 RunOnce: %v", err)
+	}
+	got := sweeper.Counters()
+	if got.Requeued != 1 || got.Abandoned != 1 {
+		t.Fatalf("重排必须计入 Requeued 且不重置 Abandoned（单调累计）：%+v", got)
+	}
+	var nilSweeper *Sweeper
+	if got := nilSweeper.Counters(); got.Requeued != 0 || got.Abandoned != 0 {
+		t.Fatalf("nil 巡检器必须零值：%+v", got)
 	}
 }

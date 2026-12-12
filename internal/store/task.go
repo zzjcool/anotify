@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/zzjcool/anotify/internal/artifact"
+	"github.com/zzjcool/anotify/internal/backoff"
 	"github.com/zzjcool/anotify/internal/protocol"
 )
 
@@ -336,7 +337,7 @@ func (d *DB) createTasksTx(ctx context.Context, tx *sql.Tx, ts []*Task) error {
 		t.Idempotent = lc.Idempotent
 		t.MaxAttempts = lc.EffectiveMaxAttempts()
 		if t.CreatedAt == 0 {
-			t.CreatedAt = Now()
+			t.CreatedAt = d.now()
 		}
 		if t.Params == nil {
 			t.Params = json.RawMessage("{}")
@@ -746,7 +747,7 @@ func (d *DB) SetTaskWaitingReason(ctx context.Context, taskID, reason string) (b
 // assignment 带**统一有界窗口**（AssignmentWindowSec）：它节点侧 pending reservation 同一截止
 // 时刻（task.dispatch.assignmentExpiresAt），窗口失效后 grant 不得再用；窗口内重复 assign 幂等。
 func (d *DB) AssignTask(ctx context.Context, taskID, nodeID, assignmentID string, proposedAttempt int) error {
-	return d.AssignTaskAt(ctx, taskID, nodeID, assignmentID, proposedAttempt, Now())
+	return d.AssignTaskAt(ctx, taskID, nodeID, assignmentID, proposedAttempt, d.now())
 }
 
 // AssignTaskAt 是 AssignTask 的显式时钟版（测试/帧时刻可注入）。
@@ -755,7 +756,7 @@ func (d *DB) AssignTaskAt(ctx context.Context, taskID, nodeID, assignmentID stri
 		return fmt.Errorf("assign task: taskID/nodeID/assignmentID required")
 	}
 	if now == 0 {
-		now = Now()
+		now = d.now()
 	}
 	// 槽位已在此前抢过；节点不存在 / 非 online / 排空中 → 不该选它（EligibleNodes 的硬条件）。
 	var (
@@ -833,7 +834,7 @@ func (d *DB) RejectAssignment(ctx context.Context, taskID, assignmentID, reason 
 		return fmt.Errorf("%w: reject 必须带 taskID/assignmentID", ErrNoAssignment)
 	}
 	if now == 0 {
-		now = Now()
+		now = d.now()
 	}
 	return d.writeTx(ctx, "reject assignment "+taskID, func(ex txExec) error {
 		var err error
@@ -973,7 +974,7 @@ func (d *DB) requestStop(ctx context.Context, taskID, reason, finalPhase, stopIn
 		reason = defaultStopReason(finalPhase)
 	}
 	if now == 0 {
-		now = Now()
+		now = d.now()
 	}
 	return d.writeTx(ctx, "request cancel "+taskID, func(ex txExec) error {
 		var err error
@@ -1108,7 +1109,7 @@ func (d *DB) RecoverLostLeases(ctx context.Context, now int64) (int, int, error)
 
 func (d *DB) RecoverLostLeasesTracking(ctx context.Context, now int64) (int, []*Task, error) {
 	if now == 0 {
-		now = Now()
+		now = d.now()
 	}
 	// 节点离线不单独构成失联（#849）：lease_until 就是容忍度，离线即回收会让巡检撞上重连间隙。
 	rows, err := d.QueryContext(ctx,
@@ -1286,7 +1287,7 @@ func (d *DB) VerifyAttemptToken(ctx context.Context, taskID, token string) (*Tas
 		return nil, fmt.Errorf("%w: task %s 已请求取消（%s），执行授权已收回",
 			ErrTaskNotRunning, taskID, t.CancelReason)
 	}
-	if t.LeaseUntil == nil || *t.LeaseUntil <= Now() {
+	if t.LeaseUntil == nil || *t.LeaseUntil <= d.now() {
 		return nil, fmt.Errorf("%w: task %s 的租约已过期", ErrLeaseMismatch, taskID)
 	}
 	return t, nil
@@ -1345,7 +1346,7 @@ func lifecycleOn(ctx context.Context, ex queryExec, capabilityID string) (artifa
 //
 // attempt 是**已授予的**尝试次数：attempt=1 表示第一次刚失败 → 退避 5s。
 func RetryBackoff(attempt int) int64 {
-	return backoffSeconds(attempt, protocol.RetryBackoffBase.Seconds(),
+	return backoff.Seconds(attempt, protocol.RetryBackoffBase.Seconds(),
 		protocol.RetryBackoffMax.Seconds(), protocol.RetryBackoffFactor)
 }
 
@@ -1356,7 +1357,7 @@ func LostLeaseRequeueBackoff(attempt int) int64 {
 
 // StaleConfigBackoff 返回 stale_config 回 pending 的退避秒数（5s 起、上限 60s）。
 func StaleConfigBackoff(attempt int) int64 {
-	return backoffSeconds(attempt, protocol.StaleConfigBackoffBase.Seconds(),
+	return backoff.Seconds(attempt, protocol.StaleConfigBackoffBase.Seconds(),
 		protocol.StaleConfigBackoffMax.Seconds(), protocol.RetryBackoffFactor)
 }
 
@@ -1364,7 +1365,7 @@ func StaleConfigBackoff(attempt int) int64 {
 //
 // 容量抖动不该热循环，但也不该把任务拖到下个租约周期：与 stale_config 同一量级。
 func SlotUnavailableBackoff(attempt int) int64 {
-	return backoffSeconds(attempt, protocol.StaleConfigBackoffBase.Seconds(),
+	return backoff.Seconds(attempt, protocol.StaleConfigBackoffBase.Seconds(),
 		protocol.StaleConfigBackoffMax.Seconds(), protocol.RetryBackoffFactor)
 }
 
@@ -1380,24 +1381,6 @@ const LockUnavailableBackoffSec int64 = 15
 // 它同时是节点侧 pending reservation 的截止时刻（task.dispatch.assignmentExpiresAt）：
 // 两侧用同一个值判「这次派发还有效吗」，不各自猜起点。T3 冻结共享常量后以它为唯一源。
 const AssignmentWindowSec int64 = 30
-
-// backoffSeconds 是两档退避的共用形状：base × factor^(n-1)，封顶 max。
-func backoffSeconds(n int, base, max float64, factor int) int64 {
-	if n < 1 {
-		n = 1
-	}
-	sec := base
-	for i := 1; i < n; i++ {
-		sec *= float64(factor)
-		if sec >= max {
-			return int64(max)
-		}
-	}
-	if sec > max {
-		return int64(max)
-	}
-	return int64(sec)
-}
 
 // ---------- 聚合读（背压 / 统计用） ----------
 

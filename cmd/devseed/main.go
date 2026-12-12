@@ -136,7 +136,7 @@ func main() {
 			}
 			// 两列都是秒精度，判据是 >=：等过这一秒再建会话，否则种子库会被判成「本会话内刚设」。
 			for time.Now().Unix() <= st.UpdatedAt {
-				time.Sleep(20 * time.Millisecond)
+				time.Sleep(20 * time.Millisecond) // backoff-exempt: 种子工具的节流，不可取消也无害
 			}
 		}
 		fmt.Printf("PASSWORD=%s\n", *password)

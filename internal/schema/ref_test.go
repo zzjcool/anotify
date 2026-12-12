@@ -3,6 +3,7 @@ package schema
 import "testing"
 
 func TestSplitRef(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		ref    string
 		name   string
@@ -28,6 +29,7 @@ func TestSplitRef(t *testing.T) {
 }
 
 func TestDeclaredRef(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		next []string
 		to   string

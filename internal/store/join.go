@@ -223,7 +223,7 @@ func (d *DB) SettleJoin(ctx context.Context, in JoinSettlement) (bool, error) {
 		return false, fmt.Errorf("join settle: empty parent task id")
 	}
 	if in.Now == 0 {
-		in.Now = Now()
+		in.Now = d.now()
 	}
 	if in.Dispatch.hasActions() {
 		if in.Dispatch.ParentTaskID == "" {

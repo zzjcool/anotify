@@ -2,6 +2,7 @@ package runner
 
 import (
 	"errors"
+	"log/slog"
 	"syscall"
 	"time"
 
@@ -33,11 +34,15 @@ func terminateGroup(pgid int, plan terminatePlan) bool {
 	if grace <= 0 {
 		grace = defaultTermGrace
 	}
-	_ = signalGroup(pgid, syscall.SIGTERM)
+	if err := signalGroup(pgid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
+		slog.Warn("runner: 向进程组发 SIGTERM 失败", "event", "runner.terminate_sigterm_failed", "error", err.Error(), "pgid", pgid)
+	}
 	if waitGroupGone(pgid, grace, termPollEvery, plan.Stop, plan.Clk) {
 		return true
 	}
-	_ = signalGroup(pgid, syscall.SIGKILL)
+	if err := signalGroup(pgid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+		slog.Warn("runner: 向进程组发 SIGKILL 失败", "event", "runner.terminate_sigkill_failed", "error", err.Error(), "pgid", pgid)
+	}
 	if waitGroupGone(pgid, reapConfirmWindow, reapConfirmInterval, plan.Stop, nil) {
 		return true
 	}

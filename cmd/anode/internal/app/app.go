@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -128,7 +129,10 @@ func Assemble(opts Options) (*App, error) {
 	}
 
 	// 决策通道的中枢 HTTP 根（#522，与 upload/fetcher 同一换算）；换算失败只是不注入 URL。
-	decisionBase, _ := capability.HTTPBaseURL(opts.Config.Server)
+	decisionBase, baseErr := capability.HTTPBaseURL(opts.Config.Server)
+	if baseErr != nil {
+		logf("app: 决策通道 base URL 换算失败（不注入）：%v", baseErr)
+	}
 
 	r, err := runner.New(runner.Options{
 		NodeName:        n.Name(),
@@ -149,8 +153,7 @@ func Assemble(opts Options) (*App, error) {
 		IdleTimeout:     time.Duration(opts.Config.IdleTimeoutSec) * time.Second,
 	})
 	if err != nil {
-		_ = listener.Close()
-		return nil, err
+		return nil, errors.Join(err, listener.Close())
 	}
 
 	// A3：hello/config.applied 的槽位事实来自运行器真实账本。（Recover 在 Run 里调用：先恢复重启前的物理占用，再对外申报。）
@@ -174,8 +177,7 @@ func Assemble(opts Options) (*App, error) {
 	handler := &aggregate{node: n, runner: r, gateway: gw, ops: opsAgent}
 	client, err := hub.New(opts.Config.Server, opts.Config.Token, handler)
 	if err != nil {
-		_ = listener.Close()
-		return nil, err
+		return nil, errors.Join(err, listener.Close())
 	}
 	client.Dial = opts.Dial
 	client.Clock = opts.Clock
@@ -243,19 +245,19 @@ func (a *App) Run(ctx context.Context) error {
 	var wg sync.WaitGroup
 	errCh := make(chan error, 2)
 	wg.Add(1)
-	go func() {
+	go func() { // goroutine-owner: Run(wg.Wait + errCh)
 		defer wg.Done()
 		errCh <- a.client.Run(clientCtx)
 	}()
 	wg.Add(1)
-	go func() {
+	go func() { // goroutine-owner: Run(wg.Wait + errCh)
 		defer wg.Done()
 		if err := a.httpSrv.Serve(a.listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- fmt.Errorf("app: emit 网关: %w", err)
 		}
 	}()
 	wg.Add(1)
-	go func() {
+	go func() { // goroutine-owner: Run(wg.Wait + errCh)
 		defer wg.Done()
 		a.gcLoop(runCtx)
 	}()
@@ -272,10 +274,14 @@ func (a *App) Run(ctx context.Context) error {
 	a.runner.Drain(drainCtx)
 	drainCancel()
 	gatewayCtx, gatewayCancel := context.WithTimeout(context.Background(), 5*time.Second)
-	_ = a.httpSrv.Shutdown(gatewayCtx)
+	if err := a.httpSrv.Shutdown(gatewayCtx); err != nil {
+		a.logf("app: emit 网关关闭未完成（强制收尾）：%v", err)
+	}
 	gatewayCancel()
 	a.gateway.Close()
-	_ = a.listener.Close()
+	if err := a.listener.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+		a.logf("app: 关闭 emit 监听失败：%v", err)
+	}
 	closeCtx, closeCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	a.runner.Close(closeCtx)
 	closeCancel()

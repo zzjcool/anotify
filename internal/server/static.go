@@ -365,7 +365,7 @@ func (h *staticFileServer) serveNotFound(w http.ResponseWriter, r *http.Request)
 	if r.Method == http.MethodHead {
 		return
 	}
-	_, _ = w.Write(body)
+	writeRawBody(w, body)
 }
 
 // notFoundPageFor 选这次 404 该用哪份页面：路径的**语言前缀**下有 404.html 就用它

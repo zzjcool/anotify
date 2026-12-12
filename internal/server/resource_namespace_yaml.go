@@ -29,6 +29,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"reflect"
@@ -331,11 +332,8 @@ func enqueueYAMLDoc(doc any, shape yamldoc.Shape) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
-	if err := enc.Encode(doc); err != nil {
-		_ = enc.Close()
-		return nil, fmt.Errorf("yaml: marshal: %w", err)
-	}
-	if err := enc.Close(); err != nil {
+	encErr := enc.Encode(doc)
+	if err := errors.Join(encErr, enc.Close()); err != nil {
 		return nil, fmt.Errorf("yaml: marshal: %w", err)
 	}
 	text := buf.Bytes()

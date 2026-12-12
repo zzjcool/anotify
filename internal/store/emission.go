@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/zzjcool/anotify/internal/jsonutil"
 	"github.com/zzjcool/anotify/internal/protocol"
 )
 
@@ -186,7 +187,7 @@ func (d *DB) EmitAuthorized(ctx context.Context, auth EmitAuth, rec *EmitRecord,
 			ErrLeaseMismatch, auth.TaskID, rec.TaskID)
 	}
 	if auth.Now == 0 {
-		auth.Now = Now()
+		auth.Now = d.now()
 	}
 	data := rec.Data
 	if len(data) == 0 {
@@ -205,7 +206,7 @@ func (d *DB) EmitAuthorized(ctx context.Context, auth EmitAuth, rec *EmitRecord,
 			existing, lerr := lookupEmitOn(ctx, ex, rec.TaskID, *rec.EmitID)
 			switch {
 			case lerr == nil:
-				if existing.ToRef != rec.ToRef || !sameJSON(existing.Data, data) {
+				if existing.ToRef != rec.ToRef || !jsonutil.Same(existing.Data, data) {
 					return fmt.Errorf("%w: task %s emit id %s was used for to=%q",
 						ErrEmitIDConflict, rec.TaskID, *rec.EmitID, existing.ToRef)
 				}
@@ -251,7 +252,7 @@ func (d *DB) EmitAuthorized(ctx context.Context, auth EmitAuth, rec *EmitRecord,
 				if lerr != nil {
 					return fmt.Errorf("emit: reread after conflict: %w", lerr)
 				}
-				if existing.ToRef != rec.ToRef || !sameJSON(existing.Data, data) {
+				if existing.ToRef != rec.ToRef || !jsonutil.Same(existing.Data, data) {
 					return fmt.Errorf("%w: task %s emit id %s was used for to=%q",
 						ErrEmitIDConflict, rec.TaskID, *rec.EmitID, existing.ToRef)
 				}
@@ -319,7 +320,7 @@ func (d *DB) writeEmitPlannedFactsOn(ctx context.Context, ex queryExec, rec *Emi
 		return nil, nil
 	}
 	if now == 0 {
-		now = Now()
+		now = d.now()
 	}
 	// 计划事实挂在发起 emit 的逻辑任务上（namespace/trace/父子关系都以它为准）。
 	var (

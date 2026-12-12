@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { chromium } from "playwright-core";
 import * as H from "../lib/harness.mjs";
 
 const RP = "localhost";
@@ -35,9 +34,7 @@ async function main() {
 	H.startTimer();
 	console.log("=== SUITE: keys_create（#616 双击生成 / 列表一致性）===");
 	server = await H.startServer({ suiteName: SUITE, rpId: RP });
-	browser = await chromium.launch({
-		channel: "chrome",
-		headless: true,
+	browser = await H.launchBrowser({
 		args: ["--no-sandbox", "--disable-dev-shm-usage"],
 	});
 

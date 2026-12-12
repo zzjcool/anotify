@@ -7,6 +7,7 @@ import "testing"
 // 中枢侧的空 path 或 "/" 归一为 NodeStreamPath，显式配置（反代前缀）原样使用；
 // 节点侧只消费本常量，两侧不许各写一份字面量，也不提供 legacy 别名。
 func TestNodeStreamPath(t *testing.T) {
+	t.Parallel()
 	if NodeStreamPath != "/v1/node/stream" {
 		t.Fatalf("NodeStreamPath = %q，期望 /v1/node/stream", NodeStreamPath)
 	}

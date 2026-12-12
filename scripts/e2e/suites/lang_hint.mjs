@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 /* SUITE: lang_hint — language hint banner (progressive enhancement) */
-import { chromium } from "playwright-core";
 import * as H from "../lib/harness.mjs";
 
 const RP = "localhost";
@@ -59,9 +58,7 @@ async function main() {
 	H.startTimer();
 	console.log("=== SUITE: lang_hint (language hint banner) ===");
 	server = await H.startServer({ suiteName: "lang_hint", rpId: RP });
-	browser = await chromium.launch({
-		channel: "chrome",
-		headless: true,
+	browser = await H.launchBrowser({
 		args: ["--no-sandbox", "--disable-dev-shm-usage"],
 	});
 

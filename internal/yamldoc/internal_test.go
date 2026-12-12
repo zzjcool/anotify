@@ -15,6 +15,7 @@ import (
 // 只能直接调 nodeReject 覆盖。
 
 func TestNodeReject(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		node    *yaml.Node
@@ -60,6 +61,7 @@ func TestNodeReject(t *testing.T) {
 // 但它必须「不可能静默」：带行号，且**绝不**转发 encoding/json 的错误文本——
 // 那段文本带标量字面量（reviewer 抓到的 `json: invalid number literal "01067"` 就是它）。
 func TestMarshalProblem(t *testing.T) {
+	t.Parallel()
 	// 先证明「为什么不转发 err」：编码器的错误文本里就有字面量。
 	_, encErr := marshalCanonical(json.Number("01067"))
 	if encErr == nil {
@@ -99,6 +101,7 @@ func TestMarshalProblem(t *testing.T) {
 }
 
 func TestIsJSONNumber(t *testing.T) {
+	t.Parallel()
 	ok := []string{"0", "-0", "1", "-42", "1700000000", "1.5", "1.50", "-0.25", "1e9", "1e+09", "1E-9", "1.5e3"}
 	bad := []string{"", "-", "+5", "0x1f", "1_000", ".5", "1.", "01", "1e", "1e+", ".inf", "1 2"}
 	for _, s := range ok {

@@ -107,7 +107,7 @@ func (a *eventIngestAPI) ingest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if receipt == nil {
-		writeInternal(w, errors.New("event ingest returned no receipt"))
+		writeAPIError(w, errors.New("event ingest returned no receipt"))
 		return
 	}
 	writeJSON(w, http.StatusOK, srcReceiptDocOf(receipt))

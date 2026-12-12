@@ -12,19 +12,26 @@
     "AGENTS.md",
     "CHANGELOG.md",
     "docs/README.md",
+    ".anotify/mutation-baseline.json",
     ".anotify/modules.json",
     ".anotify/retired.json",
     "go.mod",
     "go.sum"
   ],
   "commonGuards": [
+    "make agent-gate",
     "node scripts/check-agents.mjs",
     "node scripts/check-comment-density.mjs",
     "node scripts/check-pr-comments.mjs",
+    "node scripts/check-dom-contract.mjs",
     "node scripts/check-annotations.mjs",
     "node scripts/check-test-discipline.mjs",
+    "node scripts/check-fuzz.mjs",
+    "node scripts/check-mutation.mjs",
     "node scripts/check-makefile.mjs",
     "node scripts/check-globals.mjs",
+    "node scripts/check-error-envelopes.mjs",
+    "node scripts/check-errcheck.mjs",
     "node scripts/check-retired.mjs",
     "node scripts/check-env-docs.mjs",
     "node scripts/check-doc-index.mjs"
@@ -37,22 +44,34 @@
         "internal/store/**"
       ],
       "verify": [
-        "go test ./internal/store/... -count=1"
+        "go test ./internal/store/... -count=1",
+        "go test ./internal/archtest/... -count=1"
+      ],
+      "redlines": [
+        "schema 只追加 `-- +migration N` 块，`headVersion` 同步 +1，禁止原地改 baseline",
+        "事务内读必须走 `tx`；写事务只从 `writeTx` 进",
+        "空列表返 `[]`；新增字段必测往返一致性"
       ],
       "contractPaths": [
         "internal/store/schema.sql"
       ],
       "importAllow": [
+        "internal/assert",
         "internal/artifact",
-        "internal/playbook",
+        "internal/backoff",
+        "internal/jsonutil",
+        "internal/pkgspec",
         "internal/protocol",
-        "internal/sourcespec"
+        "internal/sourcespec",
+        "internal/timefmt"
       ],
       "importDeny": [
+        "internal/archtest",
         "internal/auth",
         "internal/auth/authtest",
         "internal/authn",
         "internal/decisions",
+        "internal/guardtest",
         "internal/inflight",
         "internal/lease",
         "internal/logging",
@@ -83,8 +102,31 @@
       "verify": [
         "go test ./internal/server/... ./cmd/server/... ./internal/resultspool/... -count=1"
       ],
+      "redlines": [
+        "`mux.go` 是唯一 mux 写入者，装配顺序不得重排",
+        "鉴权只有 `serverDeps.Session` 一份；中枢不 import `os/exec`",
+        "信封/解码只走 `writeErr`/`writeStatus`/`readJSON`，不手拼"
+      ],
       "contractPaths": [
         "internal/server/mux.go"
+      ],
+      "importAllow": [
+        "internal/artifact",
+        "internal/auth",
+        "internal/authn",
+        "internal/inflight",
+        "internal/jsonutil",
+        "internal/lease",
+        "internal/pkgspec",
+        "internal/protocol",
+        "internal/route",
+        "internal/source",
+        "internal/sourcespec",
+        "internal/store",
+        "internal/timefmt",
+        "internal/trigger",
+        "internal/ws",
+        "internal/yamldoc"
       ]
     },
     {
@@ -100,22 +142,48 @@
       ],
       "verify": [
         "go test ./internal/route/... ./internal/source/... ./internal/sourcespec/... ./internal/trigger/... ./internal/schema/... ./internal/lease/... -count=1"
+      ],
+      "redlines": [
+        "`sourcespec`/`schema` 保持无 IO 纯函数",
+        "剪枝永远留痕：落封闭剪枝码，不返 4xx",
+        "终态后置动作只走 `DispatchTerminal`；每个 `go` 要能说出收尾者"
+      ],
+      "importAllow": [
+        "internal/artifact",
+        "internal/backoff",
+        "internal/inflight",
+        "internal/jsonutil",
+        "internal/logging",
+        "internal/protocol",
+        "internal/store"
       ]
     },
     {
       "area": "playbook",
-      "agents": "internal/playbook/AGENTS.md",
+      "agents": "internal/pkgspec/AGENTS.md",
       "paths": [
-        "internal/playbook/**",
+        "internal/pkgspec/**",
         "internal/artifact/**",
         "examples/playbooks/**",
         "examples/capabilities/**"
       ],
       "verify": [
-        "go test ./internal/playbook/... ./internal/artifact/... -count=1",
+        "go test ./internal/pkgspec/... ./internal/artifact/... -count=1",
         "node scripts/check-examples.mjs",
         "node scripts/gen-module-capabilities.mjs --check",
-        "make check-guard-selftest"
+        "make check-guard-selftest",
+        "go test ./internal/archtest/... -count=1"
+      ],
+      "redlines": [
+        "新增可选字段不得改变 `artifact.Spec` 的 digest",
+        "新能力必须登记 `gen-module-capabilities.mjs` 的 `handwritten`",
+        "模板只做纯渲染；改示例包必须补单测"
+      ],
+      "importAllow": [
+        "internal/jsonutil",
+        "internal/protocol",
+        "internal/schema",
+        "internal/sourcespec"
       ]
     },
     {
@@ -129,6 +197,18 @@
       "verify": [
         "go test ./cmd/anode/... -count=1",
         "make check-anode-skill"
+      ],
+      "redlines": [
+        "`task.dispatch` 只预检，`lease.grant` 才 exec",
+        "禁止覆盖 `ANOTIFY_*` 与 `PATH`",
+        "出站 HTTP / 退避 / 原子写各只有一份实现"
+      ],
+      "importAllow": [
+        "internal/artifact",
+        "internal/backoff",
+        "internal/inflight",
+        "internal/protocol",
+        "internal/timefmt"
       ]
     },
     {
@@ -140,6 +220,17 @@
       ],
       "verify": [
         "go test ./internal/protocol/... ./internal/ws/... -count=1"
+      ],
+      "redlines": [
+        "wire 类型只在 `internal/protocol`，不得复制镜像",
+        "授权写必走 `*Authorized` 同事务入口",
+        "不持锁发 WS 帧；会话收尾只走 `Hub.WaitSessions`"
+      ],
+      "importAllow": [
+        "internal/inflight",
+        "internal/logging",
+        "internal/route",
+        "internal/store"
       ]
     },
     {
@@ -151,6 +242,15 @@
       ],
       "verify": [
         "go test ./internal/auth/... ./internal/authn/... -count=1"
+      ],
+      "redlines": [
+        "登录失败不区分原因；令牌只存哈希",
+        "Cookie 属性单一来源 `sessionCookie`",
+        "`BackupEligible` 必须持久化"
+      ],
+      "importAllow": [
+        "internal/protocol",
+        "internal/store"
       ]
     },
     {
@@ -163,7 +263,13 @@
       "verify": [
         "make contract",
         "go test ./internal/yamldoc/... -count=1"
-      ]
+      ],
+      "redlines": [
+        "真源只有五份 OpenAPI，不加第六份",
+        "字段 camelCase；空列表 `[]`，无事实 `status` 为 `{}`",
+        "改契约必跑 `make contract`，含 `adminSession` 双向对账"
+      ],
+      "importAllow": []
     },
     {
       "area": "web",
@@ -180,7 +286,13 @@
         "make check-dist-fresh",
         "make test-frontend",
         "make test-frontend-v4"
-      ]
+      ],
+      "redlines": [
+        "class 只能来自 `ui.css`/`tokens.css`/内联 style/Tailwind",
+        "颜色只用 tokens，不硬编码色值",
+        "DOM 钩子是契约，改完必跑 `make fe`"
+      ],
+      "importAllow": []
     },
     {
       "area": "e2e",
@@ -191,13 +303,29 @@
       ],
       "verify": [
         "make check-affected-map",
-        "make check-e2e-lock"
+        "make check-e2e-lock",
+        "node scripts/check-dom-contract.mjs"
+      ],
+      "redlines": [
+        "新套件/新跳转必须同步 `affected-map.mjs`",
+        "禁止 `waitForTimeout` 当就绪，禁止吞断言",
+        "所有等待有界；不遗留临时目录"
+      ],
+      "importAllow": [
+        "internal/artifact",
+        "internal/auth",
+        "internal/protocol",
+        "internal/source",
+        "internal/sourcespec",
+        "internal/store",
+        "internal/version"
       ]
     },
     {
       "area": "cross",
       "agents": "AGENTS.md",
       "paths": [
+        "cmd/mutate/**",
         "internal/store/schema.sql",
         "internal/store/migrate.go",
         "internal/server/mux.go",
@@ -205,18 +333,26 @@
         "api/*.yaml",
         "scripts/e2e/affected-map.mjs",
         "scripts/check-comment-density.mjs",
+        "internal/archtest/**",
         "AGENTS.md",
         ".anotify/modules.json",
         "go.mod",
         "go.sum"
       ],
       "verify": [
-        "go build ./..."
+        "go build ./...",
+        "go test ./internal/archtest/... -count=1"
+      ],
+      "redlines": [
+        "`sharedHotspots` 文件改动必须跑 `make ci` + `make e2e-affected`",
+        "`schema.sql` 只追加迁移块，`headVersion` 同步 +1",
+        "注释净新增 = 0（`check-pr-comments`）"
       ],
       "contractPaths": [
         "AGENTS.md",
         ".anotify/modules.json"
-      ]
+      ],
+      "importAllow": []
     }
   ]
 }

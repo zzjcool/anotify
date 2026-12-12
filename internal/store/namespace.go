@@ -282,7 +282,7 @@ func (d *DB) CreateNamespace(ctx context.Context, slug, name string) (*Namespace
 
 	var retv0 *Namespace
 	if err := d.writeTx(ctx, "create namespace", func(ex txExec) error {
-		ns := &Namespace{ID: NewNamespaceID(), Slug: slug, Name: name, CreatedAt: Now(), ResourceVersion: 1}
+		ns := &Namespace{ID: NewNamespaceID(), Slug: slug, Name: name, CreatedAt: d.now(), ResourceVersion: 1}
 		if _, err := ex.execContext(ctx,
 			`INSERT INTO namespaces (id, slug, name, created_at) VALUES (?,?,?,?)`,
 			ns.ID, ns.Slug, ns.Name, ns.CreatedAt); err != nil {

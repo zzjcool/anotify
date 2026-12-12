@@ -23,6 +23,7 @@ import (
 	"github.com/zzjcool/anotify/cmd/anode/internal/install"
 	"github.com/zzjcool/anotify/cmd/anode/internal/node"
 	"github.com/zzjcool/anotify/internal/protocol"
+	"github.com/zzjcool/anotify/internal/timefmt"
 )
 
 // Set by the release builder; both hello and --version use exactly these facts.
@@ -39,10 +40,13 @@ func run(args []string, out, errOut io.Writer) int {
 		return 2
 	}
 	if len(args) == 1 && args[0] == "--version" {
-		_ = json.NewEncoder(out).Encode(struct {
+		if err := json.NewEncoder(out).Encode(struct {
 			Version string `json:"version"`
 			Commit  string `json:"commit"`
-		}{version, commit})
+		}{version, commit}); err != nil {
+			fmt.Fprintf(errOut, "anode --version: %v\n", err)
+			return 2
+		}
 		return 0
 	}
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
@@ -339,7 +343,7 @@ func pathShow(args []string, out, errOut io.Writer) error {
 	fmt.Fprintf(out, "shell: %s\n", emptyAs(record.Shell, "unknown"))
 	fmt.Fprintf(out, "user: %s\n", emptyAs(record.User, "unknown"))
 	fmt.Fprintf(out, "home: %s\n", emptyAs(record.Home, "unknown"))
-	fmt.Fprintf(out, "captured: %s\n", record.CapturedAt.Format(time.RFC3339))
+	fmt.Fprintf(out, "captured: %s\n", timefmt.Time(record.CapturedAt))
 	return nil
 }
 

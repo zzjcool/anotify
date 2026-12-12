@@ -67,6 +67,14 @@ if [ -n "${E2E_LOCK_PROBE:-}" ]; then
 	exit 0
 fi
 
+if ! BROWSER_BANNER=$(node scripts/e2e/lib/harness.mjs --print-browser 9>&- 2>&1); then
+	printf '%s\n' "$BROWSER_BANNER" >&2
+	echo "❌ e2e 浏览器预检失败：装它用 npx playwright-core install chromium-headless-shell（或 npx playwright install chromium-headless-shell）；" >&2
+	echo "   已有别处的浏览器就显式指定：E2E_CHROME_PATH=<可执行文件>，或 E2E_BROWSER=chrome 用系统 Chrome" >&2
+	exit 1
+fi
+printf '%s\n' "$BROWSER_BANNER"
+
 echo "=========================================="
 echo " Anotify E2E 全量测试"
 echo "=========================================="

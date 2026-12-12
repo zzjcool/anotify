@@ -70,6 +70,7 @@ const handwritten = [
 const names = [...handwritten, ...cfg.modules.map((m) => `capabilities/${nameOf(m)}`).sort()];
 const targets = [
   "    - '{{values.project}}-record'",
+  "    - '{{values.project}}-fix'",
   ...cfg.modules.map((m) => `    - '{{values.project}}-implement-${m.area}'`).sort(),
 ];
 

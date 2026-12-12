@@ -61,6 +61,7 @@ spec:
         verdict="$art_dir/agent-verdict.json"
         log_file="$art_dir/agent.log"
         exit_file="$art_dir/agent.exit"
+        gate_log="$art_dir/gate.log"
         verify_file="$art_dir/module-verify.txt"
         rm -f "$verdict" "$exit_file"
 
@@ -136,6 +137,7 @@ spec:
         rerun_gates() {
           local cmd
           stuck_reason=""
+          gate_log="${gate_log:-${log_file%/*}/gate.log}"
           if ! gate_now=$(gate_list); then
             stuck_reason="worktree 里的 $modules 没有 area=$area 的门禁清单（无从复算）"
             return 1
@@ -149,8 +151,11 @@ spec:
               continue
             fi
             echo "模块门禁：$cmd"
-            if ! sh -c "$cmd" >> "$log_file" 2>&1; then
-              stuck_reason="模块门禁失败：$cmd（输出见 artifacts/agent.log）"
+            if sh -c "$cmd" >> "$log_file" 2>&1; then
+              :
+            else
+              tail -c 8000 "$log_file" > "$gate_log"
+              stuck_reason="模块门禁失败：$cmd"
               return 1
             fi
           done <<EOF
@@ -171,7 +176,7 @@ spec:
         fi
 
         modules=.anotify/modules.json
-        module_agents='internal/playbook/AGENTS.md'
+        module_agents='internal/pkgspec/AGENTS.md'
         if [ -n "$module_agents" ]; then
           area_agents="$module_agents"
           scope_note="这次改动归在模块 **$area**（全部涉及：$areas；共享热点：$touches_shared）。只改这个模块 paths 里的文件；要动别的模块或 .anotify/modules.json 里的 sharedHotspots，先在裁决里说明理由。"
@@ -203,8 +208,12 @@ spec:
            git merge origin/$BASE_BRANCH（冲突在本分支当场解，不许 force push）。
            这条也进了门禁清单的第一条，脚本会在你退出后重跑：分支里不含最新 $BASE_BRANCH 就不算完成。
            冲突要在**你这跳**解掉 —— 拖到合并我的时候再撞，就只能由别人手工收拾。
-        3. 改完只跑**相关包**的门禁，把真实输出写进提交说明或日志。**不要跑 make ci / go test ./... 全量，
-           也不要跑 make pr-ready**——那两步由 CI 做（pr-ready 一次 20–40 分钟），在你这跳跑会把预算烧光。
+        3. 推之前**必须跑一次 「make agent-gate」（约 40 秒）并跑绿**：它一次性做 gofmt / 包注释 / vet /
+           staticcheck / 死导出 / 变更包测试 / 守卫自测 / 注释纪律。**不要跑 make ci / go test ./... 全量，
+           也不要跑 make pr-ready**——那几步由 CI 做（pr-ready 一次 20–40 分钟），在你这跳跑会把预算烧光。
+           你退出后脚本会**再跑一遍门禁，红了就把失败输出喂回你这条会话继续修（最多 2 轮）**，
+           共用同一会话所以你知道自己刚写了什么；别指望「推上去让 CI 抓」——这里红就是白跑一趟。
+           实测两类常红：① 新增/改动的符号没被用到（staticcheck U1000），② 新增守卫的自测空转。
            模块门禁（脚本会在你退出后按 worktree 里的 .anotify/modules.json 重算一遍再跑，失败就不进 review，所以先把它们跑绿）：
         $area_verify
         3.4 **新行为必须有断言**。你新增或改掉的每个行为，都要有一个能抓住它的测试：
@@ -221,6 +230,15 @@ spec:
            c) **有没有哪条路径让 loading / busy 永不结束**——异常被吞掉时 busy 标志没人收，
               页面就永久转圈。
            这三条各问一遍，在提交说明里写清答案。
+        3.46 **如果你的改动新增或修改了 scripts/ 下的守卫脚本**，逐条自检（这六条是上一批返工的实际形态，
+           一半的返工出在这里；每条都拿仓库里的真实数据实测，不是想当然）：
+           a) **假绿·既存副本**：仓库里现存的同类违规，这条判据能抓到吗？拿一处真实副本试着改坏它。
+           b) **假红·生成物**：判据有没有扫到 internal/server/dist、未跟踪文件、dot 目录（.anotify/、.github/）？
+              干净检出上会不会确定性必红？
+           c) **逃生口**：缺基线 / 缺配置 / 读不到文件时，你 exit 几？放行（exit 0）就是逃生口，应 exit 2。
+           d) **空转**：把判据里一处 fail(...) 换成空语句，--self-test 还绿吗？还绿说明自测没钉住那条路径。
+           e) **死规则**：正则 / 锚点匹配的符号，和 target: 声明的符号是同一个吗？
+           f) **豁免分支**：每条豁免 / 排除都有测试吗？理由字段有最小长度吗（短到能糊过去就是空转）？
         3.5 **不写解释性注释**。只允许两类：导出符号的 doc 注释、记录非显然原因且带锚点（#issue / docs/ 路径 / 测试名）。
            「解释这段在干什么」的注释一律不写。你加了 N 行实现注释，就在**同一目录**删掉 N 行能自述的旧注释——
            棘轮是新注释自己付账；红了只能删注释，不许改 scripts/check-comment-density.mjs 的基线。
@@ -266,8 +284,22 @@ spec:
           return "$_rc"
         }
 
+        agent_sid=""
+        case "$(basename "$agent")" in
+          pi) agent_sid="anotify-issue-$issue-r$round-$$" ;;
+        esac
+        if [ -n "$agent_sid" ]; then echo "agent 会话 id=$agent_sid（门禁红了会在同一会话里续修）"; fi
+        run_agent() {
+          if [ -n "$agent_sid" ]; then
+            $agent $agent_args --session-id "$agent_sid" "$1"
+          else
+            $agent $agent_args "$1"
+          fi
+        }
+        
         set +e
-        ( $agent $agent_args "$prompt" 2>&1; echo $? > "$exit_file" ) | tee "$log_file"
+        ( run_agent "$prompt" 2>&1; echo $? > "$exit_file" ) | tee "$log_file"
+        set -e
         set -e
         agent_code=$(cat "$exit_file" 2>/dev/null || echo 1)
         echo "agent exit=$agent_code（同时落 artifacts/agent.log，实时输出见本任务 stdout）"
@@ -308,7 +340,42 @@ spec:
           elif [ -z "$pr" ] || ! gh pr view "$pr" --repo "$repo" --json state > /dev/null 2>&1; then
             stuck_reason="PR 不存在或不可见：${pr:-（裁决里没给）}"
           else
-            rerun_gates || true
+            gate_rounds=${AGENT_GATE_ROUNDS:-2}
+            gate_n=0
+            while :; do
+              if rerun_gates; then break; fi
+              gate_n=$((gate_n+1))
+              if [ "$gate_n" -gt "$gate_rounds" ]; then
+                echo "门禁原地修复 $gate_rounds 轮后仍红：$stuck_reason" >&2
+                break
+              fi
+              if [ -z "$agent_sid" ]; then
+                echo "agent 不是 pi（$agent），无法续会话原地修，直接判失败" >&2
+                break
+              fi
+              gate_tail=$(tail -c 6000 "$gate_log" 2>/dev/null || true)
+              echo "门禁红了，第 $gate_n/$gate_rounds 次把失败输出喂回同一会话 $agent_sid"
+              set +e
+              ( run_agent "你上一次提交没过本地门禁（$stuck_reason）。这是失败输出：
+
+              $gate_tail
+
+              修到绿再 push 到同一分支：不许放宽 / 删断言，不许 nolint 或任何 lint 豁免，不许改守卫基线或判据来迁就实现。
+              修完确认 git status 干净、commit 已 push，并把 $art_dir/agent-verdict.json 的 ok/pr/branch 保持正确。" 2>&1 ) | tee -a "$log_file"
+              set -e
+              stuck_reason=""
+            done
+            
+            if [ -z "$stuck_reason" ]; then
+              ahead=$(git rev-list --count "origin/$BASE_BRANCH..HEAD" 2>/dev/null || echo 0)
+              local_tip=$(git rev-parse HEAD 2>/dev/null || echo "")
+              remote_tip=$(git rev-parse "origin/$branch" 2>/dev/null || echo "")
+              if [ "$ahead" = 0 ]; then
+                stuck_reason="原地修复后分支仍没超前 origin/$BASE_BRANCH"
+              elif [ "$local_tip" != "$remote_tip" ]; then
+                stuck_reason="原地修复后 commit 没有推到 origin/$branch"
+              fi
+            fi
           fi
         else
           stuck_reason=$(jq -r '.reason // ""' "$verdict")

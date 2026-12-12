@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -313,7 +314,9 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 func writeJSON(w http.ResponseWriter, status int, payload any) {
 	w.Header().Set("Content-Type", protocol.EmitContentType)
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(payload)
+	if err := json.NewEncoder(w).Encode(payload); err != nil {
+		slog.Warn("emitgw: 写 HTTP 响应失败", "event", "emitgw.write_response_failed", "error", err.Error(), "status", status)
+	}
 }
 
 // targetDeclared 判断 to 是否在 next 里（接受 `name` 或 `name@version`）。

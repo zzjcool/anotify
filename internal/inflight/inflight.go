@@ -6,7 +6,11 @@ import (
 	"log/slog"
 	"sync"
 	"time"
+
+	"github.com/zzjcool/anotify/internal/assert"
 )
+
+const InvariantBookkeeping = "inflight.bookkeeping"
 
 var (
 	ErrExists = errors.New("inflight: 同一 key 已在飞")
@@ -84,6 +88,7 @@ func (t *Table[K, V]) Acquire(key K, value V) error {
 		return ErrFull
 	}
 	t.insertLocked(key, value)
+	t.assertBookkeepingLocked()
 	return nil
 }
 
@@ -99,6 +104,7 @@ func (t *Table[K, V]) Put(key K, value V) bool {
 		return false
 	}
 	t.insertLocked(key, value)
+	t.assertBookkeepingLocked()
 	return true
 }
 
@@ -169,6 +175,29 @@ func (t *Table[K, V]) Len() int {
 	return len(t.items)
 }
 
+type Stats struct {
+	Name     string
+	Len      int
+	Rejected int
+	Expired  int
+	Evicted  int
+}
+
+func (t *Table[K, V]) Stats() Stats {
+	if t == nil {
+		return Stats{}
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return Stats{
+		Name:     t.cfg.name,
+		Len:      len(t.items),
+		Rejected: t.dropped,
+		Expired:  t.expired,
+		Evicted:  t.evicted,
+	}
+}
+
 func (t *Table[K, V]) reserveLocked(key K) bool {
 	if t.cfg.max <= 0 || len(t.items) < t.cfg.max {
 		return true
@@ -197,6 +226,17 @@ func (t *Table[K, V]) evictOldestLocked() {
 		t.evicted++
 		t.warnLocked(eventEvicted, "在飞表已满，挤掉最旧的一条", oldest, "max", t.cfg.max, "evicted_total", t.evicted)
 		return
+	}
+}
+
+func (t *Table[K, V]) assertBookkeepingLocked() {
+	if !assert.Enabled {
+		return
+	}
+	assert.Assert(t.cfg.max <= 0 || len(t.items) <= t.cfg.max, InvariantBookkeeping,
+		"在飞表 %q 持有 %d 条，超过上限 %d", t.cfg.name, len(t.items), t.cfg.max)
+	for key, e := range t.items {
+		assert.Assert(e != nil, InvariantBookkeeping, "在飞表 %q 的 key %v 没有条目", t.cfg.name, key)
 	}
 }
 

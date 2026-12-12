@@ -775,9 +775,8 @@ async function main() {
 // 扫码/链接路径（#625）：页面必须从 authUrl 的 fragment 取 nonce 再敲门。
 // 只断言「页面能加载」时，删掉 fragment 或改坏 hash 解析测试都会全绿。
 async function hashLinkKnockVerify(server, session) {
-	let chromium;
 	try {
-		({ chromium } = await import("playwright-core"));
+		await import("playwright-core");
 	} catch {
 		H.check(
 			"扫码路径 playwright-core 可用（跳过）",
@@ -797,9 +796,7 @@ async function hashLinkKnockVerify(server, session) {
 		`authUrl=${authUrl}`,
 	);
 
-	const browser = await chromium.launch({
-		channel: "chrome",
-		headless: true,
+	const browser = await H.launchBrowser({
 		args: ["--no-sandbox", "--disable-dev-shm-usage"],
 	});
 	// 本页的匿名请求单独占一个来源 IP，避免与套件其它 127.0.0.1 请求抢 10/min 的敲门额度。
@@ -863,9 +860,8 @@ async function hashLinkKnockVerify(server, session) {
 
 // web_verify：passkey-enroll 页四语言 × 双视口，无 JS pageerror、无横向溢出
 async function webVerify(server) {
-	let chromium;
 	try {
-		({ chromium } = await import("playwright-core"));
+		await import("playwright-core");
 	} catch {
 		H.check(
 			"web_verify playwright-core 可用（跳过）",
@@ -875,9 +871,7 @@ async function webVerify(server) {
 		return;
 	}
 	console.log("\n  -- web_verify（passkey-enroll 页）--");
-	const browser = await chromium.launch({
-		channel: "chrome",
-		headless: true,
+	const browser = await H.launchBrowser({
 		args: ["--no-sandbox", "--disable-dev-shm-usage"],
 	});
 	const VIEWPORTS = [
@@ -962,16 +956,13 @@ async function webVerify(server) {
 // web_verify：security.html 确认含「授权新设备」入口（#598④ 的自定义输入弹层也在这里验）
 async function securityPageVerify(server, seedData) {
 	const seedSession = seedData.session;
-	let chromium;
 	try {
-		({ chromium } = await import("playwright-core"));
+		await import("playwright-core");
 	} catch {
 		return; // 已在 webVerify 跳过
 	}
 	console.log("\n  -- web_verify（security.html 授权入口）--");
-	const browser = await chromium.launch({
-		channel: "chrome",
-		headless: true,
+	const browser = await H.launchBrowser({
 		args: ["--no-sandbox", "--disable-dev-shm-usage"],
 	});
 	const ctx = await browser.newContext();
@@ -1188,17 +1179,14 @@ async function securityPageVerify(server, seedData) {
 }
 
 async function waitCodeVerify(server, session) {
-	let chromium;
 	try {
-		({ chromium } = await import("playwright-core"));
+		await import("playwright-core");
 	} catch {
 		return;
 	}
 	console.log("\n  -- web_verify（等待页短码 #598⑧ / 完成态脚注 #598⑨）--");
 	const XFF = "203.0.113.9";
-	const browser = await chromium.launch({
-		channel: "chrome",
-		headless: true,
+	const browser = await H.launchBrowser({
 		args: ["--no-sandbox", "--disable-dev-shm-usage"],
 	});
 	try {

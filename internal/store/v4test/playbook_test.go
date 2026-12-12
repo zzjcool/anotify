@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/zzjcool/anotify/internal/playbook"
+	"github.com/zzjcool/anotify/internal/pkgspec"
 	"github.com/zzjcool/anotify/internal/sourcespec"
 	"github.com/zzjcool/anotify/internal/store"
 )
@@ -18,7 +18,7 @@ import (
 // 本文件是 G1-5b 的**真实 SQLite** 验收：目录包持久化 / render 只读 / 单事务安装 /
 // 12 格动作矩阵的数据库行为 / dryRun 0 写 / token 与 writeOnly 脱敏。
 //
-// 纪律：不用纯 Plan 单测替代 DB 原子性（那是 G1-5a 的 `internal/playbook` 测试），
+// 纪律：不用纯 Plan 单测替代 DB 原子性（那是 G1-5a 的 `internal/pkgspec` 测试），
 // 这里每条断言都读库（行数 / digest / resource_version / edges / 回执行）或读回执。
 
 // ---------- 包体夹具 ----------
@@ -221,7 +221,7 @@ func pbReplace(t *testing.T, db *store.DB, nsID string, p *pbPackage, rv string)
 	return row
 }
 
-func pbInstall(t *testing.T, db *store.DB, nsID, slug string, values map[string]any) *playbook.Receipt {
+func pbInstall(t *testing.T, db *store.DB, nsID, slug string, values map[string]any) *pkgspec.Receipt {
 	t.Helper()
 	r, err := db.InstallPlaybook(context.Background(), nsID, slug, "", values, false)
 	if err != nil {
@@ -231,7 +231,7 @@ func pbInstall(t *testing.T, db *store.DB, nsID, slug string, values map[string]
 }
 
 // pbInstallErr 调一次安装并返回错误（不 Fatal：冲突/失败路径要用它）。
-func pbInstallErr(t *testing.T, db *store.DB, nsID, slug string, values map[string]any, dryRun bool) (*playbook.Receipt, error) {
+func pbInstallErr(t *testing.T, db *store.DB, nsID, slug string, values map[string]any, dryRun bool) (*pkgspec.Receipt, error) {
 	t.Helper()
 	return db.InstallPlaybook(context.Background(), nsID, slug, "", values, dryRun)
 }
@@ -345,7 +345,7 @@ func TestPlaybookCreateGetReplace(t *testing.T) {
 		t.Fatalf("slug 不一致应返回 ErrPlaybookSlugMismatch，得到 %v", err)
 	}
 	// 包形状错误在写库前拒绝（entry_missing）。
-	if _, err := db.CreatePlaybook(ctx, ns, "broken", map[string]string{"capabilities/x.yaml": "kind: Capability\n"}, ""); playbook.Code(err) != playbook.CodeEntryMissing {
+	if _, err := db.CreatePlaybook(ctx, ns, "broken", map[string]string{"capabilities/x.yaml": "kind: Capability\n"}, ""); pkgspec.Code(err) != pkgspec.CodeEntryMissing {
 		t.Fatalf("缺入口应返回 entry_missing，得到 %v", err)
 	}
 	list, err := db.ListPlaybooks(ctx, ns)
@@ -456,7 +456,7 @@ func TestRenderPlaybookReadOnlyAndConflictFree(t *testing.T) {
 	if _, err := db.RenderPlaybook(ctx, ns, "ghost", "", pbValues("a")); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("render 不存在的包应 ErrNotFound，得到 %v", err)
 	}
-	if _, err := db.RenderPlaybook(ctx, ns, "project-chain", "", map[string]any{}); playbook.Code(err) != playbook.CodeValuesMissing {
+	if _, err := db.RenderPlaybook(ctx, ns, "project-chain", "", map[string]any{}); pkgspec.Code(err) != pkgspec.CodeValuesMissing {
 		t.Fatalf("缺 required values 应 values_missing，得到 %v", err)
 	}
 }
@@ -543,7 +543,7 @@ func TestInstallMatrixDBRows(t *testing.T) {
 			t.Fatalf("每次普通 install 必须产生新回执（id 不能复用）")
 		}
 		for _, note := range second.Notes {
-			if note.Code == playbook.NoteRoutingUnapplied || note.Code == playbook.NoteTargetsUnapplied {
+			if note.Code == pkgspec.NoteRoutingUnapplied || note.Code == pkgspec.NoteTargetsUnapplied {
 				t.Fatalf("「早装过了」不该写 unapplied note：%+v", note)
 			}
 		}
@@ -656,14 +656,14 @@ func TestInstallMatrixDBRows(t *testing.T) {
 		})
 		pbReplace(t, db, ns, p, store.ResourceVersion(row.ID, row.ResourceVersion))
 		_, err := pbInstallErr(t, db, ns, p.slug, pbValues("a"), false)
-		if playbook.Code(err) != playbook.CodeVersionContentImmutable {
+		if pkgspec.Code(err) != pkgspec.CodeVersionContentImmutable {
 			t.Fatalf("显式同版异内容应 version_content_immutable，得到 %v", err)
 		}
-		var pe *playbook.Error
+		var pe *pkgspec.Error
 		if !errors.As(err, &pe) {
-			t.Fatalf("错误应是 *playbook.Error：%T", err)
+			t.Fatalf("错误应是 *pkgspec.Error：%T", err)
 		}
-		if len(pe.Details["conflicts"].([]playbook.Conflict)) != 1 {
+		if len(pe.Details["conflicts"].([]pkgspec.Conflict)) != 1 {
 			t.Fatalf("conflicts 明细缺失：%+v", pe.Details)
 		}
 		if pe.Details["valuesDigest"] == "" || pe.Details["hint"] == "" {
@@ -694,7 +694,7 @@ func TestInstallMatrixDBRows(t *testing.T) {
 		pbReplace(t, db, ns, p, store.ResourceVersion(row.ID, row.ResourceVersion))
 		r := pbInstall(t, db, ns, "project-chain", pbValues("a"))
 
-		if len(r.Unapplied) != 1 || r.Unapplied[0].Reason != playbook.ReasonRoutingUnapplied {
+		if len(r.Unapplied) != 1 || r.Unapplied[0].Reason != pkgspec.ReasonRoutingUnapplied {
 			t.Fatalf("应有 routing_unapplied：%+v", r.Unapplied)
 		}
 		if r.Unapplied[0].Ref != "a-review@1" || r.Unapplied[0].Field != "next" {
@@ -784,13 +784,13 @@ func TestInstallMatrixDBRows(t *testing.T) {
 		p.files["sources/on-push.yaml"] = pbSourceDoc([]string{"{{values.project}}-review"}, explicitToken)
 		pbReplace(t, db, ns, p, store.ResourceVersion(row.ID, row.ResourceVersion))
 		_, err := pbInstallErr(t, db, ns, p.slug, pbValues("a"), false)
-		if playbook.Code(err) != playbook.CodePlaybookConflict {
+		if pkgspec.Code(err) != pkgspec.CodePlaybookConflict {
 			t.Fatalf("源 config 真不同应 playbook_conflict，得到 %v", err)
 		}
-		var pe *playbook.Error
+		var pe *pkgspec.Error
 		if errors.As(err, &pe) {
-			conflicts := pe.Details["conflicts"].([]playbook.Conflict)
-			if len(conflicts) != 1 || conflicts[0].Kind != "source" || conflicts[0].Reason != playbook.ConflictConfigDiffers {
+			conflicts := pe.Details["conflicts"].([]pkgspec.Conflict)
+			if len(conflicts) != 1 || conflicts[0].Kind != "source" || conflicts[0].Reason != pkgspec.ConflictConfigDiffers {
 				t.Fatalf("conflict 明细不对：%+v", conflicts)
 			}
 			if !reflect.DeepEqual(conflicts[0].Fields, []string{"config.token"}) {
@@ -800,7 +800,7 @@ func TestInstallMatrixDBRows(t *testing.T) {
 				t.Fatalf("冲突详情泄露了 token 值：%+v", pe.Details)
 			}
 		} else {
-			t.Fatalf("错误应是 *playbook.Error：%T", err)
+			t.Fatalf("错误应是 *pkgspec.Error：%T", err)
 		}
 		after := pbTableCounts(t, db)
 		pbRequireCounts(t, before, after, "源 config 冲突")
@@ -821,7 +821,7 @@ func TestInstallMatrixDBRows(t *testing.T) {
 		pbCreatedHas(t, r.Pending, "a-missing", "pending")
 		foundNote := false
 		for _, note := range r.Notes {
-			if note.Code == playbook.NotePendingRef && note.Ref == "a-missing" {
+			if note.Code == pkgspec.NotePendingRef && note.Ref == "a-missing" {
 				foundNote = true
 			}
 		}
@@ -849,7 +849,7 @@ func TestInstallMatrixDBRows(t *testing.T) {
 		pbReplace(t, db, ns, p, store.ResourceVersion(row.ID, row.ResourceVersion))
 		r := pbInstall(t, db, ns, "project-chain", pbValues("a"))
 
-		if len(r.Unapplied) != 1 || r.Unapplied[0].Reason != playbook.ReasonTargetsUnapplied {
+		if len(r.Unapplied) != 1 || r.Unapplied[0].Reason != pkgspec.ReasonTargetsUnapplied {
 			t.Fatalf("应有 targets_unapplied：%+v", r.Unapplied)
 		}
 		if r.Unapplied[0].Kind != "source" || r.Unapplied[0].Ref != "a-on-push" || r.Unapplied[0].Field != "targets" {
@@ -875,7 +875,7 @@ func TestInstallMatrixDBRows(t *testing.T) {
 		}
 		foundNote := false
 		for _, note := range r.Notes {
-			if note.Code == playbook.NoteTargetsUnapplied {
+			if note.Code == pkgspec.NoteTargetsUnapplied {
 				foundNote = true
 			}
 		}
@@ -913,7 +913,7 @@ func TestInstallConflictRollsBackWholePackage(t *testing.T) {
 
 	before := pbTableCounts(t, db)
 	_, err := pbInstallErr(t, db, ns, p.slug, pbValues("a"), false)
-	if playbook.Code(err) != playbook.CodePlaybookConflict {
+	if pkgspec.Code(err) != pkgspec.CodePlaybookConflict {
 		t.Fatalf("应 playbook_conflict，得到 %v", err)
 	}
 	after := pbTableCounts(t, db)
@@ -1013,11 +1013,11 @@ func TestInstallDryRunWritesNothing(t *testing.T) {
 
 	before = pbTableCounts(t, db)
 	_, dryErr := db.InstallPlaybook(ctx, ns, "project-chain", "", pbValues("a"), true)
-	if playbook.Code(dryErr) != playbook.CodePlaybookConflict {
+	if pkgspec.Code(dryErr) != pkgspec.CodePlaybookConflict {
 		t.Fatalf("dryRun 冲突码不对：%v", dryErr)
 	}
 	_, realErr := db.InstallPlaybook(ctx, ns, "project-chain", "", pbValues("a"), false)
-	if playbook.Code(realErr) != playbook.CodePlaybookConflict {
+	if pkgspec.Code(realErr) != pkgspec.CodePlaybookConflict {
 		t.Fatalf("真实安装冲突码不对：%v", realErr)
 	}
 	pbRequireCounts(t, before, pbTableCounts(t, db), "dryRun/真实冲突")
@@ -1083,7 +1083,7 @@ func TestInstallSnapshotReadErrorFails(t *testing.T) {
 		if err == nil {
 			t.Fatalf("损坏的源行应让安装失败（不能当空库）")
 		}
-		if playbook.Code(err) != "" {
+		if pkgspec.Code(err) != "" {
 			t.Fatalf("读错误不该伪装成领域冲突：%v", err)
 		}
 		pbRequireCounts(t, before, pbTableCounts(t, db), "快照读错误")
@@ -1138,16 +1138,16 @@ func TestInstallValuesWriteOnlyMaskedDigestOnRaw(t *testing.T) {
 		t.Fatalf("render 的有效 values 应保留真实 writeOnly 值（用于渲染/digest）")
 	}
 	r := pbInstall(t, db, ns, "project-chain", values)
-	if r.Values["slackToken"] != playbook.MaskedValue {
+	if r.Values["slackToken"] != pkgspec.MaskedValue {
 		t.Fatalf("回执 values 应打码：%v", r.Values["slackToken"])
 	}
 	if r.ValuesDigest != rendered.ValuesDigest {
 		t.Fatalf("install 的 valuesDigest 应与 render 对打码前 values 的结果一致：%s vs %s",
 			r.ValuesDigest, rendered.ValuesDigest)
 	}
-	if maskedDigest, err := playbook.ValuesDigest(map[string]any{
+	if maskedDigest, err := pkgspec.ValuesDigest(map[string]any{
 		"project": "a", "env": "prod", "repo": "", "replicas": float64(2),
-		"slackToken": playbook.MaskedValue,
+		"slackToken": pkgspec.MaskedValue,
 	}); err != nil {
 		t.Fatalf("digest masked: %v", err)
 	} else if maskedDigest == r.ValuesDigest {
@@ -1222,7 +1222,7 @@ func TestInstallTokenOmittedKeepsExisting(t *testing.T) {
 		return p
 	}(), store.ResourceVersion(row.ID, row.ResourceVersion))
 	_, err := pbInstallErr(t, db, ns, "project-chain", pbValues("a"), false)
-	if playbook.Code(err) != playbook.CodePlaybookConflict {
+	if pkgspec.Code(err) != pkgspec.CodePlaybookConflict {
 		t.Fatalf("显式不同 token 应 playbook_conflict，得到 %v", err)
 	}
 	if pbJSONHas(t, err, "src_new_rotation") {
@@ -1402,7 +1402,7 @@ func TestInstallWriteOnlyCompositeMasked(t *testing.T) {
 		t.Fatalf("render: %v", err)
 	}
 	r := pbInstall(t, db, ns, p.slug, values)
-	if r.Values["secrets"] != playbook.MaskedValue || r.Values["auth"] != playbook.MaskedValue {
+	if r.Values["secrets"] != pkgspec.MaskedValue || r.Values["auth"] != pkgspec.MaskedValue {
 		t.Fatalf("整数组/整对象的 writeOnly 应整体打码：%v", r.Values)
 	}
 	if r.ValuesDigest != rendered.ValuesDigest {
@@ -1444,14 +1444,14 @@ func TestInstallCombinedConflictsKeepDetails(t *testing.T) {
 
 	before := pbTableCounts(t, db)
 	_, err := pbInstallErr(t, db, ns, p.slug, pbValues("a"), false)
-	if playbook.Code(err) != playbook.CodePlaybookConflict {
+	if pkgspec.Code(err) != pkgspec.CodePlaybookConflict {
 		t.Fatalf("组合冲突应 playbook_conflict，得到 %v", err)
 	}
-	var pe *playbook.Error
+	var pe *pkgspec.Error
 	if !errors.As(err, &pe) {
-		t.Fatalf("错误应是 *playbook.Error：%T", err)
+		t.Fatalf("错误应是 *pkgspec.Error：%T", err)
 	}
-	conflicts, ok := pe.Details["conflicts"].([]playbook.Conflict)
+	conflicts, ok := pe.Details["conflicts"].([]pkgspec.Conflict)
 	if !ok || len(conflicts) != 2 {
 		t.Fatalf("两条冲突明细都必须保留：%#v", pe.Details["conflicts"])
 	}

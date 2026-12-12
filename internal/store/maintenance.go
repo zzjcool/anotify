@@ -104,8 +104,32 @@ func (d *DB) checkpointTruncate(ctx context.Context) error {
 }
 
 func (d *DB) IntegrityCheck(ctx context.Context) (IntegrityReport, error) {
+	rep, err := d.integrityScan(ctx, `PRAGMA integrity_check`)
+	if err != nil {
+		return rep, err
+	}
+	fk, err := d.foreignKeyScan(ctx)
+	if err != nil {
+		return rep, err
+	}
+	rep.ForeignKeyIssues = fk.ForeignKeyIssues
+	rep.ForeignKeyDetails = fk.ForeignKeyDetails
+	rep.OK = len(rep.IntegrityIssues) == 0 && rep.ForeignKeyIssues == 0
+	return rep, nil
+}
+
+func (d *DB) QuickCheck(ctx context.Context) (IntegrityReport, error) {
+	rep, err := d.integrityScan(ctx, `PRAGMA quick_check`)
+	if err != nil {
+		return rep, err
+	}
+	rep.OK = len(rep.IntegrityIssues) == 0
+	return rep, nil
+}
+
+func (d *DB) integrityScan(ctx context.Context, pragma string) (IntegrityReport, error) {
 	rep := IntegrityReport{IntegrityIssues: []string{}}
-	rows, err := d.QueryContext(ctx, `PRAGMA integrity_check`)
+	rows, err := d.QueryContext(ctx, pragma)
 	if err != nil {
 		return rep, fmt.Errorf("integrity check: %w", err)
 	}
@@ -124,7 +148,11 @@ func (d *DB) IntegrityCheck(ctx context.Context) (IntegrityReport, error) {
 		return rep, fmt.Errorf("iterate integrity check: %w", err)
 	}
 	rows.Close()
+	return rep, nil
+}
 
+func (d *DB) foreignKeyScan(ctx context.Context) (IntegrityReport, error) {
+	rep := IntegrityReport{IntegrityIssues: []string{}}
 	fk, err := d.QueryContext(ctx, `PRAGMA foreign_key_check`)
 	if err != nil {
 		return rep, fmt.Errorf("foreign key check: %w", err)
@@ -147,7 +175,6 @@ func (d *DB) IntegrityCheck(ctx context.Context) (IntegrityReport, error) {
 	}
 	fk.Close()
 
-	rep.OK = len(rep.IntegrityIssues) == 0 && rep.ForeignKeyIssues == 0
 	return rep, nil
 }
 
@@ -189,7 +216,7 @@ func (d *DB) KnownArtifactObjectIDs(ctx context.Context, ids []string) (map[stri
 
 func (d *DB) LiveManifestObjectIDs(ctx context.Context, now int64) ([]string, error) {
 	if now == 0 {
-		now = Now()
+		now = d.now()
 	}
 	rows, err := d.QueryContext(ctx, `SELECT o.id FROM task_artifact_objects o
 	WHERE o.purged_at IS NULL AND EXISTS(SELECT 1 FROM task_artifact_manifests m

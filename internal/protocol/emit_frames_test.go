@@ -31,6 +31,7 @@ func mustMarshal(t *testing.T, f any) []byte {
 
 // TestTaskEmitFrameNamesAndDirection 钉 wire 名与方向：上行只 task.emit，下行只 ack。
 func TestTaskEmitFrameNamesAndDirection(t *testing.T) {
+	t.Parallel()
 	if FrameTaskEmit != "task.emit" {
 		t.Fatalf("FrameTaskEmit = %q，期望 task.emit", FrameTaskEmit)
 	}
@@ -49,6 +50,7 @@ func TestTaskEmitFrameNamesAndDirection(t *testing.T) {
 //
 // requestId 与业务 id 是两个字段：前者每次 RPC 新生成，后者是跨 attempt 的业务幂等键。
 func TestTaskEmitFrameWire(t *testing.T) {
+	t.Parallel()
 	frame := &TaskEmitFrame{
 		Type: FrameTaskEmit, RequestID: "ereq_1", TaskID: "tsk_1", Attempt: 2,
 		LeaseID: "lease_1", AttemptToken: "tok_1",
@@ -105,6 +107,7 @@ func TestTaskEmitFrameWire(t *testing.T) {
 // TestTaskEmitFrameEmbeddedEmitRequest 证明 WS 帧与 HTTP 入口是**同一个** payload 解释：
 // to/id/data 由匿名嵌入的 EmitRequest 提供，往返后整体相等。
 func TestTaskEmitFrameEmbeddedEmitRequest(t *testing.T) {
+	t.Parallel()
 	payload := EmitRequest{To: "fixer", ID: "evt-1", Data: json.RawMessage(`{"file":"a.go","n":1}`)}
 	frame := &TaskEmitFrame{
 		Type: FrameTaskEmit, RequestID: "ereq_1", TaskID: "tsk_1", Attempt: 1,
@@ -143,6 +146,7 @@ func TestTaskEmitFrameEmbeddedEmitRequest(t *testing.T) {
 // E1 两帧是父批准的严格字段帧：namespace/node/seq 这类「偷偷加」的键不能被
 // 静默忽略——否则调用方会误以为自己的覆盖生效，或中枢误读一条伪造帧。
 func TestTaskEmitUnknownFieldsRejected(t *testing.T) {
+	t.Parallel()
 	control := []byte(`{"type":"task.emit","requestId":"ereq_1","taskId":"tsk_1","attempt":2,"leaseId":"lease_1","attemptToken":"tok_1","to":"fixer","data":{"file":"a.go"}}`)
 	if _, err := Decode(control); err != nil {
 		t.Fatalf("合法帧必须能 Decode：%v", err)
@@ -169,6 +173,7 @@ func TestTaskEmitUnknownFieldsRejected(t *testing.T) {
 // TestTaskEmitDecodeEnforcesValidate task.emit 的 Validate 在接收路径生效：
 // 关联身份必填、attempt≥1、data 必须是对象；这些不在调用方「记得调」的层面。
 func TestTaskEmitDecodeEnforcesValidate(t *testing.T) {
+	t.Parallel()
 	legal := `{"type":"task.emit","requestId":"ereq_1","taskId":"tsk_1","attempt":1,"leaseId":"lease_1","attemptToken":"tok_1","to":"fixer"}`
 	if _, err := Decode([]byte(legal)); err != nil {
 		t.Fatalf("合法帧必须能 Decode：%v", err)
@@ -206,6 +211,7 @@ func withUnknownField(control []byte, extra string) []byte {
 
 // TestTaskEmitFrameValidate 覆盖关联身份必填与 attempt 合法性。
 func TestTaskEmitFrameValidate(t *testing.T) {
+	t.Parallel()
 	base := func() *TaskEmitFrame {
 		return &TaskEmitFrame{
 			Type: FrameTaskEmit, RequestID: "ereq_1", TaskID: "tsk_1", Attempt: 1,
@@ -238,6 +244,7 @@ func TestTaskEmitFrameValidate(t *testing.T) {
 // TestTaskEmitNonObjectData 非对象 data（数组/标量/字符串/null）不能默默接受；
 // 缺 data 则是合法的（空对象语义）。
 func TestTaskEmitNonObjectData(t *testing.T) {
+	t.Parallel()
 	newFrame := func(data string) *TaskEmitFrame {
 		f := &TaskEmitFrame{
 			Type: FrameTaskEmit, RequestID: "ereq_1", TaskID: "tsk_1", Attempt: 1,
@@ -264,6 +271,7 @@ func TestTaskEmitNonObjectData(t *testing.T) {
 // TestTaskEmitMissingTargetKeepsHTTPSemantics 缺 to 不是协议错误：Decode/Validate
 // 都放行，让中枢按 HTTP 语义回 missing_target 400 / CLI 2。
 func TestTaskEmitMissingTargetKeepsHTTPSemantics(t *testing.T) {
+	t.Parallel()
 	raw := []byte(`{
 		"type":"task.emit","requestId":"ereq_1","taskId":"tsk_1","attempt":1,
 		"leaseId":"lease_1","attemptToken":"tok_1","data":{}
@@ -290,6 +298,7 @@ func TestTaskEmitMissingTargetKeepsHTTPSemantics(t *testing.T) {
 // TestTaskEmitAckFrameWire 钉两种 ack 形态的 wire 键：成功只有 response，错误只有
 // error；都不回显 attemptToken/leaseId。
 func TestTaskEmitAckFrameWire(t *testing.T) {
+	t.Parallel()
 	success := &TaskEmitAckFrame{
 		Type: FrameTaskEmitAck, RequestID: "ereq_1", TaskID: "tsk_1", Attempt: 2, HTTPStatus: 200,
 		Response: &EmitResponse{TaskID: testStr("tsk_2"), EventID: "evt_1", To: "fixer", Version: 2},
@@ -351,6 +360,7 @@ func TestTaskEmitAckFrameWire(t *testing.T) {
 // TestTaskEmitAckMutualExclusion 成功只 response、错误只 error：同时出现或都不出现
 // 都不是可信 ack。
 func TestTaskEmitAckMutualExclusion(t *testing.T) {
+	t.Parallel()
 	base := func() *TaskEmitAckFrame {
 		return &TaskEmitAckFrame{
 			Type: FrameTaskEmitAck, RequestID: "ereq_1", TaskID: "tsk_1", Attempt: 1, HTTPStatus: 200,
@@ -381,6 +391,7 @@ func TestTaskEmitAckMutualExclusion(t *testing.T) {
 
 // TestTaskEmitAckStatusMapping ack 的 httpStatus 必须与错误码/成功一致。
 func TestTaskEmitAckStatusMapping(t *testing.T) {
+	t.Parallel()
 	codes := map[string]int{
 		ReasonTargetNotDeclared: 400,
 		ReasonMissingTarget:     400,
@@ -437,6 +448,7 @@ func TestTaskEmitAckStatusMapping(t *testing.T) {
 // TestTaskEmitAckUnknownFieldsRejected ack 顶层未知字段同样被拒绝：
 // ACK 是中枢的权威结论，多出来的键不能静默漂入节点。
 func TestTaskEmitAckUnknownFieldsRejected(t *testing.T) {
+	t.Parallel()
 	control := []byte(`{"type":"task.emit.ack","requestId":"ereq_1","taskId":"tsk_1","attempt":2,"httpStatus":200,"response":{"taskId":"tsk_2","to":"fixer","version":2}}`)
 	if _, err := Decode(control); err != nil {
 		t.Fatalf("合法 ack 必须能 Decode：%v", err)
@@ -461,6 +473,7 @@ func TestTaskEmitAckUnknownFieldsRejected(t *testing.T) {
 // response / response.pruned / error 多一个键都拒——不给伪造字段或第二个
 // Status 信封任何入口。
 func TestTaskEmitAckNestedUnknownFieldsRejected(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"response": `{"type":"task.emit.ack","requestId":"ereq_1","taskId":"tsk_1","attempt":1,"httpStatus":200,` +
 			`"response":{"taskId":"tsk_2","to":"fixer","version":1,"status":"ok"}}`,
@@ -485,6 +498,7 @@ func TestTaskEmitAckNestedUnknownFieldsRejected(t *testing.T) {
 // token/namespace 不能被静默忽略：严格字段帧直接拒整条 ack，伪造与日志泄漏面
 // 都不接收。
 func TestTaskEmitAckCredentialInjectionRejected(t *testing.T) {
+	t.Parallel()
 	base := `{"type":"task.emit.ack","requestId":"ereq_1","taskId":"tsk_1","attempt":1,"httpStatus":200,"response":{"taskId":"tsk_2","to":"fixer","version":1}`
 	for _, extra := range []string{
 		`"attemptToken":"tok_1"`,
@@ -501,6 +515,7 @@ func TestTaskEmitAckCredentialInjectionRejected(t *testing.T) {
 // TestTaskEmitAckDecodeEnforcesValidate ack 的互斥 / 状态对应 / 关联身份必填
 // 也在接收路径生效：不是只直接调 Validate 才拒。
 func TestTaskEmitAckDecodeEnforcesValidate(t *testing.T) {
+	t.Parallel()
 	legal := `{"type":"task.emit.ack","requestId":"ereq_1","taskId":"tsk_1","attempt":1,"httpStatus":200,"response":{"taskId":"tsk_2","to":"fixer","version":1}}`
 	if _, err := Decode([]byte(legal)); err != nil {
 		t.Fatalf("合法成功 ack 必须能 Decode：%v", err)
@@ -539,6 +554,7 @@ func TestTaskEmitAckDecodeEnforcesValidate(t *testing.T) {
 // TestTaskEmitRequestIDIsCorrelationOnly requestId 只是 RPC 关联；业务幂等键是显式 id。
 // 两者在 wire 上并存且不互相替代；ack 只有 requestId，没有业务 id/seq。
 func TestTaskEmitRequestIDIsCorrelationOnly(t *testing.T) {
+	t.Parallel()
 	frame := &TaskEmitFrame{
 		Type: FrameTaskEmit, RequestID: "ereq_retry_2", TaskID: "tsk_1", Attempt: 2,
 		LeaseID: "lease_1", AttemptToken: "tok_1",
@@ -588,6 +604,7 @@ func mustDecodeAck(t *testing.T, raw []byte) *TaskEmitAckFrame {
 // TestTaskEmitAckPrunedSuccess 剪枝也是成功 200：response.taskId 是 null（不是省略、
 // 不是空串），带 pruned 原因。
 func TestTaskEmitAckPrunedSuccess(t *testing.T) {
+	t.Parallel()
 	frame := &TaskEmitAckFrame{
 		Type: FrameTaskEmitAck, RequestID: "ereq_1", TaskID: "tsk_1", Attempt: 1, HTTPStatus: 200,
 		Response: &EmitResponse{
@@ -619,6 +636,7 @@ func TestTaskEmitAckPrunedSuccess(t *testing.T) {
 // 保留那些字节（不换成 U+FFFD），好让 route.Emit 按 param_type/400 给出可读 ack——在这里拒绝
 // 等于 Decode 失败，把一条可回答的请求变成整条 WS 连接断开（#799）。
 func TestTaskEmitKeepsInvalidUTF8ForRouter(t *testing.T) {
+	t.Parallel()
 	bad := "{\"note\":\"\xe8\xa1\"}"
 	raw := `{"type":"task.emit","requestId":"ereq_1","taskId":"tsk_1","attempt":1,` +
 		`"leaseId":"lease_1","attemptToken":"tok_1","to":"fixer","data":` + bad + `}`

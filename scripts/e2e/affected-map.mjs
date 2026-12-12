@@ -36,6 +36,7 @@ export const NO_E2E_IMPACT = [
 	// scripts/ 下的「不是运行期输入」的部分。注意 install-anode.sh / hash.mjs / inject-head.mjs
 	// 不在其中（那三个真的在 e2e 路径上），由 affected.test.mjs 的「优先级冲突」用例兜住。
 	{ glob: "scripts/check-*.mjs", why: "静态检查脚本本身；改它不改变任何运行期行为" },
+	{ glob: "scripts/e2e/dom-*.json", why: "DOM 契约清单与豁免（#1178）：只被静态守卫读取，e2e 运行期不读" },
 	{ glob: "scripts/check_*.py", why: "静态检查脚本本身（python 版）" },
 	{ glob: "scripts/*.test.mjs", why: "node 单测；不被任何 e2e 套件执行" },
 	{ glob: "scripts/ws_test.mjs", why: "独立的 WS 手工验证脚本，不在 e2e 注册表里" },
@@ -44,6 +45,7 @@ export const NO_E2E_IMPACT = [
 	{ glob: "scripts/mock.sh", why: "本地 mock 服务启动脚本，e2e 不用它" },
 	{ glob: "scripts/dev.sh", why: "开发环境脚本，e2e 不用它" },
 	{ glob: "scripts/cli_auth_smoke.sh", why: "手工冒烟脚本，e2e 用 cli_auth 套件" },
+	{ glob: "scripts/reap-node*", why: "节点自清理脚本与它的 fixture 自测（issue-fix nightly 的 reap 步骤），e2e 不执行它" },
 	{ glob: "examples/**", why: "示例 playbook/能力包；e2e 用的是内联 fixture，不读 examples/" },
 	{ glob: "E2E_TESTING.md", why: "文档" },
 	{ glob: ".gitignore", why: "版本控制元数据" },
@@ -137,7 +139,7 @@ export const SUITE_SURFACES = {
 	playbook_release: {
 		why: "#505 预案安装的 release 身份（缺省 release=包名 / 多实例 / 跨 release 409 / 模板透传）+#510 uninstall（按 release 撤行 / kept / 幂等）+#511 包版本历史（内容变了才留版 / 按版本装 v1 与 v2 并存 / 回执 version+filesDigest / 404 version_not_found）；#524 该页同时登记 pages 与 paths（两种登记方式都算命中）",
 		pages: ["playbook", "release"],
-		paths: ["internal/playbook/**", "internal/store/playbook*.go", "internal/server/resource_playbook.go", "web-src/pages/playbook.html", "web-src/pages/release.html"],
+		paths: ["internal/pkgspec/**", "internal/store/playbook*.go", "internal/server/resource_playbook.go", "web-src/pages/playbook.html", "web-src/pages/release.html"],
 	},
 
 	namespace_credentials: {

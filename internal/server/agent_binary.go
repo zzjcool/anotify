@@ -160,7 +160,7 @@ func (h *agentBinaryHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// 而我们的 body 是内存里一整块，长度天然已知（不需要 chunked）。
 	hdr.Set("Content-Length", strconv.Itoa(len(h.bin.data)))
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(h.bin.data)
+	writeRawBody(w, h.bin.data)
 
 	slog.Info("agent binary downloaded",
 		"event", "agent.binary.downloaded",

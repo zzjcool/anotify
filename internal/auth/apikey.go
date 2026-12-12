@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -239,8 +240,13 @@ func (m *KeyManager) ValidateKey(plaintext string) (userID string, scopes []stri
 	} else if u.Disabled {
 		return "", nil, errors.New("auth: 账户已被禁用")
 	}
-	// 刷新最近使用时间（忽略错误）。这里是完整校验路径，写一次是原行为。
-	_ = m.db.TouchAPIKey(rec.ID, store.Now())
+	if err := m.db.TouchAPIKey(rec.ID, store.Now()); err != nil {
+		slog.Warn("api key: last_used_at refresh failed",
+			"event", "auth.apikey.touch_failed",
+			"key_id", rec.ID,
+			"error", err.Error(),
+		)
+	}
 	if m.cache != nil {
 		// gen 必须是**读 DB 之前**的快照（见函数开头 genAtRead），否则「读库之后、
 		// 写缓存之前」发生的 revoke 会被这条条目盖过去，脏读窗口重新出现。

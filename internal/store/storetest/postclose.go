@@ -12,9 +12,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/zzjcool/anotify/internal/store"
+	"github.com/zzjcool/anotify/internal/timefmt"
 )
 
 const (
@@ -169,7 +169,7 @@ func attrHasDBClosed(a slog.Attr) bool {
 
 func formatRecord(r slog.Record) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s %s %q", r.Time.Format(time.RFC3339Nano), r.Level, r.Message)
+	fmt.Fprintf(&b, "%s %s %q", timefmt.Nano(r.Time), r.Level, r.Message)
 	r.Attrs(func(a slog.Attr) bool {
 		fmt.Fprintf(&b, " %s=%v", a.Key, a.Value.Resolve())
 		return true

@@ -10,10 +10,10 @@ import (
 	"net/http"
 	"sort"
 	"strings"
-	"time"
 
-	"github.com/zzjcool/anotify/internal/playbook"
+	"github.com/zzjcool/anotify/internal/pkgspec"
 	"github.com/zzjcool/anotify/internal/store"
+	"github.com/zzjcool/anotify/internal/timefmt"
 )
 
 func (a *playbookAPI) getRelease(w http.ResponseWriter, r *http.Request) {
@@ -77,7 +77,7 @@ func (a *playbookAPI) releaseRestores(ctx context.Context, ns, slug, release str
 			Actor:        row.ActorID,
 			Recreated:    playbookRestoreCounts{Capabilities: len(detail.Recreated.Capabilities), Sources: len(detail.Recreated.Sources)},
 			Reused:       playbookRestoreCounts{Capabilities: len(detail.Reused.Capabilities), Sources: len(detail.Reused.Sources)},
-			At:           time.Unix(row.CreatedAt, 0).UTC().Format(time.RFC3339),
+			At:           timefmt.Unix(row.CreatedAt),
 		})
 	}
 	return out, nil
@@ -90,14 +90,14 @@ func (a *playbookAPI) releaseDetail(ctx context.Context, ns string, groups *stor
 		Playbook:     playbookReleaseRef{Name: groups.PlaybookName, Version: groups.PlaybookVersion},
 		Release:      groups.Release,
 		Groups:       make([]playbookReleaseParamGroup, 0, len(groups.Groups)),
-		Dependencies: []playbook.Dependency{},
+		Dependencies: []pkgspec.Dependency{},
 		Objects:      playbookReleaseObjects{Capabilities: []playbookReleaseCapObject{}, Sources: []playbookReleaseSourceObject{}},
 	}
 	var liveCap map[string]*store.CapabilityVersion
 	var liveSrc map[string]*store.Source
 	if groups.Uninstalled {
 		doc.ObjectsGone = true
-		doc.UninstalledAt = time.Unix(groups.UninstalledAt, 0).UTC().Format(time.RFC3339)
+		doc.UninstalledAt = timefmt.Unix(groups.UninstalledAt)
 	} else {
 		caps, err := a.d.DB.ListCapabilities(ctx, ns)
 		if err != nil {
@@ -147,7 +147,7 @@ func (a *playbookAPI) releaseDetail(ctx context.Context, ns string, groups *stor
 }
 
 // releasePinnedRefs 合并全部回执的安装时快照（同 `as=installed` 口径，#551 D5）；老回执 → 空切片，不 409（#1071）。
-func (a *playbookAPI) releasePinnedRefs(ctx context.Context, ns string, receipts []playbook.Receipt) ([]playbook.PinnedRef, error) {
+func (a *playbookAPI) releasePinnedRefs(ctx context.Context, ns string, receipts []pkgspec.Receipt) ([]pkgspec.PinnedRef, error) {
 	ids := make([]string, 0, len(receipts))
 	seen := make(map[string]bool, len(receipts))
 	for _, rcpt := range receipts {
@@ -159,20 +159,20 @@ func (a *playbookAPI) releasePinnedRefs(ctx context.Context, ns string, receipts
 		ids = append(ids, id)
 	}
 	if len(ids) == 0 {
-		return []playbook.PinnedRef{}, nil
+		return []pkgspec.PinnedRef{}, nil
 	}
 	byInstall, err := a.d.DB.PlaybookInstallPinned(ctx, ns, ids)
 	if err != nil {
 		return nil, err
 	}
-	merged := make(map[string]playbook.PinnedRef, len(ids))
+	merged := make(map[string]pkgspec.PinnedRef, len(ids))
 	for _, id := range ids {
 		for _, pin := range byInstall[id] {
 			merged[pin.Kind+"\x00"+pin.Name] = pin
 		}
 	}
-	caps := make([]playbook.PinnedRef, 0, len(merged))
-	srcs := make([]playbook.PinnedRef, 0, len(merged))
+	caps := make([]pkgspec.PinnedRef, 0, len(merged))
+	srcs := make([]pkgspec.PinnedRef, 0, len(merged))
 	for _, pin := range merged {
 		if pin.Kind == pinnedRefKindSource {
 			srcs = append(srcs, pin)
@@ -180,7 +180,7 @@ func (a *playbookAPI) releasePinnedRefs(ctx context.Context, ns string, receipts
 		}
 		caps = append(caps, pin)
 	}
-	byName := func(refs []playbook.PinnedRef) {
+	byName := func(refs []pkgspec.PinnedRef) {
 		sort.Slice(refs, func(i, j int) bool { return refs[i].Name < refs[j].Name })
 	}
 	byName(caps)
@@ -188,10 +188,10 @@ func (a *playbookAPI) releasePinnedRefs(ctx context.Context, ns string, receipts
 	return append(caps, srcs...), nil
 }
 
-func releaseObjectsOf(receipts []playbook.Receipt, caps map[string]*store.CapabilityVersion,
-	srcs map[string]*store.Source) (playbookReleaseObjects, []playbook.Dependency) {
+func releaseObjectsOf(receipts []pkgspec.Receipt, caps map[string]*store.CapabilityVersion,
+	srcs map[string]*store.Source) (playbookReleaseObjects, []pkgspec.Dependency) {
 	out := playbookReleaseObjects{Capabilities: []playbookReleaseCapObject{}, Sources: []playbookReleaseSourceObject{}}
-	capNames, srcNames := playbook.ReleaseObjects(receipts)
+	capNames, srcNames := pkgspec.ReleaseObjects(receipts)
 	for _, name := range capNames {
 		row := caps[name]
 		if row == nil {
@@ -206,7 +206,7 @@ func releaseObjectsOf(receipts []playbook.Receipt, caps map[string]*store.Capabi
 		}
 		out.Sources = append(out.Sources, playbookReleaseSourceObject{Name: row.Name, Kind: row.Kind})
 	}
-	deps := []playbook.Dependency{}
+	deps := []pkgspec.Dependency{}
 	if len(receipts) > 0 {
 		last := receipts[len(receipts)-1]
 		if last.Dependencies != nil {
@@ -240,12 +240,12 @@ type playbookReleaseDetail struct {
 	LastInstallID string                      `json:"lastInstallId"`
 	Params        playbookReleaseParams       `json:"params"`
 	Objects       playbookReleaseObjects      `json:"objects"`
-	Dependencies  []playbook.Dependency       `json:"dependencies"`
+	Dependencies  []pkgspec.Dependency        `json:"dependencies"`
 	Groups        []playbookReleaseParamGroup `json:"groups"`
 	// 已卸载才出现的两个键（#553）；pinned 是安装时快照，两种视图都给（#1071）。
-	UninstalledAt string               `json:"uninstalledAt,omitempty"`
-	Pinned        []playbook.PinnedRef `json:"pinned,omitempty"`
-	ObjectsGone   bool                 `json:"objectsGone,omitempty"`
+	UninstalledAt string              `json:"uninstalledAt,omitempty"`
+	Pinned        []pkgspec.PinnedRef `json:"pinned,omitempty"`
+	ObjectsGone   bool                `json:"objectsGone,omitempty"`
 	// 没有复原过时**不出现**（生效中实例的响应逐字节不变）。
 	Restores []playbookRestoreEntry `json:"restores,omitempty"`
 }
@@ -283,5 +283,5 @@ type playbookReleaseParamGroup struct {
 	InstalledAt   string                 `json:"installedAt"`
 	LastInstallID string                 `json:"lastInstallId"`
 	Objects       playbookReleaseObjects `json:"objects"`
-	Dependencies  []playbook.Dependency  `json:"dependencies"`
+	Dependencies  []pkgspec.Dependency   `json:"dependencies"`
 }

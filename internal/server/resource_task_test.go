@@ -310,7 +310,7 @@ func (e *taskResEnv) seedEvent(ns, traceID, source, eventType, payload, reason s
 }
 
 // trBody 解码响应体。
-func trBody(t *testing.T, rr *httptest.ResponseRecorder) map[string]any {
+func trBody(t testFailer, rr *httptest.ResponseRecorder) map[string]any {
 	t.Helper()
 	var out map[string]any
 	if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil {
@@ -320,7 +320,7 @@ func trBody(t *testing.T, rr *httptest.ResponseRecorder) map[string]any {
 }
 
 // trWant 断言状态码并解码。
-func trWant(t *testing.T, rr *httptest.ResponseRecorder, code int) map[string]any {
+func trWant(t testFailer, rr *httptest.ResponseRecorder, code int) map[string]any {
 	t.Helper()
 	if rr.Code != code {
 		t.Fatalf("status = %d, want %d (body=%s)", rr.Code, code, rr.Body.String())
@@ -339,7 +339,7 @@ func trObject(t *testing.T, doc map[string]any, path ...string) map[string]any {
 }
 
 // trValue 按路径取任意值（缺失即失败）。
-func trValue(t *testing.T, doc map[string]any, path ...string) any {
+func trValue(t testFailer, doc map[string]any, path ...string) any {
 	t.Helper()
 	var cur any = doc
 	for _, key := range path {
@@ -368,7 +368,7 @@ func trArray(t *testing.T, doc map[string]any, path ...string) []any {
 }
 
 // trString 按路径取字符串。
-func trString(t *testing.T, doc map[string]any, path ...string) string {
+func trString(t testFailer, doc map[string]any, path ...string) string {
 	t.Helper()
 	cur := trValue(t, doc, path...)
 	s, ok := cur.(string)
@@ -390,7 +390,7 @@ func trNumber(t *testing.T, doc map[string]any, path ...string) float64 {
 }
 
 // trReason 断言 Status 响应体的 code/reason。
-func trReason(t *testing.T, rr *httptest.ResponseRecorder, code int, reason string) map[string]any {
+func trReason(t testFailer, rr *httptest.ResponseRecorder, code int, reason string) map[string]any {
 	t.Helper()
 	doc := trWant(t, rr, code)
 	if got := trString(t, doc, "kind"); got != kindStatus {

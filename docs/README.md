@@ -48,6 +48,7 @@ git show <sha>:<path>                                          # 具体某一份
 | [`dev-docker.md`](dev-docker.md) | 开发者 | 用容器起一套本地服务 |
 | [`backup-restore.md`](backup-restore.md) | 运维 | 备份/恢复/缩容与孤儿字节：停服拷贝、快照、自检、`db compact` |
 | [`lint-guards.md`](lint-guards.md) | 贡献者 | 静态检查总账：哪条纪律由哪个检查负责 |
+| [`agent-context.md`](agent-context.md) | Agent | 智能体上下文索引（**生成物**，`make agent-context`）：每个 area 的必读 / 门禁 / 3 条红线，≤8KB |
 | [`glossary.md`](glossary.md) | 所有人 | 界面命名的词表本体：一概念一名、禁用旧写法（`check-ui-copy` 的 `BANNED_TERMS` 从这里取） |
 | [`passkey-enroll.md`](passkey-enroll.md) | 贡献者 · 排障者 | 新设备补建 Passkey 的时序：属主校验、敲门 nonce 与批准页上下文 |
 | [`cancellation.md`](cancellation.md) | 贡献者 · 排障者 | 取消归属判据表：谁能切断请求、切断后补偿写允许多久，以及关停链的等待点（#976） |
@@ -83,8 +84,8 @@ git show <sha>:<path>                                          # 具体某一份
   `check-comment-density`（L12）管**实现注释**总量只许降 —— 目录与仓库实现注释行冻结在基线，
   单文件上限 = max(12, 代码行 × 0.5)。**导出符号的 doc 注释单列**（#767）：紧贴 `func`/`type`/`const`/`var`
   或 ESM `export` 声明上方的连续注释块只守下限、不设上限 —— `go doc` 看得见的 API 文档不会因为棘轮而删除。
-- **文档**只留操作手册。`docs/design`、`docs/specs`、`docs/plans` 重建即判红；
-  `docs/v4`、`docs/research`、`docs/perf` 已删（重建即判红）；`docs/contracts` 的文件数进了棘轮，只许下调。
+- **文档**只留操作手册。`docs/design`、`docs/specs`、`docs/plans` 重建即判红（agents-ref-ignore）；
+  `docs/v4`、`docs/research`、`docs/perf` 已删（重建即判红；agents-ref-ignore）；`docs/contracts` 的文件数进了棘轮，只许下调。
   容量与背压的测量快照留在 [`reports/capacity-and-backpressure.md`](reports/capacity-and-backpressure.md)。
 - 删完同批下调基线：`node scripts/check-comment-density.mjs --update`（实现注释只降不升，抬高直接拒；doc 下限同批跟着降）。
 - 逐目录判据与分批计划见 [reports/comment-and-doc-ratchet.md](reports/comment-and-doc-ratchet.md)。

@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"time"
 
-	"github.com/zzjcool/anotify/internal/playbook"
+	"github.com/zzjcool/anotify/internal/pkgspec"
+	"github.com/zzjcool/anotify/internal/timefmt"
 )
 
 // 按快照重装（#561）：把一份**已卸载**实例照安装时快照（#551 的 pinned）装回去。与首次安装的差别只有两点：
@@ -67,7 +67,7 @@ type PlaybookRestoreAuditDetail struct {
 	RestoredFrom   string                `json:"restoredFrom"`
 	Recreated      PlaybookRestoreCounts `json:"recreated"`
 	Reused         PlaybookRestoreCounts `json:"reused"`
-	PinnedVersions []playbook.PinnedRef  `json:"pinnedVersions"`
+	PinnedVersions []pkgspec.PinnedRef   `json:"pinnedVersions"`
 }
 
 // PlaybookInstallAuditEntry 是 `playbook_install_audit` 的一行（append-only：没有改/删入口）。
@@ -88,22 +88,22 @@ type PlaybookInstallAuditEntry struct {
 type restoreCandidates struct {
 	createCaps  []*CapabilityVersion
 	pendingSrcs []restorePendingSource
-	createSrcs  []playbook.PlannedSource
-	reused      playbook.Created
+	createSrcs  []pkgspec.PlannedSource
+	reused      pkgspec.Created
 	gone        []PlaybookRestoreCause
 	missing     []PlaybookRestoreCause
 	conflicts   []PlaybookRestoreCause
 }
 
 type restorePendingSource struct {
-	pin   playbook.PinnedRef
+	pin   pkgspec.PinnedRef
 	index int
 }
 
 // RestorePlaybookRelease 照 pinned 快照把一份已卸载实例装回去（单事务；冲突 / 缺失整包 0 写）。
 // 顺序固定（判据先于写）：读包 → 取该参数组的回执 → already? → 取快照 → 逐对象判定 → 有问题就在
 // 第一条 INSERT 之前返回 → 建能力 → 写回执 + 快照 → 写审计 → COMMIT。
-func (d *DB) RestorePlaybookRelease(ctx context.Context, namespaceID, slug, release, valuesDigest, actorID string) (*playbook.Receipt, error) {
+func (d *DB) RestorePlaybookRelease(ctx context.Context, namespaceID, slug, release, valuesDigest, actorID string) (*pkgspec.Receipt, error) {
 	if err := requireNamespace(namespaceID); err != nil {
 		return nil, err
 	}
@@ -115,11 +115,11 @@ func (d *DB) RestorePlaybookRelease(ctx context.Context, namespaceID, slug, rele
 	if digest == "" {
 		return nil, fmt.Errorf("restore playbook %q: valuesDigest 为空（调用方必须先拒 400）", slug)
 	}
-	rel, err := playbook.NormalizeRelease(release, slug)
+	rel, err := pkgspec.NormalizeRelease(release, slug)
 	if err != nil {
 		return nil, err
 	}
-	var retv0 *playbook.Receipt
+	var retv0 *pkgspec.Receipt
 	if err := d.writeTx(ctx, "restore playbook: begin tx", func(ex txExec) error {
 		row, err := getPlaybookOn(ctx, ex, namespaceID, slug)
 		if err != nil {
@@ -152,12 +152,12 @@ func (d *DB) RestorePlaybookRelease(ctx context.Context, namespaceID, slug, rele
 		if err != nil {
 			return fmt.Errorf("restore playbook: %w", err)
 		}
-		now := Now()
+		now := d.now()
 		installID := newID("ins")
 		for _, snap := range cand.createCaps {
 			a := snap.Artifact()
-			if err := insertInstalledCapabilityOn(ctx, ex, namespaceID, installID, playbook.PlannedCapability{
-				Action: playbook.ActionCreate, Artifact: &a,
+			if err := insertInstalledCapabilityOn(ctx, ex, namespaceID, installID, pkgspec.PlannedCapability{
+				Action: pkgspec.ActionCreate, Artifact: &a,
 			}); err != nil {
 				return fmt.Errorf("restore playbook %q: %w", slug, err)
 			}
@@ -187,7 +187,7 @@ func (d *DB) RestorePlaybookRelease(ctx context.Context, namespaceID, slug, rele
 // restoreSource 是「照哪一次安装复原」：回执 id、原文与已存库的打码后 values。
 type restoreSource struct {
 	id      string
-	receipt playbook.Receipt
+	receipt pkgspec.Receipt
 }
 
 // restoreSourceReceiptOn 取该参数组的来源回执：一组 values 装过多次时只有**最后一次**是「当时的样子」，
@@ -211,7 +211,7 @@ func restoreSourceReceiptOn(ctx context.Context, ex queryExec, namespaceID, play
 		if uninstalledAt == 0 { // 还在生效：复原等于「再装一遍」，该由 install 端点承接
 			return nil, fmt.Errorf("%w: release %q valuesDigest %s", ErrPlaybookAlreadyInstalled, release, digest)
 		}
-		var receipt playbook.Receipt
+		var receipt pkgspec.Receipt
 		if err := json.Unmarshal([]byte(raw), &receipt); err != nil {
 			return nil, fmt.Errorf("restore playbook: decode receipt %s: %w", id, err)
 		}
@@ -230,7 +230,7 @@ func restoreSourceReceiptOn(ctx context.Context, ex queryExec, namespaceID, play
 }
 
 // installPinnedRefsOn 按 install id 读出安装时快照（seq 顺序，与回执 created.pinned 一致）。
-func installPinnedRefsOn(ctx context.Context, ex queryExec, namespaceID, installID string) ([]playbook.PinnedRef, error) {
+func installPinnedRefsOn(ctx context.Context, ex queryExec, namespaceID, installID string) ([]pkgspec.PinnedRef, error) {
 	rows, err := ex.queryContext(ctx,
 		`SELECT ref_kind, name, obj_kind, version, digest
 		   FROM playbook_install_pinned
@@ -240,9 +240,9 @@ func installPinnedRefsOn(ctx context.Context, ex queryExec, namespaceID, install
 		return nil, fmt.Errorf("restore playbook: list pinned refs: %w", err)
 	}
 	defer rows.Close()
-	out := []playbook.PinnedRef{}
+	out := []pkgspec.PinnedRef{}
 	for rows.Next() {
-		var pin playbook.PinnedRef
+		var pin pkgspec.PinnedRef
 		if err := rows.Scan(&pin.Kind, &pin.Name, &pin.KindOf, &pin.Version, &pin.Digest); err != nil {
 			return nil, fmt.Errorf("restore playbook: scan pinned ref: %w", err)
 		}
@@ -255,8 +255,8 @@ func installPinnedRefsOn(ctx context.Context, ex queryExec, namespaceID, install
 }
 
 // restoreCandidatesOn 逐对象判定「重建 / 复用 / 报错」，**不写任何行**。
-func (d *DB) restoreCandidatesOn(ctx context.Context, ex queryExec, namespaceID string, pins []playbook.PinnedRef) (*restoreCandidates, error) {
-	cand := &restoreCandidates{reused: playbook.Created{Capabilities: []string{}, Sources: []string{}}}
+func (d *DB) restoreCandidatesOn(ctx context.Context, ex queryExec, namespaceID string, pins []pkgspec.PinnedRef) (*restoreCandidates, error) {
+	cand := &restoreCandidates{reused: pkgspec.Created{Capabilities: []string{}, Sources: []string{}}}
 	// 两条序列各数一遍：cause 的 Index 是「类内下标」，与详情 pinned 的分组（能力在前、源在后）一致。
 	capIndex, srcIndex := 0, 0
 	for _, pin := range pins {
@@ -288,7 +288,7 @@ func (d *DB) restoreCandidatesOn(ctx context.Context, ex queryExec, namespaceID 
 }
 
 // capabilityOn 判一个 pinned 能力：正文没了 → gone；可见行内容相同 → 复用；可见行同版本不同内容 → 冲突。
-func (c *restoreCandidates) capabilityOn(ctx context.Context, ex queryExec, namespaceID string, pin playbook.PinnedRef, index int) error {
+func (c *restoreCandidates) capabilityOn(ctx context.Context, ex queryExec, namespaceID string, pin pkgspec.PinnedRef, index int) error {
 	ref := FormatRef(pin.Name, pin.Version)
 	body, err := capabilitySnapshotByVersionOn(ctx, ex, namespaceID, pin.Name, pin.Version)
 	if errors.Is(err, ErrNotFound) {
@@ -317,7 +317,7 @@ func (c *restoreCandidates) capabilityOn(ctx context.Context, ex queryExec, name
 }
 
 // sourceOn 判一个 pinned 源：同名存在 → 复用（不比对内容：源名是身份）；不存在 → 记进 pendingSrcs 等重算。
-func (c *restoreCandidates) sourceOn(ctx context.Context, ex queryExec, namespaceID string, pin playbook.PinnedRef, index int) error {
+func (c *restoreCandidates) sourceOn(ctx context.Context, ex queryExec, namespaceID string, pin pkgspec.PinnedRef, index int) error {
 	_, err := getSourceByNameOn(ctx, ex, namespaceID, pin.Name)
 	switch {
 	case errors.Is(err, ErrSourceNotFound):
@@ -343,7 +343,7 @@ func (c *restoreCandidates) pinMissingSourceAll(msg string) {
 
 // restoreMissingSourcesOn 按钉住的包版本 + 回执 values 重算「缺口」的源（正文是确定的包体 × 确定的 values 渲染出来的）。
 func (d *DB) restoreMissingSourcesOn(ctx context.Context, ex queryExec, row *PlaybookRow, release string,
-	receipt playbook.Receipt, cand *restoreCandidates) error {
+	receipt pkgspec.Receipt, cand *restoreCandidates) error {
 	if len(cand.pendingSrcs) == 0 {
 		return nil
 	}
@@ -362,21 +362,21 @@ func (d *DB) restoreMissingSourcesOn(ctx context.Context, ex queryExec, row *Pla
 		return err
 	}
 	// 同一个版本号的正文可被覆盖：回执的 filesDigest 才是「当时那一份」的证明。
-	if receipt.Playbook.FilesDigest != "" && playbook.FilesDigest(files) != receipt.Playbook.FilesDigest {
+	if receipt.Playbook.FilesDigest != "" && pkgspec.FilesDigest(files) != receipt.Playbook.FilesDigest {
 		cand.pinMissingSourceAll("钉住的包版本 " + verRef + " 的正文已被覆盖（digest 不一致），无法重算源正文")
 		return nil
 	}
-	pkg, err := playbook.Parse(files)
+	pkg, err := pkgspec.Parse(files)
 	if err != nil {
 		cand.pinMissingSourceAll("包版本 " + verRef + " 解析失败（" + err.Error() + "），无法重算源正文")
 		return nil
 	}
-	rendered, err := playbook.RenderForRelease(pkg, receipt.Values, release)
+	rendered, err := pkgspec.RenderForRelease(pkg, receipt.Values, release)
 	if err != nil {
 		cand.pinMissingSourceAll("包版本 " + verRef + " 用回执 values 渲染失败（" + err.Error() + "），无法重算源正文")
 		return nil
 	}
-	byName := make(map[string]playbook.Source, len(rendered.Sources))
+	byName := make(map[string]pkgspec.Source, len(rendered.Sources))
 	for _, src := range rendered.Sources {
 		byName[src.Name] = src
 	}
@@ -394,22 +394,22 @@ func (d *DB) restoreMissingSourcesOn(ctx context.Context, ex queryExec, row *Pla
 			cand.pinMissingSource(p, "回执 values 里 writeOnly 字段已打码，无法重算源正文")
 			continue
 		}
-		cand.createSrcs = append(cand.createSrcs, playbook.PlannedSource{
-			Name: p.pin.Name, Spec: src.Spec, Action: playbook.ActionCreate,
+		cand.createSrcs = append(cand.createSrcs, pkgspec.PlannedSource{
+			Name: p.pin.Name, Spec: src.Spec, Action: pkgspec.ActionCreate,
 		})
 	}
 	sortPlannedSourcesByName(cand.createSrcs)
 	return nil
 }
 
-func renderedSourceMasked(src playbook.Source) bool {
+func renderedSourceMasked(src pkgspec.Source) bool {
 	if raw, err := json.Marshal(src); err == nil {
-		return strings.Contains(string(raw), playbook.MaskedValue)
+		return strings.Contains(string(raw), pkgspec.MaskedValue)
 	}
-	return strings.Contains(string(src.Spec.Config), playbook.MaskedValue) || strings.Contains(src.Name, playbook.MaskedValue)
+	return strings.Contains(string(src.Spec.Config), pkgspec.MaskedValue) || strings.Contains(src.Name, pkgspec.MaskedValue)
 }
 
-func sortPlannedSourcesByName(srcs []playbook.PlannedSource) {
+func sortPlannedSourcesByName(srcs []pkgspec.PlannedSource) {
 	sort.Slice(srcs, func(i, j int) bool { return srcs[i].Name < srcs[j].Name })
 }
 
@@ -442,8 +442,8 @@ func capabilitySnapshotByVersionOn(ctx context.Context, ex queryExec, namespaceI
 // restoreReceiptOf 组装复原回执：与首次安装同形，多一个 restoredFrom；values / valuesDigest / playbook
 // 身份沿用来源回执（复原不重新渲染，就没有第二份 values 真相），created 是重建的、skipped 是复用的。
 func restoreReceiptOf(row *PlaybookRow, release, digest, installID string, now int64, nsSlug string,
-	source *restoreSource, cand *restoreCandidates, pins []playbook.PinnedRef) playbook.Receipt {
-	byRef := make(map[string]playbook.PinnedRef, len(pins))
+	source *restoreSource, cand *restoreCandidates, pins []pkgspec.PinnedRef) pkgspec.Receipt {
+	byRef := make(map[string]pkgspec.PinnedRef, len(pins))
 	for _, pin := range pins {
 		byRef[pinnedKey(pin.Kind, pin.Name, pin.Version)] = pin
 	}
@@ -451,31 +451,31 @@ func restoreReceiptOf(row *PlaybookRow, release, digest, installID string, now i
 	for k, v := range source.receipt.Values {
 		values[k] = v
 	}
-	created := playbook.Created{Capabilities: []string{}, Sources: []string{}, Pinned: []playbook.PinnedRef{}}
-	skipped := playbook.Created{Capabilities: []string{}, Sources: []string{}, Pinned: []playbook.PinnedRef{}}
+	created := pkgspec.Created{Capabilities: []string{}, Sources: []string{}, Pinned: []pkgspec.PinnedRef{}}
+	skipped := pkgspec.Created{Capabilities: []string{}, Sources: []string{}, Pinned: []pkgspec.PinnedRef{}}
 	for _, snap := range cand.createCaps {
 		ref := FormatRef(snap.Name, snap.Version)
 		created.Capabilities = append(created.Capabilities, ref)
-		created.Pinned = append(created.Pinned, playbook.PinnedRef{Kind: pinnedRefKindCapability,
+		created.Pinned = append(created.Pinned, pkgspec.PinnedRef{Kind: pinnedRefKindCapability,
 			Name: snap.Name, Version: snap.Version, Digest: snap.Digest})
 	}
 	for _, ref := range cand.reused.Capabilities {
 		name, version, _ := SplitRef(ref)
 		skipped.Capabilities = append(skipped.Capabilities, ref)
-		skipped.Pinned = append(skipped.Pinned, playbook.PinnedRef{Kind: pinnedRefKindCapability,
+		skipped.Pinned = append(skipped.Pinned, pkgspec.PinnedRef{Kind: pinnedRefKindCapability,
 			Name: name, Version: version, Digest: byRef[pinnedKey(pinnedRefKindCapability, name, version)].Digest})
 	}
 	for _, ps := range cand.createSrcs {
 		created.Sources = append(created.Sources, ps.Name)
-		created.Pinned = append(created.Pinned, playbook.PinnedRef{Kind: pinnedRefKindSource,
+		created.Pinned = append(created.Pinned, pkgspec.PinnedRef{Kind: pinnedRefKindSource,
 			Name: ps.Name, KindOf: ps.Spec.Kind})
 	}
 	for _, name := range cand.reused.Sources {
 		skipped.Sources = append(skipped.Sources, name)
-		skipped.Pinned = append(skipped.Pinned, playbook.PinnedRef{Kind: pinnedRefKindSource, Name: name,
+		skipped.Pinned = append(skipped.Pinned, pkgspec.PinnedRef{Kind: pinnedRefKindSource, Name: name,
 			KindOf: byRef[pinnedKey(pinnedRefKindSource, name, 0)].KindOf})
 	}
-	plan := &playbook.PlanResult{
+	plan := &pkgspec.PlanResult{
 		Playbook:     source.receipt.Playbook,
 		Values:       values,
 		ValuesDigest: digest,
@@ -484,9 +484,9 @@ func restoreReceiptOf(row *PlaybookRow, release, digest, installID string, now i
 		Skipped:      skipped,
 		Dependencies: source.receipt.Dependencies,
 	}
-	receipt := playbook.BuildReceipt(plan, values, digest, playbook.InstallMeta{
+	receipt := pkgspec.BuildReceipt(plan, values, digest, pkgspec.InstallMeta{
 		ID:        installID,
-		At:        time.Unix(now, 0).UTC().Format(time.RFC3339),
+		At:        timefmt.Unix(now),
 		Namespace: nsSlug,
 		Release:   release,
 		Source:    row.Source,
@@ -501,7 +501,7 @@ func pinnedKey(kind, name string, version int) string {
 }
 
 // restoreAuditDetail 组装审计行的摘要（计数 + 对象名单，不含 values）。
-func restoreAuditDetail(cand *restoreCandidates, pins []playbook.PinnedRef, restoredFrom string) PlaybookRestoreAuditDetail {
+func restoreAuditDetail(cand *restoreCandidates, pins []pkgspec.PinnedRef, restoredFrom string) PlaybookRestoreAuditDetail {
 	detail := PlaybookRestoreAuditDetail{
 		RestoredFrom:   restoredFrom,
 		Recreated:      PlaybookRestoreCounts{Capabilities: []string{}, Sources: []string{}},
@@ -521,7 +521,7 @@ func restoreAuditDetail(cand *restoreCandidates, pins []playbook.PinnedRef, rest
 		detail.Reused.Sources = []string{}
 	}
 	if detail.PinnedVersions == nil {
-		detail.PinnedVersions = []playbook.PinnedRef{}
+		detail.PinnedVersions = []pkgspec.PinnedRef{}
 	}
 	return detail
 }

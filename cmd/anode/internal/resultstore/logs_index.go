@@ -35,6 +35,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -44,6 +45,7 @@ import (
 
 	"github.com/zzjcool/anotify/cmd/anode/internal/atomicfile"
 	"github.com/zzjcool/anotify/internal/protocol"
+	"github.com/zzjcool/anotify/internal/timefmt"
 )
 
 const (
@@ -414,7 +416,7 @@ func (r *LogRecorder) emitLocked(stream string, text []byte) {
 		Sequence: r.seq,
 		Stream:   stream,
 		Text:     string(text),
-		At:       r.now().UTC().Format(time.RFC3339Nano),
+		At:       timefmt.Nano(r.now().UTC()),
 	})
 	if err != nil {
 		r.latchLocked(fmt.Errorf("编码索引记录: %w", err))
@@ -455,7 +457,9 @@ func (r *LogRecorder) writeLineLocked(line []byte) {
 func (r *LogRecorder) latchLocked(err error) {
 	r.latchErrorOnlyLocked(err)
 	if r.f != nil {
-		_ = r.f.Close()
+		if cerr := r.f.Close(); cerr != nil {
+			slog.Warn("resultstore: 关闭索引文件失败", "event", "resultstore.log_index_close_failed", "error", cerr.Error())
+		}
 		r.f = nil
 	}
 }
@@ -471,7 +475,9 @@ func (r *LogRecorder) latchErrorOnlyLocked(err error) {
 	// 标记只是诊断/重启后的证据，不是完成性的唯一来源：即使这里写失败，
 	// 本次运行也不会写出 index.done（r.err != nil），同进程读侧还会看到活跃
 	// writer 的锁存错误。两个方向都不会误报成功。
-	_ = r.fs.WriteFile(filepath.Join(r.dir, LogIndexErrorFileName), []byte(r.err.Error()+"\n"), 0o600)
+	if werr := r.fs.WriteFile(filepath.Join(r.dir, LogIndexErrorFileName), []byte(r.err.Error()+"\n"), 0o600); werr != nil {
+		slog.Warn("resultstore: 写 index.error 标记失败", "event", "resultstore.log_index_error_marker_failed", "error", werr.Error())
+	}
 }
 
 // unregister 注销同进程活跃状态（Close 之后必须不可再被当作活跃档案）。
