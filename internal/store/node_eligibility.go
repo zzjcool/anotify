@@ -405,19 +405,21 @@ func commandMissing(declared []DeclaredCapability, capName string, capVersion in
 	if len(required) == 0 {
 		return false
 	}
-	var probe *DeclaredCapability
+	found := make(map[string]bool, len(required))
+	matched := false
 	for i := range declared {
-		if declared[i].Name == capName && declared[i].Version == capVersion {
-			probe = &declared[i]
-			break
+		if declared[i].Name != capName || declared[i].Version != capVersion {
+			continue
+		}
+		matched = true
+		for _, c := range declared[i].Commands {
+			if c.Found {
+				found[c.Name] = true
+			}
 		}
 	}
-	if probe == nil {
+	if !matched {
 		return true
-	}
-	found := make(map[string]bool, len(probe.Commands))
-	for _, c := range probe.Commands {
-		found[c.Name] = c.Found
 	}
 	for _, want := range required {
 		if !found[want] {
