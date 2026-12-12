@@ -3,6 +3,8 @@ package protocol
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
+	"time"
 )
 
 // 编解码统一入口。
@@ -108,12 +110,42 @@ func Decode(data []byte) (any, error) {
 	// 字段一律拒绝，并且解码成功就立即 Validate——不给调用方「解出来就算数、忘调
 	// Validate」的机会。其余 22 帧保持既有宽松语义：一条老/新帧多一个键不该断连。
 	if strict, ok := target.(strictFrame); ok {
-		return decodeStrictEmit(frameType, data, strict)
-	}
-	if err := json.Unmarshal(data, target); err != nil {
+		decoded, err := decodeStrictEmit(frameType, data, strict)
+		if err != nil {
+			return nil, err
+		}
+		target = decoded
+	} else if err := json.Unmarshal(data, target); err != nil {
 		return nil, fmt.Errorf("protocol: 解码 %s: %w", frameType, err)
 	}
+	if err := checkFrameTimes(frameType, target); err != nil {
+		return nil, err
+	}
 	return target, nil
+}
+
+func checkFrameTimes(frameType string, frame any) error {
+	v := reflect.ValueOf(frame)
+	if v.Kind() != reflect.Pointer || v.IsNil() {
+		return nil
+	}
+	if v = v.Elem(); v.Kind() != reflect.Struct {
+		return nil
+	}
+	for i := 0; i < v.NumField(); i++ {
+		field := v.Field(i)
+		if !field.CanInterface() {
+			continue
+		}
+		at, ok := field.Interface().(time.Time)
+		if !ok {
+			continue
+		}
+		if utc := at.UTC(); utc.Year() < 0 || utc.Year() > 9999 {
+			return fmt.Errorf("protocol: 解码 %s: 字段 %s 的时刻 %s 的 UTC 年份超出 [0,9999]，编码不出 RFC3339", frameType, v.Type().Field(i).Name, utc)
+		}
+	}
+	return nil
 }
 
 // upstreamFrames 是节点 → 中枢的帧（含 hello/config.get/config.applied 与执行上行）。

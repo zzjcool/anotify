@@ -117,6 +117,42 @@ func FuzzProtocolDecode(f *testing.F) {
 	})
 }
 
+func TestDecodeRejectsTimeOutsideEncodableYears(t *testing.T) {
+	for _, raw := range []string{
+		`{"type":"lease.grant","taskId":"t1","attempt":1,"leaseId":"l1","attemptToken":"k","expiresAt":"0000-01-01T00:00:00+23:59"}`,
+		`{"type":"lease.grant","taskId":"t1","attempt":1,"leaseId":"l1","attemptToken":"k","expiresAt":"9999-12-31T23:59:59-24:00"}`,
+		`{"type":"lease.ack","taskId":"t1","attempt":1,"leaseId":"l1","expiresAt":"0000-01-01T00:00:00+24:00"}`,
+		`{"type":"task.dispatch","taskId":"t1","assignmentId":"a1","proposedAttempt":1,"namespace":"ns","capability":{"name":"c","version":1,"digest":"sha256:ab"},"params":{},"namespaceVars":{},"namespaceVarsRevision":"v1","configRevision":"r1","assignmentExpiresAt":"0000-01-01T00:00:00+23:59"}`,
+		`{"type":"task.result","taskId":"t1","attempt":1,"leaseId":"l1","startedAt":"2026-01-01T00:00:00Z","finishedAt":"9999-12-31T23:59:59-23:59"}`,
+	} {
+		frame, err := Decode([]byte(raw))
+		if err == nil {
+			t.Fatalf("Decode 接受了一个自己编码不出来的时刻: %T %s", frame, raw)
+		}
+		if frame != nil {
+			t.Fatalf("Decode 失败却带出帧 %T: %v (%s)", frame, err, raw)
+		}
+	}
+}
+
+func TestDecodeAcceptsTimeAtEncodableYearBoundary(t *testing.T) {
+	for _, raw := range []string{
+		`{"type":"lease.grant","taskId":"t1","attempt":1,"leaseId":"l1","attemptToken":"k","expiresAt":"0000-01-01T00:00:00Z"}`,
+		`{"type":"lease.grant","taskId":"t1","attempt":1,"leaseId":"l1","attemptToken":"k","expiresAt":"0000-01-01T00:00:00-24:00"}`,
+		`{"type":"lease.grant","taskId":"t1","attempt":1,"leaseId":"l1","attemptToken":"k","expiresAt":"9999-12-31T23:59:59Z"}`,
+		`{"type":"lease.grant","taskId":"t1","attempt":1,"leaseId":"l1","attemptToken":"k","expiresAt":"9999-12-31T23:59:59+24:00"}`,
+	} {
+		frame, err := Decode([]byte(raw))
+		if err != nil {
+			t.Fatalf("Decode 拒绝了边界内的时刻: %v (%s)", err, raw)
+		}
+		normalizeTimesToUTC(frame)
+		if _, err := Encode(frame); err != nil {
+			t.Fatalf("%T 归一到 UTC 后仍无法编码: %v (%s)", frame, err, raw)
+		}
+	}
+}
+
 func TestDecodeWideZoneOffsetFrameReEncodesAsUTC(t *testing.T) {
 	t.Parallel()
 	for _, raw := range []string{
