@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"reflect"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -127,14 +126,18 @@ func Decode(data []byte) (any, error) {
 }
 
 var (
-	timeType       = reflect.TypeOf(time.Time{})
-	timeFieldIdxs  sync.Map
-	timeFieldScans atomic.Int64
+	timeType = reflect.TypeOf(time.Time{})
+
+	timeFieldMu   sync.RWMutex
+	timeFieldIdxs = map[reflect.Type][]int{}
 )
 
 func timeFieldsOf(typ reflect.Type) []int {
-	if cached, ok := timeFieldIdxs.Load(typ); ok {
-		return cached.([]int)
+	timeFieldMu.RLock()
+	cached, ok := timeFieldIdxs[typ]
+	timeFieldMu.RUnlock()
+	if ok {
+		return cached
 	}
 	idx := make([]int, 0, 2)
 	for i := 0; i < typ.NumField(); i++ {
@@ -142,9 +145,13 @@ func timeFieldsOf(typ reflect.Type) []int {
 			idx = append(idx, i)
 		}
 	}
-	timeFieldScans.Add(1)
-	cached, _ := timeFieldIdxs.LoadOrStore(typ, idx)
-	return cached.([]int)
+	timeFieldMu.Lock()
+	defer timeFieldMu.Unlock()
+	if cached, ok := timeFieldIdxs[typ]; ok {
+		return cached
+	}
+	timeFieldIdxs[typ] = idx
+	return idx
 }
 
 func checkFrameTimes(frameType string, frame any) error {
