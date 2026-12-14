@@ -13509,3 +13509,63 @@ test("#1222 卡片内不套第二层框：静态无 .card 套 .card，页面私�
   assert.match(barFlow[0], /border-bottom\s*:\s*0/);
   assert.match(barFlow[0], /background\s*:\s*transparent/);
 });
+
+function cssRuleOf(file, selector) {
+  const raw = readFileSync(path.join(ROOT, file), "utf8");
+  const css = file.endsWith(".html")
+    ? [...raw.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)].map((m) => m[1]).join("\n")
+    : raw;
+  const clean = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const rules = /([^{}]+)\{([^{}]*)\}/g;
+  for (let m = rules.exec(clean); m; m = rules.exec(clean)) {
+    if (m[1].split(",").some((s) => s.trim() === selector)) return m[2];
+  }
+  return null;
+}
+
+function cssPropOf(body, prop) {
+  if (body == null) return null;
+  const m = new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*([^;]+)`, "m").exec(body);
+  return m ? m[1].trim() : null;
+}
+
+test("#1223 行线不再当分组手段：列表行与卡片内 hairline 删除，层级交给间距与标题", () => {
+  const noLine = (file, selector) => {
+    const body = cssRuleOf(file, selector);
+    assert.ok(body != null, `${file} 缺少 ${selector} 规则：选择器改名会让判据空转`);
+    assert.equal(cssPropOf(body, "border-top"), null, `${file} ${selector} 不得用 border-top 当分割线`);
+    assert.equal(cssPropOf(body, "border-bottom"), null, `${file} ${selector} 不得用 border-bottom 当分割线`);
+    return body;
+  };
+  const padTop = (body) => {
+    const raw = cssPropOf(body, "padding");
+    assert.ok(raw, "规则必须有 padding");
+    return Number(/(\d+(?:\.\d+)?)px/.exec(raw)[1]);
+  };
+  assert.ok(padTop(noLine("web/ui.css", ".list-row")) >= 16, "list-row 由 16px+ 上下内距分组");
+  assert.equal(cssRuleOf("web/ui.css", ".list-row:last-child"), null, "没有 border-bottom 后 last-child 清零规则一并删除");
+  assert.ok(padTop(noLine("web-src/pages/events.html", ".ev-row")) >= 16, "ev-row 由 16px+ 上下内距分组");
+  assert.equal(cssRuleOf("web-src/pages/events.html", ".ev-row + .ev-row"), null, "ev-row + .ev-row 的行线规则必须为 0");
+  assert.ok(padTop(noLine("web-src/pages/source-detail.html", ".sd-line")) >= 8);
+  assert.equal(cssRuleOf("web-src/pages/source-detail.html", ".sd-line:last-child"), null);
+  assert.equal(cssRuleOf("web-src/pages/source-detail.html", ".sd-sec:not(:first-child)"), null, "源详情小节之间不再画横线");
+  assert.equal(cssPropOf(cssRuleOf("web-src/pages/source-detail.html", ".sd-body"), "gap"), "32px", "小节由 32px 间距分隔");
+  const sdTitle = cssRuleOf("web-src/pages/source-detail.html", ".sd-sec-title");
+  assert.ok(Number(/^(\d+(?:\.\d+)?)px/.exec(cssPropOf(sdTitle, "font-size"))[1]) >= 13.5, "小节标题用字号承担层级");
+  const sdHtml = readFileSync(path.join(ROOT, "web-src/pages/source-detail.html"), "utf8");
+  assert.match(sdHtml, /txt\("h3", "sd-sec-title"/, "小节标题用 h3");
+  assert.match(sdHtml, /id="src-detail-body" class="sd-body hidden"/, "去外框：整块不再套 .card");
+  noLine("web-src/pages/index.html", ".hm-foot");
+  noLine("web-src/pages/index.html", ".fe-more > .qs-strip");
+  noLine("web-src/pages/login.html", ".auth-recovery");
+  noLine("web-src/pages/sources.html", ".src-more");
+  noLine("web-src/pages/docs.html", ".doc-card-head");
+  noLine("web-src/pages/nodes.html", ".c2-row");
+  noLine("web-src/pages/namespaces.html", ".nsl-row");
+  assert.equal(cssRuleOf("web-src/pages/namespaces.html", ".nsl-row:first-child"), null);
+  assert.ok(padTop(noLine("web-src/pages/namespaces.html", ".nsl-main")) >= 16);
+  assert.ok(padTop(noLine("web-src/pages/sources.html", "#src-list .src-row")) >= 16);
+  assert.equal(cssPropOf(cssRuleOf("web-src/pages/404.html", ".nf-entries"), "border-top"), "1px solid var(--line)", "404 两组不同动作之间的线是真实分组，保留");
+  assert.match(cssPropOf(cssRuleOf("web-src/pages/docs.html", ".param-table th"), "border-bottom"), /^1px solid/);
+  assert.match(cssPropOf(cssRuleOf("web-src/pages/sources.html", ".src-yaml-sample .code-body"), "border-top"), /^1px solid/);
+});

@@ -4003,15 +4003,10 @@ button.palette-item:hover {
 	gap: 12px;
 	min-width: 0;
 	min-height: 56px;
-	padding: 8px 14px;
-	border-bottom: 1px solid var(--line);
+	padding: 16px 14px;
 	transition:
 		background var(--dur-fast) var(--ease),
 		transform var(--dur-fast) var(--ease);
-}
-.list-row:last-child,
-.notif-row:last-child {
-	border-bottom: 0;
 }
 .list-row:hover,
 .notif-row:hover {
