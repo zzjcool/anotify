@@ -1094,8 +1094,10 @@
           txt("span", null, c.type ? t("caps.cond." + c.type, String(c.type)) : "—"),
         );
         const body = el("div", { class: "cap-cond-body" });
-        body.append(txt("span", "cap-kv-val", A.codeLabel("condStatus", c.status) || "—"));
-        if (c.reason) body.append(txt("span", "cap-mono", A.codeLabel("condReason", c.reason)));
+        const statusLabel = A.codeLabel("condStatus", c.status) || "—";
+        body.append(txt("span", "cap-kv-val", statusLabel));
+        const reasonLabel = c.reason ? A.codeLabel("condReason", c.reason) : "";
+        if (reasonLabel && reasonLabel !== statusLabel) body.append(txt("span", "cap-mono", reasonLabel));
         row.append(type, body);
         /* 服务端 message 是 API 数据（v4 没有服务端 i18n，文种随服务端写死），
            不摆在首屏：收进「开发者信息」，用 data-raw-content 纯文本 span 豁免。 */

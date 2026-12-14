@@ -5874,6 +5874,75 @@ test('#1231 capabilities: 行内只留一个就绪状态，条件胶囊/安装�
   assert.match(b2Text(detail.get('cap-body')), /ins_mock_7f3a/, '安装来源仍在能力详情出现');
 });
 
+test('#1232 node: 部署行不再逐行盖「已部署」胶囊，任务行成功态不再写「· 成功」', async () => {
+  const has = (node, cls) => String(node?.className || '').split(/\s+/).includes(cls);
+  const zh = () => Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const page = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = zh(); });
+  const depRows = b2Find(page.get('node-deployments'), n => has(n, 'nd-dep'));
+  assert.ok(depRows.length >= 4, '部署行扫描面不能为空（anode-1 有多条部署事实，实际 ' + depRows.length + '）');
+  for (const row of depRows) {
+    assert.equal(b2Find(row, n => has(n, 'badge')).length, 0, '部署行不再画状态胶囊: ' + b2Text(row));
+    assert.equal(has(row, 'is-abnormal'), false, 'applied 行不带异常标记: ' + b2Text(row));
+    assert.equal(b2Text(row).includes('已部署'), false, '正常行不重复状态文案: ' + b2Text(row));
+    assert.equal(b2Find(row, n => has(n, 'nd-dep-state')).length, 0, '正常行不渲染状态词: ' + b2Text(row));
+    assert.equal(row.getAttribute('data-state'), 'applied', '正常行的 data-state 是 applied');
+  }
+  const abnormal = await b2Page('node', '?id=anode-1&namespace=default', ({ Mock, sandbox }) => {
+    sandbox.AnotifyI18n = zh();
+    const hit = Mock.state.deployments.find(d => d.ns === 'default' && d.node === 'anode-1' && d.capability === 'fixer');
+    assert.ok(hit, '夹具必须含 fixer@anode-1 的部署事实');
+    hit.state = 'pending';
+  });
+  const pendingRow = b2Find(abnormal.get('node-deployments'), n => has(n, 'nd-dep') && n.getAttribute('data-state') === 'pending')[0];
+  assert.ok(pendingRow, '待部署行按 data-state 暴露状态，扫描面不能为空');
+  assert.equal(has(pendingRow, 'is-abnormal'), true, '未 applied 的行带异常标记（左 2px 色条）');
+  assert.equal(b2Find(pendingRow, n => has(n, 'badge')).length, 0, '异常行也不画胶囊');
+  assert.equal(b2Text(pendingRow).includes('已部署'), false, '异常行不盖「已部署」章: ' + b2Text(pendingRow));
+  const stateWord = b2Find(pendingRow, n => has(n, 'nd-dep-state'))[0];
+  assert.ok(stateWord, '异常行用状态词说明原因');
+  assert.equal(b2Text(stateWord).trim(), '部署中', '状态词取 deploy_state 译文');
+  const css = pageStyleCss('web-src/pages/node.html');
+  assert.match(cssRuleBodies(css, '.nd-dep.is-abnormal')[0] || '', /border-left\s*:\s*2px\s+solid/, '异常行用左侧 2px 色条区分，不是胶囊');
+  assert.match(cssRuleBodies(css, '.nd-dep-state')[0] || '', /var\(--pill-warn-fg\)/, '异常状态词用警示色');
+  const taskRows = b2Find(page.get('node-tasks'), n => has(n, 'c2-row'));
+  assert.ok(taskRows.length >= 2, '任务行扫描面不能为空');
+  const succeeded = taskRows.find(r => b2Text(r).includes('tsk_mock_2'));
+  assert.ok(succeeded, '成功的任务行必须存在');
+  assert.equal(b2Text(succeeded).includes('成功'), false, '成功态不再重复「· 成功」: ' + b2Text(succeeded));
+  const failed = taskRows.find(r => b2Text(r).includes('tsk_mock_4'));
+  assert.ok(failed, '失败任务行必须存在');
+  assert.match(b2Text(failed), /· 失败/, '失败态才写原因: ' + b2Text(failed));
+});
+
+test('#1232 capability: 条件行不再同值两次——正常态只出现一次「正常」，异常态仍带不同依据', async () => {
+  const has = (node, cls) => String(node?.className || '').split(/\s+/).includes(cls);
+  const bodyOf = row => b2Find(row, n => has(n, 'cap-cond-body'))[0];
+  const zh = () => Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const okPage = await b2Page('capability', '?namespace=default&name=run-tests', ({ sandbox }) => { sandbox.AnotifyI18n = zh(); });
+  const okConds = b2Find(okPage.get('cap-body'), n => has(n, 'cap-cond'));
+  assert.equal(okConds.length, 4, '四条条件都要渲染（扫描面不能为空）');
+  for (const row of okConds) {
+    const body = bodyOf(row);
+    assert.ok(body, '条件行必须有 cap-cond-body');
+    const tokens = b2Text(body).split(/\s+/).filter(Boolean);
+    assert.equal(tokens.filter(tok => tok === '正常').length, 1, '正常态只剩一个状态位: ' + b2Text(body));
+    assert.equal(b2Text(body).includes('正常 正常'), false, '同一字段不得渲染两遍同值: ' + b2Text(row));
+  }
+  const badPage = await b2Page('capability', '?namespace=default&name=sketch', ({ sandbox }) => { sandbox.AnotifyI18n = zh(); });
+  const implemented = b2Find(badPage.get('cap-body'), n => has(n, 'cap-cond') && n.getAttribute('data-cond') === 'Implemented')[0];
+  assert.ok(implemented, 'Implemented 条件行必须存在');
+  const badBody = bodyOf(implemented);
+  assert.match(b2Text(badBody), /不满足/, '异常态状态位照旧显示');
+  assert.match(b2Text(badBody), /定义不合法/, '异常态的 reason 是另一条信息，必须保留');
+  assert.equal(b2Text(badBody).includes('不满足 不满足'), false, '异常态也不得同值两次');
+});
+
 test('#1063 events: ?namespace=* 跨 ns 读；单 ns 行为不变', async () => {
   const all = await b2Page('events', '?namespace=*');
   const call = all.calls.filter(c => String(c.url).includes('/console/events')).at(-1);

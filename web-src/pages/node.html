@@ -61,9 +61,10 @@
   .nd-upg-step[data-state="failed"] .nd-upg-mark { background: var(--error); color: var(--surface-1); }
   .nd-upg-at { font-size: 11.5px; color: var(--faint); font-variant-numeric: tabular-nums; }
   .nd-slot-head { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
-  /* 已部署能力行：能力名 + 状态徽章（digest 指纹进开发者信息） */
-  .nd-dep { align-items: center; gap: 8px; }
+  .nd-dep { overflow-wrap: anywhere; }
   .nd-dep-name { font-family: var(--font-mono); font-size: 12.5px; color: var(--text); overflow-wrap: anywhere; }
+  .nd-dep.is-abnormal { padding-left: 10px; border-left: 2px solid var(--warn); }
+  .nd-dep-state { margin-left: 8px; font-size: 11px; color: var(--pill-warn-fg); }
   /* 配置漂移：不是普通文本，是带周界的警示条 */
   .nd-drift { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; padding: 2px 0 2px 10px; border-left: 2px solid var(--warn); font-size: 12px; line-height: 1.5; color: var(--pill-warn-fg); }
   .nd-drift-ico { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; flex: none; border-radius: var(--r-full); background: var(--warn); color: var(--surface-1); font-size: 11px; font-weight: 700; line-height: 1; }
@@ -644,13 +645,13 @@
       if (!rows.length) $(id).appendChild(make('div', 'c2-note', t('none')));
       const depDev = [];
       for (const x of rows) {
-        const row = make('div', 'c2-row');
-        /* #374：已部署能力首屏只给「能力名 + 状态 + 原因」，digest 指纹（sha256:<64>）进开发者信息 */
+        const row = make('div', 'c2-row nd-dep');
         const cap = x.spec?.capability?.name || x.capability || '—';
-        row.classList.add('nd-dep');
-        const depState = make('span', 'badge badge-neutral', A.codeLabel('deployState', x.state) || t('unknown'));
-        depState.title = A.codeTitle('deployState', x.state) || '';
-        row.append(make('span', 'nd-dep-name', cap), depState);
+        const state = String(x.state || '');
+        row.dataset.state = state;
+        if (state && state !== 'applied') row.classList.add('is-abnormal');
+        row.append(make('span', 'nd-dep-name', cap));
+        if (state && state !== 'applied') row.append(make('span', 'nd-dep-state', A.codeLabel('deployState', state) || state));
         if (x.reason) row.append(make('span', 'c2-note', x.reason));
         depDev.push([cap + ' · digest', x.digest || '']);
         $(id).appendChild(row);
@@ -669,7 +670,9 @@
     if (!TASKS.length) { host.appendChild(make('div', 'c2-note', t('none'))); return; }
     const shown = tasksAll ? TASKS : TASKS.slice(0, TASK_ROWS);
     for (const task of shown) {
-      const row = make('div', 'c2-row'), link = make('a', null, task.metadata.name + ' · ' + (A.codeLabel('phase', task.status.phase) || '—'));
+      const phase = (task.status && task.status.phase) || '';
+      const phaseLabel = phase && phase !== 'succeeded' ? A.codeLabel('phase', phase) : '';
+      const row = make('div', 'c2-row'), link = make('a', null, task.metadata.name + (phaseLabel ? ' · ' + phaseLabel : ''));
       link.href = 'task.html?namespace=' + encodeURIComponent(namespace) + '&id=' + encodeURIComponent(task.metadata.name);
       row.appendChild(link); host.appendChild(row);
     }
