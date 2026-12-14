@@ -476,7 +476,6 @@
     <div class="page-head">
       <div>
         <h2 class="page-title">{{t "caps.title"}}</h2>
-        <p class="page-sub">{{t "caps.subtitle"}}</p>
         <p id="caps-scope" class="field-hint"></p>
       </div>
       <div class="page-actions">
@@ -818,9 +817,8 @@
 
       A.mountLayout({
         active: "capabilities",
-        // 侧栏标题与副标题：副标题是 11px 小字，不要塞整段解释
+        // 侧栏标题就是页面名
         title: t("caps.title", "能力"),
-        subtitle: t("caps.sidebar", "控制台新建，节点执行"),
       });
 
       /* ============================== 状态 ============================== */

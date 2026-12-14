@@ -4,7 +4,7 @@
     <style>
       /* 管理后台（UI v2 · wave3-B）
          ------------------------------------------------------------
-         组件一律用 web/ui.css 的共享类：.page/.page-head/.page-title/.page-sub
+         组件一律用 web/ui.css 的共享类：.page/.page-head/.page-title
          /page-actions、.stat 全家、.data-table/.table-wrap/.table-foot、
          .tabs/.tab、.modal-*、.empty、.skeleton。
          这里只留本页独有的五件事：
@@ -188,14 +188,11 @@
 {{define "content"}}
 <div id="page-main">
   <div class="page">
-    <!-- 页头：标题 + 一句说明 + 页级动作。
-         页面内容里不出现 h1 —— 顶栏那个才是全站唯一的 h1（契约 §1）。
-         `.page-sub` 全页只出现一次：mountLayout 检测到它就不再重复画副标题，
-         `#admin-subtitle` 这个 id 保留给页内脚本/诊断用。 -->
+    <!-- 页头：标题 + 页级动作。
+         页面内容里不出现 h1 —— 顶栏那个才是全站唯一的 h1（契约 §1）。 -->
     <div class="page-head">
       <div class="min-w-0">
         <h2 class="page-title">{{t "admin.title"}}</h2>
-        <p class="page-sub" id="admin-subtitle">{{t "admin.subtitle"}}</p>
       </div>
       <div class="page-actions">
         <span class="badge badge-success" id="admin-role-badge">{{t "res.admin.role_admin"}}</span>
@@ -533,7 +530,6 @@
          DEPLOYMENT_WIDE_PAGES 断言就盯这枚徽标。 */
       scopeLevel: "deployment",
       title: Anotify.t("admin.title", "管理后台"),
-      subtitle: Anotify.t("admin.subtitle", "系统总览与用户管理"),
     });
 
     const { api, t, el } = Anotify;
@@ -1114,7 +1110,7 @@
                 text: t("admin.forbidden.status", "HTTP 403 · Forbidden"),
               }),
               el("p", {
-                class: "page-sub",
+                class: "card-sub",
                 text: t(
                   "admin.forbidden.body",
                   "当前账号不是管理员。如需管理权限，请联系已有管理员提升角色。",

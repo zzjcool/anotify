@@ -678,16 +678,13 @@
 {{end}} {{define "content"}}
 <div id="page-main">
   <div class="page">
-    <!-- ===== 页头：问候 + 摘要 =====
+    <!-- ===== 页头：标题 =====
          全站唯一 h1 在外壳顶栏（partials.js），页面内容里只用 h2。
          #381：原来这里的主 CTA 是单点「接入新 Agent → docs.html#agent」——文档不是
          路径；现在主路径是下面那张三步卡，页头只留一个二级的文档入口。 -->
     <div class="page-head">
       <div>
-        <h2 class="page-title font-display" id="greeting">
-          {{t "index.greeting.default"}}
-        </h2>
-        <p class="page-sub" id="summary-line">{{t "index.loading"}}</p>
+        <h2 class="page-title">{{t "index.title"}}</h2>
       </div>
       <div class="page-actions">
         <a href="docs.html#agent" class="btn btn-ghost">{{t "index.quickstart.docs"}}</a
@@ -1291,7 +1288,6 @@
     mountLayout({
       active: "overview",
       title: t("index.title", "总览"),
-      subtitle: t("index.subtitle", "事件流一览"),
       username: username || "…",
       /* 首页是唯一支持「全部命名空间」的页面：选择器多第一项（data-ns-id="*"），
        * 全部模式下它带选中态，面包屑写「全部命名空间」。 */
@@ -1597,9 +1593,7 @@
         if (me) username = me.displayName || me.username || username;
       } catch { /* Keep the authenticated shell's existing name, not fake data. */ }
       showRecoveryNudge(me);
-      if (!username) username = t("index.greeting.fallback_name");
       renderKpis();
-      renderSummary();
       renderHeatmap();
       // 三步卡不阻塞主数据：它自己 catch 自己的失败，坏了也不拿走首页其余部分。
       loadFirstEvent().catch(() => {
@@ -2000,42 +1994,6 @@
         node.classList.add("is-ready");
       });
       renderSparks();
-    }
-
-    function renderSummary() {
-      const h = new Date().getHours();
-      let partKey, partFallback;
-      if (h < 6) {
-        partKey = "index.greeting.late_night";
-        partFallback = "夜深了";
-      } else if (h < 12) {
-        partKey = "index.greeting.morning";
-        partFallback = "早上好";
-      } else if (h < 18) {
-        partKey = "index.greeting.afternoon";
-        partFallback = "下午好";
-      } else {
-        partKey = "index.greeting.evening";
-        partFallback = "晚上好";
-      }
-      document.getElementById("greeting").textContent = t(
-        "index.greeting.with_name", { greeting: t(partKey, partFallback), name: username },
-        "{greeting}，{name}");
-      /* F14：接口挂了的时候，「累计 0 条事件」是谎报（0 条 ≠ 没取到）。
-       * 摘要行改说「暂时取不到」，与事件列表里的 loadErrorNode 口径一致。 */
-      const summaryEl = document.getElementById("summary-line");
-      if (loadError) {
-        summaryEl.textContent = t(
-          "index.summary_load_failed",
-          "暂时取不到数据，请重试。",
-        );
-        return;
-      }
-      const total = STATS ? STATS.total ?? 0 : 0;
-      const today = STATS ? STATS.today ?? 0 : 0;
-      summaryEl.textContent = t(
-        "index.summary", { total: total.toLocaleString(), today: today.toLocaleString() },
-        "累计 {total} 条事件，今天 {today} 条。");
     }
 
     document.getElementById("ev-refresh").addEventListener("click", refresh);

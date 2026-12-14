@@ -968,13 +968,12 @@ async function retainedAuthShell(c) {
     await gotoPage(d, "index", f, "en");
     const shell = await d.page.evaluate(() => ({
       sidebar: !!document.getElementById("sidebar"),
-      greeting: (document.getElementById("greeting")?.textContent || "").trim(),
       user: (document.getElementById("sidebar-username")?.textContent || "").trim(),
       scope: !!document.querySelector("#scope-switcher:not(.hidden)"),
       navLinks: document.querySelectorAll("#sidebar a").length,
     }));
     assert.ok(shell.sidebar && shell.navLinks >= 5, "retained shell renders real navigation: " + JSON.stringify(shell));
-    assert.ok(shell.greeting.includes(me.displayName) && shell.user.includes(me.displayName), "identity comes from /auth/me: " + JSON.stringify({ greeting: shell.greeting, user: shell.user, expect: me.displayName }));
+    assert.ok(shell.user.includes(me.displayName), "identity comes from /auth/me: " + JSON.stringify({ user: shell.user, expect: me.displayName }));
     assert.equal(shell.scope, true, "namespace switcher retained on the authenticated shell");
     count.inc();
     for (const page of ["capabilities", "nodes", "playbooks", "security", "events"]) {
@@ -1142,16 +1141,15 @@ async function ux21(c) {
     assert.deepEqual(diverging, [], "#21 all " + facts.length + " recorded /auth/me responses agree on one identity: call(s) " + JSON.stringify(diverging) + " diverge from " + JSON.stringify(facts[0]));
     const me = meCalls[0].result;
     assert.ok(me.displayName, "#21 the identity comes from the recorded /auth/me response: " + JSON.stringify(me).slice(0, 160));
-    let names = { greeting: "", sidebar: "" };
+    let names = { sidebar: "" };
     for (;;) {
-      names = await d.page.evaluate(() => ({ greeting: (document.getElementById("greeting")?.textContent || "").trim(), sidebar: (document.getElementById("sidebar-username")?.textContent || "").trim() }));
-      if (names.greeting.includes(me.displayName) && names.sidebar.includes(me.displayName)) break;
+      names = await d.page.evaluate(() => ({ sidebar: (document.getElementById("sidebar-username")?.textContent || "").trim() }));
+      if (names.sidebar.includes(me.displayName)) break;
       if (Date.now() > deadline) break;
       await new Promise(r => setTimeout(r, 50));
     }
-    assert.ok(names.greeting.includes(me.displayName), "#21 greeting matches the /auth/me identity: " + JSON.stringify({ ...names, expect: me.displayName }));
-    assert.ok(names.sidebar.includes(me.displayName), "#21 sidebar identity matches the same /auth/me response");
-    assert.ok(!/zheng/.test(names.greeting) || me.displayName.includes("zheng"), "#21 the query-string fake user cannot replace the identity: " + names.greeting);
+    assert.ok(names.sidebar.includes(me.displayName), "#21 sidebar identity matches the /auth/me response");
+    assert.ok(!/zheng/.test(names.sidebar) || me.displayName.includes("zheng"), "#21 the query-string fake user cannot replace the identity: " + names.sidebar);
     await d.finish(); count.inc();
     return ok(count.n, [{ page: "index", lang: "zh-CN", theme: "light", viewport: "desktop", attempted: true, ok: true, authMe: meCalls.length, identities: facts.map(f => f.id + "|" + f.username) }]);
   });

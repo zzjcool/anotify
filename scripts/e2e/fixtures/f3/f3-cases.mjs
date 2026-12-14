@@ -306,10 +306,10 @@ add('source-auth-dedup',async d=>{
 add('retained-ux21-identity',async d=>{
   await d.goto('index','namespace=default&u=zheng');
   const me=await d.req('/v1/auth/me'),name=me.displayName||me.username;assert.ok(name);
-  await d.page.waitForFunction(name=>document.getElementById('greeting')?.textContent.includes(name)&&document.getElementById('sidebar-username')?.textContent.includes(name),name);
-  const identity=await d.page.evaluate(()=>({greeting:document.getElementById('greeting').textContent,sidebar:document.getElementById('sidebar-username').textContent.trim()}));
-  assert.ok(identity.greeting.includes(identity.sidebar));assert.ok(name.includes('zheng')||!identity.greeting.includes('zheng'));
-  d.check('F3-UX21 actual auth/me identity matches greeting/sidebar, query cannot replace user');
+  await d.page.waitForFunction(name=>document.getElementById('sidebar-username')?.textContent.includes(name),name);
+  const identity=await d.page.evaluate(()=>({sidebar:document.getElementById('sidebar-username').textContent.trim()}));
+  assert.ok(identity.sidebar.length>0);assert.ok(name.includes('zheng')||!identity.sidebar.includes('zheng'));
+  d.check('F3-UX21 actual auth/me identity matches sidebar, query cannot replace user');
 });
 add('auth-route-guards',async d=>{
   if(d.mock)await d.context.addInitScript(()=>sessionStorage.setItem('f3-guest','1'));else await d.context.clearCookies();

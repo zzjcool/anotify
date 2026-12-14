@@ -78,7 +78,6 @@ common:
   resource_version_required: 'Page is out of date; refresh and try again'
   brand:
     name: Anotify
-    tagline: Get notified when your agents finish
   notfound:
     title: 'Not found: {kind} "{name}"'
     title_plain: 'Not found: {kind}'
@@ -104,9 +103,7 @@ common:
     orphans: Blocked tasks
     events: Event Stream
     capabilities: Capabilities
-    capabilities_hint: scripts to run
     playbooks: "Playbooks"
-    playbooks_hint: bundled steps
     nodes: Nodes
     namespaces: Namespaces
     keys: API Keys
@@ -122,7 +119,6 @@ common:
     admin_section: Admin
     admin: Admin Console
     sources: Sources
-    sources_hint: where events arrive
   lang:
     label: Language
     switcher_label: Switch language
@@ -153,8 +149,8 @@ common:
     deployment: Self-hosted · Main workspace
     not_connected: Not connected
   footer:
-    copyright: Anotify · MIT License · Self-hosted · Your data stays on your server
-    login_copyright: © 2026 Anotify · MIT License · Passkey-only
+    copyright: Anotify · MIT License
+    login_copyright: © 2026 Anotify · MIT License
   time:
     just_now: just now
     never: Never used
@@ -222,16 +218,6 @@ common:
     reason: Failure reason
 index:
   title: Overview
-  subtitle: Event stream at a glance
-  greeting:
-    fallback_name: there
-    default: Hello
-    late_night: Working late?
-    morning: Good morning
-    afternoon: Good afternoon
-    evening: Good evening
-    with_name: '{greeting}, {name}'
-  loading: Loading event stats…
   recovery_lost:
     title: You haven't saved your recovery codes
     body: Recovery codes are shown in plain text only once, and this browser has no record that you saved them. If you generated codes before, regenerating makes the old ones stop working immediately.
@@ -325,8 +311,6 @@ index:
       3. Follow the example on docs.html#agent to report an event when the Agent finishes
 
       '
-  summary: '{total} events total · {today} today.'
-  summary_load_failed: Data is temporarily unavailable — please retry.
   flow:
     title: Latest trace
     subtitle: The capabilities this event actually ran through
@@ -524,15 +508,12 @@ task:
 login:
   title: Sign in
   welcome: Welcome back to
-  subtitle: One-tap Passkey · or use a password
   tab:
     login: Sign in
     signup: Sign up
     label: Sign in or sign up
   login:
-    hint: Tap the button below to sign in with a Passkey (Face ID / fingerprint / device key) on this device. No username required.
     button: Sign in with Passkey
-    security_note: Fingerprint / Face ID / device key · Phishing-resistant
   password:
     or: or
     toggle: Sign in with a password
@@ -550,8 +531,6 @@ login:
     success: Signed in — entering workspace…
   signup:
     title: Create your <em>Anotify</em> account
-    subtitle: Sign up with a Passkey or username + password — about 30 seconds
-    lede: After signing up, you'll know the moment your agent finishes
     username_label: Choose a username
     username_placeholder: Pick a name for yourself
     username_hint: '2–32 chars: letters, digits, _ -. (no edge symbols)'
@@ -596,8 +575,6 @@ login:
     err_empty: Enter both username and recovery code.
     err_failed: '{msg}'
     success: Signed in — please add a Passkey on this device soon…
-  first_run:
-    hint: "First time on this hub? Register first — if this is the hub’s first account it becomes the administrator automatically."
 
   codes:
     title: Save your recovery codes
@@ -608,10 +585,6 @@ login:
     warn: This is the only time these codes are shown. Without them, losing every Passkey device means you cannot sign in.
     ack: I've saved these recovery codes
     ack_required: Save your recovery codes first, then tick the box to continue.
-  trust:
-    data_local: Your data stays on your server
-    webauthn: WebAuthn standard
-    no_third_party: No third-party accounts
   status:
     offline: 'Cannot reach the server. Check that it is running, then retry.'
     server_error: 'Server error (HTTP 5xx). Retry later or check the server log.'
@@ -635,10 +608,6 @@ login:
     need_username_short: Please pick a username first.
 keys:
   title: API Keys
-  subtitle: Agent reporting · events · task chains
-  desc_prefix: Agents carry a Key to call
-  desc_suffix: to report notifications.
-  desc_tip: The Key is shown in full only once at creation; the server stores only a hash — save it immediately (see "Key security practices" below).
   create_button: New Key
   cli_auth_entry: CLI Device Authorization
   api_endpoint: Reporting endpoint
@@ -716,8 +685,6 @@ keys:
   emptyTitle: 'No API keys yet'
 security:
   title: Security & Login
-  subtitle: Passkey · Password · Sessions · Recovery codes
-  intro: 'Everything about who you are: Passkeys, password, sessions, recovery codes. It is a different axis from where events go (capabilities and sources).'
   add_passkey: Add Passkey
   stepup_body: "Enter your current password to confirm it's you."
   passkey:
@@ -800,7 +767,6 @@ security:
     nudge_body: Add a Passkey on this device soon so you are not stuck depending on recovery codes.
     nudge_action: Add Passkey on this device
     nudge_dismiss: Got it
-  concept:
   unnamed_passkey: Unnamed Passkey
   unknown_device: Unknown device
   credential: Credential
@@ -845,7 +811,6 @@ security:
     revoke_failed: 'Revoke failed: {msg}'
 docs:
   title: Integration docs
-  subtitle: Agent reporting · events · task chains
   toc_heading: On this page
   table:
     method: Method
@@ -990,7 +955,6 @@ cliauth:
   back_home: 'Back to overview'
   entry:
     heading: Enter authorization code
-    sub: After running the login script in your terminal, enter the 10-character code shown there to authorize it.
     code_label: 10-character code shown in your terminal
     placeholder: XXXXX-XXXXX
     hint: Valid for 10 minutes · Case-insensitive · No ambiguous characters like 0/O or 1/I
@@ -1081,7 +1045,6 @@ passkeyenroll:
     approve_only: A credential is created only after approval on the signed-in device
   entry:
     heading: Enter enrollment code
-    sub: After starting enrollment in Security & Login on a signed-in device, enter the 10-character code shown there.
     code_label: 10-character add code shown on your other device
     continue: Continue
     busy: Looking up session…
@@ -1144,7 +1107,6 @@ admin:
     group_danger: "Dangerous actions"
     group_danger_note: "Saving retention really changes data lifetime: events / tasks / artifacts beyond the new window are cleaned up and cannot be restored; 0 keeps them forever (the disk only grows). Check the window and the impact before saving."
     yaml_view: "Current document"
-  subtitle: System overview & user management
   loading: Loading…
   top_users: Top active users
   success: Done
@@ -1273,8 +1235,6 @@ events:
 
 caps:
   title: 'Capabilities'
-  sidebar: 'Created here, run on nodes'
-  subtitle: 'A capability declares three things: what it takes (params), who it hands off to (next) and how it runs (run). Everything runs on nodes.'
   new: 'New capability'
   refresh: 'Refresh'
   search: 'Search'
@@ -1648,7 +1608,6 @@ prune:
   budget: this trace hits its task budget
 nodes:
   title: Nodes
-  subtitle: 'A node knows how to run a capability; the hub only tells it what to do.'
   refresh: Refresh
   loading: Loading nodes…
   empty: "No nodes in this namespace yet. Register your first one — it only takes work once it's online."
@@ -1754,7 +1713,6 @@ nodes:
   v4:
     copy: "Copy"
     title: "Nodes"
-    subtitle: "Register nodes · online and configuration state · edit per node"
     register: "Register Node"
     name: "Node name"
     cancel: "Cancel"
@@ -1961,7 +1919,6 @@ nodes:
     tasks_ns: "{ns}: tasks that ran on this node"
     batch_hint: "Edit configurations individually. The batch API is atomic per node and permits partial success."
 
-    node_subtitle: 'This node: connection state, running capabilities and config'
     yaml_title: "Node YAML (apiVersion anotify/v1 · kind Node)"
     yaml_view: "Current document"
     yaml_edit: 'Edit YAML'
@@ -2147,13 +2104,9 @@ sources:
   confirm_delete: "This cannot be undone. Delete \"{n}\"?"
   delete_failed: "Delete failed"
   title: Sources
-  subtitle: 'Capabilities answer what can be done; sources answer when to start and produce the events.'
   new: New source
   refresh: Refresh
   empty: Create a source to bring changes from the outside world in.
-  explain:
-    title: 'Sources vs. capabilities: '
-    body: 'A capability answers “what can be done” — nodes declare it and the hub dispatches tasks to it. A source answers “when to start” — it has config, produces events, and does no work itself. So a source needs no downstream: the capabilities you pick here are its targets.'
   kind:
     cron: Timer
     webhook: Webhook
@@ -2501,7 +2454,6 @@ pb:
     create_source: Create source
 
   v4:
-    subtitle: "Self-contained playbooks: store, render, dry-run, then install. No automatic deployment."
     import: "Import playbook"
     package_hint: "Every referenced capability/source file must be inside the playbook."
     input_kind: "Playbook input"
@@ -2532,7 +2484,6 @@ pb:
     count_matched: "{k} matching"
     search_scope: "Search only matches the {n} loaded items"
     duplicate_files: "Duplicate paths; choose a directory that preserves relative paths."
-    detail_hint: 'Install only adds; it never overwrites existing capabilities or sources.'
     checkup: "Checkup: conditions / items"
     values: "Install values"
     release: "Installation name (release)"
@@ -2838,7 +2789,6 @@ paging:
 
 source_detail:
   title: 'Source detail'
-  sub: 'Read-only view: identity, config and fields, targets, recent receipts and raw YAML. Use "Edit source" in the corner to change anything.'
   refresh: 'Refresh'
   basic: 'Basics'
   definition: 'Config and fields'
@@ -2924,7 +2874,6 @@ source_detail:
 namespaces:
   v4:
     title: "Namespaces"
-    subtitle: "The only hard isolation boundary: capabilities, sources, events and tasks are all scoped by it; default vars live here."
     refresh: "Refresh"
     empty: "No namespaces yet."
     empty_hint: Create one — capabilities, sources, events and tasks are isolated per namespace.
@@ -2957,7 +2906,6 @@ namespaces:
 namespace:
   v4:
     title: "Namespace"
-    subtitle: "Default vars · per-node effective vars"
     back: "Back to namespaces"
     scope_label: "Namespace"
     count_capabilities: "Capabilities"
@@ -2995,7 +2943,6 @@ namespace:
     not_found: "Namespace not found (or deleted)."
 release:
   title: Installation detail
-  subtitle: 'One installation: what it installed, plus the latest receipt and its dependencies'
   back: Back to playbook
   loading: Loading…
   release_word: installation
@@ -3061,7 +3008,6 @@ site:
     entries: Common pages
 orphans:
   title: Stuck tasks
-  subtitle: Tasks that stay pending in the window, with the node-level reason they cannot land.
   window: Window
   win_2m: Last 2 minutes
   win_10m: Last 10 minutes

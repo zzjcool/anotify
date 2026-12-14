@@ -27,7 +27,7 @@
 {{define "content"}}
 <div id="page-main"><div class="page c2-stack">
   <div class="page-head">
-    <div class="min-w-0"><h2 class="page-title">{{t "namespaces.v4.title"}}</h2><p class="page-sub">{{t "namespaces.v4.subtitle"}}</p></div>
+    <div class="min-w-0"><h2 class="page-title">{{t "namespaces.v4.title"}}</h2></div>
     <div class="page-actions">
       <button id="ns-create" class="btn btn-primary" type="button" data-palette-create>{{t "namespaces.v4.create"}}</button>
       <button id="ns-refresh" class="btn btn-ghost" type="button" data-palette-refresh>{{t "namespaces.v4.refresh"}}</button>
@@ -64,7 +64,7 @@
 <script>
 (() => {
   const A = Anotify, $ = id => document.getElementById(id), t = (key, vars, fallback) => A.t('namespaces.v4.' + key, vars, fallback), NL = window.AnotifyNamespaceList;
-  A.mountLayout({ active: 'namespaces', title: t('title'), subtitle: t('subtitle'), scopeLevel: 'deployment' }); // #573：列表本身是部署级的 ⇒ 侧栏给静态徽标，不再给点了什么都不变的切换器
+  A.mountLayout({ active: 'namespaces', title: t('title'), scopeLevel: 'deployment' }); // #573：列表本身是部署级的 ⇒ 侧栏给静态徽标，不再给点了什么都不变的切换器
   const make = (tag, cls, text) => { const el = document.createElement(tag); if (cls) el.className = cls; if (text != null) el.textContent = text; return el; };
   const NS_SKEL = Array.from($('ns-list').children);
   const NS_EMPTY_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h7l2 3h9v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3 7V5a2 2 0 0 1 2-2h4l2 2"/></svg>';

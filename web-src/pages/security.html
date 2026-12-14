@@ -571,12 +571,11 @@
 {{end}} {{define "content"}}
 <div id="page-main">
   <div class="page">
-    <!-- 页头：标题 + 一句说明 + 页级动作。页面里不出现 h1 —— 全站唯一的 h1 在顶栏
-         （契约 §2 / §10-C1）。`.page-sub` 全页只出现一次。 -->
+    <!-- 页头：标题 + 页级动作。页面里不出现 h1 —— 全站唯一的 h1 在顶栏
+         （契约 §2 / §10-C1）。 -->
     <div class="page-head">
       <div class="min-w-0">
         <h2 class="page-title">{{t "security.title"}}</h2>
-        <p class="page-sub">{{t "security.intro"}}</p>
       </div>
       <div class="page-actions">
         {{/* #376：页头只留 1 主（本机）+ 1 次（新设备），文案不再教“点右上角”。
@@ -2435,7 +2434,6 @@
     active: "security",
     scopeLevel: "deployment",
     title: t("security.title", "安全与登录"),
-    subtitle: t("security.subtitle", "Passkey · 密码 · 会话 · 恢复码"),
   });
   loadPasskeys();
   loadSessions();

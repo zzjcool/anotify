@@ -328,18 +328,10 @@
 {{define "content"}}
 <div id="page-main">
   <div class="page">
-    <!-- 页头：标题 + 一句说明 + 页级动作。内容里不出现 h1（顶栏那个是全站唯一的 h1）。
-         副标题类全页只出现这一次，mountLayout 检测到它就不再重复画顶栏副标题。 -->
+    <!-- 页头：标题 + 页级动作。内容里不出现 h1（顶栏那个是全站唯一的 h1）。 -->
     <div class="page-head">
       <div class="min-w-0">
         <h2 class="page-title">{{t "keys.title"}}</h2>
-        <!-- #385：副标题在 390 下原本折成 4 行（~168px 页头），把第一行 Key 挤到
-             587px。这里只留「Agent 用哪条接口上报」这一句（≤2 行），
-             安全提示（只展示一次 / 只存哈希）本来就在下方「Key 的安全实践」卡里
-             逐条写着，不是丢失而是去重；悬停仍能看到被收起的整句。 -->
-        <p class="page-sub" title="{{t "keys.desc_tip"}}">
-          {{t "keys.desc_prefix"}}<code class="kx-inline-code">POST /v1/namespaces/{namespace}/events</code>{{t "keys.desc_suffix"}}
-        </p>
       </div>
       <div class="page-actions">
         <a href="cli-auth.html" class="btn btn-ghost">
@@ -1145,7 +1137,6 @@
         active: "keys",
         scopeLevel: "deployment",
         title: t("keys.title", "API Keys"),
-        subtitle: t("keys.subtitle", "Agent 用它上报通知"),
       });
       /* #377：搜索只在已加载的页上本地过滤；加载更多翻下一页。 */
       $("keys-search").addEventListener("input", (event) => {

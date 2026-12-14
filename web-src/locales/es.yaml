@@ -78,7 +78,6 @@ common:
   resource_version_required: 'La página está desactualizada; actualiza e inténtalo de nuevo'
   brand:
     name: Anotify
-    tagline: Notifica cuando tu agente termina
   notfound:
     title: 'No se encontró: {kind} «{name}»'
     title_plain: 'No se encontró: {kind}'
@@ -104,9 +103,7 @@ common:
     orphans: Tareas bloqueadas
     events: Flujo de eventos
     capabilities: Capacidades
-    capabilities_hint: script a ejecutar
     playbooks: "Playbooks"
-    playbooks_hint: paquete de pasos
     nodes: Nodos
     namespaces: Espacios de nombres
     keys: API Keys
@@ -122,7 +119,6 @@ common:
     admin_section: Admin
     admin: Consola Admin
     sources: Orígenes
-    sources_hint: entrada de eventos
   lang:
     label: Idioma
     switcher_label: Cambiar idioma
@@ -153,8 +149,8 @@ common:
     deployment: Self-hosted · Espacio principal
     not_connected: Sin conexión
   footer:
-    copyright: Anotify · Licencia MIT · Self-hosted · Tus datos solo en tu servidor
-    login_copyright: © 2026 Anotify · Licencia MIT · Solo Passkey
+    copyright: Anotify · Licencia MIT
+    login_copyright: © 2026 Anotify · Licencia MIT
   time:
     just_now: ahora mismo
     never: Nunca usado
@@ -222,16 +218,6 @@ common:
     reason: Motivo del fallo
 index:
   title: Resumen
-  subtitle: El flujo de eventos de un vistazo
-  greeting:
-    fallback_name: tú
-    default: Hola
-    late_night: Trabajando tarde
-    morning: Buenos días
-    afternoon: Buenas tardes
-    evening: Buenas noches
-    with_name: '{greeting}, {name}'
-  loading: Cargando estadísticas de eventos…
   recovery_lost:
     title: Aún no guardaste tus códigos de recuperación
     body: El texto plano de los códigos se muestra una sola vez y este navegador no tiene registro de que los guardaras. Si ya los habías generado antes, regenerarlos invalida los anteriores de inmediato.
@@ -325,8 +311,6 @@ index:
       3. Sigue el ejemplo de docs.html#agent para reportar un evento al terminar el Agent
 
       '
-  summary: '{total} eventos en total · {today} hoy.'
-  summary_load_failed: Los datos no están disponibles ahora — vuelve a intentarlo.
   flow:
     title: Última traza
     subtitle: Las capacidades por las que pasó este evento
@@ -524,15 +508,12 @@ task:
 login:
   title: Iniciar sesión
   welcome: Bienvenido de nuevo a
-  subtitle: Passkey en un toque · o con contraseña
   tab:
     login: Entrar
     signup: Registrarse
     label: Entrar o registrarse
   login:
-    hint: Toca el botón para entrar con un Passkey (Face ID / huella / llave de dispositivo) en este equipo. No necesitas nombre de usuario.
     button: Entrar con Passkey
-    security_note: Huella / Face ID / llave · Resistente a phishing
   password:
     or: o
     toggle: Entrar con contraseña
@@ -550,8 +531,6 @@ login:
     success: Sesión iniciada — entrando al espacio…
   signup:
     title: Crea tu cuenta de <em>Anotify</em>
-    subtitle: Regístrate con Passkey o usuario + contraseña — unos 30 segundos
-    lede: Tras registrarte, sabrás al instante cuándo termina tu agent
     username_label: Elige un nombre de usuario
     username_placeholder: Ponte un nombre
     username_hint: '2–32 caracteres: letras, dígitos, _ -. (sin símbolos en los extremos)'
@@ -596,8 +575,6 @@ login:
     err_empty: Introduce el usuario y el código de recuperación.
     err_failed: '{msg}'
     success: Sesión iniciada — añade un Passkey en este dispositivo pronto…
-  first_run:
-    hint: "¿Primera vez en este hub? Regístrate primero: si es la primera cuenta del hub, pasará a ser administradora automáticamente."
 
   codes:
     title: Guarda tus códigos de recuperación
@@ -608,10 +585,6 @@ login:
     warn: Es la única vez que se muestran. Sin ellos, si pierdes todos los dispositivos con Passkey no podrás entrar.
     ack: He guardado estos códigos de recuperación
     ack_required: Guarda tus códigos y marca la casilla para continuar.
-  trust:
-    data_local: Tus datos solo en tu servidor
-    webauthn: Estándar WebAuthn
-    no_third_party: Sin cuentas de terceros
   status:
     offline: 'No se puede conectar al servidor. Verifica que esté en ejecución y reintenta.'
     server_error: 'Error del servidor (HTTP 5xx). Reintenta más tarde o revisa el log.'
@@ -635,10 +608,6 @@ login:
     need_username_short: Por favor elige un usuario primero.
 keys:
   title: API Keys
-  subtitle: Los agentes las usan para reportar notificaciones
-  desc_prefix: Los agentes llevan una Key para llamar a
-  desc_suffix: y reportar notificaciones.
-  desc_tip: La Key se muestra completa una sola vez al crearla; el servidor solo guarda un hash — guárdala de inmediato (ver "Buenas prácticas" abajo).
   create_button: Nueva Key
   cli_auth_entry: Autorización de dispositivo CLI
   api_endpoint: Endpoint de reporte
@@ -716,8 +685,6 @@ keys:
   emptyTitle: 'Aún no hay claves de API'
 security:
   title: Seguridad y acceso
-  subtitle: Passkey · Contraseña · Sesiones · Códigos de recuperación
-  intro: 'Gestiona todo sobre quién eres: credenciales Passkey, contraseña, sesiones de acceso y códigos de recuperación. Es un eje distinto de a dónde van los eventos (capacidades y fuentes).'
   add_passkey: Añadir Passkey
   stepup_body: 'Introduce tu contraseña actual para confirmar que eres tú.'
   passkey:
@@ -800,7 +767,6 @@ security:
     nudge_body: Añade pronto un Passkey en este dispositivo para no depender de los códigos.
     nudge_action: Añadir Passkey en este dispositivo
     nudge_dismiss: Entendido
-  concept:
   unnamed_passkey: Passkey sin nombre
   unknown_device: Dispositivo desconocido
   credential: Credencial
@@ -845,7 +811,6 @@ security:
     revoke_failed: 'Error al revocar: {msg}'
 docs:
   title: Documentación de integración
-  subtitle: Reportes de Agent · eventos · cadenas de tareas
   toc_heading: En esta página
   table:
     method: Método
@@ -990,7 +955,6 @@ cliauth:
   back_home: 'Volver al resumen'
   entry:
     heading: Introduce el código de autorización
-    sub: Tras ejecutar el script de inicio de sesión en tu terminal, introduce el código de 10 caracteres que aparece allí.
     code_label: Código de autorización de 10 caracteres que aparece en tu terminal
     placeholder: XXXXX-XXXXX
     hint: Válido durante 10 minutos · No distingue mayúsculas · Sin caracteres ambiguos como 0/O o 1/I
@@ -1081,7 +1045,6 @@ passkeyenroll:
     approve_only: La credencial solo se crea tras aprobar en el dispositivo con sesión iniciada
   entry:
     heading: Introduce el código de registro
-    sub: Tras iniciar el registro en «Seguridad e inicio de sesión» en un dispositivo con sesión iniciada, introduce el código de 10 caracteres que allí aparece.
     code_label: Código de registro de 10 caracteres que aparece en el otro dispositivo
     continue: Continuar
     busy: Buscando la sesión…
@@ -1144,7 +1107,6 @@ admin:
     group_danger: "Acciones peligrosas"
     group_danger_note: "Guardar la retención cambia de verdad el ciclo de vida de los datos: los eventos / tareas / artefactos fuera de la nueva ventana se eliminan y no se pueden recuperar; 0 los conserva para siempre (el disco solo crece). Revisa la ventana y el impacto antes de guardar."
     yaml_view: "Documento actual"
-  subtitle: Resumen del sistema y gestión de usuarios
   loading: Cargando…
   top_users: Usuarios más activos
   success: Hecho
@@ -1273,8 +1235,6 @@ events:
 
 caps:
   title: 'Capacidades'
-  sidebar: 'Se crean aquí, se ejecutan en los nodos'
-  subtitle: 'Una capacidad declara tres cosas: qué recibe (params), a quién se lo entrega (next) y cómo se ejecuta (run). Todo se ejecuta en los nodos.'
   new: 'Nueva capacidad'
   refresh: 'Actualizar'
   search: 'Buscar'
@@ -1648,7 +1608,6 @@ prune:
   budget: este trace superó su presupuesto de tareas
 nodes:
   title: Nodos
-  subtitle: 'Un nodo sabe cómo ejecutar una capacidad; el hub solo le dice qué hacer.'
   refresh: Actualizar
   loading: Cargando nodos…
   empty: "Todavía no hay nodos en este espacio de nombres. Registra el primero."
@@ -1754,7 +1713,6 @@ nodes:
   v4:
     copy: "Copiar"
     title: "Nodos"
-    subtitle: "Registrar nodos · estado en línea y configuración · editar por nodo"
     register: "Registrar nodo"
     name: "Nombre del nodo"
     cancel: "Cancelar"
@@ -1961,7 +1919,6 @@ nodes:
     tasks_ns: "{ns}: tareas ejecutadas en este nodo"
     batch_hint: "Edite cada nodo. El API por lotes es atómico por nodo y permite éxito parcial."
 
-    node_subtitle: 'Este nodo: estado de conexión, capacidades en marcha y configuración'
     yaml_title: "YAML del nodo (apiVersion anotify/v1 · kind Node)"
     yaml_view: "Documento actual"
     yaml_edit: 'Editar YAML'
@@ -2147,13 +2104,9 @@ sources:
   confirm_delete: "Esto no se puede deshacer. ¿Eliminar «{n}»?"
   delete_failed: "Error al eliminar"
   title: Orígenes
-  subtitle: 'Una capacidad dice qué se puede hacer; un origen, cuándo empezar, y produce los eventos.'
   new: Nuevo origen
   refresh: Actualizar
   empty: Crea un origen para recibir los cambios del exterior.
-  explain:
-    title: 'Orígenes vs. capacidades: '
-    body: 'Una capacidad responde «qué se puede hacer»: los nodos la declaran y el hub le despacha tareas. Un origen responde «cuándo empezar»: tiene configuración, produce eventos y no hace trabajo por sí misma. Por eso un origen no necesita destinos: las capacidades que eliges aquí son sus destinos.'
   kind:
     cron: Temporizador
     webhook: Webhook
@@ -2501,7 +2454,6 @@ pb:
     create_source: Crear origen
 
   v4:
-    subtitle: "Playbooks autocontenidos: guardar, renderizar, simular e instalar. Sin despliegue automático."
     import: "Importar playbook"
     package_hint: "Todos los archivos de capacidades y fuentes referenciados deben estar dentro del playbook."
     input_kind: "Entrada del playbook"
@@ -2532,7 +2484,6 @@ pb:
     count_matched: "{k} coincidencias"
     search_scope: "La búsqueda solo recorre los {n} elementos cargados"
     duplicate_files: "Rutas duplicadas; elija un directorio que conserve las rutas relativas."
-    detail_hint: 'Instalar solo añade: no sobrescribe capacidades ni orígenes existentes.'
     checkup: "Chequeo: conditions / items"
     values: "Valores de instalación"
     release: "Nombre de la instalación (release)"
@@ -2838,7 +2789,6 @@ paging:
 
 source_detail:
   title: 'Detalle del origen'
-  sub: 'Vista de solo lectura: identidad, configuración y campos, destinos, recibos recientes y YAML en bruto. Para cambiar algo usa "Editar origen" arriba a la derecha.'
   refresh: 'Actualizar'
   basic: 'Datos básicos'
   definition: 'Configuración y campos'
@@ -2924,7 +2874,6 @@ source_detail:
 namespaces:
   v4:
     title: "Espacios de nombres"
-    subtitle: "El único límite de aislamiento fuerte: capacidades, fuentes, eventos y tareas se separan por él; las vars por defecto viven aquí."
     refresh: "Actualizar"
     empty: "Todavía no hay espacios de nombres."
     empty_hint: Crea uno para aislar capacidades, orígenes, eventos y tareas por espacio de nombres.
@@ -2957,7 +2906,6 @@ namespaces:
 namespace:
   v4:
     title: "Espacio de nombres"
-    subtitle: "Vars por defecto · vars efectivas por nodo"
     back: "Volver a espacios de nombres"
     scope_label: "Espacio de nombres"
     count_capabilities: "Capacidades"
@@ -2995,7 +2943,6 @@ namespace:
     not_found: "El espacio de nombres no existe (o fue eliminado)."
 release:
   title: Detalle de la instalación
-  subtitle: 'Una instalación: qué instaló, más el último recibo y sus dependencias'
   back: Volver al playbook
   loading: Cargando…
   release_word: instalación
@@ -3061,7 +3008,6 @@ site:
     entries: Páginas frecuentes
 orphans:
   title: Tareas atascadas
-  subtitle: Tareas que siguen pendientes en la ventana, con el motivo a nivel de nodo que impide ejecutarlas.
   window: Ventana
   win_2m: Últimos 2 minutos
   win_10m: Últimos 10 minutos

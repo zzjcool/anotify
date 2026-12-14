@@ -8,7 +8,7 @@
          ------------------------------------------------------------
          八个状态全部预渲染，JS 只切 hidden/.flex（showState 按 id 遍历 STATES，
          并把焦点交给该 section 的 .state-title）。组件一律用 web/ui.css 的共享类
-         （.card/.btn/.status-badge/.field-error/.dot/.page-head/.page-sub），这里
+         （.card/.btn/.status-badge/.field-error/.dot/.page-head），这里
          只留本页独有的骨架与一处动效。
          颜色只来自 web/tokens.css —— 亮主题下这些规则也要读得清，所以这里不再有
          硬编码色值（含白 alpha）与 Tailwind 的调色板类（白/各种灰蓝的写死色阶）。 */
@@ -461,7 +461,6 @@
             <h1 class="state-title page-title" tabindex="-1">
               {{t "cliauth.entry.heading"}}
             </h1>
-            <p class="page-sub">{{t "cliauth.entry.sub"}}</p>
           </div>
 
           <div class="card state-card">

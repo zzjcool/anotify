@@ -5972,6 +5972,51 @@ test('#1085 选择器：已处于全部模式时点「全部命名空间」保�
   } finally { for (const id of h.timers) clearInterval(id); }
 });
 
+test('#1220 顶栏/页脚：副标题与“分组”两个通道都不再渲染，只留页面名与一句版权', async () => {
+  const h = await layoutHarness();
+  try {
+    h.run.A.mountLayout({ active: 'index', title: '总览', subtitle: '事件流一览' });
+    const shell = h.ids.get('app-shell');
+    assert.ok(shell, '外壳已挂载');
+    const cls = (n) => String(n.className || '').split(/\s+/);
+    const topbar = b2Find(shell, n => cls(n).includes('app-topbar'))[0];
+    assert.ok(topbar, '顶栏已挂载');
+    assert.equal(b2Find(topbar, n => cls(n).includes('app-topbar-sub')).length, 0, '顶栏不再有副标题（传了 subtitle 也不渲染）');
+    assert.equal(b2Find(topbar, n => cls(n).includes('app-topbar-group') || cls(n).includes('app-topbar-sep')).length, 0, '顶栏不再用一行小字重复侧栏分组');
+    assert.equal(b2Find(topbar, n => String(n.tagName).toLowerCase() === 'h1').map(n => String(n.textContent)).join(), '总览', '顶栏 h1 就是页面名');
+    const crumbText = String(h.ids.get('scope-crumb').textContent ?? '');
+    assert.equal(crumbText.includes('·'), false, '范围锚点不再与分组名拼成「分组 · 范围」');
+    const footer = b2Find(shell, n => cls(n).includes('app-footer'))[0];
+    assert.ok(footer, '页脚已挂载');
+    assert.equal(String(footer.textContent), 'Anotify · MIT License', '页脚只剩版权与许可，不再附标语');
+  } finally { for (const id of h.timers) clearInterval(id); }
+});
+
+test('#1220 通道不再长回来：页面没有 .page-sub，首页标题是常量页面名，页脚四语言一致', () => {
+  const pagesDir = path.join(ROOT, 'web-src/pages');
+  const offenders = [];
+  for (const name of readdirSync(pagesDir).filter(f => f.endsWith('.html'))) {
+    const text = readFileSync(path.join(pagesDir, name), 'utf8');
+    if (/class\s*=\s*"[^"]*\bpage-sub\b/.test(text)) offenders.push(name);
+    if (/\bclass\s*:\s*["'][^"']*\bpage-sub\b/.test(text)) offenders.push(name + '(el)');
+  }
+  assert.deepEqual(offenders, [], '21 页的 .page-sub（含运行时拼的那四处）全部删除');
+  const partials = readFileSync(path.join(ROOT, 'web/partials.js'), 'utf8');
+  assert.equal(/\bapp-topbar-sub\b/.test(partials), false, 'partials.js 不再生成顶栏副标题');
+  assert.equal(/\bsubtitle\b/i.test(partials), false, 'mountLayout 不再有 subtitle 选项（否则删页面只会把副标题挪到顶栏）');
+  const index = readFileSync(path.join(pagesDir, 'index.html'), 'utf8');
+  assert.equal(/id="greeting"|summary-line/.test(index), false, '首页标题是常量页面名，不再有问候语与摘要行');
+  assert.match(index, /<h2 class="page-title">\{\{t "index\.title"\}\}<\/h2>/, '首页 h2 渲染 index.title');
+  const want = { 'zh-CN': 'Anotify · MIT License', en: 'Anotify · MIT License', ja: 'Anotify · MIT License', es: 'Anotify · Licencia MIT' };
+  for (const [lang, text] of Object.entries(want)) {
+    const yaml = readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8');
+    const line = yaml.split('\n').find(l => /^\s+copyright: /.test(l));
+    assert.equal(line.trim(), `copyright: ${text}`, `${lang} 页脚不能把标语再加回来`);
+    const login = yaml.split('\n').find(l => /^\s+login_copyright: /.test(l));
+    assert.equal(/私有化|Self-hosted|セルフホスト|datos solo|Passkey/.test(login), false, `${lang} 登录页脚同样只留版权与许可`);
+  }
+});
+
 test('#1085 orphans: ?namespace=* 原样进请求，布局画成全部命名空间；单 ns / 裸 URL 行为不变', async () => {
   const layouts = [];
   const orphanPage = (search, options) => b2Page('orphans', search, run => {
@@ -10875,11 +10920,9 @@ test('S1 nav IA: observe/resources/credentials headers are disclosure buttons an
       assert.equal(hidden.length, rememberedHidden, 'only remembered folded groups hide their links');
       assert.deepEqual(groupLinks.map(l => l.length), [3, 5, 3], 'observe 3 / execution resources 5 / credentials and account 3');
       assert.equal(groupLinks[1].slice(-1)[0].getAttribute('href'), 'namespaces.html', 'namespace management stays in the execution resources group');
-      const hinted = links.filter(a => a.children.length === 3 && String(a.children[2].className || '').split(/\s+/).includes('side-link-hint'));
-      assert.equal(hinted.length, 3, 'source / capability / playbook links carry a visible gloss (#1118)');
-      assert.ok(links.every(a => a.children.length === 2 || hinted.includes(a)), 'every link stays icon then label, at most one gloss after it');
-      assert.ok(hinted.every(a => !a.children[2].children.length && String(a.children[2].textContent).trim().length > 0), 'the gloss is a single leaf text span');
-      assert.ok(hinted.every(a => String(a.getAttribute('data-tip')).includes(String(a.children[2].textContent))), 'collapsed title carries the gloss, not just the name again');
+      assert.ok(links.every(a => a.children.length === 2), 'every link stays icon then label, no second line of gloss');
+      assert.ok(links.every(a => !String(a.children[1].className || '').split(/\s+/).includes('side-link-hint')), 'the removed gloss channel does not survive on the label node');
+      assert.ok(links.every(a => String(a.getAttribute('data-tip')) === String(a.children[1])), 'collapsed title is the page name itself, not a gloss');
       assert.ok(links.every(a => (a.getAttribute('data-label') || '').length > 0), 'collapsed-tip fallback carries a label for every link');
     } finally { for (const id of timers) clearInterval(id); }
   }
