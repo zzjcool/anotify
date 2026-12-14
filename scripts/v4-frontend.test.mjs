@@ -5943,6 +5943,96 @@ test('#1232 capability: 条件行不再同值两次——正常态只出现一�
   assert.equal(b2Text(badBody).includes('不满足 不满足'), false, '异常态也不得同值两次');
 });
 
+test('#1233 playbooks: 条目按能力/源分组只写一次标题，行内只留 name@rev，正常态不渲染状态词', async () => {
+  const has = (node, cls) => String(node?.className || '').split(/\s+/).includes(cls);
+  const zh = () => Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const normal = await b2Page('playbooks', '?namespace=default', async run => {
+    await pbCreate(run.req);
+    const installed = await pbAction(run.req, 'install');
+    assert.equal(installed.status, 200, JSON.stringify(installed.body));
+    run.sandbox.AnotifyI18n = zh();
+  });
+  const card = b2Find(normal.get('pb-grid'), n => has(n, 'pb-card') && n.dataset.slug === 'project-chain')[0];
+  assert.ok(card, 'project-chain 卡片必须渲染');
+  const box = b2Find(card, n => has(n, 'pb-items'))[0];
+  assert.ok(box, '条目容器 .pb-items 必须存在');
+  const groups = b2Find(box, n => has(n, 'pb-item-group'));
+  assert.deepEqual(groups.map(g => g.getAttribute('data-kind')), ['capability', 'source'], '条目按能力/源分组');
+  const titles = b2Find(box, n => has(n, 'pb-item-group-title'));
+  assert.deepEqual(titles.map(n => b2Text(n).trim()), ['能力', '源'], '分组标题各出现一次');
+  const tokens = b2Text(box).split(/\s+/).filter(Boolean);
+  assert.equal(tokens.filter(tok => tok === '能力').length, 1, '「能力」只作为分组标题出现一次');
+  assert.equal(tokens.filter(tok => tok === '源').length, 1, '「源」只作为分组标题出现一次');
+  assert.equal(tokens.includes('正常'), false, '正常态不渲染状态词');
+  const rows = b2Find(box, n => has(n, 'pb-item'));
+  assert.equal(rows.length, 3, '安装后 2 个能力 + 1 个源共 3 行');
+  const refs = rows.map(row => b2Text(row).trim());
+  assert.deepEqual(refs, ['a-review@1', 'a-fixer@1', 'a-push'], '行内只留 name@rev');
+  for (const group of groups) {
+    const kind = group.getAttribute('data-kind');
+    const groupRows = b2Find(group, n => has(n, 'pb-item'));
+    assert.ok(groupRows.length > 0, '分组扫描面不能为空: ' + kind);
+    for (const row of groupRows) {
+      assert.equal(row.getAttribute('data-kind'), kind, '行与分组 kind 对齐');
+      assert.equal(row.getAttribute('data-state'), 'ok', '正常态 data-state 仍暴露为 ok');
+      assert.equal(has(row, 'is-abnormal'), false, '正常行不带异常标记');
+      assert.equal(b2Find(row, n => has(n, 'pb-item-kind')).length, 0, '行内不再重复 kind 标签');
+      assert.equal(b2Find(row, n => has(n, 'pb-item-state')).length, 0, '正常行不渲染状态词');
+      assert.equal(b2Find(row, n => has(n, 'badge')).length, 0, '行内不再画状态胶囊');
+    }
+  }
+
+  const abnormal = await b2Page('playbooks', '?namespace=default', async run => {
+    await pbCreate(run.req);
+    await pbAction(run.req, 'install');
+    for (const node of run.Mock.state.nodes) node.connected = false;
+    run.sandbox.AnotifyI18n = zh();
+  });
+  const badCard = b2Find(abnormal.get('pb-grid'), n => has(n, 'pb-card') && n.dataset.slug === 'project-chain')[0];
+  const badBox = b2Find(badCard, n => has(n, 'pb-items'))[0];
+  const badCapRows = b2Find(badBox, n => has(n, 'pb-item') && n.getAttribute('data-kind') === 'capability');
+  assert.equal(badCapRows.length, 2, '能力行扫描面不能为空');
+  for (const row of badCapRows) {
+    assert.equal(has(row, 'is-abnormal'), true, '异常行带左侧 2px 色条');
+    const stateWord = b2Find(row, n => has(n, 'pb-item-state'))[0];
+    assert.ok(stateWord, '异常行渲染状态词');
+    assert.equal(b2Text(stateWord).trim(), '无可用节点', '异常状态词取 item_state 译文');
+  }
+  const okSource = b2Find(badBox, n => has(n, 'pb-item') && n.getAttribute('data-kind') === 'source')[0];
+  assert.ok(okSource, '源行必须存在');
+  assert.equal(has(okSource, 'is-abnormal'), false, '正常源行不带异常标记');
+  assert.equal(b2Find(okSource, n => has(n, 'pb-item-state')).length, 0, '正常源行不渲染状态词');
+  const css = pageStyleCss('web-src/pages/playbooks.html');
+  assert.match(cssRuleBodies(css, '.pb-item.is-abnormal')[0] || '', /border-left\s*:\s*2px\s+solid/, '异常行用左侧 2px 色条区分');
+  assert.match(cssRuleBodies(css, '.pb-item-state')[0] || '', /var\(--pill-warn-fg\)/, '异常状态词用警示色');
+});
+
+test('#1233 task: 任务输入参数只在区块 h3 出现一次，折叠条与代码块头部不再重复', async () => {
+  const has = (node, cls) => String(node?.className || '').split(/\s+/).includes(cls);
+  const zh = () => Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const page = await b2Page('task', '?namespace=default&id=tsk_mock_2', ({ sandbox }) => { sandbox.AnotifyI18n = zh(); });
+  const host = page.get('task-params');
+  assert.ok(host, '#task-params 区块必须存在');
+  const content = page.get('msg-content');
+  const hits = b2Find(content, n => String(n.textContent || '').includes('任务输入参数'));
+  assert.equal(hits.length, 1, '「任务输入参数」只出现一次: ' + hits.map(n => n.tagName).join(','));
+  assert.equal(hits[0].tagName, 'H3', '唯一一处是区块 h3');
+  const summary = b2Find(host, n => n.tagName === 'SUMMARY')[0];
+  assert.ok(summary, '参数原始 JSON 折叠条必须存在');
+  assert.equal(b2Text(summary).includes('任务输入参数'), false, '折叠条右侧不再重复「任务输入参数」: ' + b2Text(summary));
+  const heads = b2Find(host, n => has(n, 'code-head'));
+  assert.ok(heads.length >= 1, '代码块头部扫描面不能为空');
+  for (const head of heads) {
+    assert.equal(b2Text(head).includes('任务输入参数'), false, '代码块头部不再重复「任务输入参数」: ' + b2Text(head));
+  }
+});
+
 test('#1063 events: ?namespace=* 跨 ns 读；单 ns 行为不变', async () => {
   const all = await b2Page('events', '?namespace=*');
   const call = all.calls.filter(c => String(c.url).includes('/console/events')).at(-1);
