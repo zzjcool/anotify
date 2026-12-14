@@ -14,13 +14,6 @@
   .nd-k { font-size: 11px; line-height: 1.4; color: var(--faint); }
   .nd-v { margin: 0; font-size: 13px; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
   .nd-v.is-unknown { color: var(--muted); }
-  .devf { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-1); margin-top: 12px; min-width: 0; }
-  .devf > summary { display: flex; align-items: center; gap: 6px; padding: 8px 12px; font-size: 12px; line-height: 1.5; color: var(--muted); cursor: pointer; list-style: none; }
-  .devf > summary::-webkit-details-marker { display: none; }
-  .devf > summary::before { content: "▸"; color: var(--faint); font-size: 11px; }
-  .devf[open] > summary::before { content: "▾"; }
-  .devf > summary:hover { color: var(--text); }
-  .devf-body { display: grid; gap: 10px; padding: 0 12px 12px; min-width: 0; }
   .nst-row { cursor: pointer; }
   .nst-row:hover { background: var(--surface-2); }
   .nst-row[aria-selected="true"] { background: var(--surface-2); }
@@ -35,12 +28,12 @@
   .ns-count.is-static:hover { color: var(--muted); }
   .ns-scope { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .ns-scope .select { max-width: 240px; }
-  .ns-adv { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-1); min-width: 0; }
-  .ns-adv > summary { display: flex; align-items: center; gap: 8px; padding: 12px 16px; font-size: 13px; font-weight: 600; color: var(--text); cursor: pointer; list-style: none; }
+  .ns-adv { min-width: 0; }
+  .ns-adv > summary { display: flex; align-items: center; gap: 8px; padding: 8px 0; font-size: 13px; font-weight: 600; color: var(--text); cursor: pointer; list-style: none; }
   .ns-adv > summary::-webkit-details-marker { display: none; }
   .ns-adv > summary::before { content: "▸"; color: var(--faint); font-size: 11px; }
   .ns-adv[open] > summary::before { content: "▾"; }
-  .ns-adv-body { display: grid; gap: 16px; padding: 0 16px 16px; min-width: 0; }
+  .ns-adv-body { display: grid; gap: 16px; padding: 0 0 0 14px; min-width: 0; }
 </style>
 {{end}}
 {{define "content"}}

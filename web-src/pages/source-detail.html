@@ -19,7 +19,7 @@
 .sd-sec:not(:first-child){border-top:1px solid var(--line);padding-top:12px}
 .sd-sec-title{font-size:12.5px;font-weight:600;letter-spacing:.01em;color:var(--text)}
 .sd-badges{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
-.sd-warn{display:grid;gap:6px;padding:8px 10px;border:1px solid color-mix(in srgb, var(--warn) 42%, transparent);border-radius:var(--r-sm);background:var(--warn-soft);color:var(--pill-warn-fg);min-width:0}
+.sd-warn{display:grid;gap:6px;padding:2px 0 2px 10px;border-left:2px solid var(--warn);color:var(--pill-warn-fg);min-width:0}
 .sd-warn-row{font-size:12px;line-height:1.5;overflow-wrap:anywhere}
 /* 事实网格：label/value 严格成对，窄屏自动落成一列 */
 .sd-kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:10px 18px;margin:0}
@@ -28,7 +28,7 @@
 .sd-v{margin:0;font-size:13px;line-height:1.45;color:var(--text);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .sd-v.is-muted{color:var(--muted)}
 .sd-pre{margin:0;padding:8px 10px;max-height:14rem;overflow:auto;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface-2);color:var(--text);font-size:11.5px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
-.sd-target{display:grid;gap:8px;padding:12px;border:1px solid var(--line);border-radius:var(--r-md);min-width:0}
+.sd-target{display:grid;gap:8px;min-width:0}
 .sd-sub-title{font-size:11.5px;font-weight:600;color:var(--muted);margin-top:2px} /* 拉取区块：配置/状态两段小标题、URL 行（长 url 折行 + 复制）与游标行（截断 + title 全文） */
 .sd-copyline{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
 .sd-cursor{display:inline-block;max-width:100%;overflow-wrap:anywhere}
@@ -44,22 +44,22 @@
    只有一处原始视图：YAML（脱敏后的 config 是它的子集，不再单独给折叠块）。
    每条规则单独一行、类名放在行首：死类检测按「行首 .class」收内联 <style> 里
    定义的类，合并选择器（`.a,.b{`）里的第二个类会被当成没有定义。 */
-.src-raw{border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface-2);min-width:0}
-.src-raw>summary{display:flex;align-items:center;gap:6px;padding:6px 10px;font-size:11px;color:var(--muted);cursor:pointer;list-style:none}
+.src-raw{min-width:0}
+.src-raw>summary{display:flex;align-items:center;gap:6px;padding:6px 0;font-size:11px;color:var(--muted);cursor:pointer;list-style:none}
 .src-raw>summary::-webkit-details-marker{display:none}
 .src-raw>summary::before{content:"▸";color:var(--faint);font-size:11px}
 .src-raw[open]>summary::before{content:"▾"}
 .src-raw>summary:hover{color:var(--text)}
 .src-raw-hint{margin-left:auto;font-size:10.5px;color:var(--faint);text-align:right}
-.src-raw-body{display:grid;gap:6px;padding:0 10px 10px;min-width:0}
+.src-raw-body{display:grid;gap:6px;padding:0 0 0 12px;min-width:0}
 .src-raw .code-body{overflow-x:auto;max-height:20rem}
-.sd-audit{border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface-2);min-width:0}
-.sd-audit>summary{display:flex;align-items:center;gap:6px;padding:6px 10px;cursor:pointer;list-style:none}
+.sd-audit{min-width:0}
+.sd-audit>summary{display:flex;align-items:center;gap:6px;padding:6px 0;cursor:pointer;list-style:none}
 .sd-audit>summary::-webkit-details-marker{display:none}
 .sd-audit>summary::before{content:"▸";color:var(--faint);font-size:11px}
 .sd-audit[open]>summary::before{content:"▾"}
 .sd-audit>summary:hover>.sd-sec-title{color:var(--accent)}
-.sd-audit-body{display:grid;gap:6px;padding:0 10px 10px;min-width:0}
+.sd-audit-body{display:grid;gap:6px;padding:0 0 0 12px;min-width:0}
 .sd-audit-row{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;padding:4px 0;border-bottom:1px dashed var(--line);font-size:12px;color:var(--muted)}
 .sd-audit-row:last-child{border-bottom:0}
 .sd-audit-sep{color:var(--faint)}

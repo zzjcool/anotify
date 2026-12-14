@@ -166,19 +166,12 @@
       .nd-label { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
       .nd-label-unit { font-size: 11px; color: var(--faint); font-weight: 400; }
       .nd-tip { margin-top: 2px; }
-      .devf { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-1); margin: 12px 0; min-width: 0; }
-      .devf > summary { display: flex; align-items: center; gap: 6px; padding: 8px 12px; font-size: 12px; line-height: 1.5; color: var(--muted); cursor: pointer; list-style: none; }
-      .devf > summary::-webkit-details-marker { display: none; }
-      .devf > summary::before { content: "▸"; color: var(--faint); font-size: 11px; }
-      .devf[open] > summary::before { content: "▾"; }
-      .devf > summary:hover { color: var(--text); }
-      .devf-body { display: grid; gap: 10px; padding: 0 12px 12px; min-width: 0; }
       /* ===== 系统配置的分组（④）：标题 / 说明 / 危险操作分区 ===== */
       .sys-group { display: grid; gap: 8px; padding: 12px 0; border-top: 1px solid var(--line); min-width: 0; }
       .sys-group:first-of-type { border-top: 0; }
       .sys-group-title { margin: 0; font-size: 13px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
       .sys-group-note { margin: 0; font-size: 12px; line-height: 1.6; color: var(--muted); overflow-wrap: anywhere; }
-      .sys-danger { margin-top: 4px; padding: 12px; border: 1px solid color-mix(in srgb, var(--error) 38%, transparent); border-radius: var(--r-md); background: var(--error-soft); }
+      .sys-danger { margin-top: 4px; padding: 2px 0 2px 12px; border-left: 2px solid var(--error); }
       .sys-danger .sys-group-title { color: var(--pill-error-fg); }
       .sys-status-code { font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
       .system-yaml-pre { max-height: 320px; overflow: auto; margin: 0; }

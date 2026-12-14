@@ -43,14 +43,6 @@
   .nd-label-unit { font-size: 11px; color: var(--faint); font-weight: 400; }
   .nd-tip { margin-top: 2px; }
 
-  /* ---------- #374：开发者信息折叠（登记面板的手工路径复用同一套样式）---------- */
-  .devf { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-1); margin-top: 12px; min-width: 0; }
-  .devf > summary { display: flex; align-items: center; gap: 6px; padding: 8px 12px; font-size: 12px; line-height: 1.5; color: var(--muted); cursor: pointer; list-style: none; }
-  .devf > summary::-webkit-details-marker { display: none; }
-  .devf > summary::before { content: "▸"; color: var(--faint); font-size: 11px; }
-  .devf[open] > summary::before { content: "▾"; }
-  .devf > summary:hover { color: var(--text); }
-  .devf-body { display: grid; gap: 10px; padding: 0 12px 12px; min-width: 0; }
 
   @media (max-width: 760px) { .c2-grid { grid-template-columns: minmax(0,1fr); } }
   /* #377：本地搜索 + 「20 条 + 加载更多」 */
