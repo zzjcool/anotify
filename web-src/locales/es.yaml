@@ -328,7 +328,6 @@ scope:
   switcher_label: "Cambiar de espacio de nombres"
   section_ns: "Espacio de nombres"
   ns: "Espacio de nombres"
-  range_line: "Ámbito: {ns} · cambia en la barra lateral"
   none: "(sin espacios de nombres)"
   missing: "Todavía no hay un espacio de nombres definido"
   empty_hint: "Aún no hay espacios de nombres. Crea uno para empezar."
@@ -615,7 +614,6 @@ keys:
     actions: Acciones
   caption:
     my_keys: Mis API Keys
-  security:
   create:
     title: Nueva API Key
     subtitle: Ponle un nombre y elige sus permisos
@@ -977,9 +975,7 @@ cliauth:
     rejected_desc: La solicitud de autorización fue rechazada. Verifica los permisos seleccionados e inténtalo de nuevo.
     retry: Reintentar
   trust:
-    local: La autorización solo tiene efecto en tu servidor
     ttl: Los códigos caducan en 10 minutos
-    revoke: Las claves se pueden revocar en cualquier momento en API Keys
 passkeyenroll:
   title: Añadir una passkey en un dispositivo nuevo
   entry_button: Añadir en un dispositivo nuevo
@@ -1017,8 +1013,6 @@ passkeyenroll:
     via_code: por código
     requester_label: Origen
     sas_label: Código de emparejamiento
-  trust:
-    approve_only: La credencial solo se crea tras aprobar en el dispositivo con sesión iniciada
   entry:
     heading: Introduce el código de registro
     code_label: Código de registro de 10 caracteres que aparece en el otro dispositivo
@@ -1186,7 +1180,6 @@ events:
   v4:
     dedup: "El ID de entrega deduplica durante la retención de 30 días; aceptar no garantiza éxito posterior."
     refresh: "Actualizar"
-    scope_line: "Ámbito: {ns} · cámbialo en la barra lateral"
     source: "Objeto / fuente"
     limit: "Tamaño de página"
     filters: "Filtros"
@@ -2729,7 +2722,6 @@ shell:
 dev:
   summary: 'Información para desarrolladores'
   instance: 'Ranura {n}'
-  hint: 'Campos internos del protocolo; solo para diagnóstico, no hacen falta en el uso diario.'
   copy: 'Copiar'
   raw: 'Ver JSON original'
   event_id: 'ID de evento'

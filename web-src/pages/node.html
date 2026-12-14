@@ -296,7 +296,7 @@
   function devFields(id, rows) {
     const box = make('details', 'devf'); if (id) box.id = id;
     const sum = make('summary');
-    sum.append(make('span', null, dev('summary')), make('span', 'devf-hint', dev('hint')));
+    sum.append(make('span', null, dev('summary')));
     const body = make('div', 'devf-body'), dl = make('dl', 'devf-kv');
     for (const [key, value] of rows) {
       const cell = make('div', 'devf-pair');

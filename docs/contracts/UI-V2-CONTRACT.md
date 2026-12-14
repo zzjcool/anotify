@@ -227,7 +227,7 @@ make fe                             # 指纹 → internal/server/dist（e2e 用�
 - **标题重复**：顶栏 h1 与页面 `.page-title` 文案相同属**刻意**（上下文标签 + 页面标题），不算缺陷。
 - **#1220 定案**：副标题/解释性描述这一层整体删除（`.page-sub` `.app-topbar-sub` `.side-link-hint` `#greeting` `#summary-line`），
   口径写进数据自己的列头/控件旁；本文件别处提到它们按此执行，`check-ui-copy` 的 `page-sub-channel`/`topbar-sub-channel` 判红。
-- **#1221 定案**：卡片标题下的第二行只放量纲/校验规则/后果/空态；解释机制、教用户读界面、把标题再说一遍的一律删（首页四张卡、`node`/`namespace` 的 vars 与授权说明、`keys` 的「安全实践」整卡、`orphans` 的只读声明等）。`#1221` 的判据落在 `scripts/v4-frontend.test.mjs` 的 `SUBTITLE_ALLOW`：新增一条标题下文案就是新增白名单条目，带理由才行；同时删掉零使用的 `.pb-desc` `.pb-meta` `.chk-sub` `.card-foot` `.file-drop-hint` `.wf-name`/`.meta`。
+- **#1221 定案**：卡片标题下的第二行只放量纲/校验规则/后果/空态；解释机制、教用户读界面、把标题再说一遍的一律删（首页四张卡、`node`/`namespace` 的 vars 与授权说明、`keys` 的「安全实践」整卡、`orphans` 的只读声明等）。`#1221` 的判据落在 `scripts/v4-frontend.test.mjs` 的 `SUBTITLE_ALLOW`：新增一条标题下文案就是新增白名单条目，带理由才行；同时删掉零使用的 `.pb-desc` `.pb-meta` `.chk-sub` `.card-foot` `.file-drop-hint` `.wf-name`/`.meta`。数据与动作不算第二行文案：admin KPI 的 `.stat-foot`（管理员/会话数、今日事件、成功/失败分子分母）、playbook `#pb-summary` 的版本/安装数/体检状态与 `#pb-last-install`（单次回执入口）保留。
 
 ---
 

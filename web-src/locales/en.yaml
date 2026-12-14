@@ -328,7 +328,6 @@ scope:
   switcher_label: "Switch namespace"
   section_ns: "Namespace"
   ns: "Namespace"
-  range_line: "Scope: {ns} · switch in the sidebar"
   none: "(no namespace yet)"
   missing: "No namespace selected yet"
   empty_hint: "No namespaces yet. Create one to get started."
@@ -615,7 +614,6 @@ keys:
     actions: Actions
   caption:
     my_keys: My API keys
-  security:
   create:
     title: New API Key
     subtitle: Give it a name and choose its scopes
@@ -977,9 +975,7 @@ cliauth:
     rejected_desc: The authorization request was rejected. Please verify the selected scopes and try again.
     retry: Retry
   trust:
-    local: Authorization only takes effect on your server
     ttl: Codes expire in 10 minutes
-    revoke: Keys can be revoked anytime in API Keys
 passkeyenroll:
   title: Add a Passkey on a new device
   entry_button: Add on a new device
@@ -1017,8 +1013,6 @@ passkeyenroll:
     via_code: via code
     requester_label: Knock from
     sas_label: Pairing code
-  trust:
-    approve_only: A credential is created only after approval on the signed-in device
   entry:
     heading: Enter enrollment code
     code_label: 10-character add code shown on your other device
@@ -1186,7 +1180,6 @@ events:
   v4:
     dedup: "Delivery ID deduplicates within the 30-day retention window; acceptance does not guarantee downstream success."
     refresh: "Refresh"
-    scope_line: "Scope: {ns} · change it in the sidebar"
     source: "Involved object / source"
     limit: "Page size"
     filters: "Filters"
@@ -2729,7 +2722,6 @@ shell:
 dev:
   summary: 'Developer info'
   instance: 'Slot {n}'
-  hint: 'Protocol internals — not needed for everyday use, only when troubleshooting.'
   copy: 'Copy'
   raw: 'View raw JSON'
   event_id: 'Event ID'

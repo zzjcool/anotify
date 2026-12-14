@@ -702,7 +702,7 @@
       const facts = section(t("task.v4.diagnostics"), "task-facts");
       paintFacts(facts);
       const params = section(t("task.v4.params"), "task-params");
-      params.append(kvList(task.params, t("dev.none"), ""), rawFold(t("task.v4.params"), task.params));
+      params.append(kvList(task.params, t("dev.none"), ""), rawFold("JSON", task.params));
       if (task.envDiagnostics.length) {
         const env = section(t("task.v4.env"), "task-env");
         env.append(el("p", { class: "card-sub", text: t("task.v4.env_hint") }), envRows(task.envDiagnostics));

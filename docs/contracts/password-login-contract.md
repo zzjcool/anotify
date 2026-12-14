@@ -193,7 +193,7 @@ func (s *Service) LoginWithPassword(username, password, deviceName string) (sess
 ### 6.2 安全页 `web-src/pages/security.html`
 
 在「① Passkey 凭证」与「② 登录会话」之间新增「密码登录」区块，复用现有
-`.sec-sec-head` / `.sec-sec-title` / `.sec-sec-sub` / `.card` / `.btn` / `.modal-*`：
+`.sec-sec-head` / `.sec-sec-title` / `.card` / `.btn` / `.modal-*`：
 
 - `#password-status`：`未设置` / `已设置`（已设置时第二行/小字显示
   `security.password.updated_at` 模板，日期 `YYYY-MM-DD`）。

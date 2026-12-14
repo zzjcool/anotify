@@ -329,7 +329,6 @@ scope:
   switcher_label: "切换命名空间"
   section_ns: "命名空间"
   ns: "命名空间"
-  range_line: "范围：{ns} · 在左侧切换"
   none: "（还没有命名空间）"
   missing: "还没有确定命名空间"
   empty_hint: "还没有命名空间，先建一个再开始。"
@@ -616,7 +615,6 @@ keys:
     actions: 操作
   caption:
     my_keys: 我的 API Keys
-  security:
   create:
     title: 新建 API Key
     subtitle: 给它起个名字，并选择权限范围
@@ -978,9 +976,7 @@ cliauth:
     rejected_desc: 授权请求被拒绝，请确认所选权限范围后重试。
     retry: 重试
   trust:
-    local: 授权仅在你的服务器上生效
     ttl: 短码 10 分钟过期
-    revoke: Key 可随时在 API Keys 页吊销
 passkeyenroll:
   title: 在新设备添加 Passkey
   entry_button: 在新设备添加
@@ -1018,8 +1014,6 @@ passkeyenroll:
     via_code: 短码接入
     requester_label: 敲门来源
     sas_label: 配对码
-  trust:
-    approve_only: 旧设备批准后才会创建凭证
   entry:
     heading: 输入添加短码
     code_label: 另一台设备上显示的 10 位添加码
@@ -1187,7 +1181,6 @@ events:
   v4:
     dedup: "投递 ID 在 30 天保留窗内去重；接收成功不保证下游任务成功。"
     refresh: "刷新"
-    scope_line: "范围：{ns} · 在左侧切换"
     source: "涉及对象 / 源"
     limit: "每页数量"
     filters: "筛选条件"
@@ -2730,7 +2723,6 @@ shell:
 dev:
   summary: '开发者信息'
   instance: '槽位 {n}'
-  hint: '协议内部字段；日常操作不需要，排查时用。'
   copy: '复制'
   raw: '查看原始 JSON'
   event_id: '事件 ID'

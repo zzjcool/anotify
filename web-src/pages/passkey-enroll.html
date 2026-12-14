@@ -375,27 +375,6 @@
         }
       }
 
-      /* ---------- 信任脚注 ---------- */
-      .trust-note {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        justify-content: center;
-        gap: 6px 12px;
-        margin-top: 28px;
-        font-size: 11px;
-        line-height: 1.6;
-        color: var(--faint);
-      }
-      .trust-item {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-      }
-      /* 条目之间只用间距分隔，不画「·」（AU-3）：原来「·」是独立 flex 子项，
-         换行时留在行尾成了悬挂分隔符；改成条目内的 ::before 又会在换行处
-         变成行首的孤点 —— 两种都是「拼接痕迹」。这条脚注只有 2~3 项，
-         加大列间距就够分辨，任何换行位置都不会留下半个分隔符。 */
     </style>
 {{end}}
 
@@ -746,12 +725,6 @@
         </section>
       </div>
 
-      <div id="trust-note" class="trust-note">
-        <span class="trust-item">
-          <span class="dot dot-success"></span>
-          {{t "passkeyenroll.trust.approve_only"}}
-        </span>
-      </div>
 
 {{end}}
 
@@ -812,8 +785,6 @@
           }
           const focusEl = document.querySelector("#" + target + " .state-title");
           if (focusEl) focusEl.focus({ preventScroll: true });
-          const trust = document.getElementById("trust-note");
-          if (trust) trust.classList.toggle("hidden", name === "success");
         }
 
         /* ---------- 短码输入格式化（与 cli-auth 完全一致） ---------- */

@@ -1328,14 +1328,10 @@ async function waitCodeVerify(server, session) {
 			await page.waitForSelector("#state-success:not(.hidden)", {
 				timeout: 20000,
 			});
-			const trustHidden = await page.evaluate(() => {
-				const n = document.getElementById("trust-note");
-				return !!n && n.classList.contains("hidden");
-			});
 			H.check(
-				"#598⑨ 完成态隐藏「旧设备批准后才会创建凭证」脚注",
-				trustHidden === true,
-				`trust-note hidden=${trustHidden}`,
+				"#1221 旧设备批准脚注已删除",
+				await page.evaluate(() => !document.getElementById("trust-note")),
+				"trust-note must be removed",
 			);
 			H.check(
 				"#598⑧/⑨ 等待页无 JS pageerror",
