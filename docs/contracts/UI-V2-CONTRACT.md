@@ -225,11 +225,8 @@ make fe                             # 指纹 → internal/server/dist（e2e 用�
 - **C-5 定案**：`.scope-badge` 保持在 `header h1` 内部（e2e 硬断言），脚本取值用 `h1 > span:not(.scope-badge)` 或
   `h1.textContent.replace(badge.textContent,"")`；不改产品 DOM。
 - **标题重复**：顶栏 h1 与页面 `.page-title` 文案相同属**刻意**（上下文标签 + 页面标题），不算缺陷。
-- **#1220 定案（本文件里提到 `.page-sub` / `.app-topbar-sub` / `.side-link-hint` / `#greeting` 的地方一并按此执行）**：
-  副标题与解释性描述这一层整体删除 —— 页面 `.page-sub`、顶栏 `.app-topbar-sub`、侧栏 `.side-link-hint`、
-  首页问候语 `#greeting` 与摘要行 `#summary-line` 全部清零，顶栏只留页面名 + 范围；
-  口径写进它描述的那份数据自己的列头或控件旁（一次）。`scripts/check-ui-copy.mjs` 的
-  `page-sub-channel` / `topbar-sub-channel` 两条规则判红，加回来就是守卫失败。
+- **#1220 定案**：副标题/解释性描述这一层整体删除（`.page-sub` `.app-topbar-sub` `.side-link-hint` `#greeting` `#summary-line`），
+  口径写进数据自己的列头/控件旁；本文件别处提到它们按此执行，`check-ui-copy` 的 `page-sub-channel`/`topbar-sub-channel` 判红。
 
 ---
 
