@@ -8,7 +8,7 @@
 .source-facts dd{margin:4px 0;overflow-wrap:anywhere}
 /* SRC-1：单条源 = 头部（标题 + 徽章 / 右上动作组）+ 主 KV 网格 + 折叠的次要字段。
    label/value 严格成对（每对是两行 grid），动作不再夹在两组字段中间。 */
-#src-list .src-row{display:flex;flex-direction:column;align-items:stretch;gap:10px;padding:14px}
+#src-list .src-row{display:flex;flex-direction:column;align-items:stretch;gap:10px;padding:16px}
 #src-list .src-row:hover{background:var(--surface-2)}
 .src-head{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:8px 12px;min-width:0}
 .src-title-wrap{display:flex;flex-direction:column;align-items:flex-start;gap:6px;min-width:0}
@@ -21,7 +21,7 @@
 .src-k{font-size:11px;line-height:1.4;color:var(--faint)}
 .src-v{margin:0;font-size:13px;line-height:1.45;color:var(--text);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .src-v.is-muted{color:var(--muted)}
-.src-more{border-top:1px solid var(--line);padding-top:8px;margin-top:2px}
+.src-more{padding-top:4px;margin-top:2px}
 .src-more>summary{font-size:12px;line-height:1.5;color:var(--muted);cursor:pointer;list-style:none;display:inline-flex;align-items:center;min-height:24px}
 .src-more>summary::-webkit-details-marker{display:none}
 .src-more>summary::before{content:"▸";margin-right:6px;color:var(--faint)}
