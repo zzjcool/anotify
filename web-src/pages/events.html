@@ -281,7 +281,6 @@
     <div class="page-head">
       <div>
         <h2 class="page-title font-display">{{t "events.title"}}</h2>
-        <p class="page-sub">{{t "events.v4.dedup"}}</p>
         <p class="ev-scope-line" id="ev-scope-line"></p><!-- #573：范围全站只剩侧栏一个控件；这一行只**只读**写出数据取自哪个 ns（与 requestPath 同一个读数） -->
       </div>
       <button id="ev-refresh" class="btn btn-ghost" type="button" data-palette-refresh>{{t "events.v4.refresh"}}</button>
@@ -543,7 +542,8 @@
       const details = el("details", { class: "ev-details" },
         el("summary", null, t("events.v4.details")));
       const dispatched = el("div", { class: "ev-details-body" },
-        el("dl", { class: "ev-facts" }, fact("deliveryId", event.deliveryId, { copyable: true })));
+        el("dl", { class: "ev-facts" }, fact("deliveryId", event.deliveryId, { copyable: true })),
+        el("p", { class: "field-hint", text: t("events.v4.dedup") }));
       details.append(dispatched, el("div", { class: "code-block" },
         el("div", { class: "code-head" }, el("span", { text: "JSON" })),
         el("pre", { class: "code-body mono ev-raw" }, el("span", {

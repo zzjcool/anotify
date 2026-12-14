@@ -44,7 +44,7 @@
 |---|---|---|
 | `#page-main` | 17 个页面 | 每页恰好一个；`mountLayout` 必需 |
 | `#sidebar` `#sidebar-overlay` `#menu-btn` | `partials.js` | 移动端开合用 `-translate-x-full`/`hidden` 状态类（可增强，不可改名） |
-| `.side-link` + `.active`、`.side-label` | `partials.js` / ui.css | 图标 → 名字文本 →（可选）`.side-link-hint` 释义；名字真源是 `data-label` |
+| `.side-link` + `.active`、`.side-label` | `partials.js` / ui.css | 图标 → 名字文本；名字真源是 `data-label`（释义行 `.side-link-hint` 已按 #1220 删除，不要再加回来） |
 | `#sidebar-username` `#sidebar-avatar` `#topbar-avatar` | `partials.js` | 登录态锚点 |
 | `#scope-switcher` 全套 `.scope-*` + `data-ns-id` + `aria-checked` + role | `partials.js` | 结构/属性不得删改；初始 `hidden` |
 | `#lang-switcher` `#lang-switcher-login [data-lang-list]` `#lang-switcher-data` | layout/partials | 消费后 remove；`[aria-current="true"]` 保留 |
@@ -54,7 +54,7 @@
 | `#notif-list` + `.notif-row` | `index.html` | 错误态 0 行 + 列表内有重试 button |
 | `#ev-list` 事件卡：`<a class="card … cursor-pointer">` + `div.mono.truncate` + 首个 `<code>`=源名 | `events.html` | e2e 用 `document.querySelector('.cursor-pointer')` 点击事件卡，并断言跳转 `trace.html?traceId=`、`.wf-node>0`、`.wf-switch button` ×3、默认图视图 |
 | `#ev-list`、`#ev-list .card div.mono.truncate` | `events.html` | 事件流结构断言 |
-| `#greeting` `#kpi-users` `#current-device-card` `#msg-title` `#recovery-*` | 各页 | 不得改名 |
+| `#kpi-users` `#current-device-card` `#msg-title` `#recovery-*` | 各页 | 不得改名（`#greeting` / `#summary-line` 已按 #1220 删除：内容区主标题位放常量页面名） |
 | hreflang 链接 | layouts | 属性顺序 + 自闭合 `/>` 被正则锁死，不要动 |
 | 文案 | 全部 | 新文案必须进 4 份 locale（zh-CN/en/ja/es），`en/es` 零 CJK |
 
@@ -224,8 +224,12 @@ make fe                             # 指纹 → internal/server/dist（e2e 用�
 - **C-4 计数**：未迁移页 = 18（20 − index/events）。
 - **C-5 定案**：`.scope-badge` 保持在 `header h1` 内部（e2e 硬断言），脚本取值用 `h1 > span:not(.scope-badge)` 或
   `h1.textContent.replace(badge.textContent,"")`；不改产品 DOM。
-- **标题重复**：顶栏 h1 与页面 `.page-title` 文案相同属**刻意**（上下文标签 + 页面标题），不算缺陷；
-  但**副标题不得重复**（同一句不得同时出现在顶栏 `.app-topbar-sub` 与 `.page-sub`）。
+- **标题重复**：顶栏 h1 与页面 `.page-title` 文案相同属**刻意**（上下文标签 + 页面标题），不算缺陷。
+- **#1220 定案（本文件里提到 `.page-sub` / `.app-topbar-sub` / `.side-link-hint` / `#greeting` 的地方一并按此执行）**：
+  副标题与解释性描述这一层整体删除 —— 页面 `.page-sub`、顶栏 `.app-topbar-sub`、侧栏 `.side-link-hint`、
+  首页问候语 `#greeting` 与摘要行 `#summary-line` 全部清零，顶栏只留页面名 + 范围；
+  口径写进它描述的那份数据自己的列头或控件旁（一次）。`scripts/check-ui-copy.mjs` 的
+  `page-sub-channel` / `topbar-sub-channel` 两条规则判红，加回来就是守卫失败。
 
 ---
 

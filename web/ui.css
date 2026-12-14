@@ -124,23 +124,6 @@ body {
 	height: 18px;
 	flex: none;
 }
-/* #1118：字号与分隔间距用 em（折叠态父级 font-size:0 会一并收掉）；侧栏 264px 与抽屉同宽，放不下就折行。 */
-.side-link-hint {
-	flex: 0 1 auto;
-	min-width: 0;
-	font-size: 0.85em;
-	font-weight: 400;
-	color: var(--faint);
-	white-space: normal;
-	overflow-wrap: break-word;
-}
-.side-link-hint::before {
-	content: "·";
-	margin-inline-end: 0.36em;
-}
-.side-link:hover .side-link-hint {
-	color: var(--muted);
-}
 .side-link:hover {
 	color: var(--text);
 	background: var(--surface-2);
@@ -2495,20 +2478,13 @@ a.side-link svg {
 	backdrop-filter: blur(12px);
 	z-index: var(--z-header);
 }
-.app-topbar-sub {
-	font-size: 12px;
-	line-height: 1.4;
-	color: var(--muted);
-}
-/* ---------- 顶栏标题与上下文（E-4）----------
- * 顶栏 h1 就是**页面名**（o.title，与内容区 .page-title 同一句），
- * 「分组 · 命名空间」降级成它下面的一行 div：
+/* ---------- 顶栏标题与范围（E-4）----------
+ * 顶栏 h1 就是**页面名**（o.title，与内容区 .page-title 同一句）：
  *   .app-topbar-title    通知接收 / 总览        ← 15px / 600，单行，超长省略
- *   .app-topbar-context  工作台 · #default     ← 12px 弱化的一行上下文
- *   .app-topbar-group    工作台 / 资源 / 账户  ← 11px uppercase 弱化
+ *   .app-topbar-context  只放范围（#default / 全部命名空间 / 全部署通用）
  *   .app-topbar-scope    #default              ← 12px / 600，与侧栏切换器同一个 #
  * 内容区 28px 的 .page-title 仍是主标题；顶栏这份字号刻意更小（15px），同一句
- * 文字不抢注意力。标题 20px + 上下文 16px 仍在 --topbar-h 以内，高度不变。 */
+ * 文字不抢注意力。标题 20px + 范围 16px 仍在 --topbar-h 以内，高度不变。 */
 .app-topbar-title {
 	display: block;
 	min-width: 0;
@@ -2533,23 +2509,8 @@ a.side-link svg {
 	line-height: 16px;
 	color: var(--muted);
 }
-.app-topbar-group {
-	font-size: 11px;
-	font-weight: 600;
-	letter-spacing: 0.1em;
-	text-transform: uppercase;
-	color: var(--faint);
-	white-space: nowrap;
-}
-.app-topbar-sep {
-	color: var(--line-strong);
-	font-size: 12px;
-	line-height: 1;
-	user-select: none;
-}
 .app-topbar-scope {
-	/* 上下文行里的命名空间：12px / 600 / 主文字色。分组名是 11px faint，
-	 * 两层信息有明确主次（否则整行读起来像占位符）。 */
+	/* 范围行里的命名空间：12px / 600 / 主文字色。 */
 	font-size: 12px;
 	font-weight: 600;
 	letter-spacing: -0.01em;
@@ -2563,15 +2524,10 @@ a.side-link svg {
 .app-topbar-context .scope-badge {
 	margin-left: 0;
 }
-/* 窄屏：分组名先退（命名空间比“这页属于哪个分组”更关键），
- * 否则 390 宽下 汉堡 + 分组 + 命名空间 + 三个图标会互相挤（SH-5）。 */
+/* 窄屏：范围行只赌命名空间，否则 390 宽下 汉堡 + 命名空间 + 三个图标会互相挤（SH-5）。 */
 @media (max-width: 479px) {
 	.app-topbar-title {
 		font-size: 14px;
-	}
-	.app-topbar-group,
-	.app-topbar-sep {
-		display: none;
 	}
 	.app-topbar-scope {
 		max-width: 14ch;
@@ -2708,12 +2664,6 @@ a.side-link svg {
 	font-weight: 600;
 	letter-spacing: -0.02em;
 	color: var(--text);
-}
-.page-sub {
-	margin-top: 6px;
-	font-size: 13px;
-	line-height: 1.6;
-	color: var(--muted);
 }
 .page-actions {
 	display: flex;
@@ -4391,13 +4341,6 @@ html.theme-switching *::after {
 /* ============================================================================
    断点（1280 / 1024 / 640 三档；极窄 479 与图表 HUD 760 为遗留，见文件头）
    ============================================================================ */
-/* 顶栏副标题在 1280 以下隐藏（窄屏位置留给标题与操作） */
-@media (max-width: 1279.98px) {
-	.app-topbar-sub {
-		display: none;
-	}
-}
-
 /* 平板及以下：侧栏改抽屉（宽度仍是展开宽度，不跟折叠变量缩） */
 @media (max-width: 1023.98px) {
 	.app-sidebar {

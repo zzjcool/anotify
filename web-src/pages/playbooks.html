@@ -256,7 +256,6 @@
     <div class="page-head">
       <div class="min-w-0">
         <h2 class="page-title">{{t "pb.title"}}</h2>
-        <p class="page-sub">{{t "pb.v4.subtitle"}}</p>
       </div>
       <div class="page-actions">
         <button id="btn-refresh" type="button" class="btn btn-ghost" data-palette-refresh>{{t "pb.rescan"}}</button>
@@ -393,7 +392,7 @@
     const $ = id => document.getElementById(id);
     const el = (tag, cls, text) => dom(tag, { class: cls }, text);
     const link = name => "playbook.html?namespace=" + encodeURIComponent(getScope().namespace) + "&id=" + encodeURIComponent(name);
-    Anotify.mountLayout({ active: "playbooks", title: t("pb.title"), subtitle: t("pb.v4.subtitle") });
+    Anotify.mountLayout({ active: "playbooks", title: t("pb.title") });
     let loading = false;
 
     /* condition 的本地化短名：type 是封闭集合（playbook.plan 的四条派生条件），

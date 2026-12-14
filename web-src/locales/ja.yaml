@@ -78,7 +78,6 @@ common:
   resource_version_required: 'ページが古くなっています。再読み込みしてからやり直してください'
   brand:
     name: Anotify
-    tagline: エージェント完了通知
   notfound:
     title: '{kind}「{name}」が見つかりません'
     title_plain: '{kind}が見つかりません'
@@ -104,9 +103,7 @@ common:
     orphans: 滞留タスク
     events: イベントストリーム
     capabilities: 能力
-    capabilities_hint: 実行するスクリプト
     playbooks: "プレイブック"
-    playbooks_hint: 一式の手順
     nodes: ノード
     namespaces: ネームスペース
     keys: API Keys
@@ -122,7 +119,6 @@ common:
     admin_section: 管理
     admin: 管理コンソール
     sources: ソース
-    sources_hint: イベントの入口
   lang:
     label: 言語
     switcher_label: 言語を切り替え
@@ -153,8 +149,8 @@ common:
     deployment: セルフホスト · メインワークスペース
     not_connected: 未接続
   footer:
-    copyright: Anotify · MIT License · セルフホスト · データはあなたのサーバーにのみ保存
-    login_copyright: © 2026 Anotify · MIT License · Passkey のみ
+    copyright: Anotify · MIT License
+    login_copyright: © 2026 Anotify · MIT License
   time:
     just_now: たった今
     never: 未使用
@@ -222,16 +218,6 @@ common:
     reason: 失敗理由
 index:
   title: 概要
-  subtitle: イベントストリームの一覧
-  greeting:
-    fallback_name: あなた
-    default: こんにちは
-    late_night: 夜遅くまでお疲れさまです
-    morning: おはようございます
-    afternoon: こんにちは
-    evening: こんばんは
-    with_name: '{greeting}、{name}'
-  loading: イベント統計を読み込み中…
   recovery_lost:
     title: リカバリーコードを保存していません
     body: リカバリーコードの平文は生成時に一度だけ表示されます。このブラウザーには保存済みの記録がありません。以前に生成している場合、再生成すると古いコードはすぐに使えなくなります。
@@ -325,8 +311,6 @@ index:
       3. docs.html#agent の例に従い、Agent 終了時にイベントを上報
 
       '
-  summary: '累計 {total} 件のイベント、今日 {today} 件。'
-  summary_load_failed: データを取得できません。再試行してください。
   flow:
     title: 最新のトレース
     subtitle: このイベントが実際に通った能力
@@ -524,15 +508,12 @@ task:
 login:
   title: ログイン
   welcome: おかえりなさい
-  subtitle: Passkey でワンタップログイン・パスワードも可
   tab:
     login: ログイン
     signup: 登録
     label: ログインまたは登録
   login:
-    hint: 下のボタンをタップし、この端末の Passkey（Face ID / 指紋 / デバイスキー）でログイン。ユーザー名は不要です。
     button: Passkey でログイン
-    security_note: 指紋 / Face ID / デバイスキー · フィッシング耐性
   password:
     or: または
     toggle: パスワードでログイン
@@ -550,8 +531,6 @@ login:
     success: ログイン成功 — ワークスペースに入ります…
   signup:
     title: <em>Anotify</em> アカウントを作成
-    subtitle: Passkey またはユーザー名 + パスワードで登録（約 30 秒）
-    lede: 登録すると、Agent のタスク完了をいち早く受け取れます
     username_label: ユーザー名を選択
     username_placeholder: 名前を決める
     username_hint: 2〜32文字 · 英字 / 数字 / _ / - / .（記号で始まらない・終わらない）
@@ -596,8 +575,6 @@ login:
     err_empty: ユーザー名とリカバリーコードを入力してください。
     err_failed: '{msg}'
     success: ログイン成功。この端末に Passkey を追加してください…
-  first_run:
-    hint: "このハブを初めて使いますか？まず登録してください。このハブの最初のアカウントであれば、自動的に管理者になります。"
 
   codes:
     title: リカバリーコードを保存してください
@@ -608,10 +585,6 @@ login:
     warn: 表示は今回限りです。コードがなく、すべての Passkey 端末を失うとログインできません。
     ack: リカバリーコードを保存しました
     ack_required: 先にリカバリーコードを保存し、チェックを入れてから進んでください。
-  trust:
-    data_local: データはあなたのサーバーにのみ保存
-    webauthn: WebAuthn 標準
-    no_third_party: サードパーティアカウント不要
   status:
     offline: 'サーバーに接続できません。起動しているか確認して再試行してください。'
     server_error: 'サーバーエラー（HTTP 5xx）。しばらくしてから再試行してください。'
@@ -635,10 +608,6 @@ login:
     need_username_short: まずユーザー名を決めてください。
 keys:
   title: API Keys
-  subtitle: Agent が通知報告に使用する Key
-  desc_prefix: Agent が Key を携えて呼び出す
-  desc_suffix: で通知を報告。
-  desc_tip: Key は作成時に一度だけ完全表示され、サーバーにはハッシュのみ保存 — すぐに保管してください（下の「Key のセキュリティ」を参照）。
   create_button: Key を作成
   cli_auth_entry: CLI デバイス認証
   api_endpoint: 報告エンドポイント
@@ -716,8 +685,6 @@ keys:
   emptyTitle: 'API キーがまだありません'
 security:
   title: セキュリティとログイン
-  subtitle: Passkey · パスワード · セッション · リカバリーコード
-  intro: 「あなたは誰か」をすべて管理：Passkey 認証情報、パスワード、ログインセッション、 リカバリーコード。これらは「イベントをどこへ送るか」（ケイパビリティとソース）とは独立した軸です。
   add_passkey: Passkey を追加
   stepup_body: '本人確認のため、現在のパスワードを入力してください。'
   passkey:
@@ -800,7 +767,6 @@ security:
     nudge_body: この端末に Passkey を追加して、リカバリーコードに頼り続けないようにしてください。
     nudge_action: この端末で Passkey を追加
     nudge_dismiss: 了解
-  concept:
   unnamed_passkey: 名前なし Passkey
   unknown_device: 不明なデバイス
   credential: 資格情報
@@ -845,7 +811,6 @@ security:
     revoke_failed: 取り消しに失敗：{msg}
 docs:
   title: 連携ドキュメント
-  subtitle: Agent 上報 · イベント · タスクチェーン
   toc_heading: このページの目次
   table:
     method: メソッド
@@ -990,7 +955,6 @@ cliauth:
   back_home: '概要に戻る'
   entry:
     heading: 認証コードを入力
-    sub: ターミナルでログインスクリプトを実行後、表示された 10 文字のコードを入力して承認してください
     code_label: ターミナルに表示される 10 文字のコード
     placeholder: XXXXX-XXXXX
     hint: コードは 10 分間有効 · 大文字小文字は区別しません · 0/O・1/I などの紛らわしい文字は含まれません
@@ -1081,7 +1045,6 @@ passkeyenroll:
     approve_only: ログイン済みデバイスでの承認後にのみ作成されます
   entry:
     heading: 追加コードを入力
-    sub: ログイン済みデバイスの「安全とログイン」で追加を開始後、表示された 10 文字のコードを入力してください
     code_label: ログイン済みデバイスに表示される 10 文字の追加コード
     continue: 続ける
     busy: セッションを検索中…
@@ -1144,7 +1107,6 @@ admin:
     group_danger: "危険な操作"
     group_danger_note: "保持期間を保存するとデータのライフサイクルが実際に変わります。新しい期間を超えたイベント / タスク / 成果物は削除され、復元できません。0 は永久保持です（ディスクは増える一方）。期間と影響を確認してから保存してください。"
     yaml_view: "現在のドキュメント"
-  subtitle: システム概要とユーザー管理
   loading: 読み込み中…
   top_users: アクティブユーザー Top
   success: 完了
@@ -1273,8 +1235,6 @@ events:
 
 caps:
   title: '能力'
-  sidebar: 'コンソールで作成、ノードで実行'
-  subtitle: '能力は 3 つを宣言します：何を受け取るか（params）、誰に渡すか（next）、どう実行するか（run）。実行はすべてノード上です。'
   new: '能力を作成'
   refresh: '更新'
   search: '検索'
@@ -1648,7 +1608,6 @@ prune:
   budget: この trace のタスク数が予算を超過しました
 nodes:
   title: ノード
-  subtitle: 'ノードは能力の実行方法を知っており、ハブは「何をするか」だけを伝えます。'
   refresh: 更新
   loading: ノードを読み込み中…
   empty: "このネームスペースにはまだノードがありません。最初の 1 台を登録してください。"
@@ -1754,7 +1713,6 @@ nodes:
   v4:
     copy: "コピー"
     title: "ノード"
-    subtitle: "ノード登録 · オンラインと設定状態 · ノードごとの設定"
     register: "ノードを登録"
     name: "ノード名"
     cancel: "キャンセル"
@@ -1961,7 +1919,6 @@ nodes:
     tasks_ns: "{ns}：このノードで実行されたタスク"
     batch_hint: "設定は各ノードで編集できます。バッチ API はノード単位で原子的で、部分成功を許します。"
 
-    node_subtitle: 'このノード：接続状態・稼働中の能力・設定'
     yaml_title: "ノード YAML（apiVersion anotify/v1 · kind Node）"
     yaml_view: "現在のドキュメント"
     yaml_edit: 'YAML を編集'
@@ -2147,13 +2104,9 @@ sources:
   confirm_delete: "削除すると元に戻せません。「{n}」を削除しますか？"
   delete_failed: "削除に失敗しました"
   title: ソース
-  subtitle: '能力は「何ができるか」、ソースは「いつ始めるか」に答え、イベントを作って能力に渡します。'
   new: ソースを作成
   refresh: 更新
   empty: ソースを作成して、外部の変化を受け取りましょう。
-  explain:
-    title: ソースと能力の役割分担：
-    body: '能力は「何ができるか」に答えます（ノードが宣言し、中枢がタスクを配信）。ソースは「いつ始めるか」に答えます（設定を持ち、イベントを生成し、自分では作業しません）。そのためソースは下流を作りません。ここで選んだ能力がそのままターゲットです。'
   kind:
     cron: タイマー
     webhook: Webhook
@@ -2501,7 +2454,6 @@ pb:
     create_source: 源を作成
 
   v4:
-    subtitle: "自己完結プレイブック：保存、レンダー、試行、インストール。自動デプロイはしません。"
     import: "プレイブックをインポート"
     package_hint: "参照する能力・ソースのファイルはすべてプレイブック内に含めます。"
     input_kind: "プレイブック入力"
@@ -2532,7 +2484,6 @@ pb:
     count_matched: "{k} 件一致"
     search_scope: "検索は読み込み済みの {n} 件だけが対象です"
     duplicate_files: "パスが重複しています。相対パスを保持するディレクトリを選択してください。"
-    detail_hint: 'インストールは追加のみで、既存の能力・ソースを上書きしません。'
     checkup: "点検：conditions / items"
     values: "インストール値（values）"
     release: "インストール名（release）"
@@ -2838,7 +2789,6 @@ paging:
 
 source_detail:
   title: 'ソース詳細'
-  sub: '読み取り専用の表示：識別情報・定義とフィールド・対象ケイパビリティ・最近の受信・生の YAML。変更は右上の「ソースを編集」から。'
   refresh: '更新'
   basic: '基本情報'
   definition: '定義とフィールド'
@@ -2924,7 +2874,6 @@ source_detail:
 namespaces:
   v4:
     title: "ネームスペース"
-    subtitle: "唯一の強い分離境界：能力・ソース・イベント・タスクはすべてこれで分離されます。既定 vars はここで管理します。"
     refresh: "更新"
     empty: "ネームスペースがまだありません。"
     empty_hint: 作成すると、ケイパビリティ・ソース・イベント・タスクがそこで分離されます。
@@ -2957,7 +2906,6 @@ namespaces:
 namespace:
   v4:
     title: "ネームスペース"
-    subtitle: "既定 vars · ノードごとの有効変数"
     back: "ネームスペース一覧へ"
     scope_label: "ネームスペース"
     count_capabilities: "能力"
@@ -2995,7 +2943,6 @@ namespace:
     not_found: "ネームスペースが存在しません（または削除済み）。"
 release:
   title: インストールの詳細
-  subtitle: '1 つのインストール：作成したオブジェクトと、直近のインストール結果・依存関係'
   back: プレイブックに戻る
   loading: 読み込み中…
   release_word: インストール
@@ -3061,7 +3008,6 @@ site:
     entries: よく使うページ
 orphans:
   title: 滞留中のタスク
-  subtitle: 期間内に pending のまま滞留しているタスクと、着地できないノード側の理由。
   window: 期間
   win_2m: 直近 2 分
   win_10m: 直近 10 分

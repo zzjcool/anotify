@@ -119,7 +119,6 @@
           <span id="pb-badge" class="badge badge-neutral">{{t "pb.v4.loading"}}</span>
         </div>
         <p id="pb-slug" class="mono field-hint"></p>
-        <p class="page-sub">{{t "pb.v4.detail_hint"}}</p>
       </div>
       <div class="page-actions">
         <a id="pb-back" href="playbooks.html" class="btn btn-ghost">{{t "pb.back"}}</a>
@@ -298,7 +297,7 @@
     const name = params.get("id") || "";
     const restoredRelease = params.get("restored") || "";
     const receiptParam = params.get("receipt") || "";
-    Anotify.mountLayout({ active: "playbooks", title: t("pb.detail_title"), subtitle: t("pb.v4.detail_hint") });
+    Anotify.mountLayout({ active: "playbooks", title: t("pb.detail_title") });
     let resource, schema, draft, filePath, templateRV, draftBaseline = null;
     let fields = [], jsonValues = null, loading = false, currentVersion = 0;
     const installedReleases = new Set();

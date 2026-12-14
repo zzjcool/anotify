@@ -80,7 +80,6 @@
       <div class="sd-wrap">
         <a id="src-detail-back" class="btn btn-ghost" href="sources.html">{{t "sources.v4.back"}}</a>
         <h2 id="src-detail-name" class="page-title sd-wrap">{{t "source_detail.title"}}</h2>
-        <p class="page-sub">{{t "source_detail.sub"}}</p>
       </div>
       <div class="page-actions sd-actions">
         <button type="button" id="src-detail-edit" class="btn hidden">{{t "sources.v4.edit"}}</button>
@@ -135,7 +134,6 @@ const $ = (id) => document.getElementById(id);
 A.mountLayout({
   active: "sources",
   title: t("source_detail.title"),
-  subtitle: t("source_detail.sub"),
 });
 
 /* 「编辑源」= 就地弹层（与列表页共用 web/source-editor.js），不离开本页。
