@@ -1410,9 +1410,8 @@ caps:
   identity:
     summary: 'Version and identity'
   meta:
-    installed_from: 'Installed from'
     next: 'Downstream'
-    nodes: 'Nodes {total} (current {deployed} · old {stale} · not deployed {missing})'
+    nodes: 'Nodes {total}'
   next:
     title: 'Next step'
     deploy: 'Deploy to a node so the script actually runs locally'

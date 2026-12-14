@@ -1410,9 +1410,8 @@ caps:
   identity:
     summary: 'バージョンと識別子'
   meta:
-    installed_from: '導入元'
     next: '下流'
-    nodes: 'ノード {total}（現行 {deployed} · 旧 {stale} · 未配備 {missing}）'
+    nodes: 'ノード {total}'
   next:
     title: '次の一手'
     deploy: 'ノードに配備して初めてスクリプトがローカルで動きます'

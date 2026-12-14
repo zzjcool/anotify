@@ -84,7 +84,7 @@ const FLOORS = {
 	files: 28,
 	keys: 2142,
 	refs: 2570,
-	placeholders: 310,
+	placeholders: 307,
 };
 
 export const UNREFERENCED_MAX = 626;
