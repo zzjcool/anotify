@@ -476,7 +476,6 @@
     <div class="page-head">
       <div>
         <h2 class="page-title">{{t "caps.title"}}</h2>
-        <p id="caps-scope" class="field-hint"></p>
       </div>
       <div class="page-actions">
         <button type="button" id="caps-refresh" class="btn btn-ghost" data-palette-refresh>{{t "caps.refresh"}}</button>
@@ -893,13 +892,6 @@
       }
       function scopeName() {
         return A.scopeNamespace();
-      }
-      function paintScopeLine() {
-        const line = $("caps-scope");
-        if (!line) return;
-        line.textContent = t("scope.range_line", {
-          ns: scopeName() || "—",
-        }, "范围：{ns} · 在左侧切换");
       }
       function writeOpts(method, body) {
         return {
@@ -1959,8 +1951,6 @@
 
       document.addEventListener("DOMContentLoaded", () => {
         bind();
-        paintScopeLine();
-        ready().then(paintScopeLine, () => {});
         /* 搜索词/筛选来自 URL（listState 构造时已填好控件），这里只拉一次列表：不轮询，
            status 是服务端读时派生的，刷新按钮随时可拿最新。 */
         loadCaps();

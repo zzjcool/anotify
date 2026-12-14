@@ -628,11 +628,6 @@
      桌面（>=640）保留完整清单：那里一屏装得下，且它是「源→能力→节点」的入口。
      收掉的是重复的清单，不是信息：#fe-done 那行仍指向「去源页面点立即运行」。 */
   @media (max-width: 639px) {
-    /* 三步齐了：副标题与收官行重复 → 收掉副标题。只在窄档（≤639）生效，
-       桌面保留副标题（版面与 #381 交付时一致）。 */
-    #first-event[data-complete="1"] #fe-sub {
-      display: none;
-    }
     #first-event[data-complete="1"] .fe-steps,
     #first-event[data-complete="1"] .fe-step[data-step="auth"] {
       display: none;
@@ -729,7 +724,6 @@
     <section id="first-event" class="card card-pad fe-card" aria-labelledby="fe-title">
       <div class="fe-head">
         <div class="card-title" id="fe-title">{{t "index.steps.title"}}</div>
-        <div class="card-sub" id="fe-sub">{{t "index.steps.subtitle"}}</div>
       </div>
       <div class="fe-step" data-step="auth">
         <a class="fe-link" id="fe-auth-link" href="#quickstart">
@@ -806,10 +800,6 @@
             </span>
             <div class="qs-strip-text">
               <div class="card-title">{{t "index.quickstart.title"}}</div>
-              <div class="card-sub">
-                {{t "ui.index.quickstart_hint"}} ·
-                {{t "index.quickstart.steps_short"}}
-              </div>
             </div>
           </div>
           <div class="qs-strip-actions">
@@ -864,7 +854,6 @@
         </div>
         <div class="stat-label">{{t "index.kpi.total"}}</div>
         <div class="stat-value" id="kpi-total">–</div>
-        <div class="stat-foot"><span>{{t "index.kpi.all_time"}}</span></div>
         <div
           class="stat-spark"
           data-spark-scope="events"
@@ -893,7 +882,6 @@
         </div>
         <div class="stat-label">{{t "index.kpi.today"}}</div>
         <div class="stat-value" id="kpi-today">–</div>
-        <div class="stat-foot"><span>{{t "index.kpi.today_sub"}}</span></div>
         <div
           class="stat-spark"
           data-spark-scope="events"
@@ -984,10 +972,7 @@
          里 #first-event[data-complete] 那段 + renderFirstEvent() 的 data-complete）。 -->
     <section id="events-feed" class="card overflow-hidden">
       <div id="recent" class="card-head card-pad" tabindex="-1">
-        <div>
-          <div class="card-title">{{t "index.events.title"}}</div>
-          <div class="card-sub">{{t "index.events.subtitle"}}</div>
-        </div>
+        <div class="card-title">{{t "index.events.title"}}</div>
         <div class="card-actions">
           <a id="events-open" href="events.html" class="btn btn-ghost btn-sm"
             >{{t "index.events.open"}}</a
@@ -1091,10 +1076,7 @@
          独占一行：53 周铺满整页宽度，格子大一倍，才像一张真的活动日历。 -->
     <section class="card hm-card">
       <div class="card-head card-pad">
-        <div>
-          <div class="card-title">{{t "index.heatmap.title"}}</div>
-          <div class="card-sub">{{t "index.heatmap.subtitle"}}</div>
-        </div>
+        <div class="card-title">{{t "index.heatmap.title"}}</div>
         <div class="card-actions">
           <div class="flex items-center gap-1.5">
             <span class="hm-legend-item">
@@ -1160,12 +1142,7 @@
          未挂图前先占一块同等高度的骨架，数据到达时下面的事件流不会往下跳。 -->
     <section id="latest-flow" class="card">
       <div class="card-head card-pad">
-        <div>
-          <div class="card-title">{{t "index.flow.title"}}</div>
-          <div class="card-sub" id="flow-sub">
-            {{t "index.flow.subtitle"}}
-          </div>
-        </div>
+        <div class="card-title">{{t "index.flow.title"}}</div>
         <div class="card-actions">
           <a id="flow-open" href="events.html" class="btn btn-ghost btn-sm"
             >{{t "index.flow.open"}}</a
@@ -1554,9 +1531,6 @@
       });
       const doneLine = document.getElementById("fe-done");
       if (doneLine) doneLine.hidden = !allDone;
-      // 三步齐了以后副标题与收官行说的是同一件事，手机档收掉副标题
-      // （选择器见页面 <style> 里 [data-complete="1"] #fe-sub；桌面保持原样，
-      //  否则 1440 下首屏高度会凭空少 20px）。
       // 三轮状态算完才置的「渲染已落地」标记：模板初始态是 todo，读得太早会把
       // 「还没算」当成「还没做」。e2e 靠它等待，不靠 sleep。
       // #385：data-complete 是手机档「收成一行」的开关（CSS 在页面 <style> 里）。
@@ -1722,8 +1696,6 @@
         return;
       }
       document.getElementById("flow-open").href = traceLink(flowNs, event.traceUID);
-      document.getElementById("flow-sub").textContent =
-        (ALL ? "#" + flowNs + " · " : "") + event.eventType + " · " + event.traceUID;
       try {
         // 按这条 trace 自己的 ns 取（不用 nsPath()：全部模式下它会拼出 `*` 路径）。
         const doc = await api(nsPathIn(flowNs, "traces", event.traceUID));

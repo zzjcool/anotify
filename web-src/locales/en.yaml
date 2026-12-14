@@ -225,9 +225,7 @@ index:
     ack: I've saved them
   kpi:
     total: Total events
-    all_time: All time
     today: Events today
-    today_sub: Received today
     trend_live: Live
     running: In progress
     running_sub: "Queued + running in this namespace"
@@ -241,7 +239,6 @@ index:
     unsupported: This figure can't be summed across namespaces yet
   heatmap:
     title: Event activity
-    subtitle: Past year · daily volume
     legend:
       zero: '0'
       one: '1-4'
@@ -269,7 +266,6 @@ index:
     scroll_hint: Swipe horizontally to see all 53 weeks
   steps:
     title: "From zero to your first event"
-    subtitle: "One path: sign in → create a source → create a capability → register a node → run and report."
     auth:
       title: "Connect an Agent (sign in)"
       desc: "Run one command on this machine to sign in; the key it writes is what reports events later."
@@ -298,7 +294,6 @@ index:
     recommended: Recommended
     copy: Copy
     cmd_install: 'curl -fsSL {base}/agent-login.sh | ANOTIFY_BASE_URL={base} sh'
-    steps_short: Sign in → Create source → Report event
     copy_prompt: Copy full guide
     docs: Docs →
     curl_example_title: Deploy done
@@ -313,7 +308,6 @@ index:
       '
   flow:
     title: Latest trace
-    subtitle: The capabilities this event actually ran through
     subtitle_of: 'Latest: {src} · {type}'
     open: Full trace →
     empty: No events yet. Once a source fires, its chain shows up here.
@@ -324,7 +318,6 @@ index:
     failed: This chain could not be drawn — open the full trace instead.
   events:
     title: Event stream
-    subtitle: Latest events · click to open the trace
     open: All events →
     refresh: 'Refresh'
     count: 'Latest {n}'
@@ -335,7 +328,6 @@ scope:
   switcher_label: "Switch namespace"
   section_ns: "Namespace"
   ns: "Namespace"
-  range_line: "Scope: {ns} · switch in the sidebar"
   none: "(no namespace yet)"
   missing: "No namespace selected yet"
   empty_hint: "No namespaces yet. Create one to get started."
@@ -451,7 +443,6 @@ task:
     cancelling_hint: "This execution has been asked to stop; the task reaches a terminal phase once the node confirms the process group is gone, so there is no need to press cancel again."
     stop_reason: "Stop reason"
     assignment_window: "Dispatch window ends"
-    attempts_hint: "One row per execution: node, slot, run time and reclaim reason; \"Logs for this attempt\" replays that attempt alone."
     attempt_logs: "Logs for this attempt"
     attempt_running: "Running"
     slot_label: "Slot"
@@ -623,18 +614,6 @@ keys:
     actions: Actions
   caption:
     my_keys: My API keys
-  security:
-    title: Key security best practices
-    point1_prefix: 'Key plaintext is '
-    point1_highlight: shown only once at creation
-    point1_suffix: ; it cannot be viewed again, only regenerated
-    point2_prefix: 'Server stores only '
-    point2_highlight: argon2id hash
-    point2_suffix: ; even a DB leak cannot recover the Key
-    point3_prefix: 'Use '
-    point3_highlight: one Key per Agent / environment
-    point3_suffix: ; revoke only the affected one on leak
-    point4: Never commit Keys to version control; inject via env vars or a secrets manager
   create:
     title: New API Key
     subtitle: Give it a name and choose its scopes
@@ -689,7 +668,6 @@ security:
   stepup_body: "Enter your current password to confirm it's you."
   passkey:
     title: Passkey credentials
-    subtitle: Your passwordless login credentials. One account can hold multiple Passkeys, synced across devices in the same ecosystem.
     count: ' credentials'
     name_label: 'Name'
     name_confirm: 'Add'
@@ -700,7 +678,6 @@ security:
     prompt_hint: 'The name is only used to tell it apart in your own device list.'
   password:
     title: Password sign-in
-    subtitle: A second way in besides Passkey, handy on devices without a platform authenticator. Every account always keeps at least one way to sign in.
     status_set: Set
     status_unset: Not set
     updated_at: 'Last updated {date}'
@@ -731,7 +708,6 @@ security:
       remove: After removing it you can only sign in with Passkey or a recovery code. Continue?
   session:
     title: Login sessions
-    subtitle: Which devices are currently logged into your account. Sessions are independent and can be revoked individually.
     count: ' active sessions'
     empty_title: 'No active sessions'
   recovery:
@@ -913,9 +889,7 @@ docs:
   api:
     title: API overview
     base_url: Base URL
-    base_url_desc: Your domain when self-hosting, or a Tunnel domain
     version: API version
-    version_desc: 'All dynamic endpoints are version-prefixed; static assets are served from the root path with a content fingerprint (e.g. /ui.<hash>.css).'
     map:
       title: Endpoint map
       notify: Agent reports a notification (core)
@@ -1001,9 +975,7 @@ cliauth:
     rejected_desc: The authorization request was rejected. Please verify the selected scopes and try again.
     retry: Retry
   trust:
-    local: Authorization only takes effect on your server
     ttl: Codes expire in 10 minutes
-    revoke: Keys can be revoked anytime in API Keys
 passkeyenroll:
   title: Add a Passkey on a new device
   entry_button: Add on a new device
@@ -1041,8 +1013,6 @@ passkeyenroll:
     via_code: via code
     requester_label: Knock from
     sas_label: Pairing code
-  trust:
-    approve_only: A credential is created only after approval on the signed-in device
   entry:
     heading: Enter enrollment code
     code_label: 10-character add code shown on your other device
@@ -1052,7 +1022,6 @@ passkeyenroll:
   overview:
     heading: Add a passkey on this device
     session_line: Enrollment requested by "{name}"
-    desc: After you continue, your signed-in device gets an approval request. Once approved, this device prompts for biometrics.
     step1: This device requests
     step2: Approve on the signed-in device
     step3: Finish biometrics here
@@ -1103,7 +1072,6 @@ admin:
     group_retention: "Retention (editable)"
     group_retention_note: "All three values are in seconds; 0 means keep forever. A save takes effect for the next cleanup run."
     group_yaml: "System YAML (read-only)"
-    group_yaml_note: 'Normalized document rebuilt from the current facts. Read-only.'
     group_danger: "Dangerous actions"
     group_danger_note: "Saving retention really changes data lifetime: events / tasks / artifacts beyond the new window are cleaned up and cannot be restored; 0 keeps them forever (the disk only grows). Check the window and the impact before saving."
     yaml_view: "Current document"
@@ -1212,7 +1180,6 @@ events:
   v4:
     dedup: "Delivery ID deduplicates within the 30-day retention window; acceptance does not guarantee downstream success."
     refresh: "Refresh"
-    scope_line: "Scope: {ns} · change it in the sidebar"
     source: "Involved object / source"
     limit: "Page size"
     filters: "Filters"
@@ -1340,7 +1307,6 @@ caps:
     versions_hide: 'Hide versions'
     yaml: 'Raw YAML'
     yaml_error: 'Could not load the raw YAML'
-    yaml_hint: 'Rebuilt from the stored definition; paste it back into a playbook as-is'
     yaml_loading: 'Generating YAML…'
   error:
     immutable: 'This explicit version already exists with a different body: changing run/params/requires/lifecycle/concurrency requires a new version (next/displayName excepted).'
@@ -1775,7 +1741,6 @@ nodes:
     slot_note: "Only busy=false on a valid slot means idle; slot 0 is valid. A terminal Task is not evidence of physical reaping. Missing busy/instances never implies idle."
     effective_namespaces: 'Effective (hub-allowed ∩ node-declared)'
     authorized: 'Namespaces the hub authorizes'
-    authorized_note: 'The machine declares its list in its own anode.yaml: the hub can narrow the authorization, but cannot change what that machine declares.'
     none: "None"
     config: "Node detail"
     vars: "vars (nonsecret JSON name → string)"
@@ -1807,7 +1772,6 @@ nodes:
     effective_vars: 'Effective vars (local override > node default, source per key)'
     machine_vars: 'vars in effect on this node (namespace defaults excluded)'
     vars_table_title: "Variables at a glance (value / source / who needs it)"
-    vars_table_hint: "Values resolve per key as local > node > namespace, and the source comes from the server. A name a capability requires but nothing provides is highlighted - that is the value a task would fail to resolve."
     vars_truncated_basis: "Required/optional is judged on the first {n} capabilities only; any beyond that are not counted"
     vars_col_name: "Name"
     vars_col_value: "Value"
@@ -1857,7 +1821,6 @@ nodes:
     ns_config: "Namespace vars configuration (no limits)"
     ns_hint: 'This node has never connected, so there is no declaration yet: what is effective shows up after its first connect to anode.'
     retention: "System retention (administrator)"
-    retention_hint: "Seconds; 0 means keep forever."
     admin_only: "Only administrators may read or edit system retention."
     drain: "Drain Node"
     drain_done: "Drained {name}: it no longer takes new tasks."
@@ -1933,7 +1896,6 @@ nodes:
     yaml_unparsable: 'The form cannot read this document as written: edit it in the text box instead (the server validates on save).'
     authorized_title: 'Allowed by the hub (who may use this node)'
     effective_title: 'Effective (read-only)'
-    effective_hint: 'Effective = allowed by the hub ∩ declared by the node. The node declares its list in anode.yaml; restart anode after changing it.'
     open_namespace: "Open a namespace page"
     per_cap_default: 'default'
 sources:
@@ -2079,7 +2041,6 @@ sources:
     config: "Config and status"
     edges: "Read-only target references"
     graph: "Downstream configuration"
-    graph_hint: "The graph shows capability references only; it is not execution state."
     graph_error: "Graph component failed to load; reload."
     recent: "Recent events and fires"
     no_events: "No events yet."
@@ -2470,7 +2431,6 @@ pb:
     open: "Open playbook"
     stored: "Template stored; no resources have been installed."
     slug_taken: 'Slug exists: open details and save the whole template to replace it (your input is retained).'
-    namespace: "Namespace"
     loading: "Loading…"
     load_failed: "Load failed"
     not_ready: "Not ready (see checkup)"
@@ -2645,7 +2605,6 @@ ui:
     delta_na: No comparison yet
     spark: 7-day trend
   index:
-    quickstart_hint: One command to get a reporting key on this machine
     pull_hint: Pull to refresh
     pull_ready: Release to refresh
     pull_loading: Refreshing…
@@ -2763,7 +2722,6 @@ shell:
 dev:
   summary: 'Developer info'
   instance: 'Slot {n}'
-  hint: 'Protocol internals — not needed for everyday use, only when troubleshooting.'
   copy: 'Copy'
   raw: 'View raw JSON'
   event_id: 'Event ID'
@@ -2846,7 +2804,6 @@ source_detail:
   schema_none: 'The payload contract declares no fields'
   params_none: 'No params configured'
   recent: 'Recent receipts'
-  recent_hint: 'Last 20 events (filtered by source); accepted does not mean the task succeeded.'
   recent_loading: 'Loading recent receipts…'
   recent_empty: 'This source has no receipt events yet.'
   recent_error: 'Recent receipts failed to load'
@@ -2928,13 +2885,9 @@ namespace:
     revisions: "Config revision {config} · in effect {effect}"
     revisions_pending: "Config revision {config} · not in effect yet"
     advanced: "Advanced: edit as document"
-    effective_source_hint: 'The server labels where each value comes from: local snapshot > node default > namespace default. These defaults have no per-capability layer; that layer exists only in the node''s limits.'
     vars_table_title: "Default variables"
-    vars_table_hint: "Values and sources are resolved for the selected node; edits here change the namespace defaults and are serialized into the same YAML document (the only write path)."
     vars_raw_title: "Raw JSON"
-    vars_raw_hint: "Saving here writes the same YAML document; the table is the structured entry for the same fact."
     yaml_title: "Namespace YAML (read-only)"
-    yaml_hint: 'A read-only document generated by the server from the current configuration.'
     yaml_view: "Current document"
     context_namespace: "Namespace context"
     pick_node: "Pick a node to see its effective vars in this namespace."
@@ -2951,12 +2904,10 @@ release:
   copy_install_id: Copy install ID
   installed_at: Last installed
   objects: Installed objects
-  objects_hint: 'Names and versions come from the currently effective objects; only what this installation installed is listed.'
   capabilities: Capabilities
   sources: Sources
   no_objects: This installation has not installed any objects yet.
   receipt: Latest install receipt
-  receipt_hint: 'Read-only: created, reused, content upgrades and dependencies from that install.'
   no_receipt: No install receipt to show.
   dependencies: Dependencies
   no_dependencies: No external dependencies.
@@ -3015,7 +2966,6 @@ orphans:
   win_24h: Last 24 hours
   refresh: Refresh
   loading: Loading…
-  footnote: Read-only view — nothing is repaired here; use the fix links to act on the owning page.
   count: "{n} stuck in the window"
   empty_title: No stuck tasks in this window
   truncated: Showing the first {n} only — narrow the window to see them all

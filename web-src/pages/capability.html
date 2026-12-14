@@ -200,12 +200,6 @@
       .cap-raw > summary:hover {
         color: var(--text);
       }
-      .cap-raw-hint {
-        margin-left: auto;
-        font-size: 10.5px;
-        color: var(--faint);
-        text-align: right;
-      }
       .cap-raw-body {
         display: grid;
         gap: 6px;
@@ -1317,7 +1311,6 @@
         const sum = el("summary");
         sum.append(
           txt("span", null, t("caps.detail.yaml", "原始 YAML")),
-          txt("span", "cap-raw-hint", t("caps.detail.yaml_hint", "由存储的定义重建，可整份贴回 playbook 包")),
         );
         const holder = el("div", { class: "cap-raw-body" });
         box.append(sum, holder);

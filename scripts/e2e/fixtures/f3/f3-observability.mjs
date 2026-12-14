@@ -84,11 +84,11 @@ export async function observability(d, mode) {
     await page.locator('#scope-switcher .scope-trigger').click(); // #573：范围只有侧栏一个入口，切范围 = 整页重载
     await page.locator('#scope-switcher [data-ns-id="prod"]').click();
     await page.waitForFunction(() => new URL(location.href).searchParams.get('namespace') === 'prod'); // #585：URL 还带筛选，按参数判范围不按后缀
-    await page.waitForFunction(() => (document.getElementById('ev-scope-line')?.textContent || '').includes('prod'), null, { timeout: 15000 });
+    await page.waitForFunction(() => (document.querySelector('#scope-switcher .scope-text')?.textContent || '').includes('prod'), null, { timeout: 15000 });
     await page.waitForFunction(() => window.__f3Calls.some(c => c.url.includes('/console/events') && c.url.includes('namespace=prod') && !!c.response), null, { timeout: 15000 });
     await settledList();
     assert.equal(await page.locator('#ev-namespace').count(), 0, '事件流页不得再有页内命名空间控件（#573）');
-    assert.match(await page.locator('#ev-scope-line').innerText(), /prod/, '只读范围行必须写出真实范围');
+    assert.match(await page.locator('#scope-switcher .scope-trigger').innerText(), /prod/, '顶栏范围选择器必须显示当前范围');
     const prodList = (await calls()).findLast(c => c.url.includes('/console/events'));
     assert.ok(prodList.url.includes('namespace=prod'));
     assert.equal(prodList.url.includes('continue='), false, '换范围后的首屏不带上一页游标');

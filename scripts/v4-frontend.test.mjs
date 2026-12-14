@@ -4932,14 +4932,12 @@ test("F2b2 events controller: actual filter/page/refresh/scope clicks reset opaq
     false,
     '事件流页不得再有页内命名空间控件（#573）',
   );
-  assert.match(b2Text(run.get('ev-scope-line')), /default/, '范围行必须写出真实范围');
   assert.equal(run.A.readScope().namespace, 'default');
   const prodRun = await b2Page('events', '?namespace=prod'); // 换范围 = 换文档：深链进场，第一发请求就是新 ns、不带游标
   const prodCall = prodRun.calls.filter(c => String(c.url).includes('/console/events')).at(-1);
   assert.match(prodCall.url, /namespace=prod/);
   assert.equal(prodCall.url.includes('continue='), false);
   assert.ok(prodRun.get('ev-list').children.length > 0, '深链进场后列表按新范围渲染（不是旧范围的残留）');
-  assert.match(b2Text(prodRun.get('ev-scope-line')), /prod/);
 
   run.get('ev-source').value = 'no-such-source-zz';
   run.get('ev-trace').value = '';
@@ -5780,9 +5778,8 @@ test('#1143 index 三步：列表取不到是「暂时取不到，无法判断�
   assert.equal(run.get('fe-done').hidden, true, '三步都没有真值时不收官');
 });
 
-test('#1063 capabilities: 页头写范围行、空态带命名空间名、?name= 置顶高亮并预填搜索', async () => {
+test('#1063 capabilities: 空态带命名空间名、?name= 置顶高亮并预填搜索', async () => {
   const caps = await b2Page('capabilities', '?namespace=default&name=fixer');
-  assert.match(b2Text(caps.get('caps-scope')), /范围：default/, '页头必须有只读范围行（写真实 ns）');
   assert.equal(caps.get('caps-search').value, 'fixer', '?name= 必须预填搜索框');
   const target = () => b2Find(caps.get('caps-list'), n => n.getAttribute && n.getAttribute('data-cap') === 'fixer')[0];
   assert.ok(target(), '命中的能力必须在列表里');
@@ -5829,11 +5826,10 @@ test('#1143 capabilities: 截断时计数带 +，即使同名多版本被归并�
   assert.equal(b2Text(run.get('caps-summary')).includes('500+'), false, '500 是版本行数，不是能力个数');
 });
 
-test('#1063 events: ?namespace=* 跨 ns 读、范围行写全部命名空间；单 ns 行为不变', async () => {
+test('#1063 events: ?namespace=* 跨 ns 读；单 ns 行为不变', async () => {
   const all = await b2Page('events', '?namespace=*');
   const call = all.calls.filter(c => String(c.url).includes('/console/events')).at(-1);
   assert.match(call.url, /namespace=\*/, '?namespace=* 必须原样进请求（服务端支持跨 ns 汇总）');
-  assert.match(b2Text(all.get('ev-scope-line')), /全部命名空间/, '范围行必须写「全部命名空间」而不是留下单 ns');
   assert.equal(all.get('ev-error').children.length, 0, '跨 ns 汇总不得被判成畸形响应');
   const rows = b2Find(all.get('ev-list'), n => n.tagName === 'ARTICLE' && n.getAttribute('data-uid'));
   assert.ok(rows.length >= 2, '全部命名空间模式必须真的列出多个 ns 的事件');
@@ -5841,7 +5837,6 @@ test('#1063 events: ?namespace=* 跨 ns 读、范围行写全部命名空间；�
   const single = await b2Page('events', '?namespace=default');
   const singleCall = single.calls.filter(c => String(c.url).includes('/console/events')).at(-1);
   assert.match(singleCall.url, /namespace=default/);
-  assert.match(b2Text(single.get('ev-scope-line')), /default/);
 });
 
 test('#1063 index: 全部命名空间模式下「全部事件 →」带 ?namespace=*，失败 KPI 落 orphans', async () => {
@@ -8079,7 +8074,7 @@ test("R1 namespace deep link: empty storage + ?namespace=prod reads/renders/inst
   });
   const stored = () => JSON.parse(page.sandbox.localStorage.getItem('anotify.scope') || '{}');
   assert.equal(stored().namespace, 'prod', 'empty storage must adopt the explicit URL namespace');
-  assert.match(page.get('pb-slug').textContent, /^prod \/ project-chain/);
+  assert.match(page.get('pb-slug').textContent, /shared-rv/, '身份行只剩版本令牌（ns 由范围选择器、slug 由标题给出）');
   const bookCalls = () => page.calls.filter(c => c.url.includes('/playbooks'));
   assert.ok(bookCalls().length >= 2);
   assert.ok(bookCalls().every(c => c.url.startsWith('/v1/namespaces/prod/playbooks/project-chain')),
@@ -8126,7 +8121,6 @@ test("R1 namespace deep link: playbooks list and capabilities actions bind the U
   assert.equal(JSON.parse(list.sandbox.localStorage.getItem('anotify.scope')).namespace, 'prod');
   assert.ok(list.fetches.some(c => c.url === '/v1/namespaces/prod/playbooks'));
   assert.equal(list.fetches.some(c => c.url.includes('/namespaces/default/')), false);
-  assert.match(b2Text(list.get('pb-scope')), /prod/);
   assert.equal(b2Text(list.get('pb-grid')).includes('project-chain'), true, 'prod card really rendered');
   list.get('pb-input-name').value = 'second-pack';
   list.get('pb-input-files').value = JSON.stringify(playbookFiles({ slug: 'second-pack' }));
@@ -12899,4 +12893,473 @@ test("#1101 capabilities / sources YAML create: the draft kept after the modal c
   assert.ok(sources.calls.some(c => String(c.url).endsWith('/sources/yaml') && c.opts.method === 'POST'), '创建必须真的发一次 YAML POST');
   assert.equal(srcInput.value, '', '创建成功后清空草稿');
   assert.equal(unloadWarns(sources), false, '创建成功后刷新不拦');
+});
+
+const SUBTITLE_ALLOW = {
+  "caps.form.files_hint": "校验规则：入口文件首行必须是 shebang",
+  "caps.form.env_hint": "校验规则：vars.* 必须同时写进 requires.values",
+  "nodes.v4.ns_hint": "空态：这台节点从未申报过命名空间",
+  "nodes.v4.wizard_reinstall_hint": "后果：换新令牌会让旧令牌与旧会话立刻失效",
+  "pb.v4.delete_hint": "后果：删除不是卸载，能力/源/回执都保留，且要版本令牌",
+  "pb.v4.package_hint": "校验规则：引用到的文件必须都在预案包里",
+  "security.recovery.desc_prefix": "后果：丢失全部设备时的唯一后路（恢复码的用途）",
+  "index.heatmap.unit": "单位/量纲：条/天",
+  "nodes.v4.wizard_name_hint": "校验规则：节点名的字符集与长度",
+  "nodes.v4.wizard_ns_hint": "后果/口径：选择全部或部分命名空间决定派发范围",
+  "admin.forbidden.body": "错误态：403 说明与申请权限的路径",
+  "pb.v4.unapplied_hint": "后果/操作：复用不改参数，需比较后人工编辑",
+  "pb.v4.release_conflict_owner": "错误详情：占用方 release 与安装记录 id",
+  "pb.v4.manual_deploy_hint": "后果：安装不部署，需到能力页人工部署",
+  "pb.v4.delete_stale": "错误态：409 后提示需重新确认删除",
+  "source_detail.schema_none": "空态：载荷契约没有声明字段",
+  "source_detail.warnings_hint": "告警后果：回显库内原值、运行期宽松解释",
+  "source_detail.poll_env_hint": "规则：四个指针缺省按下方的默认值",
+  "source_detail.secret_set_yes": "状态：HMAC 签名已设置（只写不读）",
+  "sources.v4.no_target": "空态：无目标合法，事件与 trace 保留",
+  "no_target": "空态：源没有目标",
+  "dedup": "规则/口径：投递 ID 30 天去重",
+  "task.v4.env_hint": "口径/后果：只展示名字与来源，不读取本机值",
+  "scope.new_ns_name_hint": "校验规则：命名空间名的字符集、开头与长度",
+  "scope.new_ns_display_hint": "规则：显示名留空时与名字相同",
+};
+
+const SUBTITLE_CLASSES = new Set(["card-sub", "field-hint", "c2-note", "stat-foot", "sec-sec-sub", "doc-kv-hint"]);
+const TITLE_CLASS = "card-title";
+
+function scanHtmlSubtitlePairs(file, src) {
+  let masked = src.replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, " "));
+  masked = masked.replace(/\{\{\/\*[\s\S]*?\*\/\}\}/g, (m) => m.replace(/[^\n]/g, " "));
+  const tags = [];
+  let i = 0;
+  while ((i = masked.indexOf("<", i)) >= 0) {
+    if (masked.startsWith("{{", i)) { i += 2; continue; }
+    let j = i + 1;
+    let q = null;
+    for (; j < masked.length; j += 1) {
+      const c = masked[j];
+      if (q) { if (c === q) q = null; }
+      else if (c === '"' || c === "'") q = c;
+      else if (c === ">") break;
+    }
+    if (j >= masked.length) break;
+    const raw = masked.slice(i + 1, j);
+    const m = /^(\/?)\s*([a-zA-Z][\w-]*)/.exec(raw);
+    if (!m) { i = j + 1; continue; }
+    const closing = !!m[1];
+    const tag = m[2].toLowerCase();
+    const cls = /class\s*=\s*("([^"]*)"|'([^']*)')/i.exec(raw);
+    const classes = cls ? (cls[2] ?? cls[3] ?? "").trim().split(/\s+/).filter(Boolean) : [];
+    tags.push({ start: i, end: j + 1, closing, tag, classes, raw });
+    i = j + 1;
+    if ((tag === "script" || tag === "style") && !closing) {
+      const close = new RegExp("</" + tag + "\\s*>", "i").exec(masked.slice(i));
+      if (close) i += close.index;
+    }
+  }
+  const voidTags = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]);
+  const root = { tag: "#root", children: [], parent: null, start: 0, end: src.length, classes: [], isRoot: true };
+  const stack = [root];
+  for (const t of tags) {
+    if (t.closing) {
+      for (let k = stack.length - 1; k > 0; k -= 1) {
+        if (stack[k].tag === t.tag) { stack[k].end = t.end; stack.splice(k); break; }
+      }
+      continue;
+    }
+    const node = { tag: t.tag, classes: t.classes, start: t.start, end: Math.min(t.end, src.length), parent: stack[stack.length - 1], children: [] };
+    node.parent.children.push(node);
+    if (!/\/\s*$/.test(t.raw) && !voidTags.has(t.tag)) stack.push(node);
+  }
+  const ownText = (n) => {
+    if (n.isRoot) return "";
+    const openEnd = src.indexOf(">", n.start) + 1;
+    let out = "";
+    let pos = openEnd;
+    for (const c of n.children) {
+      if (c.start >= pos) out += src.slice(pos, c.start);
+      out += ownText(c);
+      pos = Math.max(pos, c.end);
+    }
+    if (n.end > openEnd) out += src.slice(pos, n.end);
+    return out;
+  };
+  const elems = [];
+  const walk = (n) => { if (!n.isRoot) { n.own = ownText(n); elems.push(n); } n.children.forEach(walk); };
+  walk(root);
+  const keyOf = (s) => { const m = /\{\{\s*t\s+"([^"]+)"/.exec(s); return m ? m[1] : null; };
+  const rawText = (s) => s.replace(/\{\{[\s\S]*?\}\}/g, " ").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+  const lineOf = (pos) => src.slice(0, pos).split("\n").length;
+  const hasSub = (root, after) => elems.some((n) => n !== root && n.start >= after && n.start < root.end && n.classes.some((c) => SUBTITLE_CLASSES.has(c)));
+  const containerOf = (el) => {
+    const parent = el.parent;
+    if (hasSub(parent, el.end)) return parent;
+    for (let c = parent.parent; c && !c.isRoot; c = c.parent) {
+      if (["section", "details", "dialog"].includes(c.tag) || c.classes.some((x) => x === "card" || x === "card-pad" || x === "modal-panel")) return c;
+    }
+    return parent;
+  };
+  const depthIn = (n, box) => {
+    let d = 0;
+    for (let c = n.parent; c && c !== box; c = c.parent) d += 1;
+    return d;
+  };
+  const found = [];
+  for (const el of elems) {
+    if (!el.classes.includes(TITLE_CLASS)) continue;
+    const box = containerOf(el);
+    const desc = elems.filter((n) => n !== box && n.start >= el.end && n.start < box.end).sort((a, b) => a.start - b.start);
+    for (const d of desc) {
+      if (d.classes.includes(TITLE_CLASS)) break;
+      if (depthIn(d, box) > 2) continue;
+      if (d.classes.some((c) => SUBTITLE_CLASSES.has(c))) {
+        const key = keyOf(d.own);
+        const raw = rawText(d.own);
+        if (!key && (!/[㐀-鿿A-Za-z]{2}/.test(raw))) continue;
+        found.push({ file, line: lineOf(d.start), titleKey: keyOf(src.slice(el.start, el.end)), subKey: key || "LITERAL:" + raw.slice(0, 40), how: "static" });
+      }
+    }
+  }
+  return found;
+}
+
+function tokenizeJs(src) {
+  const toks = [];
+  let i = 0;
+  while (i < src.length) {
+    const c = src[i];
+    if (/\s/.test(c)) { i += 1; continue; }
+    if (c === "/" && src[i + 1] === "/") { const nl = src.indexOf("\n", i); i = nl < 0 ? src.length : nl; continue; }
+    if (c === "/" && src[i + 1] === "*") { const e = src.indexOf("*/", i + 2); i = e < 0 ? src.length : e + 2; continue; }
+    if (c === '"' || c === "'" || c === "`") {
+      const start = i;
+      const q = c;
+      i += 1;
+      let val = "";
+      while (i < src.length) {
+        const d = src[i];
+        if (d === "\\") { val += src[i + 1] ?? ""; i += 2; continue; }
+        if (d === q) { i += 1; break; }
+        if (q === "`" && d === "$" && src[i + 1] === "{") {
+          let depth = 1;
+          i += 2;
+          val += "${";
+          while (i < src.length && depth > 0) {
+            const e = src[i];
+            if (e === "{") depth += 1;
+            else if (e === "}") depth -= 1;
+            val += e;
+            i += 1;
+          }
+          continue;
+        }
+        val += d;
+        i += 1;
+      }
+      toks.push({ type: "str", value: val, start, end: i });
+      continue;
+    }
+    if (/[A-Za-z_$]/.test(c)) {
+      const start = i;
+      i += 1;
+      while (i < src.length && /[A-Za-z0-9_$]/.test(src[i])) i += 1;
+      toks.push({ type: "ident", value: src.slice(start, i), start, end: i });
+      continue;
+    }
+    if (/[0-9]/.test(c)) {
+      const start = i;
+      i += 1;
+      while (i < src.length && /[0-9.]/.test(src[i])) i += 1;
+      toks.push({ type: "num", value: src.slice(start, i), start, end: i });
+      continue;
+    }
+    toks.push({ type: "punct", value: c, start: i, end: i + 1 });
+    i += 1;
+  }
+  return toks;
+}
+
+function scanJsSubtitlePairs(file, src, lineOffset = 0, allSubtitles = false) {
+  const toks = tokenizeJs(src);
+  const pair = new Map();
+  const stack = [];
+  const opens = new Set(["(", "[", "{"]);
+  const closes = { ")": "(", "]": "[", "}": "{" };
+  for (let i = 0; i < toks.length; i += 1) {
+    const t = toks[i];
+    if (t.type !== "punct") continue;
+    if (opens.has(t.value)) stack.push(i);
+    else if (closes[t.value]) {
+      for (let k = stack.length - 1; k >= 0; k -= 1) {
+        if (toks[stack[k]].value === closes[t.value]) { pair.set(stack[k], i); pair.set(i, stack[k]); stack.splice(k); break; }
+      }
+    }
+  }
+  const splitArgs = (openIdx) => {
+    const closeIdx = pair.get(openIdx);
+    if (closeIdx == null) return [];
+    const args = [];
+    let start = openIdx + 1;
+    let depth = 0;
+    for (let i = openIdx + 1; i < closeIdx; i += 1) {
+      const t = toks[i];
+      if (t.type === "punct" && (t.value === "(" || t.value === "[" || t.value === "{")) depth += 1;
+      else if (t.type === "punct" && (t.value === ")" || t.value === "]" || t.value === "}")) depth -= 1;
+      else if (t.type === "punct" && t.value === "," && depth === 0) {
+        args.push({ from: start, to: i, text: src.slice(toks[start]?.start ?? 0, toks[i - 1]?.end ?? 0) });
+        start = i + 1;
+      }
+    }
+    if (start < closeIdx) args.push({ from: start, to: closeIdx, text: src.slice(toks[start]?.start ?? 0, toks[closeIdx - 1]?.end ?? 0) });
+    return args;
+  };
+  const calls = [];
+  for (let i = 0; i < toks.length - 1; i += 1) {
+    const t = toks[i];
+    if (t.type !== "ident") continue;
+    const n = toks[i + 1];
+    if (!(n.type === "punct" && n.value === "(")) continue;
+    const closeIdx = pair.get(i + 1);
+    if (closeIdx == null) continue;
+    const prev = toks[i - 1];
+    const isMethod = !!(prev && prev.type === "punct" && prev.value === ".");
+    calls.push({ name: t.value, tok: i, openIdx: i + 1, closeIdx, start: t.start, end: toks[closeIdx].end, isMethod, args: splitArgs(i + 1), parent: null });
+  }
+  const byOpen = [...calls].sort((a, b) => a.openIdx - b.openIdx);
+  const active = [];
+  for (const c of byOpen) {
+    while (active.length && active[active.length - 1].closeIdx < c.openIdx) active.pop();
+    c.parent = active[active.length - 1] ?? null;
+    active.push(c);
+  }
+  const lineOf = (pos) => src.slice(0, pos).split("\n").length + lineOffset;
+  const elemNames = new Set(["el", "dom", "txt", "make"]);
+  const appendMethods = new Set(["append", "replaceChildren", "appendChild", "prepend"]);
+  const elems = [];
+  for (const c of calls) {
+    if (!elemNames.has(c.name) || c.isMethod) continue;
+    const callText = src.slice(c.start, c.end);
+    const classArg = c.args[1]?.text ?? "";
+    let classes = [];
+    const strArg = /^\s*(["'`])([^"'`]*)\1\s*$/.exec(classArg);
+    if (strArg) classes = strArg[2].trim().split(/\s+/);
+    else {
+      const prop = /\bclass\s*:\s*["'`]([^"'`]*)["'`]/.exec(classArg);
+      if (prop) classes = prop[1].trim().split(/\s+/);
+    }
+    classes = classes.filter(Boolean);
+    if (!classes.some((x) => x === TITLE_CLASS || SUBTITLE_CLASSES.has(x))) continue;
+    const kind = classes.includes(TITLE_CLASS) ? "title" : "sub";
+    const tm = /\bt\(\s*["']([^"']+)["']/.exec(callText);
+    const key = tm ? tm[1] : null;
+    let receiver = null;
+    if (c.parent && c.parent.isMethod && appendMethods.has(c.parent.name)) {
+      const dot = c.parent.tok - 1;
+      let j = dot - 1;
+      let startTok = dot;
+      while (j >= 0) {
+        const tk = toks[j];
+        if (tk.type === "ident") {
+          startTok = j;
+          j -= 1;
+          if (toks[j]?.value === ".") { j -= 1; continue; }
+          break;
+        }
+        if (tk.type === "punct" && tk.value === ")") {
+          const o = pair.get(j);
+          if (o == null) break;
+          startTok = o;
+          j = o - 1;
+          if (toks[j]?.type === "ident") {
+            startTok = j;
+            j -= 1;
+            if (toks[j]?.value === ".") { j -= 1; continue; }
+          }
+          break;
+        }
+        break;
+      }
+      receiver = src.slice(toks[startTok].start, toks[dot - 1].end).trim();
+    }
+    let parentKey = null;
+    if (c.parent) {
+      if (elemNames.has(c.parent.name) && !c.parent.isMethod) parentKey = "el:" + c.parent.tok;
+      else if (c.parent.isMethod && appendMethods.has(c.parent.name)) parentKey = "m:" + c.parent.tok;
+    }
+    let argIndex = -1;
+    if (c.parent) {
+      const pa = c.parent.args;
+      for (let ai = 0; ai < pa.length; ai += 1) {
+        if (c.tok >= pa[ai].from && c.closeIdx < pa[ai].to) { argIndex = ai; break; }
+      }
+    }
+    elems.push({ ...c, classes, key, kind, parentKey, receiver, argIndex });
+  }
+  const funcs = [];
+  for (let i = 0; i < toks.length; i += 1) {
+    if (toks[i].type !== "ident" || toks[i].value !== "function") continue;
+    let j = i + 1;
+    if (toks[j]?.type === "ident") j += 1;
+    if (toks[j]?.value !== "(") continue;
+    const closeP = pair.get(j);
+    if (closeP == null) continue;
+    let k = closeP + 1;
+    if (toks[k]?.value !== "{") continue;
+    const closeB = pair.get(k);
+    if (closeB == null) continue;
+    funcs.push({ tokStart: i, tokEnd: closeB });
+  }
+  funcs.push({ tokStart: 0, tokEnd: toks.length - 1 });
+  const scopeOf = (tok) => {
+    let best = null;
+    for (const f of funcs) {
+      if (f.tokStart <= tok && tok <= f.tokEnd) {
+        if (!best || f.tokEnd - f.tokStart < best.tokEnd - best.tokStart) best = f;
+      }
+    }
+    return best;
+  };
+  const found = [];
+  const byParent = new Map();
+  for (const e of elems) {
+    if (e.parentKey && e.argIndex >= 0) {
+      if (!byParent.has(e.parentKey)) byParent.set(e.parentKey, []);
+      byParent.get(e.parentKey).push(e);
+    }
+  }
+  for (const arr of byParent.values()) {
+    arr.sort((a, b) => a.argIndex - b.argIndex);
+    let lastTitle = null;
+    for (const e of arr) {
+      if (e.kind === "title") lastTitle = e;
+      else if (e.kind === "sub" && lastTitle) found.push({ file, line: lineOf(e.start), titleKey: lastTitle.key, subKey: e.key, how: "sibling" });
+    }
+  }
+  const seq = new Map();
+  const addSeq = (scope, recv, e) => {
+    const k = (scope ? scope.tokStart : 0) + "|" + recv;
+    if (!seq.has(k)) seq.set(k, []);
+    seq.get(k).push(e);
+  };
+  for (const e of elems) {
+    if (e.receiver) addSeq(scopeOf(e.tok), e.receiver.replace(/\.body$/, ""), e);
+  }
+  for (const c of calls) {
+    if (c.name !== "section" || c.isMethod) continue;
+    const callText = src.slice(c.start, c.end);
+    const tm = /\bt\(\s*["']([^"']+)["']/.exec(callText);
+    if (!tm) continue;
+    const assign = toks[c.tok - 1];
+    const nameTok = toks[c.tok - 2];
+    if (!(assign && assign.value === "=" && nameTok && nameTok.type === "ident")) continue;
+    addSeq(scopeOf(c.tok), nameTok.value, { kind: "title", key: tm[1], start: c.start, tok: c.tok, closeIdx: c.closeIdx });
+  }
+  for (const arr of seq.values()) {
+    arr.sort((a, b) => a.start - b.start);
+    let lastTitle = null;
+    for (const e of arr) {
+      if (e.kind === "title") lastTitle = e;
+      else if (e.kind === "sub" && lastTitle) found.push({ file, line: lineOf(e.start), titleKey: lastTitle.key, subKey: e.key, how: "seq" });
+    }
+  }
+  if (allSubtitles) {
+    for (const e of elems) {
+      if (e.kind === "sub" && e.key) found.push({ file, line: lineOf(e.start), titleKey: null, subKey: e.key, how: "partial" });
+    }
+  }
+  const seen = new Set();
+  return found.filter((p) => {
+    if (!p.subKey) return false;
+    const k = p.line + ":" + p.subKey + ":" + p.how;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
+function scanAllSubtitlePairs() {
+  const pagesDir = path.join(ROOT, "web-src/pages");
+  const found = [];
+  for (const name of readdirSync(pagesDir).filter((f) => f.endsWith(".html"))) {
+    const file = "web-src/pages/" + name;
+    const text = readFileSync(path.join(ROOT, file), "utf8");
+    found.push(...scanHtmlSubtitlePairs(file, text));
+    const re = /<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi;
+    let m;
+    while ((m = re.exec(text))) {
+      const openTag = m[0].slice(0, m[0].indexOf(">") + 1);
+      if (/\bsrc=/.test(openTag)) continue;
+      const offset = text.slice(0, m.index).split("\n").length - 1;
+      found.push(...scanJsSubtitlePairs(file, m[1], offset));
+    }
+  }
+  found.push(...scanJsSubtitlePairs("web/partials.js", readFileSync(path.join(ROOT, "web/partials.js"), "utf8"), 0, true));
+  const seen = new Set();
+  return found.filter((p) => {
+    const k = p.file + ":" + p.line + ":" + p.subKey + ":" + p.how;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
+test('#1221 卡片标题下的第二行只放量纲/规则/后果/空态，解释性副标题不得再长回来', () => {
+  assert.deepEqual(
+    scanJsSubtitlePairs("<memory>", 'box.append(el("h4", "card-title", t("a.t"))); box.append(el("p", "field-hint", t("a.h")));').map((p) => p.subKey),
+    ["a.h"],
+  );
+  assert.deepEqual(
+    scanHtmlSubtitlePairs("<memory>", '<section class="card"><div class="card-title">{{t "a.t"}}</div>' + " ".repeat(400) + '<p class="field-hint">{{t "a.h"}}</p></section>').map((p) => p.subKey),
+    ["a.h"],
+  );
+  assert.deepEqual(
+    scanHtmlSubtitlePairs("<memory>", '<section class="card"><div class="card-title">{{t "a.t"}}</div></section><section class="card"><div class="card-title">{{t "b.t"}}</div><p class="field-hint">{{t "b.h"}}</p></section>').map((p) => p.subKey),
+    ["b.h"],
+  );
+  const found = scanAllSubtitlePairs();
+  assert.ok(found.length >= 20, "扫描面不能是空集（文件或解析器坏掉就等于没检查）");
+  const offenders = found.filter((f) => !Object.hasOwn(SUBTITLE_ALLOW, f.subKey));
+  assert.deepEqual(offenders, [], "标题下的第二行必须是白名单里登记的判据，新加一句解释就是新增条目 → 红");
+  for (const key of Object.keys(SUBTITLE_ALLOW)) {
+    assert.ok(found.some((f) => f.subKey === key), `白名单里的 ${key} 已不在任何页面上：删条目，不要让白名单腐烂`);
+    assert.ok(SUBTITLE_ALLOW[key].length >= 6, `${key} 的保留理由太短，等于没写`);
+  }
+});
+
+test('#1221 死类不再定义：pb-desc / pb-meta / chk-sub / card-foot / file-drop-hint / wf-name', () => {
+  const css = readFileSync(path.join(ROOT, "web/ui.css"), "utf8");
+  const dead = ["pb-desc", "pb-meta", "chk-sub", "card-foot", "file-drop-hint", "wf-name"];
+  const defined = dead.filter((cls) => new RegExp(`^\\s*\\.${cls}(?![\\w-])`, "m").test(css));
+  assert.deepEqual(defined, [], "只在 ui.css 里活着、源码零使用的类会被下一次改动当成组件用，必须删定义");
+  const pagesDir = path.join(ROOT, "web-src/pages");
+  const used = [];
+  for (const name of readdirSync(pagesDir).filter((f) => f.endsWith(".html"))) {
+    const text = readFileSync(path.join(pagesDir, name), "utf8");
+    for (const cls of dead) if (new RegExp(`\\b${cls}\\b`).test(text)) used.push(`${name}:${cls}`);
+  }
+  assert.deepEqual(used, [], "死类只能删，不能重新用起来");
+});
+
+test('#1221 删掉的解释性文案不会悄悄回到四份 locale', () => {
+  const gone = [
+    "index.kpi.all_time", "index.kpi.today_sub", "index.heatmap.subtitle", "index.steps.subtitle",
+    "index.quickstart.steps_short", "index.flow.subtitle", "index.events.subtitle", "scope.range_line",
+    "task.v4.attempts_hint", "keys.security", "keys.security.title",
+    "keys.security.point1_prefix", "keys.security.point1_highlight", "keys.security.point1_suffix",
+    "keys.security.point2_prefix", "keys.security.point2_highlight", "keys.security.point2_suffix",
+    "keys.security.point3_prefix", "keys.security.point3_highlight", "keys.security.point3_suffix",
+    "keys.security.point4", "security.passkey.subtitle", "security.password.subtitle",
+    "security.session.subtitle", "docs.api.base_url_desc", "docs.api.version_desc",
+    "cliauth.trust.local", "cliauth.trust.revoke", "passkeyenroll.trust.approve_only",
+    "passkeyenroll.overview.desc", "admin.system.group_yaml_note", "events.v4.scope_line",
+    "caps.detail.yaml_hint", "nodes.v4.authorized_note", "nodes.v4.vars_table_hint",
+    "nodes.v4.retention_hint", "nodes.v4.effective_hint", "sources.v4.graph_hint",
+    "pb.v4.namespace", "ui.index.quickstart_hint", "dev.hint", "source_detail.recent_hint",
+    "namespace.v4.effective_source_hint", "namespace.v4.vars_table_hint", "namespace.v4.vars_raw_hint",
+    "namespace.v4.yaml_hint", "release.objects_hint", "release.receipt_hint", "orphans.footnote",
+  ];
+  for (const lang of LANGS) {
+    const flat = new Set(parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), "utf8"), lang).entries.keys());
+    const back = gone.filter((key) => flat.has(key));
+    assert.deepEqual(back, [], `${lang} 里这些词条已随文案删除，键集合四语言保持一致`);
+  }
 });

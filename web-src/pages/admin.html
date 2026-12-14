@@ -487,7 +487,6 @@
          页面级无权限卡（#admin-forbidden）+ 这里的 #system-forbidden 都给出 403。 -->
     <section id="system-config" class="card card-pad">
       <div class="card-title">{{t "nodes.v4.retention"}}</div>
-      <p class="card-sub">{{t "nodes.v4.retention_hint"}}</p>
       <div id="system-fields" hidden>
         <details class="devf">
           <summary>{{t "dev.summary"}}</summary>
@@ -502,7 +501,6 @@
         </div>
         <div class="sys-group" id="system-group-yaml">
           <h3 class="sys-group-title">{{t "admin.system.group_yaml"}}</h3>
-          <p class="sys-group-note">{{t "admin.system.group_yaml_note"}}</p>
           <div class="code-block"><div class="code-head"><span>{{t "admin.system.yaml_view"}}</span><button id="system-yaml-copy" class="copy-btn" type="button">{{t "nodes.v4.copy"}}</button></div><pre class="code-body system-yaml-pre"><code id="system-yaml-text"></code></pre></div>
           <div id="system-yaml-state" class="c2-state" role="status"></div>
         </div>

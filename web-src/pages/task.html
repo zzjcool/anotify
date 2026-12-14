@@ -407,8 +407,7 @@
        （语言中立），值可一键复制。字段一个不少，只是收起来。 */
     function devFold(rows) {
       const box = el("details", { class: "devf", id: "task-dev" });
-      box.append(el("summary", {}, el("span", { text: t("dev.summary") }),
-        el("span", { class: "devf-hint", text: t("dev.hint") })));
+      box.append(el("summary", {}, el("span", { text: t("dev.summary") })));
       const body = el("div", { class: "devf-body" }), dl = el("dl", { class: "devf-kv" });
       for (const [key, value] of rows) {
         dl.append(el("div", { class: "devf-pair" },
@@ -703,7 +702,7 @@
       const facts = section(t("task.v4.diagnostics"), "task-facts");
       paintFacts(facts);
       const params = section(t("task.v4.params"), "task-params");
-      params.append(kvList(task.params, t("dev.none"), ""), rawFold(t("task.v4.params"), task.params));
+      params.append(kvList(task.params, t("dev.none"), ""), rawFold("JSON", task.params));
       if (task.envDiagnostics.length) {
         const env = section(t("task.v4.env"), "task-env");
         env.append(el("p", { class: "card-sub", text: t("task.v4.env_hint") }), envRows(task.envDiagnostics));
@@ -848,7 +847,6 @@
       slot.hidden = !task.attempts.length;
       if (!task.attempts.length) return;
       const attempts = section(t("task.v4.attempts"), "task-attempts", slot);
-      attempts.append(el("p", { class: "card-sub", text: t("task.v4.attempts_hint") }));
       const attemptDuration = (fact) => {
         if (fact.durationSec != null) return fact.durationSec + "s";
         if (fact.startedAt && fact.finishedAt) {
