@@ -944,13 +944,12 @@ function render(res) {
   const gSec = section(t("sources.v4.graph", "下游配置图"), "graph"); // 拓扑：源 → targets 能力 → 下游 next 展开
   const gHost = el("div", { class: "source-graph" });
   gHost.id = "src-detail-graph";
-  gSec.append(gHost, txt("p", "field-hint", t("sources.v4.graph_hint", "图只展示能力引用，不代表执行状态。")));
+  gSec.append(gHost);
   body.append(gSec);
   void drawGraph(m.name, res, gHost);
 
   /* ---------- 近期回执：既有 events 端点的 source 过滤 ---------- */
   const rSec = section(t("source_detail.recent", "近期回执"), "recent");
-  rSec.append(txt("p", "field-hint", t("source_detail.recent_hint", "最近 20 条事件（按 source 过滤）；接收成功不代表任务执行成功。")));
   const rows = el("div", { class: "sd-rows" });
   rows.id = "src-detail-recent";
   rSec.append(rows);

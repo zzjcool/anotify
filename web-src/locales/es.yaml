@@ -225,9 +225,7 @@ index:
     ack: Ya los guardé
   kpi:
     total: Eventos totales
-    all_time: Histórico
     today: Eventos de hoy
-    today_sub: Recibidos hoy
     trend_live: En vivo
     running: En curso
     running_sub: "En cola + en curso en este espacio"
@@ -241,7 +239,6 @@ index:
     unsupported: Esta métrica aún no se puede agregar entre espacios de nombres
   heatmap:
     title: Actividad de eventos
-    subtitle: Último año · volumen diario
     legend:
       zero: '0'
       one: '1-4'
@@ -269,7 +266,6 @@ index:
     scroll_hint: Desliza en horizontal para ver las 53 semanas
   steps:
     title: "De cero a tu primer evento"
-    subtitle: "Un solo camino: iniciar sesión → crear fuente → crear capacidad → registrar nodo → ejecutar y reportar."
     auth:
       title: "Conecta un Agent (iniciar sesión)"
       desc: "Ejecuta un comando en esta máquina para iniciar sesión; la clave que escribe es la que reporta eventos después."
@@ -298,7 +294,6 @@ index:
     recommended: Recomendado
     copy: Copiar
     cmd_install: 'curl -fsSL {base}/agent-login.sh | ANOTIFY_BASE_URL={base} sh'
-    steps_short: Iniciar sesión → Crear fuente → Reportar evento
     copy_prompt: Copiar guía completa
     docs: Ver docs →
     curl_example_title: Despliegue listo
@@ -313,7 +308,6 @@ index:
       '
   flow:
     title: Última traza
-    subtitle: Las capacidades por las que pasó este evento
     subtitle_of: 'Último: {src} · {type}'
     open: Traza completa →
     empty: Aún no hay eventos. Cuando un origen se active, su cadena aparecerá aquí.
@@ -324,7 +318,6 @@ index:
     failed: No se pudo dibujar esta cadena — abre la traza completa.
   events:
     title: Flujo de eventos
-    subtitle: Últimos eventos · clic para ver la cadena
     open: Todos los eventos →
     refresh: 'Actualizar'
     count: 'Últimos {n}'
@@ -451,7 +444,6 @@ task:
     cancelling_hint: "Esta ejecución ya recibió la petición de parada; la tarea pasa a un estado final cuando el nodo confirma que el grupo de procesos se liberó, así que no hace falta volver a pulsar cancelar."
     stop_reason: "Motivo de parada"
     assignment_window: "Fin de la ventana de asignación"
-    attempts_hint: "Una fila por ejecución: nodo, ranura, tiempo de ejecución y motivo de recolección; \"Registros de este intento\" reproduce solo ese intento."
     attempt_logs: "Registros de este intento"
     attempt_running: "En ejecución"
     slot_label: "Ranura"
@@ -624,17 +616,6 @@ keys:
   caption:
     my_keys: Mis API Keys
   security:
-    title: Buenas prácticas de seguridad de la Key
-    point1_prefix: 'El texto plano de la Key '
-    point1_highlight: se muestra una sola vez al crearla
-    point1_suffix: ; no puede volver a verse, solo regenerarse
-    point2_prefix: 'El servidor solo guarda el '
-    point2_highlight: hash argon2id
-    point2_suffix: ; ni una fuga de DB puede recuperar la Key
-    point3_prefix: 'Usa '
-    point3_highlight: una Key por Agent / entorno
-    point3_suffix: ; revoca solo la afectada si hay fuga
-    point4: Nunca subas Keys al control de versiones; inyéctalas con vars de entorno o un gestor de secretos
   create:
     title: Nueva API Key
     subtitle: Ponle un nombre y elige sus permisos
@@ -689,7 +670,6 @@ security:
   stepup_body: 'Introduce tu contraseña actual para confirmar que eres tú.'
   passkey:
     title: Credenciales Passkey
-    subtitle: Tus credenciales de acceso sin contraseña. Una cuenta puede tener varios Passkeys, sincronizados entre dispositivos del mismo ecosistema.
     count: ' credenciales'
     name_label: 'Nombre'
     name_confirm: 'Añadir'
@@ -700,7 +680,6 @@ security:
     prompt_hint: 'El nombre solo sirve para distinguirlo en tu propia lista de dispositivos.'
   password:
     title: Acceso con contraseña
-    subtitle: Una segunda forma de entrar además del Passkey, útil en dispositivos sin autenticador de plataforma. Cada cuenta conserva siempre al menos una forma de entrar
     status_set: Configurada
     status_unset: Sin configurar
     updated_at: 'Actualizada el {date}'
@@ -731,7 +710,6 @@ security:
       remove: Si la eliminas solo podrás entrar con Passkey o con un código de recuperación. ¿Continuar?
   session:
     title: Sesiones de acceso
-    subtitle: En qué dispositivos está tu cuenta iniciada ahora. Las sesiones son independientes y se pueden revocar individualmente.
     count: ' sesiones activas'
     empty_title: 'No hay sesiones activas'
   recovery:
@@ -913,9 +891,7 @@ docs:
   api:
     title: Resumen de API
     base_url: Base URL
-    base_url_desc: Su dominio en despliegue propio, o un dominio de Tunnel
     version: Versión de API
-    version_desc: 'Todos los endpoints dinámicos llevan prefijo de versión; los estáticos se sirven desde la raíz con huella de contenido (p. ej. /ui.<hash>.css).'
     map:
       title: Mapa de endpoints
       notify: El Agent reporta una notificación (núcleo)
@@ -1052,7 +1028,6 @@ passkeyenroll:
   overview:
     heading: Añadir una passkey en este dispositivo
     session_line: Registro solicitado por «{name}»
-    desc: Al continuar, tu dispositivo con sesión iniciada recibirá una solicitud de aprobación. Tras aprobar, este dispositivo pedirá biometría.
     step1: Este dispositivo solicita
     step2: Aprueba en el dispositivo con sesión
     step3: Completa la biometría aquí
@@ -1103,7 +1078,6 @@ admin:
     group_retention: "Retención (editable)"
     group_retention_note: "Los tres valores están en segundos; 0 significa conservar para siempre. Al guardar se aplica en la siguiente limpieza."
     group_yaml: "YAML del sistema (solo lectura)"
-    group_yaml_note: 'Documento normalizado reconstruido desde los hechos actuales. Solo lectura.'
     group_danger: "Acciones peligrosas"
     group_danger_note: "Guardar la retención cambia de verdad el ciclo de vida de los datos: los eventos / tareas / artefactos fuera de la nueva ventana se eliminan y no se pueden recuperar; 0 los conserva para siempre (el disco solo crece). Revisa la ventana y el impacto antes de guardar."
     yaml_view: "Documento actual"
@@ -1340,7 +1314,6 @@ caps:
     versions_hide: 'Ocultar versiones'
     yaml: 'YAML original'
     yaml_error: 'No se pudo cargar el YAML original'
-    yaml_hint: 'Reconstruido desde la definición guardada; puedes pegarlo tal cual en un playbook'
     yaml_loading: 'Generando YAML…'
   error:
     immutable: 'Esta versión explícita ya existe con otro cuerpo: cambiar run/params/requires/lifecycle/concurrency requiere una versión nueva (next/displayName son la excepción).'
@@ -1775,7 +1748,6 @@ nodes:
     slot_note: "Solo busy=false en una ranura válida implica libre; slot 0 es válido. Una tarea terminal no prueba recuperación física. La ausencia de busy/instances nunca implica libre."
     effective_namespaces: 'Efectivo (permitido por el hub ∩ declarado por el nodo)'
     authorized: 'Espacios de nombres autorizados por el hub'
-    authorized_note: 'La máquina declara su lista en su propio anode.yaml: el hub puede reducir la autorización, pero no cambiar lo que esa máquina declara.'
     none: "Ninguno"
     config: "Detalle del nodo"
     vars: "vars (JSON no secreto nombre → texto)"
@@ -1807,7 +1779,6 @@ nodes:
     effective_vars: 'vars efectivos (anulación local > valor predeterminado del nodo, origen por clave)'
     machine_vars: 'vars vigentes en este nodo (sin los valores predeterminados del espacio de nombres)'
     vars_table_title: "Variables de un vistazo (valor / origen / quién lo necesita)"
-    vars_table_hint: "Los valores se resuelven por clave como local > node > namespace y el origen lo entrega el servidor. Un nombre que una capacidad exige y nada aporta se marca en rojo: ese valor no se resolvería en una tarea."
     vars_truncated_basis: "La marca de obligatorio se basa solo en las primeras {n} capacidades; el resto no se cuenta"
     vars_col_name: "Nombre"
     vars_col_value: "Valor"
@@ -1857,7 +1828,6 @@ nodes:
     ns_config: "Configuración vars del namespace (sin limits)"
     ns_hint: 'Este nodo nunca se ha conectado, así que aún no hay declaración: lo efectivo aparece tras su primera conexión con anode.'
     retention: "Retención del sistema (administrador)"
-    retention_hint: "Segundos; 0 significa conservar siempre."
     admin_only: "Solo administradores pueden leer o editar retención del sistema."
     drain: "Drenar nodo"
     drain_done: "{name} drenado: ya no acepta tareas nuevas."
@@ -1933,7 +1903,6 @@ nodes:
     yaml_unparsable: 'El formulario no puede interpretar este documento: edítelo en el cuadro de texto (el servidor lo valida al guardar).'
     authorized_title: 'Permitido por el hub (quién puede usar este nodo)'
     effective_title: 'Efectivo (solo lectura)'
-    effective_hint: 'Efectivo = permitido por el hub ∩ declarado por el nodo. La lista se declara en el anode.yaml del nodo; reinicia anode tras cambiarla.'
     open_namespace: "Abrir un espacio de nombres"
     per_cap_default: 'predeterminado'
 sources:
@@ -2079,7 +2048,6 @@ sources:
     config: "Configuración y estado"
     edges: "Referencias de destino de solo lectura"
     graph: "Configuración posterior"
-    graph_hint: "El gráfico solo muestra referencias de capacidades; no es estado de ejecución."
     graph_error: "No se cargó el gráfico; recarga."
     recent: "Eventos y ejecuciones recientes"
     no_events: "Todavía no hay eventos."
@@ -2470,7 +2438,6 @@ pb:
     open: "Abrir playbook"
     stored: "Plantilla guardada; no se ha instalado ningún recurso."
     slug_taken: 'El nombre ya existe: abra el detalle y guarde la plantilla completa para reemplazarla (entrada conservada).'
-    namespace: "Espacio de nombres"
     loading: "Cargando…"
     load_failed: "Error al cargar"
     not_ready: "No listo (ver diagnóstico)"
@@ -2645,7 +2612,6 @@ ui:
     delta_na: Sin comparación
     spark: Tendencia de 7 días
   index:
-    quickstart_hint: Un comando para obtener la Key de reporte en esta máquina
     pull_hint: Desliza para actualizar
     pull_ready: Suelta para actualizar
     pull_loading: Actualizando…
@@ -2846,7 +2812,6 @@ source_detail:
   schema_none: 'El contrato del payload no declara campos'
   params_none: 'Sin parámetros configurados'
   recent: 'Recibos recientes'
-  recent_hint: 'Últimos 20 eventos (filtrados por origen); aceptado no significa que la tarea terminara bien.'
   recent_loading: 'Cargando recibos recientes…'
   recent_empty: 'Este origen todavía no tiene eventos de recibo.'
   recent_error: 'No se pudieron cargar los recibos recientes'
@@ -2928,13 +2893,9 @@ namespace:
     revisions: "Revisión de configuración {config} · en vigor {effect}"
     revisions_pending: "Revisión de configuración {config} · aún no está en vigor"
     advanced: "Avanzado: editar como documento"
-    effective_source_hint: 'El servidor marca el origen de cada valor: instantánea local > valor por defecto del nodo > valor por defecto del espacio de nombres. Estos valores no tienen una capa por capacidad; esa capa solo existe en los limits del nodo.'
     vars_table_title: "Vars por defecto"
-    vars_table_hint: "Los valores y orígenes se resuelven para el nodo seleccionado; lo que edites aquí son los valores por defecto del espacio de nombres y se serializan en el mismo documento YAML (la única vía de escritura)."
     vars_raw_title: "JSON sin procesar"
-    vars_raw_hint: "Guardar aquí escribe el mismo documento YAML; la tabla es la entrada estructurada del mismo hecho."
     yaml_title: "YAML del espacio de nombres (solo lectura)"
-    yaml_hint: 'Un documento de solo lectura que el servidor genera a partir de la configuración actual.'
     yaml_view: "Documento actual"
     context_namespace: "Contexto del espacio"
     pick_node: "Elija un nodo para ver sus vars efectivas en este espacio."
@@ -2951,12 +2912,10 @@ release:
   copy_install_id: Copiar ID de instalación
   installed_at: Última instalación
   objects: Objetos instalados
-  objects_hint: 'Los nombres y versiones corresponden a los objetos vigentes; solo se listan los de esta instalación.'
   capabilities: Capacidades
   sources: Fuentes
   no_objects: Esta instalación todavía no instaló ningún objeto.
   receipt: Último recibo de instalación
-  receipt_hint: 'Solo lectura: creados, reutilizados, actualizaciones de contenido y dependencias de esa instalación.'
   no_receipt: No hay recibo de instalación para mostrar.
   dependencies: Dependencias
   no_dependencies: Sin dependencias externas.
@@ -3015,7 +2974,6 @@ orphans:
   win_24h: Últimas 24 horas
   refresh: Actualizar
   loading: Cargando…
-  footnote: Vista de solo lectura, aquí no se repara nada; usa los enlaces de corrección en la página correspondiente.
   count: "{n} atascadas en la ventana"
   empty_title: No hay tareas atascadas en esta ventana
   truncated: Solo se muestran las primeras {n}; reduce la ventana para verlas todas

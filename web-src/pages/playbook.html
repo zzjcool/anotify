@@ -377,7 +377,7 @@
     function checkup() {
       const pb = model.playbook(resource), state = pb.status;
       $("pb-name").textContent = pb.displayName || pb.slug;
-      $("pb-slug").textContent = pb.namespace + " / " + pb.slug + " · " + t("sources.v4.rv") + " " + pb.resourceVersion;
+      $("pb-slug").textContent = t("sources.v4.rv") + " " + pb.resourceVersion;
       $("pb-badge").textContent = t(state.ready ? "pb.status.ready" : "pb.v4.not_ready");
       $("pb-badge").className = "badge " + (state.ready ? "badge-success" : "badge-warn");
       /* v4 的 PlaybookStatus 没有 blocker（api/resource.yaml），「优先处理 + 手动操作」永不渲染，已下线。 */

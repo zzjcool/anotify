@@ -263,7 +263,6 @@
         <button id="btn-import" type="button" class="btn btn-primary" data-palette-create>{{t "pb.v4.import"}}</button>
       </div>
     </div>
-    <p id="pb-scope" class="field-hint"></p>
     <div id="pb-state" aria-live="polite"></div>
     <!-- #377：搜索只过滤已加载的页（不重新请求） -->
     <div class="pb-toolbar">
@@ -525,7 +524,6 @@
       $("pb-grid").replaceChildren(); $("pb-empty").classList.add("hidden");
       try {
         await ready();
-        $("pb-scope").textContent = t("pb.v4.namespace") + ": " + getScope().namespace;
         await paged.load();
         $("pb-state").replaceChildren();
       } catch (error) {

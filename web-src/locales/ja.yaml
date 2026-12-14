@@ -225,9 +225,7 @@ index:
     ack: 保存しました
   kpi:
     total: イベント総数
-    all_time: 累計
     today: 今日のイベント
-    today_sub: 今日の受信数
     trend_live: ライブ
     running: 実行中
     running_sub: "待機中 + 実行中（このネームスペース）"
@@ -241,7 +239,6 @@ index:
     unsupported: この指標はまだネームスペースをまたいで集計できません
   heatmap:
     title: イベントアクティビティ
-    subtitle: 過去1年 · 1日あたりのイベント数
     legend:
       zero: '0'
       one: '1-4'
@@ -269,7 +266,6 @@ index:
     scroll_hint: 横にスクロールして 53 週すべてを表示
   steps:
     title: "ゼロから最初のイベントまで"
-    subtitle: "ひとつの道筋：ログイン承認 → ソース作成 → 能力作成 → ノード登録 → 実行・上報。"
     auth:
       title: "Agent を連携（ログイン承認）"
       desc: "このマシンでコマンド 1 本を実行するとログイン承認が完了し、上報用のキーが書き込まれます。"
@@ -298,7 +294,6 @@ index:
     recommended: おすすめ
     copy: コピー
     cmd_install: 'curl -fsSL {base}/agent-login.sh | ANOTIFY_BASE_URL={base} sh'
-    steps_short: ログイン承認 → ソース作成 → イベント上報
     copy_prompt: 完全な手順をコピー
     docs: ドキュメント →
     curl_example_title: デプロイ完了
@@ -313,7 +308,6 @@ index:
       '
   flow:
     title: 最新のトレース
-    subtitle: このイベントが実際に通った能力
     subtitle_of: '最新: {src} · {type}'
     open: チェーン全体 →
     empty: イベントはまだありません。ソースが動くと、ここに最新のチェーンが描かれます。
@@ -324,7 +318,6 @@ index:
     failed: このチェーンを描画できませんでした。チェーン全体を開いてください。
   events:
     title: イベントストリーム
-    subtitle: 最新のイベント · クリックでチェーンを表示
     open: すべてのイベント →
     refresh: '更新'
     count: '最新 {n} 件'
@@ -451,7 +444,6 @@ task:
     cancelling_hint: "この実行は停止要求を受け付けました。ノードがプロセスグループの回収を確認すると終了状態になります。繰り返しキャンセルする必要はありません。"
     stop_reason: "停止理由"
     assignment_window: "割り当て期限"
-    attempts_hint: "実行ごとに 1 行：ノード、スロット、実行時間、回収理由。「この実行のログ」でその回だけを表示します。"
     attempt_logs: "この実行のログ"
     attempt_running: "実行中"
     slot_label: "スロット"
@@ -624,17 +616,6 @@ keys:
   caption:
     my_keys: マイ API Keys
   security:
-    title: Key のセキュリティベストプラクティス
-    point1_prefix: Key 平文は
-    point1_highlight: 作成時に一度だけ表示
-    point1_suffix: され、その後は再表示できず、再生成のみ可能
-    point2_prefix: サーバーには
-    point2_highlight: argon2id ハッシュ
-    point2_suffix: のみ保存され、DB 漏洩でも Key を復元できません
-    point3_prefix: 推奨：
-    point3_highlight: Agent / 環境ごとに1つの Key
-    point3_suffix: 。漏洩時は該当するものだけを失効
-    point4: Key をバージョン管理にコミットしないでください。環境変数やシークレットマネージャーで注入してください
   create:
     title: 新しい API Key
     subtitle: 名前を付けてスコープを選択
@@ -689,7 +670,6 @@ security:
   stepup_body: '本人確認のため、現在のパスワードを入力してください。'
   passkey:
     title: Passkey 認証情報
-    subtitle: パスワード不要のログイン認証情報。1アカウントで複数の Passkey を保持でき、同じエコシステム内のデバイス間で同期できます
     count: 件の認証情報
     name_label: '名前'
     name_confirm: '追加'
@@ -700,7 +680,6 @@ security:
     prompt_hint: '名前は自分のデバイス一覧で見分けるためだけに使われます。'
   password:
     title: パスワードログイン
-    subtitle: Passkey に並ぶ2つ目のログイン手段。プラットフォーム認証器がない端末でも使えます。各アカウントは常に1つ以上のログイン手段を保持します
     status_set: 設定済み
     status_unset: 未設定
     updated_at: 最終更新 {date}
@@ -731,7 +710,6 @@ security:
       remove: 削除すると Passkey かリカバリーコードでしかログインできなくなります。続行しますか？
   session:
     title: ログインセッション
-    subtitle: あなたのアカウントが現在どのデバイスでログイン中か。セッションは独立しており、個別に失効できます
     count: 件のアクティブなセッション
     empty_title: '有効なセッションがありません'
   recovery:
@@ -913,9 +891,7 @@ docs:
   api:
     title: API 概要
     base_url: Base URL
-    base_url_desc: セルフホスト時はあなたのドメインまたは Tunnel ドメイン
     version: API バージョン
-    version_desc: '動的 API にはバージョンプレフィックスが付きます。静的アセットはルートパスに内容ハッシュ付きで配信されます（例：/ui.<hash>.css）。'
     map:
       title: エンドポイントマップ
       notify: Agent による通知上報（中核）
@@ -1052,7 +1028,6 @@ passkeyenroll:
   overview:
     heading: このデバイスにパスキーを追加
     session_line: 「{name}」からの追加リクエスト
-    desc: 続けると、ログイン済みデバイスに承認リクエストが届きます。承認後、このデバイスで生体認証が起動します。
     step1: このデバイスがリクエスト
     step2: ログイン済みデバイスで承認
     step3: このデバイスで生体認証
@@ -1103,7 +1078,6 @@ admin:
     group_retention: "保持期間（変更可）"
     group_retention_note: "3 つの値はすべて秒単位です。0 は永久保持を意味します。保存すると次のクリーンアップから有効になります。"
     group_yaml: "System YAML（読み取り専用）"
-    group_yaml_note: '現在の事実からサーバーが再構築した正規化ドキュメント。読み取り専用です。'
     group_danger: "危険な操作"
     group_danger_note: "保持期間を保存するとデータのライフサイクルが実際に変わります。新しい期間を超えたイベント / タスク / 成果物は削除され、復元できません。0 は永久保持です（ディスクは増える一方）。期間と影響を確認してから保存してください。"
     yaml_view: "現在のドキュメント"
@@ -1340,7 +1314,6 @@ caps:
     versions_hide: 'バージョンを閉じる'
     yaml: '元の YAML'
     yaml_error: '元の YAML を読み込めませんでした'
-    yaml_hint: '保存済みの定義から再構築したものです。そのまま playbook プレイブックに貼り戻せます'
     yaml_loading: 'YAML を生成中…'
   error:
     immutable: 'この明示バージョンの内容は既に存在し変更できません。run/params/requires/lifecycle/concurrency を変えるには別バージョンが必要です（next/displayName は例外）。'
@@ -1775,7 +1748,6 @@ nodes:
     slot_note: "有効な slot の busy=false のみ空きです。slot 0 は有効です。Task の終端状態はプロセス回収の証拠ではなく、busy/instances の欠落は空きとみなしません。"
     effective_namespaces: '実際に有効（中枢の許可 ∩ ノードの申告）'
     authorized: '中枢が許可した名前空間'
-    authorized_note: '申告は各マシンの anode.yaml にあります。中枢は許可を絞れますが、そのマシンの申告内容は変えられません。'
     none: "なし"
     config: "ノードの詳細"
     vars: "vars（非秘密の JSON 名前→文字列）"
@@ -1807,7 +1779,6 @@ nodes:
     effective_vars: '有効な vars（本機の上書き > ノード既定、キーごとに出所）'
     machine_vars: 'このノードで実際に有効な vars（名前空間の既定を除く）'
     vars_table_title: "変数の一覧（値 / 出所 / 必要とする能力）"
-    vars_table_hint: "値は local > node > namespace の順にキー単位で解決され、出所はサーバーが返します。能力が要求しているのに有効値が無い名前は赤で示します — タスクが解決できない値です。"
     vars_truncated_basis: "必須判定は先頭 {n} 件の能力のみに基づきます（それ以降は未計上）"
     vars_col_name: "名前"
     vars_col_value: "値"
@@ -1857,7 +1828,6 @@ nodes:
     ns_config: "名前空間 vars 設定（limits なし）"
     ns_hint: 'このノードはまだ接続したことがなく申告もありません。実際に有効になるのは初回接続後です。'
     retention: "システム保持期間（管理者）"
-    retention_hint: "単位は秒です。0 は永久保存を意味します。"
     admin_only: "管理者のみシステム保持期間を閲覧・編集できます。"
     drain: "ノードを排出"
     drain_done: "{name} を排出しました：新しいタスクは受け取りません。"
@@ -1933,7 +1903,6 @@ nodes:
     yaml_unparsable: 'この文書はフォームでは解釈できません：テキスト欄で直接編集してください（保存時にサーバーが検証します）。'
     authorized_title: '中枢が許可（このノードを使える範囲）'
     effective_title: '実際に有効（読み取り専用）'
-    effective_hint: '実際に有効 = 中枢の許可 ∩ ノードの申告。申告はノードの anode.yaml にあり、変更後は anode の再起動が必要です。'
     open_namespace: "ネームスペースページを開く"
     per_cap_default: '既定'
 sources:
@@ -2079,7 +2048,6 @@ sources:
     config: "設定と状態"
     edges: "読み取り専用の対象参照"
     graph: "下流の構成図"
-    graph_hint: "図は能力参照のみで、実行状態ではありません。"
     graph_error: "グラフを読み込めません。再読込してください。"
     recent: "最近のイベントと実行"
     no_events: "イベントがありません。"
@@ -2470,7 +2438,6 @@ pb:
     open: "プレイブックを開く"
     stored: "テンプレートを保存しました。リソースは未インストールです。"
     slug_taken: '同名プレイブックがあります。詳細でテンプレート全体を保存すると置き換わります（入力は保持）。'
-    namespace: "名前空間"
     loading: "読み込み中…"
     load_failed: "読み込みに失敗しました"
     not_ready: "未準備（診断を確認）"
@@ -2645,7 +2612,6 @@ ui:
     delta_na: 比較データなし
     spark: 直近7日間の推移
   index:
-    quickstart_hint: コマンド 1 本で本機の上報用キーを取得
     pull_hint: 引っ張って更新
     pull_ready: 離して更新
     pull_loading: 更新中…
@@ -2846,7 +2812,6 @@ source_detail:
   schema_none: 'ペイロード契約にフィールドの宣言はありません'
   params_none: 'パラメータは未設定'
   recent: '最近の受信'
-  recent_hint: '直近 20 件のイベント（source で絞り込み）。受信成功はタスク成功を意味しません。'
   recent_loading: '最近の受信を読み込み中…'
   recent_empty: 'このソースにはまだ受信イベントがありません。'
   recent_error: '最近の受信を読み込めませんでした'
@@ -2928,13 +2893,9 @@ namespace:
     revisions: "設定リビジョン {config} · 反映済み {effect}"
     revisions_pending: "設定リビジョン {config} · まだ反映されていません"
     advanced: "上級：ドキュメントとして編集"
-    effective_source_hint: '各値の出所はサーバーが示します：ローカルスナップショット > ノード既定 > ネームスペース既定。ここで設定する既定値に「能力ごと」の層はなく、その層はノード側の limits にだけあります。'
     vars_table_title: "既定の変数"
-    vars_table_hint: "値と出所は選択中のノードで解決されます。ここでの増減・変更は名前空間の既定値で、保存時に同じ YAML 文書へ直列化されます（唯一の書き込み口）。"
     vars_raw_title: "生 JSON"
-    vars_raw_hint: "保存も同じ YAML 文書に書き込みます。表は同じ事実の構造化された入力口です。"
     yaml_title: "ネームスペース YAML（読み取り専用）"
-    yaml_hint: '現在の設定からサーバーが生成する読み取り専用のドキュメントです。'
     yaml_view: "現在のドキュメント"
     context_namespace: "ネームスペースのコンテキスト"
     pick_node: "ノードを選ぶと、このネームスペースでの有効変数が表示されます。"
@@ -2951,12 +2912,10 @@ release:
   copy_install_id: インストール ID をコピー
   installed_at: 最終インストール
   objects: 作成したオブジェクト
-  objects_hint: '名前とバージョンは現在有効なオブジェクトのものです。このインストールが作成した分だけを表示します。'
   capabilities: ケイパビリティ
   sources: ソース
   no_objects: このインストールはまだオブジェクトを作成していません。
   receipt: 直近のインストール結果
-  receipt_hint: '読み取り専用：作成・再利用・内容更新・依存関係はそのインストールによるものです。'
   no_receipt: 表示できるインストール結果がありません。
   dependencies: 依存関係
   no_dependencies: 外部依存はありません。
@@ -3015,7 +2974,6 @@ orphans:
   win_24h: 直近 24 時間
   refresh: 更新
   loading: 読み込み中…
-  footnote: 読み取り専用のビューです。ここでは何も修復しません。修正リンクから該当ページで対応してください。
   count: 期間内に {n} 件滞留
   empty_title: この時間枠に滞留中のタスクはありません
   truncated: 先頭 {n} 件のみ表示しています。時間枠を狭めると全体を確認できます

@@ -199,7 +199,7 @@ make fe                             # 指纹 → internal/server/dist（e2e 用�
   `.page-title`（`<h2>`，28px Inter 600 `-0.02em`）。`header h1` 唯一性 + `.scope-badge` 位置不变。
 - **C2 例外**：`login/cli-auth/passkey-enroll`（login/focus 布局、无 `#page-main`/mountLayout）**允许**多个 `<h1>`；
   `base` 布局的 17 个工作台页仍然禁止页面内容里出现 `<h1>`。
-- **C3 采纳新增类**：`.page-narrow`（760px，node/source/trace/message）、`.card-fill`、`.card-foot`、
+- **C3 采纳新增类**：`.page-narrow`（760px，node/source/trace/message）、`.card-fill`、
   `.side-text`、`.side-count`、`.st-text.<state>`、`.btn-quiet`、`.hm-scroll`、`.table-foot`、`.field*`、`.menu*`。
 - **C4 更正事实**：`.toast` 页内副本实为 11 份（不是 7）；wave 2 统一到 `partials.js` 的 `Anotify.toast`。
 - **字体**：Fraunces 只用于 ≥22px 的三类位置（登录大标题、欢迎语、章节主标题）；≤20px 一律 Inter。
@@ -227,6 +227,7 @@ make fe                             # 指纹 → internal/server/dist（e2e 用�
 - **标题重复**：顶栏 h1 与页面 `.page-title` 文案相同属**刻意**（上下文标签 + 页面标题），不算缺陷。
 - **#1220 定案**：副标题/解释性描述这一层整体删除（`.page-sub` `.app-topbar-sub` `.side-link-hint` `#greeting` `#summary-line`），
   口径写进数据自己的列头/控件旁；本文件别处提到它们按此执行，`check-ui-copy` 的 `page-sub-channel`/`topbar-sub-channel` 判红。
+- **#1221 定案**：卡片标题下的第二行只放量纲/校验规则/后果/空态；解释机制、教用户读界面、把标题再说一遍的一律删（首页四张卡、`node`/`namespace` 的 vars 与授权说明、`keys` 的「安全实践」整卡、`orphans` 的只读声明等）。`#1221` 的判据落在 `scripts/v4-frontend.test.mjs` 的 `SUBTITLE_ALLOW`：新增一条标题下文案就是新增白名单条目，带理由才行；同时删掉零使用的 `.pb-desc` `.pb-meta` `.chk-sub` `.card-foot` `.file-drop-hint` `.wf-name`/`.meta`。
 
 ---
 

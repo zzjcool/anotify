@@ -8079,7 +8079,7 @@ test("R1 namespace deep link: empty storage + ?namespace=prod reads/renders/inst
   });
   const stored = () => JSON.parse(page.sandbox.localStorage.getItem('anotify.scope') || '{}');
   assert.equal(stored().namespace, 'prod', 'empty storage must adopt the explicit URL namespace');
-  assert.match(page.get('pb-slug').textContent, /^prod \/ project-chain/);
+  assert.match(page.get('pb-slug').textContent, /shared-rv/, '身份行只剩版本令牌（ns 由范围选择器、slug 由标题给出）');
   const bookCalls = () => page.calls.filter(c => c.url.includes('/playbooks'));
   assert.ok(bookCalls().length >= 2);
   assert.ok(bookCalls().every(c => c.url.startsWith('/v1/namespaces/prod/playbooks/project-chain')),
@@ -8126,7 +8126,6 @@ test("R1 namespace deep link: playbooks list and capabilities actions bind the U
   assert.equal(JSON.parse(list.sandbox.localStorage.getItem('anotify.scope')).namespace, 'prod');
   assert.ok(list.fetches.some(c => c.url === '/v1/namespaces/prod/playbooks'));
   assert.equal(list.fetches.some(c => c.url.includes('/namespaces/default/')), false);
-  assert.match(b2Text(list.get('pb-scope')), /prod/);
   assert.equal(b2Text(list.get('pb-grid')).includes('project-chain'), true, 'prod card really rendered');
   list.get('pb-input-name').value = 'second-pack';
   list.get('pb-input-files').value = JSON.stringify(playbookFiles({ slug: 'second-pack' }));
@@ -12899,4 +12898,65 @@ test("#1101 capabilities / sources YAML create: the draft kept after the modal c
   assert.ok(sources.calls.some(c => String(c.url).endsWith('/sources/yaml') && c.opts.method === 'POST'), '创建必须真的发一次 YAML POST');
   assert.equal(srcInput.value, '', '创建成功后清空草稿');
   assert.equal(unloadWarns(sources), false, '创建成功后刷新不拦');
+});
+
+const SUBTITLE_ALLOW = {
+  "caps.form.files_hint": "校验规则：入口文件首行必须是 shebang",
+  "caps.form.env_hint": "校验规则：vars.* 必须同时写进 requires.values",
+  "nodes.v4.ns_hint": "空态：这台节点从未申报过命名空间",
+  "nodes.v4.wizard_reinstall_hint": "后果：换新令牌会让旧令牌与旧会话立刻失效",
+  "pb.v4.delete_hint": "后果：删除不是卸载，能力/源/回执都保留，且要版本令牌",
+  "pb.v4.package_hint": "校验规则：引用到的文件必须都在预案包里",
+  "security.recovery.desc_prefix": "后果：丢失全部设备时的唯一后路（恢复码的用途）",
+};
+
+test('#1221 卡片标题下的第二行只放量纲/规则/后果/空态，解释性副标题不得再长回来', () => {
+  const pagesDir = path.join(ROOT, "web-src/pages");
+  const pairs = /class="[^"]*card-title[^"]*"[\s\S]{0,300}?class="[^"]*(?:card-sub|field-hint|c2-note|stat-foot|sec-sec-sub|doc-kv-hint)[^"]*"[^>]*>\s*\{\{t\s+"([^"]+)"/g;
+  const found = [];
+  for (const name of readdirSync(pagesDir).filter((f) => f.endsWith(".html"))) {
+    const text = readFileSync(path.join(pagesDir, name), "utf8");
+    for (const m of text.matchAll(pairs)) found.push({ page: name, key: m[1] });
+  }
+  assert.ok(found.length > 0, "扫描面不能是空集（正则写坏就等于没检查）");
+  const offenders = found.filter((f) => !Object.hasOwn(SUBTITLE_ALLOW, f.key));
+  assert.deepEqual(offenders, [], "标题下的第二行必须是白名单里登记的判据，新加一句解释就是新增条目 → 红");
+  for (const key of Object.keys(SUBTITLE_ALLOW)) {
+    assert.ok(found.some((f) => f.key === key), `白名单里的 ${key} 已不在任何页面上：删条目，不要让白名单腐烂`);
+    assert.ok(SUBTITLE_ALLOW[key].length >= 6, `${key} 的保留理由太短，等于没写`);
+  }
+});
+
+test('#1221 死类不再定义：pb-desc / pb-meta / chk-sub / card-foot / file-drop-hint / wf-name', () => {
+  const css = readFileSync(path.join(ROOT, "web/ui.css"), "utf8");
+  const dead = ["pb-desc", "pb-meta", "chk-sub", "card-foot", "file-drop-hint", "wf-name"];
+  const defined = dead.filter((cls) => new RegExp(`^\\s*\\.${cls}(?![\\w-])`, "m").test(css));
+  assert.deepEqual(defined, [], "只在 ui.css 里活着、源码零使用的类会被下一次改动当成组件用，必须删定义");
+  const pagesDir = path.join(ROOT, "web-src/pages");
+  const used = [];
+  for (const name of readdirSync(pagesDir).filter((f) => f.endsWith(".html"))) {
+    const text = readFileSync(path.join(pagesDir, name), "utf8");
+    for (const cls of dead) if (new RegExp(`\\b${cls}\\b`).test(text)) used.push(`${name}:${cls}`);
+  }
+  assert.deepEqual(used, [], "死类只能删，不能重新用起来");
+});
+
+test('#1221 删掉的解释性文案不会悄悄回到四份 locale', () => {
+  const gone = [
+    "index.steps.subtitle", "index.events.subtitle", "index.heatmap.subtitle", "index.flow.subtitle",
+    "index.kpi.all_time", "index.kpi.today_sub", "index.quickstart.steps_short", "ui.index.quickstart_hint",
+    "nodes.v4.vars_table_hint", "nodes.v4.authorized_note", "nodes.v4.effective_hint", "nodes.v4.retention_hint",
+    "namespace.v4.vars_table_hint", "namespace.v4.vars_raw_hint", "namespace.v4.yaml_hint",
+    "namespace.v4.effective_source_hint", "admin.system.group_yaml_note",
+    "task.v4.attempts_hint", "dev.hint", "sources.v4.graph_hint", "source_detail.recent_hint",
+    "caps.detail.yaml_hint", "security.passkey.subtitle", "security.password.subtitle",
+    "security.session.subtitle", "keys.security.title", "orphans.footnote",
+    "docs.api.base_url_desc", "docs.api.version_desc", "release.objects_hint", "release.receipt_hint",
+    "pb.v4.namespace", "passkeyenroll.overview.desc",
+  ];
+  for (const lang of LANGS) {
+    const flat = new Set(Object.keys(parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), "utf8"), lang)));
+    const back = gone.filter((key) => flat.has(key));
+    assert.deepEqual(back, [], `${lang} 里这些词条已随文案删除，键集合四语言保持一致`);
+  }
 });
