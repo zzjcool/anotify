@@ -5826,6 +5826,54 @@ test('#1143 capabilities: 截断时计数带 +，即使同名多版本被归并�
   assert.equal(b2Text(run.get('caps-summary')).includes('500+'), false, '500 是版本行数，不是能力个数');
 });
 
+test('#1231 capabilities: 行内只留一个就绪状态，条件胶囊/安装来源/节点括号注释不再逐行渲染', async () => {
+  const caps = await b2Page('capabilities', '?namespace=default');
+  const list = caps.get('caps-list');
+  const has = (node, cls) => String(node?.className || '').split(/\s+/).includes(cls);
+  const rows = b2Find(list, n => n.getAttribute && n.getAttribute('data-cap'));
+  assert.ok(rows.length >= 5, '默认种子必须有足够的能力行（扫描面不能为空）');
+  const head = b2Find(list, n => has(n, 'cap-head'))[0];
+  assert.ok(head, '四项条件的表头必须保留');
+  const headCols = b2Find(head, n => has(n, 'cap-head-col'));
+  assert.deepEqual(
+    headCols.map(n => n.getAttribute('data-cond')),
+    ['Implemented', 'NodesAvailable', 'DownstreamResolved', 'Deployed'],
+    '表头四个条件只出现一次',
+  );
+  const listTokens = b2Text(list).split(/\s+/).filter(Boolean);
+  for (const col of headCols) {
+    const label = b2Text(col).trim();
+    assert.ok(label, '表头条件名不能为空');
+    assert.equal(listTokens.filter(tok => tok === label).length, 1, '条件名只留在表头一次: ' + label);
+  }
+  for (const row of rows) {
+    const name = row.getAttribute('data-cap');
+    assert.equal(b2Find(row, n => has(n, 'cap-cond-chip')).length, 0, '行内默认不再渲染条件胶囊: ' + name);
+    const badges = b2Find(row, n => has(n, 'cap-ready'));
+    assert.equal(badges.length, 1, '每行只留一个就绪状态: ' + name);
+    assert.equal(b2Find(badges[0], n => has(n, 'cap-dot')).length, 1, '就绪状态带色点: ' + name);
+    const text = b2Text(row);
+    assert.equal(text.includes('ins_mock_7f3a'), false, '行内不渲染安装来源: ' + name);
+    assert.equal(text.includes('当前'), false, '节点计数不再带括号注释: ' + name);
+    assert.equal(text.includes('未部署'), false, '节点计数不再带括号注释: ' + name);
+  }
+  const runTests = rows.find(r => r.getAttribute('data-cap') === 'run-tests');
+  assert.ok(runTests, 'run-tests 行必须存在');
+  const runBadge = b2Find(runTests, n => has(n, 'cap-ready'))[0];
+  assert.match(String(runBadge.className), /\bis-on\b/, '就绪行的徽章是 is-on');
+  assert.equal(b2Text(runBadge).trim(), '就绪', '就绪行只显示短词');
+  assert.equal(b2Find(runTests, n => has(n, 'cap-unready')).length, 0, '就绪行不显示原因');
+  assert.match(b2Text(runTests), /节点 3/, '节点计数只显示总数');
+  const sketch = rows.find(r => r.getAttribute('data-cap') === 'sketch');
+  assert.ok(sketch, 'sketch 行必须存在');
+  const sketchBadge = b2Find(sketch, n => has(n, 'cap-ready'))[0];
+  assert.match(String(sketchBadge.className), /\bis-off\b/, '异常行的徽章是 is-off');
+  assert.match(b2Text(sketch), /未就绪/, '异常行显示短词');
+  assert.match(b2Text(sketch), /Invalid/, '异常行显示原因');
+  const detail = await b2Page('capability', '?namespace=default&name=analyze-pr');
+  assert.match(b2Text(detail.get('cap-body')), /ins_mock_7f3a/, '安装来源仍在能力详情出现');
+});
+
 test('#1063 events: ?namespace=* 跨 ns 读；单 ns 行为不变', async () => {
   const all = await b2Page('events', '?namespace=*');
   const call = all.calls.filter(c => String(c.url).includes('/console/events')).at(-1);

@@ -1410,9 +1410,8 @@ caps:
   identity:
     summary: 'Versión e identidad'
   meta:
-    installed_from: 'Origen de instalación'
     next: 'Destinos'
-    nodes: 'Nodos {total} (actual {deployed} · antiguo {stale} · sin desplegar {missing})'
+    nodes: 'Nodos {total}'
   next:
     title: 'Siguiente paso'
     deploy: 'Despliégalo en un nodo para que el script se ejecute allí'

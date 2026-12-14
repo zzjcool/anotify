@@ -1411,9 +1411,8 @@ caps:
   identity:
     summary: '版本与标识'
   meta:
-    installed_from: '安装来源'
     next: '下游'
-    nodes: '节点 {total}（当前 {deployed} · 旧 {stale} · 未部署 {missing}）'
+    nodes: '节点 {total}'
   next:
     title: '下一步'
     deploy: '部署到节点，脚本才会真的在本地跑起来'
