@@ -202,10 +202,6 @@
         display: flex;
         align-items: center;
         gap: 12px;
-        padding: 12px 14px;
-        border: 1px solid var(--line);
-        border-radius: var(--r-md);
-        background: var(--surface-2);
       }
       .device-icon {
         display: inline-flex;
@@ -239,19 +235,12 @@
         font-size: 11px;
         color: var(--faint);
       }
-      /* 身份条（防错账号）：沿用 .list-row 的行高/内距语言，底色走 accent token。
-         刻意不用 .card —— 这是强调块而不是又一张卡片（卡片已经在外面了）。 */
       .identity {
         display: flex;
         flex-direction: column;
         justify-content: center;
         gap: 4px;
-        min-height: 56px;
         margin-top: 12px;
-        padding: 10px 14px;
-        border: 1px solid color-mix(in srgb, var(--accent) 20%, transparent);
-        border-radius: var(--r-md);
-        background: var(--accent-soft);
       }
       .identity-row {
         display: flex;

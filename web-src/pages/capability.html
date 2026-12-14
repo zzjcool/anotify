@@ -24,46 +24,6 @@
         gap: 8px;
       }
 
-      /* 「开发者信息」折叠块（与 task.html / admin.html 同一形状）：
-         协议字段名之类的细节收起，页面正文只说人话。 */
-      .devf {
-        border: 1px solid var(--line);
-        border-radius: var(--r-md);
-        background: var(--surface-1);
-        margin: 12px 0;
-        min-width: 0;
-      }
-      .devf > summary {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-        padding: 8px 12px;
-        font-size: 12px;
-        line-height: 1.5;
-        color: var(--muted);
-        cursor: pointer;
-        list-style: none;
-      }
-      .devf > summary::-webkit-details-marker {
-        display: none;
-      }
-      .devf > summary::before {
-        content: "▸";
-        color: var(--faint);
-        font-size: 11px;
-      }
-      .devf[open] > summary::before {
-        content: "▾";
-      }
-      .devf > summary:hover {
-        color: var(--text);
-      }
-      .devf-body {
-        display: grid;
-        gap: 10px;
-        padding: 0 12px 12px;
-        min-width: 0;
-      }
 
       /* 加载 / 错误 / 空态宿主。
          #576：404 与缺参数用共享的 .empty 组件（Anotify.notFoundState），
@@ -171,16 +131,13 @@
          默认收起、展开才取。长行必须在 pre 自己身上横滚（`.cap-raw .code-body`），
          否则一条长行会把整张卡片撑出横向溢出。 */
       .cap-raw {
-        border: 1px solid var(--line);
-        border-radius: var(--r-sm);
-        background: var(--surface-2);
         min-width: 0;
       }
       .cap-raw > summary {
         display: flex;
         align-items: center;
         gap: 6px;
-        padding: 6px 10px;
+        padding: 6px 0;
         font-size: 11px;
         color: var(--muted);
         cursor: pointer;
@@ -203,7 +160,7 @@
       .cap-raw-body {
         display: grid;
         gap: 6px;
-        padding: 0 10px 10px;
+        padding: 0 0 0 12px;
         min-width: 0;
       }
       .cap-raw .code-body {
@@ -216,10 +173,7 @@
         display: grid;
         grid-template-columns: 9.5rem minmax(0, 1fr);
         gap: 2px 10px;
-        padding: 6px 8px;
-        border: 1px solid var(--line);
-        border-radius: var(--r-sm);
-        background: var(--surface-2);
+        padding: 4px 0;
       }
       @media (max-width: 620px) {
         .cap-cond {
@@ -430,14 +384,34 @@
         line-height: 1.55;
       }
       .cap-banner.is-warn {
-        border-color: color-mix(in srgb, var(--warn) 35%, transparent);
-        background: var(--warn-soft);
+        padding: 2px 0 2px 10px;
+        border: 0;
+        border-left: 2px solid var(--warn);
+        border-radius: 0;
+        background: transparent;
         color: var(--pill-warn-fg);
       }
       .cap-banner.is-ok {
-        border-color: color-mix(in srgb, var(--success) 35%, transparent);
-        background: var(--success-soft);
-        color: var(--pill-success-fg);
+        flex-direction: row;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        padding: 0;
+        border: 0;
+        border-radius: 0;
+        background: transparent;
+        color: var(--text);
+      }
+      .cap-banner.is-ok::before {
+        content: "";
+        width: 6px;
+        height: 6px;
+        flex: none;
+        border-radius: 50%;
+        background: var(--success);
+      }
+      .cap-banner.is-ok .cap-banner-actions {
+        color: var(--muted);
       }
       .cap-next {
         display: inline-flex;

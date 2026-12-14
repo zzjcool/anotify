@@ -45,20 +45,6 @@
   /* #576：无参 / 404 不再用本页私有空态，统一走共享的 .empty 组件（A.notFoundState）。 */
   /* 左栅比右栅矮时不要被拉高到等高 */
   .nd-grid-top { align-items: start; }
-  /* ---------- #374：开发者信息折叠（内部协议字段不上首屏，一个都不删）---------- */
-  .devf { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-1); margin-top: 12px; min-width: 0; }
-  .devf > summary { display: flex; align-items: center; gap: 6px; padding: 8px 12px; font-size: 12px; line-height: 1.5; color: var(--muted); cursor: pointer; list-style: none; }
-  .devf > summary::-webkit-details-marker { display: none; }
-  .devf > summary::before { content: "▸"; color: var(--faint); font-size: 11px; }
-  .devf[open] > summary::before { content: "▾"; }
-  .devf > summary:hover { color: var(--text); }
-  .devf-hint { margin-left: auto; font-size: 11px; font-weight: 400; color: var(--faint); }
-  .devf-body { display: grid; gap: 10px; padding: 0 12px 12px; min-width: 0; }
-  .devf-kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 10px 18px; margin: 0; }
-  .devf-pair { display: grid; gap: 2px; min-width: 0; }
-  .devf-k { font-family: var(--font-mono); font-size: 11px; line-height: 1.4; color: var(--faint); }
-  .devf-v { margin: 0; font-family: var(--font-mono); font-size: 12px; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-  .devf-foot { display: flex; align-items: center; gap: 8px; }
   /* #375：配置摘要（结构化） */
   .nd-sum { display: grid; gap: 6px; margin-top: 10px; min-width: 0; }
   .nd-sum-k { font-size: 11px; line-height: 1.4; color: var(--faint); }
@@ -79,14 +65,14 @@
   .nd-dep { align-items: center; gap: 8px; }
   .nd-dep-name { font-family: var(--font-mono); font-size: 12.5px; color: var(--text); overflow-wrap: anywhere; }
   /* 配置漂移：不是普通文本，是带周界的警示条 */
-  .nd-drift { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--warn) 42%, transparent); border-radius: var(--r-sm); background: var(--warn-soft); font-size: 12px; line-height: 1.5; color: var(--pill-warn-fg); }
+  .nd-drift { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; padding: 2px 0 2px 10px; border-left: 2px solid var(--warn); font-size: 12px; line-height: 1.5; color: var(--pill-warn-fg); }
   .nd-drift-ico { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; flex: none; border-radius: var(--r-full); background: var(--warn); color: var(--surface-1); font-size: 11px; font-weight: 700; line-height: 1; }
   @media (max-width: 760px) { .c2-grid { grid-template-columns: minmax(0,1fr); } }
   /* ---------- ② Node YAML：唯一的编辑面（读的是服务端原文，写的是同一份文本） ---------- */
   .yd-block { margin-top: 12px; }
   .yd-pre { max-height: 340px; overflow: auto; margin: 0; }
   .yd-errors { margin: 10px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; }
-  .yd-error { display: grid; gap: 2px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--error) 38%, transparent); border-radius: var(--r-sm); background: var(--error-soft); font-size: 12px; line-height: 1.5; color: var(--pill-error-fg); overflow-wrap: anywhere; }
+  .yd-error { display: grid; gap: 2px; padding: 2px 0 2px 10px; border-left: 2px solid var(--error); font-size: 12px; line-height: 1.5; color: var(--pill-error-fg); overflow-wrap: anywhere; }
   .yd-error-field { font-family: var(--font-mono); color: var(--text); }
 </style>
 {{end}}

@@ -13364,6 +13364,152 @@ test('#1221 删掉的解释性文案不会悄悄回到四份 locale', () => {
   }
 });
 
+function pageStyleCss(file) {
+  const html = readFileSync(path.join(ROOT, file), "utf8");
+  return [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1]).join("\n").replace(/\/\*[\s\S]*?\*\//g, "");
+}
+
+function cssRuleBodies(css, selector) {
+  const esc = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+  const re = new RegExp(`(?:^|[}\\s;])${esc}\\s*\\{([^{}]*)\\}`, "g");
+  const bodies = [];
+  let m;
+  while ((m = re.exec(css))) bodies.push(m[1]);
+  return bodies;
+}
+
+function nestedCardHits(html) {
+  const stripped = html
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, "");
+  const voidTags = new Set([
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param",
+    "source", "track", "wbr", "path", "circle", "rect", "line", "polyline", "polygon", "stop",
+  ]);
+  const stack = [];
+  const hits = [];
+  const re = /<\/?([a-zA-Z][\w-]*)((?:\s+[^<>]*)?)\/?>/g;
+  let m;
+  while ((m = re.exec(stripped))) {
+    const closing = m[0][1] === "/";
+    const tag = m[1].toLowerCase();
+    const selfClosing = /\/>$/.test(m[0]) || voidTags.has(tag);
+    if (closing) {
+      for (let i = stack.length - 1; i >= 0; i--) {
+        if (stack[i].tag === tag) {
+          stack.length = i;
+          break;
+        }
+      }
+      continue;
+    }
+    const classMatch = /\bclass\s*=\s*["']([^"']*)["']/.exec(m[2] || "");
+    const classes = classMatch ? classMatch[1].split(/\s+/) : [];
+    if (classes.includes("card") && stack.some((entry) => entry.card)) {
+      hits.push({ tag, cls: classMatch[1] });
+    }
+    if (!selfClosing) stack.push({ tag, card: classes.includes("card") });
+  }
+  return hits;
+}
+
+test("#1222 .devf 只在 ui.css 定义一处，且是无框无底色的折叠行", () => {
+  const pages = readdirSync(path.join(ROOT, "web-src/pages")).filter((f) => f.endsWith(".html"));
+  assert.ok(pages.length >= 24, "页面扫描面不能为空");
+  const pageDefs = [];
+  let devfUsers = 0;
+  for (const name of pages) {
+    const css = pageStyleCss("web-src/pages/" + name);
+    if (/\.devf\b/.test(css)) pageDefs.push(name);
+    if (/\bdevf\b/.test(readFileSync(path.join(ROOT, "web-src/pages", name), "utf8"))) devfUsers++;
+  }
+  assert.deepEqual(pageDefs, [], "页面内联 <style> 不得再定义 .devf（统一由 web/ui.css 提供）");
+  assert.ok(devfUsers >= 5, "仍应有多个页面使用 .devf，扫描面不能是空集");
+  const ui = readFileSync(path.join(ROOT, "web/ui.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const defs = cssRuleBodies(ui, ".devf");
+  assert.equal(defs.length, 1, "ui.css 里 .devf 基础规则只能有一处");
+  const body = defs[0];
+  assert.doesNotMatch(body, /\bborder(?:-radius)?\s*:/, ".devf 不得再画边框/圆角");
+  assert.doesNotMatch(body, /\bbackground\s*:/, ".devf 不得再铺底色");
+  const bodyRule = cssRuleBodies(ui, ".devf-body");
+  assert.equal(bodyRule.length, 1, "ui.css 必须提供 .devf-body");
+  assert.match(bodyRule[0], /padding\s*:\s*0\s+0\s+0\s+1[0-9]px/, ".devf-body 靠缩进分层，不再靠框");
+  const login = readFileSync(path.join(ROOT, "web-src/pages/login.html"), "utf8");
+  assert.doesNotMatch(login, /\bauth-props\b/, "login 的三条卖点小框已随品牌面板删除（#1220），不得长回来");
+  assert.doesNotMatch(login, /\bauth-brand\b/, "login 的品牌外框不得长回来");
+});
+
+test("#1222 卡片内不套第二层框：静态无 .card 套 .card，页面私有框类无边框无底色", () => {
+  assert.deepEqual(nestedCardHits('<div class="card"><div class="card">x</div></div>').length, 1, "嵌套卡必须被扫描器抓到");
+  assert.deepEqual(nestedCardHits('<div class="card"><p>a</p></div><section class="card"><p>b</p></section>').length, 0, "并列卡片不是嵌套");
+  assert.deepEqual(nestedCardHits('<div class="card"><script>const x = \'<div class="card">\';</script></div>').length, 0, "脚本里的字符串不算静态 DOM");
+  const pages = readdirSync(path.join(ROOT, "web-src/pages")).filter((f) => f.endsWith(".html"));
+  const nested = [];
+  for (const name of pages) {
+    const html = readFileSync(path.join(ROOT, "web-src/pages", name), "utf8");
+    for (const hit of nestedCardHits(html)) nested.push(name + ":" + hit.cls);
+  }
+  assert.deepEqual(nested, [], "静态页面模板里不得有 .card 套 .card");
+  const taskHtml = readFileSync(path.join(ROOT, "web-src/pages/task.html"), "utf8");
+  const start = taskHtml.indexOf("function paintAttempts()");
+  const end = taskHtml.indexOf("function renderLogsControls()", start);
+  assert.ok(start >= 0 && end > start, "task.html 的 paintAttempts 必须仍在扫描面里");
+  const attemptsFn = taskHtml.slice(start, end);
+  const attemptCards = [...attemptsFn.matchAll(/class:\s*"([^"]*)"/g)]
+    .map((m) => m[1])
+    .filter((cls) => cls.split(/\s+/).includes("card"));
+  assert.deepEqual(attemptCards, [], "执行尝试的内层块不得再用 .card（卡片已经在外面）");
+  assert.match(attemptsFn, /data-attempt/, "尝试块仍保留 data-attempt 钩子");
+  const frameless = {
+    "web-src/pages/trace.html": [".tr-task", ".tr-prune"],
+    "web-src/pages/source-detail.html": [".sd-target", ".sd-warn", ".src-raw", ".sd-audit"],
+    "web-src/pages/capability.html": [".cap-cond", ".cap-raw", ".cap-banner.is-ok"],
+    "web-src/pages/admin.html": [".sys-danger"],
+    "web-src/pages/node.html": [".nd-drift", ".yd-error"],
+    "web-src/pages/cli-auth.html": [".device-row", ".identity"],
+    "web-src/pages/docs.html": [".doc-card-head"],
+    "web-src/pages/namespace.html": [".ns-adv"],
+  };
+  let checked = 0;
+  for (const [file, selectors] of Object.entries(frameless)) {
+    const css = pageStyleCss(file);
+    for (const selector of selectors) {
+      const bodies = cssRuleBodies(css, selector);
+      assert.ok(bodies.length >= 1, `${file} 缺少 ${selector} 的规则：判据不能扫空气`);
+      for (const body of bodies) {
+        for (const decl of body.matchAll(/(?:^|;)\s*(border|border-radius|background)\s*:\s*([^;]+)/g)) {
+          const prop = decl[1], value = decl[2].trim();
+          if (prop === "border") assert.match(value, /^(?:0|none|0px)$/, `${file} ${selector} 不得再画整圈边框`);
+          else assert.match(value, /^(?:0|none|transparent)$/, `${file} ${selector} 的 ${prop} 必须归零`);
+        }
+        checked++;
+      }
+    }
+  }
+  assert.ok(checked >= 16, "去框判据至少覆盖全部 16 条规则");
+  for (const [file, selector] of [
+    ["web-src/pages/trace.html", ".tr-prune"],
+    ["web-src/pages/source-detail.html", ".sd-warn"],
+    ["web-src/pages/admin.html", ".sys-danger"],
+    ["web-src/pages/node.html", ".nd-drift"],
+    ["web-src/pages/node.html", ".yd-error"],
+  ]) {
+    const body = cssRuleBodies(pageStyleCss(file), selector)[0];
+    assert.match(body, /border-left\s*:\s*2px\s+solid/, `${file} ${selector} 的语义警示改为左侧 2px 色条`);
+  }
+  const ui = readFileSync(path.join(ROOT, "web/ui.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const cardFlow = cssRuleBodies(ui, ".card .flograph--silk:not(.is-fullscreen)");
+  assert.equal(cardFlow.length, 1, "卡片内的画布必须去掉自己的外框（.card .flograph--silk 覆盖规则）");
+  assert.match(cardFlow[0], /border\s*:\s*0/);
+  assert.match(cardFlow[0], /border-radius\s*:\s*0/);
+  assert.match(cardFlow[0], /background\s*:\s*transparent/);
+  assert.match(cardFlow[0], /box-shadow\s*:\s*none/);
+  const barFlow = cssRuleBodies(ui, ".card .flograph--silk:not(.is-fullscreen) .flograph-bar");
+  assert.equal(barFlow.length, 1, "卡片内画布的工具条靠间距分隔，不再自带底线与底色");
+  assert.match(barFlow[0], /border-bottom\s*:\s*0/);
+  assert.match(barFlow[0], /background\s*:\s*transparent/);
+});
+
 function cssRuleOf(file, selector) {
   const raw = readFileSync(path.join(ROOT, file), "utf8");
   const css = file.endsWith(".html")
