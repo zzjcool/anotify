@@ -220,12 +220,16 @@ func TestIssueFixCapabilitiesLockTheRepo(t *testing.T) {
 			if len(locks) != 1 {
 				t.Fatalf("%s 必须只声明一把仓库锁，实际 %+v", c.Metadata.Name, locks)
 			}
-			if locks[0].Name != "issue:$(vars.REPO_DIR):$(params.issue)" || locks[0].Mode != g.mode {
-				t.Fatalf("%s 的锁必须是 issue:$(vars.REPO_DIR):$(params.issue) mode=%s，实际 %+v",
+			if locks[0].Name != "issue:$(vars.REPO_DIR):$(params.issue):$(params.scope)" || locks[0].Mode != g.mode {
+				t.Fatalf("%s 的锁必须是 issue:$(vars.REPO_DIR):$(params.issue):$(params.scope) mode=%s，实际 %+v",
 					c.Metadata.Name, g.mode, locks[0])
 			}
-			if got := artifact.ResolveLocksForTask(locks, vars, nil, json.RawMessage(`{"issue":7}`)); got[0].Name != "issue:/srv/repo:7" {
-				t.Fatalf("%s 的锁展开成 %q，与其它能力的资源名不同（互斥失效）",
+			if got := artifact.ResolveLocksForTask(locks, vars, nil, json.RawMessage(`{"issue":7,"scope":"a"}`)); got[0].Name != "issue:/srv/repo:7:a" {
+				t.Fatalf("%s 的锁展开成 %q，期望 issue:/srv/repo:7:a（拆分支按 scope 互不等待）",
+					c.Metadata.Name, got[0].Name)
+			}
+			if got := artifact.ResolveLocksForTask(locks, vars, nil, json.RawMessage(`{"issue":7}`)); got[0].Name != "issue:/srv/repo:7:$(params.scope)" {
+				t.Fatalf("%s 未给 scope 时锁展开成 %q，与其它能力不一致（single 路径互斥失效）",
 					c.Metadata.Name, got[0].Name)
 			}
 		}
@@ -719,7 +723,8 @@ func TestIssueFixEmitRetriesUnknownResult(t *testing.T) {
 				continue
 			}
 			fields := strings.Fields(call)
-			if len(fields) < 2 || !strings.HasPrefix(fields[1], "'") || strings.HasPrefix(fields[0], "'") {
+			if len(fields) < 2 || strings.HasPrefix(fields[0], "-") ||
+				(!strings.HasPrefix(fields[1], "'") && !strings.HasPrefix(fields[1], "\"")) {
 				t.Fatalf("%s 有 emit_event 调用没按 (id, target) 传参：%s", c.Metadata.Name, call[:min(len(call), 60)])
 			}
 		}

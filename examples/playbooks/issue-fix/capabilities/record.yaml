@@ -8,7 +8,6 @@ metadata:
 spec:
   params:
     type: object
-    required: [repo, issue]
     properties:
       repo:     { type: string }
       issue:    { type: integer }
@@ -17,6 +16,7 @@ spec:
       findings: { type: string }
       failure_reason: { type: string }
       resume_blocked: { type: string }
+      join:     { type: object }
   next: []
   requires:
     commands: [gh, git, jq, pi, awk]
@@ -32,16 +32,77 @@ spec:
         #!/bin/sh
         set -eu
 
-        repo=${ANOTIFY_PARAM_REPO:?}
+        repo=${ANOTIFY_PARAM_REPO:-}
+        art_dir=${ANOTIFY_ARTIFACT_DIR}
+        mkdir -p "$art_dir"
+        join_payload=${ANOTIFY_PARAM_JOIN:-}
+        join_count=0
+        if [ -n "$join_payload" ]; then
+          join_count=$(printf '%s' "$join_payload" | jq -r '.count // 0' 2>/dev/null || echo 0)
+        fi
+        case "$join_count" in ''|*[!0-9]*) join_count=0 ;; esac
+        if [ "$join_count" -ge 2 ]; then
+          if [ -z "$repo" ]; then repo={{values.repo}}; fi
+          issue=$(printf '%s' "$join_payload" | jq -r '[.members[]?.artifacts[]?.path // empty | capture("00-issue-(?<n>[0-9]+)\\.txt$").n] | first // ""' 2>/dev/null || true)
+          if [ -z "$issue" ]; then
+            echo "聚合 record 找不到 issue 号（join.members 的产物里没有 00-issue-*.txt）：不猜结论" >&2
+            exit 1
+          fi
+          prs=$(printf '%s' "$join_payload" | jq -r '[.members[]?.artifacts[]?.path // empty | capture("01-pr-(?<n>[0-9]+)\\.txt$").n] | map(select(. != "0")) | unique | .[]' 2>/dev/null || true)
+          has_desc=$(printf '%s' "$join_payload" | jq -r 'if (.descendants // null) == null then 0 else 1 end' 2>/dev/null || echo "")
+          case "$has_desc" in 0|1) ;; *) has_desc=0 ;; esac
+          if [ "$has_desc" = 1 ]; then
+            bad=$(printf '%s' "$join_payload" | jq -r '(.descendants.failed // 0) + (.descendants.cancelled // 0) + (.descendants.abandoned // 0)' 2>/dev/null || echo 1)
+          else
+            bad=$(printf '%s' "$join_payload" | jq -r '[.members[]? | select(.phase != "succeeded")] | length' 2>/dev/null || echo 1)
+          fi
+          case "$bad" in ''|*[!0-9]*) bad=1 ;; esac
+          pr_lines=""
+          pr_count=0
+          for num in $prs; do
+            pr_count=$((pr_count + 1))
+            state=$(gh pr view "$num" --repo "$repo" --json state -q .state 2>/dev/null || true)
+            [ -n "$state" ] || state="UNKNOWN"
+            line=$(printf -- '- PR #%s：%s（https://github.com/%s/pull/%s）' "$num" "$state" "$repo" "$num")
+            if [ -z "$pr_lines" ]; then pr_lines=$line; else pr_lines=$(printf '%s\n%s' "$pr_lines" "$line"); fi
+          done
+          if [ "$pr_count" -lt "$join_count" ]; then missing_pr=$((join_count - pr_count)); else missing_pr=0; fi
+          if [ "$pr_count" -gt 0 ]; then
+            body=$(printf 'issue #%s 拆分扇出已结算（%s 支）：\n%s' "$issue" "$join_count" "$pr_lines")
+          else
+            body=$(printf 'issue #%s 拆分扇出已结算（%s 支）：各支都没有产出 PR' "$issue" "$join_count")
+          fi
+          if [ "$bad" != 0 ] || [ "$missing_pr" != 0 ]; then
+            reasons=""
+            if [ "$bad" != 0 ]; then reasons="failed/cancelled/abandoned 任务 $bad 个"; fi
+            if [ "$missing_pr" != 0 ]; then
+              [ -z "$reasons" ] || reasons="$reasons；"
+              reasons="${reasons}缺 PR 的分支 $missing_pr 支"
+            fi
+            body=$(printf '%s\n%s' "$body" "有分支未成功（${reasons}）：不关 issue，交人处理。")
+            gh issue comment "$issue" --repo "$repo" --body "$body" || echo "写回 issue 失败（不改变结论）" >&2
+            echo "aggregate record: issue #$issue 有未成功分支（${reasons}），不关单"
+            exit 0
+          fi
+          body=$(printf '%s\n%s' "$body" "全部分支成功：由这里统一关闭 issue（各支 PR 只写 Refs #$issue）。")
+          gh issue comment "$issue" --repo "$repo" --body "$body" || echo "写回 issue 失败（不改变结论）" >&2
+          if ! gh issue close "$issue" --repo "$repo" >/dev/null 2>&1; then
+            echo "聚合 record 关闭 issue #$issue 失败（可能已关闭或权限不足）：不吞，记在任务日志里" >&2
+          fi
+          exit 0
+        fi
+        if [ "$join_count" = 1 ]; then
+          echo "扇入只有 1 个成员（single 路径）：分支自己的 record 已收尾，这里不重复评论"
+          exit 0
+        fi
+        repo=${repo:?}
         issue=${ANOTIFY_PARAM_ISSUE:?}
         outcome=${ANOTIFY_PARAM_OUTCOME:-unknown}
         pr=${ANOTIFY_PARAM_PR:-}
         findings=${ANOTIFY_PARAM_FINDINGS:-}
         failure_reason=${ANOTIFY_PARAM_FAILURE_REASON:-}
         resume_blocked=${ANOTIFY_PARAM_RESUME_BLOCKED:-}
-        art_dir=${ANOTIFY_ARTIFACT_DIR}
         base_branch=${BASE_BRANCH:?没拿到 values.baseBranch（run.env.BASE_BRANCH）}
-        mkdir -p "$art_dir"
 
         round_limit=${ROUND_LIMIT:-3}
         record_broken=0
@@ -298,6 +359,12 @@ spec:
         echo "record: $outcome — $line"
 
         [ "$record_broken" = 0 ] || exit 1
+        case "$outcome" in
+          approved|covered|closed|noop) exit 0 ;;
+          *)
+            echo "record: outcome=$outcome 记作分支未成功，退出 1（聚合 record 据此不关 issue）" >&2
+            exit 1 ;;
+        esac
     env:
       ROUND_LIMIT: '{{values.roundLimit}}'
       REPO_DIR:
