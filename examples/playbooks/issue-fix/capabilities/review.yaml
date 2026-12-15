@@ -202,8 +202,11 @@ spec:
         cat "$verdict"
 
         if grep -q '"approved": *true' "$verdict"; then
-          jq -n --arg repo "$repo" --argjson issue "$issue" --arg outcome approved --arg pr "$pr" \
-            '{repo: $repo, issue: $issue, outcome: $outcome, pr: $pr}' > "$art_dir/emit.json"
+          jq -n --arg repo "$repo" --argjson issue "$issue" --argjson round "$round" \
+            --arg outcome approved --arg pr "$pr" --arg area "$area" --arg areas "$areas" \
+            --arg scope "$scope" --argjson touchesShared "${touches_shared:-false}" \
+            '{repo: $repo, issue: $issue, round: $round, outcome: $outcome, pr: $pr, area: $area, areas: $areas, scope: $scope, touchesShared: $touchesShared}' \
+            > "$art_dir/emit.json"
           anode emit '{{values.project}}-record' --id review-approved --data-file "$art_dir/emit.json"
           exit 0
         fi
