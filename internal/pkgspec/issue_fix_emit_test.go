@@ -630,7 +630,10 @@ func TestIssueFixPromptIncludesUpstreamFindings(t *testing.T) {
 func TestIssueFixNoCommitGreenGateRecordsStuckWithAccurateReason(t *testing.T) {
 	f := newFixNoCommitFixture(t)
 	green := `[{"name":"pr-ready","state":"SUCCESS","link":"https://github.com/acme/repo/actions/runs/49254631128/job/102"}]`
-	run := f.run(fixNoCommitParams(), map[string]string{"GH_PR_CHECKS": green})
+	params := fixNoCommitParams()
+	params["scope"] = "fix-stuck-scope"
+	params["touchesShared"] = "true"
+	run := f.run(params, map[string]string{"GH_PR_CHECKS": green})
 	if run.exit != 0 {
 		t.Fatalf("门禁绿的无提交分支退出 %d，期望 0\n%s", run.exit, run.output)
 	}
@@ -652,6 +655,25 @@ func TestIssueFixNoCommitGreenGateRecordsStuckWithAccurateReason(t *testing.T) {
 	}
 	if !strings.Contains(run.ghCalls, "issue comment 1228") {
 		t.Fatalf("stuck 时应在 issue 留评论：\n%s", run.ghCalls)
+	}
+	data := run.emits[0].data
+	if got, _ := data["round"].(float64); got != 2 {
+		t.Fatalf("fix-stuck round=%v，期望消耗一轮为 2", data["round"])
+	}
+	if got, _ := data["pr"].(string); got != "https://github.com/acme/repo/pull/1231" {
+		t.Fatalf("fix-stuck pr=%q", data["pr"])
+	}
+	if got, _ := data["area"].(string); got != "playbook" {
+		t.Fatalf("fix-stuck area=%q，期望 playbook", data["area"])
+	}
+	if got, _ := data["areas"].(string); got != "playbook" {
+		t.Fatalf("fix-stuck areas=%q，期望 playbook", data["areas"])
+	}
+	if got, _ := data["scope"].(string); got != "fix-stuck-scope" {
+		t.Fatalf("fix-stuck scope=%q，期望 fix-stuck-scope", data["scope"])
+	}
+	if got, _ := data["touchesShared"].(bool); !got {
+		t.Fatalf("fix-stuck touchesShared=%v，期望 true", data["touchesShared"])
 	}
 }
 

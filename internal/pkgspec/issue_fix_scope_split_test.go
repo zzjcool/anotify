@@ -537,9 +537,14 @@ case "$1 $2" in
   'pr view')
     case "$*" in
       *headRefOid*) ;;
-      *headRefName*) printf '%s\n' "${GH_PR_HEAD:-main}" ;;
+      *headRefName*) printf '%s\n' "${GH_PR_HEAD-main}" ;;
       *mergeable,mergeStateStatus*)
-        [ -n "${GH_PR_MERGE_JSON:-}" ] && printf '%s\n' "$GH_PR_MERGE_JSON"
+        if [ "${GH_PR_MERGE_EXIT:-0}" -ne 0 ]; then exit "${GH_PR_MERGE_EXIT}"; fi
+        if [ -n "${GH_PR_MERGE_JSON:-}" ]; then
+          printf '%s\n' "$GH_PR_MERGE_JSON"
+        else
+          printf '%s\n' '{"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN"}'
+        fi
         ;;
       *) printf '%s\n' "${GH_PR_STATE:-OPEN}" ;;
     esac
