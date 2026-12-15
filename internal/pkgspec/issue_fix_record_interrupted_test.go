@@ -10,7 +10,7 @@ import (
 	"github.com/zzjcool/anotify/internal/protocol"
 )
 
-func runRecordTimeout(t *testing.T, params map[string]string, agentLog string) (int, string, string) {
+func runRecordFallback(t *testing.T, params map[string]string) (int, string, string) {
 	t.Helper()
 	shell := openShell(t)
 	res := loadExample(t, "../../examples/playbooks/issue-fix")
@@ -29,11 +29,6 @@ func runRecordTimeout(t *testing.T, params map[string]string, agentLog string) (
 	}
 	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(recordJoinGhStub), 0o755); err != nil {
 		t.Fatalf("写 gh stub: %v", err)
-	}
-	if agentLog != "" {
-		if err := os.WriteFile(filepath.Join(artDir, "agent.log"), []byte(agentLog), 0o644); err != nil {
-			t.Fatalf("写 agent.log: %v", err)
-		}
 	}
 	script := filepath.Join(root, "run.sh")
 	body := capability.Spec.Run.Files[capability.Spec.Run.Entrypoint]
@@ -70,16 +65,7 @@ func runRecordTimeout(t *testing.T, params map[string]string, agentLog string) (
 	return exit, out, ghCalls
 }
 
-const recordTimeoutAgentLog = `{"type":"session","version":3,"id":"s1","timestamp":"2024-12-03T14:00:00.000Z","cwd":"/tmp/wt"}
-{"type":"message_end","message":{"role":"assistant","timestamp":1733234401000,"content":[{"type":"toolCall","id":"c1","name":"read","arguments":{"path":"web-src/pages/node.html"}}]}}
-{"type":"tool_execution_start","toolCallId":"c1","toolName":"read","args":{"path":"web-src/pages/node.html"}}
-{"type":"message_end","message":{"role":"toolResult","toolCallId":"c1","toolName":"read","content":[{"type":"text","text":"ok"}],"timestamp":1733234402000}}
-{"type":"message_end","message":{"role":"assistant","timestamp":1733235361000,"content":[{"type":"thinking","thinking":"edit"},{"type":"toolCall","id":"c2","name":"edit","arguments":{"path":"/tmp/anotify-issue-1224-web/web-src/pages/node.html"}}]}}
-{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"still working"}}
-{"type":"message_end","message":{"role":"assistant","timestamp":1733235400000,"content":[{"type":"text","text":"body too big"}]}}
-`
-
-func TestIssueFixRecordTimeoutAddsNextStepAndLastToolAction(t *testing.T) {
+func TestIssueFixRecordInterruptedAddsNextStepAndNoLastAction(t *testing.T) {
 	cases := []struct {
 		name   string
 		reason string
@@ -89,12 +75,15 @@ func TestIssueFixRecordTimeoutAddsNextStepAndLastToolAction(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			exit, output, ghCalls := runRecordTimeout(t, map[string]string{
+			exit, output, ghCalls := runRecordFallback(t, map[string]string{
 				"repo": "acme/repo", "issue": "1224", "outcome": "interrupted",
 				"pr":             "https://github.com/acme/repo/pull/1231",
+				"round":          "2",
+				"area":           "web",
+				"areas":          "web",
 				"failure_reason": tc.reason,
 				"findings":       "现场见 artifacts/agent.log 与 trace",
-			}, recordTimeoutAgentLog)
+			})
 			if exit != 1 {
 				t.Fatalf("中断收尾应非零退出，实际 %d\n%s", exit, output)
 			}
@@ -102,14 +91,17 @@ func TestIssueFixRecordTimeoutAddsNextStepAndLastToolAction(t *testing.T) {
 				"issue comment 1224",
 				"因超时或无进展终止（" + tc.reason + "）",
 				"现场见 artifacts/agent.log 与 trace",
+				"examples/playbooks/issue-fix/README.md",
 				"已知边界 §1",
 				"拆小范围再投",
 				"一个 issue 一个页面 / 一组同构改动",
-				"最后动作：2024-12-03T14:16:01Z edit node.html。",
 			} {
 				if !strings.Contains(ghCalls, want) {
 					t.Fatalf("超时评论缺 %q：\n%s", want, ghCalls)
 				}
+			}
+			if strings.Contains(ghCalls, "最后动作") || strings.Contains(output, "最后动作") {
+				t.Fatalf("兜底 record 拿不到失败任务的 agent.log，不许写最后动作：\n%s\n%s", ghCalls, output)
 			}
 			if strings.Contains(ghCalls, "pr comment") || strings.Contains(ghCalls, "anotify:review-") {
 				t.Fatalf("interrupted 不该往 PR 写 review marker：\n%s", ghCalls)
@@ -121,65 +113,14 @@ func TestIssueFixRecordTimeoutAddsNextStepAndLastToolAction(t *testing.T) {
 	}
 }
 
-func TestIssueFixRecordTimeoutOutcomeAlsoHasNextStep(t *testing.T) {
-	exit, output, ghCalls := runRecordTimeout(t, map[string]string{
-		"repo": "acme/repo", "issue": "1224", "outcome": "timeout",
-		"findings": "现场见 artifacts/agent.log 与 trace",
-	}, recordTimeoutAgentLog)
-	if exit != 1 {
-		t.Fatalf("outcome=timeout 应非零退出，实际 %d\n%s", exit, output)
-	}
-	for _, want := range []string{
-		"因超时或无进展终止：现场见 artifacts/agent.log 与 trace",
-		"拆小范围再投",
-		"最后动作：2024-12-03T14:16:01Z edit node.html。",
-	} {
-		if !strings.Contains(ghCalls, want) {
-			t.Fatalf("outcome=timeout 评论缺 %q：\n%s", want, ghCalls)
-		}
-	}
-}
-
-func TestIssueFixRecordTimeoutWithoutReadableAgentLogFallsBack(t *testing.T) {
-	cases := []struct {
-		name     string
-		agentLog string
-	}{
-		{name: "missing", agentLog: ""},
-		{name: "malformed", agentLog: "not json\n{broken\n"},
-		{name: "no-tool-call", agentLog: `{"type":"message_end","message":{"role":"assistant","timestamp":1733234401000,"content":[{"type":"text","text":"hello"}]}}`},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			exit, output, ghCalls := runRecordTimeout(t, map[string]string{
-				"repo": "acme/repo", "issue": "1224", "outcome": "interrupted",
-				"failure_reason": "timeout", "findings": "现场见 artifacts/agent.log 与 trace",
-			}, tc.agentLog)
-			if exit != 1 {
-				t.Fatalf("读不到 agent.log 时仍应按中断结论非零退出，实际 %d\n%s", exit, output)
-			}
-			for _, want := range []string{
-				"因超时或无进展终止（timeout）：现场见 artifacts/agent.log 与 trace",
-				"拆小范围再投",
-			} {
-				if !strings.Contains(ghCalls, want) {
-					t.Fatalf("退回文案缺 %q：\n%s", want, ghCalls)
-				}
-			}
-			if strings.Contains(ghCalls, "最后动作") {
-				t.Fatalf("读不到 agent.log 时不许猜最后动作：\n%s", ghCalls)
-			}
-		})
-	}
-}
-
 func TestIssueFixRecordUnlistedOutcomesKeepOriginalLines(t *testing.T) {
 	cases := []struct {
-		name     string
-		params   map[string]string
-		want     string
-		banned   string
-		exitCode int
+		name      string
+		params    map[string]string
+		want      string
+		inOutput  bool
+		noComment bool
+		exitCode  int
 	}{
 		{
 			name: "stuck",
@@ -187,7 +128,6 @@ func TestIssueFixRecordUnlistedOutcomesKeepOriginalLines(t *testing.T) {
 				"repo": "acme/repo", "issue": "1224", "outcome": "stuck", "findings": "执行体没完成",
 			},
 			want:     "执行体没能完成：执行体没完成",
-			banned:   "拆小范围再投",
 			exitCode: 1,
 		},
 		{
@@ -197,7 +137,6 @@ func TestIssueFixRecordUnlistedOutcomesKeepOriginalLines(t *testing.T) {
 				"pr": "https://github.com/acme/repo/pull/1231",
 			},
 			want:     "第 3 轮 review 仍未通过",
-			banned:   "拆小范围再投",
 			exitCode: 1,
 		},
 		{
@@ -207,8 +146,33 @@ func TestIssueFixRecordUnlistedOutcomesKeepOriginalLines(t *testing.T) {
 				"pr": "https://github.com/acme/repo/pull/1231",
 			},
 			want:     "已有 open PR 在修",
-			banned:   "拆小范围再投",
 			exitCode: 0,
+		},
+		{
+			name: "closed",
+			params: map[string]string{
+				"repo": "acme/repo", "issue": "1224", "outcome": "closed",
+			},
+			want:     "按自动判定关闭：不成立",
+			exitCode: 0,
+		},
+		{
+			name: "failure",
+			params: map[string]string{
+				"repo": "acme/repo", "issue": "1224", "outcome": "failure",
+				"findings": "环境不满足",
+			},
+			want:     "这一跳没能完成（脚本非零退出 / 超时 / 无进展 / 环境不满足）：环境不满足",
+			exitCode: 1,
+		},
+		{
+			name: "failure-resume-blocked",
+			params: map[string]string{
+				"repo": "acme/repo", "issue": "1224", "outcome": "failure",
+				"findings": "环境不满足", "resume_blocked": "pr 已合并",
+			},
+			want:     "这一跳没能完成（脚本非零退出 / 超时 / 无进展 / 环境不满足）：环境不满足；续跑前置条件不满足：pr 已合并",
+			exitCode: 1,
 		},
 		{
 			name: "interrupted-max-attempts",
@@ -217,21 +181,55 @@ func TestIssueFixRecordUnlistedOutcomesKeepOriginalLines(t *testing.T) {
 				"failure_reason": "max_attempts_exceeded", "findings": "掉线",
 			},
 			want:     "重试预算用尽",
-			banned:   "拆小范围再投",
 			exitCode: 1,
+		},
+		{
+			name: "interrupted-resume-blocked",
+			params: map[string]string{
+				"repo": "acme/repo", "issue": "1224", "outcome": "interrupted",
+				"failure_reason": "resume_precheck_failed", "resume_blocked": "pr 已合并", "findings": "现场",
+			},
+			want:     "续跑前置条件不满足，没有自动续跑：pr 已合并",
+			exitCode: 1,
+		},
+		{
+			name: "timeout-not-produced",
+			params: map[string]string{
+				"repo": "acme/repo", "issue": "1224", "outcome": "timeout", "findings": "未产生",
+			},
+			want:     "流程结束：timeout",
+			exitCode: 1,
+		},
+		{
+			name: "noop",
+			params: map[string]string{
+				"repo": "acme/repo", "issue": "1224", "outcome": "noop",
+			},
+			want:      "issue 不是 OPEN：跳过评论（重跑幂等）",
+			inOutput:  true,
+			noComment: true,
+			exitCode:  0,
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			exit, output, ghCalls := runRecordTimeout(t, tc.params, recordTimeoutAgentLog)
+			exit, output, ghCalls := runRecordFallback(t, tc.params)
 			if exit != tc.exitCode {
 				t.Fatalf("%s 退出码=%d，期望 %d\n%s", tc.name, exit, tc.exitCode, output)
 			}
-			if !strings.Contains(ghCalls, tc.want) {
-				t.Fatalf("%s 文案缺 %q：\n%s", tc.name, tc.want, ghCalls)
+			haystack := ghCalls
+			if tc.inOutput {
+				haystack = output
 			}
-			if strings.Contains(ghCalls, tc.banned) || strings.Contains(ghCalls, "最后动作") {
-				t.Fatalf("%s 文案被超时分支污染：\n%s", tc.name, ghCalls)
+			if !strings.Contains(haystack, tc.want) {
+				t.Fatalf("%s 文案缺 %q：\n%s", tc.name, tc.want, haystack)
+			}
+			if tc.noComment && ghCalls != "" {
+				t.Fatalf("%s 不该评论，实际 gh 调用：\n%s", tc.name, ghCalls)
+			}
+			if strings.Contains(ghCalls, "拆小范围再投") || strings.Contains(ghCalls, "最后动作") ||
+				strings.Contains(output, "拆小范围再投") || strings.Contains(output, "最后动作") {
+				t.Fatalf("%s 文案被超时分支污染：\n%s\n%s", tc.name, ghCalls, output)
 			}
 		})
 	}
