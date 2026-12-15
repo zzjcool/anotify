@@ -25,31 +25,7 @@ func machinePathIn(s string) string {
 
 func loadExample(t *testing.T, dir string, values ...map[string]any) *RenderResult {
 	t.Helper()
-	files := map[string]string{}
-	err := filepath.Walk(dir, func(p string, fi os.FileInfo, werr error) error {
-		if werr != nil || fi.IsDir() {
-			return werr
-		}
-		switch filepath.Ext(p) {
-		case ".yaml", ".json", ".md":
-		default:
-			return nil
-		}
-		b, rerr := os.ReadFile(p)
-		if rerr != nil {
-			return rerr
-		}
-		rel, _ := filepath.Rel(dir, p)
-		files[rel] = string(b)
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("读 %s: %v", dir, err)
-	}
-	pkg, err := Parse(files)
-	if err != nil {
-		t.Fatalf("Parse %s: %v", dir, err)
-	}
+	pkg := loadExamplePackage(t, dir)
 	vals := map[string]any{}
 	var schema struct {
 		Required   []string       `json:"required"`
@@ -79,6 +55,36 @@ func loadExample(t *testing.T, dir string, values ...map[string]any) *RenderResu
 		t.Fatalf("Render %s: %v", dir, err)
 	}
 	return res
+}
+
+func loadExamplePackage(t *testing.T, dir string) *Package {
+	t.Helper()
+	files := map[string]string{}
+	err := filepath.Walk(dir, func(p string, fi os.FileInfo, werr error) error {
+		if werr != nil || fi.IsDir() {
+			return werr
+		}
+		switch filepath.Ext(p) {
+		case ".yaml", ".json", ".md":
+		default:
+			return nil
+		}
+		b, rerr := os.ReadFile(p)
+		if rerr != nil {
+			return rerr
+		}
+		rel, _ := filepath.Rel(dir, p)
+		files[rel] = string(b)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("读 %s: %v", dir, err)
+	}
+	pkg, err := Parse(files)
+	if err != nil {
+		t.Fatalf("Parse %s: %v", dir, err)
+	}
+	return pkg
 }
 
 // 例包必须真的可渲染：库里的示例被人 copy 出去当模板用，它红比它"看起来对"重要。
@@ -1020,6 +1026,150 @@ func TestIssueFixReviewPreCheckRetriesGh(t *testing.T) {
 		}
 		if !strings.Contains(run, "for i in 1 2 3") || !strings.Contains(body, "fetch_origin \"${branch:-$BASE_BRANCH}\"") {
 			t.Fatalf("review 的 preCheck 没有重试，或取不到 head_sha 时没有先按分支 fetch：%q", run)
+		}
+	}
+}
+
+func TestIssueFixTimeoutValues(t *testing.T) {
+	const dir = "../../examples/playbooks/issue-fix"
+	checkTimeouts := func(label string, res *RenderResult, implement, fix int) {
+		t.Helper()
+		seen := map[string]bool{}
+		implementCount := 0
+		for _, c := range res.Capabilities {
+			name := c.Metadata.Name
+			switch {
+			case strings.Contains(name, "-implement-"):
+				seen["implement"] = true
+				implementCount++
+				if c.Spec.Lifecycle.TimeoutSec != implement {
+					t.Fatalf("%s: %s 的 timeoutSec=%d，期望 %d", label, name, c.Spec.Lifecycle.TimeoutSec, implement)
+				}
+				if c.Spec.Lifecycle.IdleTimeoutSec == nil || *c.Spec.Lifecycle.IdleTimeoutSec != 1800 {
+					t.Fatalf("%s: %s 的 idleTimeoutSec 必须保持 1800 作为挂死防线", label, name)
+				}
+			case name == "anotify-fix":
+				seen["fix"] = true
+				if c.Spec.Lifecycle.TimeoutSec != fix {
+					t.Fatalf("%s: %s 的 timeoutSec=%d，期望 %d", label, name, c.Spec.Lifecycle.TimeoutSec, fix)
+				}
+				if c.Spec.Lifecycle.IdleTimeoutSec == nil || *c.Spec.Lifecycle.IdleTimeoutSec != 1800 {
+					t.Fatalf("%s: %s 的 idleTimeoutSec 必须保持 1800", label, name)
+				}
+			case name == "anotify-review":
+				seen["review"] = true
+				if c.Spec.Lifecycle.TimeoutSec != 5400 {
+					t.Fatalf("%s: %s 的 timeoutSec=%d，期望 5400", label, name, c.Spec.Lifecycle.TimeoutSec)
+				}
+			case name == "anotify-triage":
+				if c.Spec.Lifecycle.TimeoutSec != 1800 {
+					t.Fatalf("%s: %s 的 timeoutSec=%d，期望 1800", label, name, c.Spec.Lifecycle.TimeoutSec)
+				}
+				seen["triage"] = true
+			case name == "anotify-record":
+				if c.Spec.Lifecycle.TimeoutSec != 5400 {
+					t.Fatalf("%s: %s 的 timeoutSec=%d，期望 5400", label, name, c.Spec.Lifecycle.TimeoutSec)
+				}
+				seen["record"] = true
+			case name == "anotify-release-fix":
+				if c.Spec.Lifecycle.TimeoutSec != 7200 {
+					t.Fatalf("%s: %s 的 timeoutSec=%d，期望 7200", label, name, c.Spec.Lifecycle.TimeoutSec)
+				}
+				seen["release-fix"] = true
+			case name == "anotify-nightly-fix":
+				if c.Spec.Lifecycle.TimeoutSec != 3600 {
+					t.Fatalf("%s: %s 的 timeoutSec=%d，不应被本次调时改动（3600）", label, name, c.Spec.Lifecycle.TimeoutSec)
+				}
+				seen["nightly-fix"] = true
+			}
+		}
+		if implementCount == 0 || !seen["fix"] || !seen["review"] || !seen["triage"] || !seen["record"] ||
+			!seen["release-fix"] || !seen["nightly-fix"] {
+			t.Fatalf("%s: 超时断言没覆盖到全部能力：implement=%d seen=%v", label, implementCount, seen)
+		}
+	}
+
+	checkTimeouts("default", loadExample(t, dir), 7200, 7200)
+	checkTimeouts("custom", loadExample(t, dir, map[string]any{
+		"implementTimeoutSec": 8100,
+		"fixTimeoutSec":       6600,
+	}), 8100, 6600)
+
+	pkg := loadExamplePackage(t, dir)
+	boundary := mustRender(t, pkg, map[string]any{
+		"project":             "anotify",
+		"repo":                "zzjcool/anotify",
+		"implementTimeoutSec": 1,
+		"fixTimeoutSec":       86400,
+	})
+	checkTimeouts("bounds", boundary, 1, 86400)
+
+	for _, tc := range []struct {
+		key   string
+		value any
+	}{
+		{"implementTimeoutSec", 0},
+		{"implementTimeoutSec", -1},
+		{"implementTimeoutSec", 86401},
+		{"implementTimeoutSec", "abc"},
+		{"implementTimeoutSec", ""},
+		{"implementTimeoutSec", "7200"},
+		{"fixTimeoutSec", 0},
+		{"fixTimeoutSec", -1},
+		{"fixTimeoutSec", 86401},
+		{"fixTimeoutSec", "abc"},
+		{"fixTimeoutSec", ""},
+		{"fixTimeoutSec", "7200"},
+	} {
+		vals := map[string]any{"project": "anotify", "repo": "zzjcool/anotify", tc.key: tc.value}
+		assertCode(t, renderErr(t, pkg, vals), CodeValuesInvalid)
+	}
+}
+
+func TestIssueFixTimeoutValueChangePlansUpgrade(t *testing.T) {
+	const dir = "../../examples/playbooks/issue-fix"
+	pkg := loadExamplePackage(t, dir)
+	base := map[string]any{"project": "anotify", "repo": "zzjcool/anotify"}
+	oldRes, err := Render(pkg, base)
+	if err != nil {
+		t.Fatalf("Render default: %v", err)
+	}
+	old := findCap(oldRes.Capabilities, "anotify-implement-web")
+	if old == nil {
+		t.Fatal("默认渲染缺 anotify-implement-web")
+	}
+	fold, err := artifact.FoldKey(old)
+	if err != nil {
+		t.Fatalf("FoldKey: %v", err)
+	}
+	oldV1 := *old
+	oldV1.Metadata.Version = 1
+	digest, err := artifact.Digest(&oldV1)
+	if err != nil {
+		t.Fatalf("Digest: %v", err)
+	}
+	ex := newFakeExisting().withCap("anotify-implement-web", 1, fold, digest, old.Spec.Next...)
+	changed := map[string]any{
+		"project":             "anotify",
+		"repo":                "zzjcool/anotify",
+		"implementTimeoutSec": 8100,
+	}
+	plan, err := Plan(pkg, changed, ex)
+	if err != nil {
+		t.Fatalf("Plan: %v", err)
+	}
+	upgraded := false
+	for _, up := range plan.Upgraded {
+		if up.Capability == "anotify-implement-web" && up.From == 1 && up.To == 2 {
+			upgraded = true
+		}
+	}
+	if !upgraded {
+		t.Fatalf("改 implementTimeoutSec 后重装应升级为新版本，实际 upgraded=%+v", plan.Upgraded)
+	}
+	for _, ref := range plan.Skipped.Capabilities {
+		if ref == "anotify-implement-web@1" {
+			t.Fatalf("改了超时值却把旧能力当成 skipped 复用：%+v", plan.Skipped.Capabilities)
 		}
 	}
 }
