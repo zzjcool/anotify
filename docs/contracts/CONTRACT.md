@@ -718,16 +718,6 @@ CREATE INDEX IF NOT EXISTS idx_playbooks_ns ON playbooks(namespace_id, created_a
 但参数校验（`params_schema` 属于能力自己）和挑机器（粘性/负载）跟命名空间无关。
 子任务的 `namespace_id` **继承父任务**，不接受调用方指定。
 
-### 4.1 扇入屏障（`spec.join`）
-
-能力可声明 `spec.join: {policy, to, scope?}`（路由事实，不进 digest、不长版本）。
-`policy` ∈ `all_settled` / `all_succeeded` / `first_succeeded`，`scope` ∈ `direct`（缺省）/ `subtree`；
-`first_succeeded` + `subtree` 在写入期即 `join_invalid`；`to` 必须 ∈ `spec.next`。
-屏障只等自己的成员，不包含父任务本身：`direct` 等直接子任务，`subtree` 等整棵后代子树；
-聚合任务 `params.join.members` 始终是直接子任务，`subtree` 时另带 `descendants` 汇总。
-**父任务被取消或失败不自动取消子树**（与今天 emit 出的子任务一致，无级联取消）——
-保持现状：子树按自身生命周期继续跑，屏障只等它们进入终态。
-
 ---
 
 ## 5. `kind` 推导（不落库）
