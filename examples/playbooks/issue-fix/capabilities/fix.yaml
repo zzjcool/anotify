@@ -56,6 +56,7 @@ spec:
         areas=${ANOTIFY_PARAM_AREAS:-$area}
         touches_shared=${ANOTIFY_PARAM_TOUCHESSHARED:-false}
         scope=${ANOTIFY_PARAM_SCOPE:-}
+        findings=${ANOTIFY_PARAM_FINDINGS:-}
         art_dir=${ANOTIFY_ARTIFACT_DIR}
         mkdir -p "$art_dir"
 
@@ -314,6 +315,7 @@ spec:
         cat "$verdict"
 
         stuck_reason=""
+        covered_reason=""
         if jq -e '.ok == true' "$verdict" > /dev/null; then
           # 比「远端比检出时多了什么」：worktree 从 agent 跑之前的 origin/<branch> 检出，agent 推送后远端领先（#600）。
           fetch_origin "$branch"
@@ -330,7 +332,75 @@ spec:
           if [ -n "$stuck_reason" ]; then
             :
           elif [ "$(git rev-list --count "$base_sha..origin/$branch" 2>/dev/null || echo 0)" = 0 ]; then
-            stuck_reason="分支 $branch 上没有新提交（review 的意见还没有被处理）"
+            if [ -z "$pr" ]; then
+              stuck_reason="分支 $branch 上没有新提交，且没有 PR 号可查门禁：确实需要改代码却什么都没改"
+            else
+              pr_num=${pr##*/}
+              checks_json=$(gh pr checks "$pr_num" --repo "$repo" --json name,state,link 2>/dev/null || true)
+              if ! printf '%s' "$checks_json" | jq -e 'type == "array"' > /dev/null 2>&1; then
+                stuck_reason="分支 $branch 上没有新提交，且读不到 PR #$pr_num 的门禁状态（gh pr checks 失败）：不猜结论"
+              else
+                red_names=$(printf '%s' "$checks_json" | jq -r '[.[] | select(.state == "FAILURE" or .state == "ERROR" or .state == "TIMED_OUT" or .state == "STARTUP_FAILURE") | .name // ""] | join("；")' 2>/dev/null || true)
+                if [ -z "$red_names" ]; then
+                  stuck_reason="分支 $branch 上没有新提交，门禁没有失败项（不是需重跑的 CI 红）：review 意见确实需要改代码，但 agent 什么都没改"
+                else
+                  failed_runs=""
+                  for link in $(printf '%s' "$checks_json" | jq -r '.[] | select(.state == "FAILURE" or .state == "ERROR" or .state == "TIMED_OUT" or .state == "STARTUP_FAILURE") | .link // ""' 2>/dev/null || true); do
+                    case "$link" in
+                      */actions/runs/*)
+                        rest=${link#*/actions/runs/}
+                        rid=${rest%%/*}
+                        case "$rid" in
+                          ''|*[!0-9]*) continue ;;
+                        esac
+                        case " ${failed_runs} " in
+                          *" $rid "*) ;;
+                          *) failed_runs="${failed_runs:+$failed_runs }$rid" ;;
+                        esac ;;
+                    esac
+                  done
+                  if [ -z "$failed_runs" ]; then
+                    failed_runs=$(gh run list --branch "$branch" --repo "$repo" --status failure --limit 10 --json databaseId --jq '.[0].databaseId // empty' 2>/dev/null || true)
+                    failed_runs=$(printf '%s' "$failed_runs" | jq -r 'if type == "array" then (.[0].databaseId // .[0] // empty) else . end' 2>/dev/null || true)
+                    case "$failed_runs" in
+                      ''|*[!0-9]*) failed_runs="" ;;
+                    esac
+                  fi
+                  if [ -z "$failed_runs" ]; then
+                    stuck_reason="分支 $branch 上没有新提交，门禁红（$red_names）但失败项里没有可重跑的 Actions run-id：需人接手"
+                  else
+                    rerun_problem=""
+                    for rid in $failed_runs; do
+                      case "$rid" in
+                        ''|*[!0-9]*) continue ;;
+                      esac
+                      already=0
+                      case "$findings" in *"rerun-run-id=$rid"*) already=1 ;; esac
+                      if [ "$already" = 0 ]; then
+                        attempt=$(gh run view "$rid" --repo "$repo" --json attempt -q .attempt 2>/dev/null || true)
+                        case "$attempt" in
+                          ''|*[!0-9]*) attempt=1 ;;
+                        esac
+                        if [ "$attempt" -gt 1 ]; then already=1; fi
+                      fi
+                      if [ "$already" = 1 ]; then
+                        covered_reason="${covered_reason:+$covered_reason；}门禁红（$red_names）的 run $rid 已重跑过一次，不重复重跑（rerun-run-id=$rid）"
+                      elif gh run rerun "$rid" --repo "$repo" --failed > "$art_dir/rerun-$rid.log" 2>&1; then
+                        covered_reason="${covered_reason:+$covered_reason；}门禁红（$red_names）已重跑 run $rid --failed（rerun-run-id=$rid）"
+                      else
+                        rerun_err=$(tail -n 3 "$art_dir/rerun-$rid.log" 2>/dev/null | tr '\n' ' ')
+                        rerun_problem="${rerun_problem:+$rerun_problem；}gh run rerun $rid --failed 失败：${rerun_err:-未知}"
+                      fi
+                    done
+                    if [ -n "$rerun_problem" ]; then
+                      stuck_reason="分支 $branch 上没有新提交，$rerun_problem"
+                    else
+                      covered_reason="分支 $branch 上没有新提交，$covered_reason；等待 CI，不判 stuck"
+                    fi
+                  fi
+                fi
+              fi
+            fi
           elif ! branch_on_remote "$branch"; then
             stuck_reason="分支 $branch 没有推送到 origin"
           else
@@ -341,13 +411,20 @@ spec:
           [ -n "$stuck_reason" ] || stuck_reason="agent 判 ok=false（见 agent.log）"
         fi
 
-        if [ -z "$stuck_reason" ]; then
+        if [ -z "$stuck_reason" ] && [ -z "$covered_reason" ]; then
           emit_event fix-review '{{values.project}}-review' \
             --arg repo "$repo" --argjson issue "$issue" --argjson round "$((round + 1))" \
             --arg pr "$pr" --arg branch "$branch" --arg area "$area" --arg areas "$areas" \
             --arg scope "$scope" \
             --argjson touchesShared "${touches_shared:-false}" \
             '{repo: $repo, issue: $issue, round: $round, pr: $pr, branch: $branch, area: $area, areas: $areas, scope: $scope, touchesShared: $touchesShared}'
+          exit 0
+        fi
+        if [ -n "$covered_reason" ]; then
+          emit_event fix-covered '{{values.project}}-record' \
+            --arg repo "$repo" --argjson issue "$issue" --arg outcome covered \
+            --arg pr "$pr" --arg findings "$covered_reason" \
+            '{repo: $repo, issue: $issue, outcome: $outcome, pr: $pr, findings: $findings}'
           exit 0
         fi
         echo "fix 未完成：$stuck_reason" >&2
