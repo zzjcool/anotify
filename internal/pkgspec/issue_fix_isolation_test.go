@@ -34,6 +34,52 @@ func TestIssueFixPublishIsolation(t *testing.T) {
 	}
 }
 
+func TestIssueFixBuildsFeDistInFreshWorktree(t *testing.T) {
+	cases := []struct {
+		name  string
+		area  string
+		areas string
+	}{
+		{"server", "server", "server"},
+		{"cross", "cross", "server,store"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newIssueFlow(t)
+			makefile := "fe:\n\t@mkdir -p internal/server/dist\n\t@printf 'built\\n' > internal/server/dist/index.html\n"
+			if err := os.WriteFile(filepath.Join(f.repoDir, "Makefile"), []byte(makefile), 0o644); err != nil {
+				t.Fatalf("写 Makefile: %v", err)
+			}
+			writeModulesJSON(t, f.repoDir, map[string]any{
+				"modules": []any{
+					map[string]any{"area": "server", "agents": "internal/server/AGENTS.md", "verify": []any{"test -f internal/server/dist/index.html"}},
+					map[string]any{"area": "store", "agents": "internal/store/AGENTS.md", "verify": []any{"true"}},
+				},
+				"commonGuards": []any{},
+			})
+			runFlowGit(t, f.repoDir, "add", "-A")
+			runFlowGit(t, f.repoDir, "commit", "-q", "-m", "server fixtures")
+			runFlowGit(t, f.repoDir, "push", "-q", "origin", "main")
+			branch := "pi-subagent/issue-1234-" + tc.area + "-r1"
+			runFlowGit(t, f.repoDir, "branch", branch)
+			runFlowGit(t, f.repoDir, "push", "-q", "origin", branch)
+			run := f.run("anotify-fix", map[string]string{
+				"repo": "acme/repo", "issue": "1234", "round": "1", "branch": branch,
+				"area": tc.area, "areas": tc.areas, "touchesShared": "false", "scope": "",
+			}, map[string]string{
+				"PI_MODE": "fix", "FIX_BRANCH": branch,
+			})
+			if run.exit != 0 {
+				t.Fatalf("fix 退出 %d\n%s", run.exit, run.output)
+			}
+			if len(run.emits) != 1 || run.emits[0].target != "anotify-review" {
+				t.Fatalf("fix 在新的 %s worktree 里应先 make fe 再通过模块门禁并 emit review，实际 %+v\n%s",
+					tc.area, run.emits, run.output)
+			}
+		})
+	}
+}
+
 func TestIssueFixWorktreeOpsUseRetryHelper(t *testing.T) {
 	res := loadExample(t, "../../examples/playbooks/issue-fix")
 	n := 0
