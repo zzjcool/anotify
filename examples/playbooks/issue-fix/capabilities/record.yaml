@@ -371,6 +371,40 @@ spec:
           return 0
         }
 
+        last_tool_action() {
+          _log="$art_dir/agent.log"
+          [ -r "$_log" ] || return 0
+          jq -R -r '
+            fromjson? | objects
+            | if ((.type == "message_end" or .type == "message") and .message.role == "assistant") then
+                . as $root
+                | .message as $m
+                | ($m.timestamp // $root.timestamp // empty) as $ts
+                | ($ts | if type == "number" then ((. / 1000 | floor) | strftime("%Y-%m-%dT%H:%M:%SZ")) else tostring end) as $time
+                | ($m.content[]? | select(.type == "toolCall")) as $tc
+                | (($tc.arguments // {}) | (.path // .file_path // .filePath // .file // .filename // .command // "") | tostring | gsub("[\r\n\t]+"; " ") | if length > 80 then .[0:80] + "..." else . end) as $target
+                | select($target != "")
+                | [$time, ($tc.name // "tool"), $target] | @tsv
+              elif (.type == "tool_execution_start") and ((.timestamp // "") != "") then
+                . as $e
+                | ($e.timestamp | if type == "number" then ((. / 1000 | floor) | strftime("%Y-%m-%dT%H:%M:%SZ")) else tostring end) as $time
+                | (($e.args // {}) | (.path // .file_path // .filePath // .file // .filename // .command // "") | tostring | gsub("[\r\n\t]+"; " ") | if length > 80 then .[0:80] + "..." else . end) as $target
+                | select($target != "")
+                | [$time, ($e.toolName // "tool"), $target] | @tsv
+              else empty end
+          ' "$_log" 2>/dev/null | tail -n 1 | awk -F '\t' '
+            NF >= 2 {
+              ts = $1; tool = $2; target = $3
+              if (tool != "bash" && target ~ /\//) { n = split(target, parts, "/"); target = parts[n] }
+              out = ts " " tool
+              if (target != "") out = out " " target
+              print out
+            }
+          '
+        }
+
+        timeout_next='按 README「已知边界 §1」**拆小范围再投**（一个 issue 一个页面 / 一组同构改动）；重投前先看下方 trace 与 artifacts/agent.log 确认它走到哪。'
+
         case "$outcome" in
           closed)   line="按自动判定关闭：不成立" ;;
           covered)  line="已有 open PR 在修：${pr:-（未给 PR 号）}；合并后由 Fixes 关键字自动关闭，这里不动它" ;;
@@ -385,13 +419,17 @@ spec:
           noop)     line="issue 不是 OPEN（已关闭或不存在）：本轮不做任何改动，也不评论" ;;
           stuck)    line="执行体没能完成：$findings" ;;
           failure)  line="这一跳没能完成（脚本非零退出 / 超时 / 无进展 / 环境不满足）：$findings${resume_blocked:+；续跑前置条件不满足：$resume_blocked}" ;;
-          timeout)  line="因超时或无进展终止：$findings" ;;
+          timeout)
+            last_action=$(last_tool_action)
+            line="因超时或无进展终止：$findings；${timeout_next}${last_action:+最后动作：$last_action。}" ;;
           interrupted)
             if [ -n "$resume_blocked" ]; then
               line="续跑前置条件不满足，没有自动续跑：$resume_blocked"
             else
               case "$failure_reason" in
-                timeout|no_progress)   line="因超时或无进展终止（$failure_reason）：$findings" ;;
+                timeout|no_progress)
+                  last_action=$(last_tool_action)
+                  line="因超时或无进展终止（$failure_reason）：$findings；${timeout_next}${last_action:+最后动作：$last_action。}" ;;
                 max_attempts_exceeded) line="重试预算用尽：上面那一步中途掉线/被回收，链不再重派，需要人接手。$findings" ;;
                 *)                     line="平台终结了这一步（${failure_reason:-未给失败码}）。$findings" ;;
               esac
