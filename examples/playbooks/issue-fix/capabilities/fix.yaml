@@ -8,8 +8,6 @@ metadata:
 spec:
   concurrency:
     maxPerNode: 4
-    locks:
-      - name: 'issue:$(vars.REPO_DIR):$(params.issue):$(params.scope)'
   params:
     type: object
     required: [repo, issue]
@@ -240,7 +238,33 @@ spec:
 
         if [ -z "$branch" ]; then echo "fix 需要 branch（上一轮 implement 的分支名）" >&2; exit 1; fi
         wt=$(mktemp -d "${TMPDIR:-/tmp}/anotify-fix-$issue.XXXXXX")
-        cleanup() { git -C "$repo_dir" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"; }
+        worktree_add() {
+          local err n=0
+          until err=$(git -C "$repo_dir" worktree add "$@" 2>&1); do
+            n=$((n + 1))
+            if [ "$n" -ge 2 ]; then
+              echo "git worktree add 连续 $n 次失败：$err" >&2
+              return 1
+            fi
+            echo "git worktree add 第 $n 次失败，退避 $((n * 2)) 秒后重试：$err" >&2
+            sleep $((n * 2))
+          done
+        }
+        worktree_remove() {
+          if [ ! -e "$wt/.git" ]; then rm -rf "$wt" || true; return 0; fi
+          local err n=0
+          until err=$(git -C "$repo_dir" worktree remove --force "$wt" 2>&1); do
+            n=$((n + 1))
+            if [ "$n" -ge 2 ]; then
+              echo "git worktree remove 连续 $n 次失败：$err" >&2
+              rm -rf "$wt" || true
+              return 0
+            fi
+            echo "git worktree remove 第 $n 次失败，退避 $((n * 2)) 秒后重试：$err" >&2
+            sleep $((n * 2))
+          done
+        }
+        cleanup() { worktree_remove; }
         trap cleanup EXIT
         branch_on_remote() {
           # 非零退出 = 查询失败，不是「没推送」（#868；判据同 #857：不猜结论）
@@ -266,7 +290,7 @@ spec:
         }
         fetch_origin "$branch"
         git -C "$repo_dir" fetch --prune origin 2>/dev/null || true
-        git -C "$repo_dir" worktree add "$wt" "origin/$branch"
+        worktree_add "$wt" "origin/$branch"
         cd "$wt"
         base_sha=$(git rev-parse HEAD)
 

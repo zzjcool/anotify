@@ -203,27 +203,29 @@ curl -fsS -X PATCH "$SERVER/v1/nodes/host-ws" -b "$COOKIE" \
 `run.sh` 就会落进用户的 git 检出、并参与 `git status`——而这条链的 agent 正是在这个仓库里
 提 PR。所以保持"默认临时目录 + 脚本自己 `cd "$REPO_DIR"`"，目录来源还是一个值。
 
-## 同一仓库的写执行互斥（`concurrency.locks`）
+## 节点侧不互斥（`concurrency.locks` 已删，见 #1242）
 
-`concurrency.maxPerNode` 只按**能力名**限流：`triage` / `implement` / `review` / `fix` 是四个
-不同的名字，却都对同一个 `REPO_DIR` 下手。所以这条链自带一把**节点级命名资源锁**（#808）：
-锁以**资源名**为判据，与声明它的能力叫什么无关。
+`triage` / `implement-*` / `review` / `fix` 不再声明节点级资源锁：每个任务都在自己的
+`mktemp` worktree 里干活、各自开分支与 PR（`scope=split` 时分支名带 `scope`，
+同一 issue 的 N 支是 `pi-subagent/issue-$issue-$area-<scope>-r$round`）。不同 issue、
+同一 issue 的不同 `scope` 都可以在同一节点同一 `REPO_DIR` 上直接并行，不会因为互斥
+停在 `waiting_for_slot`；冲突留到合并时解（#1243）。并发 `git worktree add` / `worktree remove`
+撞 `.git/*.lock` 时会退避重试一次，最终失败会把 git stderr 打出来。
 
-| 能力 | `concurrency.locks` | 为什么 |
-| --- | --- | --- |
-| `triage` | `issue:$(vars.REPO_DIR):$(params.issue):$(params.scope)` · `mode: shared` | 只读地看这个仓库 |
-| `implement` | `issue:$(vars.REPO_DIR):$(params.issue):$(params.scope)` | 建分支、reset、提交（写） |
-| `review` | `issue:$(vars.REPO_DIR):$(params.issue):$(params.scope)` · `mode: shared` | 读代码 + `gh pr view`，不改工作区 |
-| `fix` | `issue:$(vars.REPO_DIR):$(params.issue):$(params.scope)` | 追加提交（写） |
+`concurrency.maxPerNode: 4` 仍保留：那是按**能力名**限流（同名能力在单节点最多并发 4 个），
+不是仓库级互斥；`triage` / `implement` / `review` / `fix` 是四个不同的能力名，各计各的额度。
 
-锁名末段带 `scope`：`scope=split` 的 N 支各用各的锁并行跑（`waiting_for_slot` 不会串起来），
-`scope` 缺省的 single 路径四类能力展开成同一个名字，互斥照旧生效。
+防重复投递只有一条防线，在 `issue-fix-hook` 源的 target 上，**不要删**：
 
-同名时**任一方是写锁就互斥**，两个读锁可并发；不同 `REPO_DIR` 的项目照旧并行（锁名展开
-成不同字符串）。被锁挡住的那次执行不消耗 attempt：节点不 accept（`slot_unavailable`），
-任务停在 `waiting_for_slot`，按锁那一档退避重试。省略 `mode` 就是 `exclusive`；
-`name` 里的 `$(vars.NAME)` 必须写进 `spec.requires.values`（这里是 `vars.REPO_DIR`，
-上面那一节已经要求了），写漏了是 `undeclared_need`。
+```yaml
+concurrency:
+  key: 'issue-$(payload.issue)'
+  policy: skip
+```
+
+同一 issue 的投递只展开成同一个 `concurrency.key`（`issue-N`），在飞时再次投递按
+`policy: skip` 剪掉、不建第二条任务。删掉它，重复投递就会真的再跑一遍整条链
+（重复投递不是重试，没有这一层去重就会各开一条修复线）。
 
 ## 失败语义（重要）
 
@@ -291,9 +293,10 @@ resume:
    agent 跑太久会被杀，现场留在 `agent.log` —— 这时应当改小任务范围，而不是调大超时。
 2. **同一分支上追加提交**：`fix` 不 force push；如果 agent 硬推了共享分支，那是它违约，
    review 里要抓（这也是 review 能力存在的理由之一）。
-3. **同一 issue 的 split 分支按 `scope` 故意并行**：锁名带 `scope` 后，同一 issue 的
-   N 支各开各的分支/PR/锁，冲突留到合并时解（#1243）；两次投递的 `triage` 是读锁、
-   仍可并发，各自开出一条修复线。要防重复投递是**业务层**的事：串行触发或上游去重。
+3. **同一 issue 的 split 分支按 `scope` 故意并行**：同一 issue 的 N 支各开各的分支/PR，
+   节点侧不再有 `concurrency.locks` 排队（#1242），冲突留到合并时解（#1243）；
+   两次投递的 `triage` 也可并发，各自开出一条修复线。防重复投递靠源上的
+   `concurrency.key: issue-$(payload.issue)` + `policy: skip`（见上节），别删它。
 4. **`roundLimit` 是保留字段**：当前固定三轮（`review` 里 `round -lt 3` 就回 `fix`）。要再放宽
    就改这一处常量并把 `docs/reports` 里的时长数据重新测一遍 —— 环展开的代价是显式的，
    写在包结构里而不是藏在一个参数后面。
