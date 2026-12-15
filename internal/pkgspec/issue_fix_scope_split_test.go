@@ -538,6 +538,9 @@ case "$1 $2" in
     case "$*" in
       *headRefOid*) ;;
       *headRefName*) printf '%s\n' "${GH_PR_HEAD:-main}" ;;
+      *mergeable,mergeStateStatus*)
+        [ -n "${GH_PR_MERGE_JSON:-}" ] && printf '%s\n' "$GH_PR_MERGE_JSON"
+        ;;
       *) printf '%s\n' "${GH_PR_STATE:-OPEN}" ;;
     esac
     ;;
