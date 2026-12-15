@@ -371,6 +371,8 @@ spec:
           return 0
         }
 
+        timeout_next='按 examples/playbooks/issue-fix/README.md「已知边界 §1」**拆小范围再投**（一个 issue 一个页面 / 一组同构改动）；重投前先看失败任务的 trace 与 artifacts/agent.log 确认它走到哪。'
+
         case "$outcome" in
           closed)   line="按自动判定关闭：不成立" ;;
           covered)  line="已有 open PR 在修：${pr:-（未给 PR 号）}；合并后由 Fixes 关键字自动关闭，这里不动它" ;;
@@ -385,13 +387,13 @@ spec:
           noop)     line="issue 不是 OPEN（已关闭或不存在）：本轮不做任何改动，也不评论" ;;
           stuck)    line="执行体没能完成：$findings" ;;
           failure)  line="这一跳没能完成（脚本非零退出 / 超时 / 无进展 / 环境不满足）：$findings${resume_blocked:+；续跑前置条件不满足：$resume_blocked}" ;;
-          timeout)  line="因超时或无进展终止：$findings" ;;
           interrupted)
             if [ -n "$resume_blocked" ]; then
               line="续跑前置条件不满足，没有自动续跑：$resume_blocked"
             else
               case "$failure_reason" in
-                timeout|no_progress)   line="因超时或无进展终止（$failure_reason）：$findings" ;;
+                timeout|no_progress)
+                  line="因超时或无进展终止（$failure_reason）：$findings；${timeout_next}" ;;
                 max_attempts_exceeded) line="重试预算用尽：上面那一步中途掉线/被回收，链不再重派，需要人接手。$findings" ;;
                 *)                     line="平台终结了这一步（${failure_reason:-未给失败码}）。$findings" ;;
               esac

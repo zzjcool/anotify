@@ -291,6 +291,9 @@ resume:
    这套数字是 2026-12-14 本批 8 次实测（#1237 / #1238）定的：implement 成功 12–53 min
    （另一次 90 min 超时）、review 6–38 min、fix 6–21 min；下次再调要有新的实测依据。
    agent 跑太久会被杀，现场留在 `agent.log` —— 这时应当改小任务范围，而不是调大超时。
+   `record` 收到 `interrupted` + `timeout`/`no_progress` 时，issue 评论会带上这条「拆小范围再投」
+   的下一步，但不附失败任务的最后动作：失败 attempt 的 `$ANOTIFY_ARTIFACT_DIR` 是每 attempt 独立
+   的 0700 目录，兜底派发的 `record` 拿不到它（#1239）。
 2. **同一分支上追加提交**：`fix` 不 force push；如果 agent 硬推了共享分支，那是它违约，
    review 里要抓（这也是 review 能力存在的理由之一）。
 3. **同一 issue 的 split 分支按 `scope` 故意并行**：同一 issue 的 N 支各开各的分支/PR，
