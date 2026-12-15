@@ -56,6 +56,26 @@ install 只**新建**缺失的能力/源；同名的已存在对象一律复用�
 - 只想改这一处：`PATCH /v1/namespaces/{ns}/sources/{name}`（源没有 PUT，PUT 一律 404）
 - 想整份对齐：先 `uninstall` 再 `install`（会重建该 release 拥有的对象）
 
+这条也适用于调超时 value（见下一节）：改了 `implementTimeoutSec` / `fixTimeoutSec` 后重装，
+能力正文（`timeoutSec`）变了，回执是 `upgraded`（同名新版本 `max+1`，旧版本保留、裸名引用
+自动跟到新版本），**不是** `skipped`；只有同名同内容才是 `skipped`。改 `timeoutSec` 不能走
+能力 PATCH：`PATCH /v1/namespaces/{ns}/capabilities/{name}` 只放行 `spec.next` / `spec.join` /
+`metadata.displayName`，带 `spec.lifecycle.timeoutSec` 会返回 400 `immutable_field`；
+调整超时必须改 values 后重装生成新版本（或提交新版本），不能原地改。
+
+## 超时调参（`values.implementTimeoutSec` / `values.fixTimeoutSec`）
+
+`implement-*`（12 个）与 `fix` 的 `lifecycle.timeoutSec` 不再写死在能力 YAML 里（#1238）：
+
+| value | 默认 | 作用能力 | 校验 |
+| --- | --- | --- | --- |
+| `implementTimeoutSec` | 7200（2h） | 12 个 `implement-*` | 整数 1..86400（平台 `MaxTimeoutSec`），非法值装包期 400 `values_invalid` |
+| `fixTimeoutSec` | 7200（2h） | `fix` | 同上 |
+
+`review` 固定 5400（90m）。`idleTimeoutSec` 不随墙钟调大：`implement-*` / `fix` 仍是 1800
+（无进展 30 min 判 `no_progress`），是挂死的唯一防线。`timeoutSec: 0` 的平台语义是
+「不设本地执行超时」，本包 schema 的 minimum 是 1，装包期就会拒绝 0，不会静默降级。
+
 ## 派发：单模块走模块 agent，跨模块走全局 agent
 
 triage 产出 `area`（主模块）与 `areas`（全部涉及），**路由由脚本决定**：
@@ -242,8 +262,14 @@ resume:
 
 ## 已知边界
 
-1. **`timeoutSec` 是整任务上限**：triage 1800s、implement/review/fix 3600s。agent 跑太久会被杀，
-   现场留在 `agent.log` —— 这时应当改小任务范围，而不是调大超时。
+1. **`timeoutSec` 是整任务上限**：triage 1800s；`implement-*` / `fix` 默认 7200s（可由
+   `values.implementTimeoutSec` / `values.fixTimeoutSec` 调整，范围 1..86400）；review 5400s；
+   record 5400s。同链其它：`release-fix` 7200s、`nightly-check` 5400s、`nightly-fix` 3600s
+   （本次不动）。`implement-*` / `fix` 另有 `idleTimeoutSec: 1800`（无进展判 `no_progress`），
+   `review` 是 900；`timeoutSec: 0` 的平台语义是「不设本地超时」，平台硬上限 86400。
+   这套数字是 2026-12-14 本批 8 次实测（#1237 / #1238）定的：implement 成功 12–53 min
+   （另一次 90 min 超时）、review 6–38 min、fix 6–21 min；下次再调要有新的实测依据。
+   agent 跑太久会被杀，现场留在 `agent.log` —— 这时应当改小任务范围，而不是调大超时。
 2. **同一分支上追加提交**：`fix` 不 force push；如果 agent 硬推了共享分支，那是它违约，
    review 里要抓（这也是 review 能力存在的理由之一）。
 3. **同一仓库的并发写已经互斥，但同一 issue 仍可能被并行处理**：`concurrency.locks`

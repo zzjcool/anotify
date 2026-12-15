@@ -53,6 +53,26 @@ spec:
           review 与 record 都从 env ROUND_LIMIT 读它；改动它等于改动环的长度（默认 3 即当前行为）。
           装包时按 pattern 校验：空串、0、负数、非数字一律 400（values_invalid），
           不会等到 review 跑起来才把「三轮环」静默降成「一轮即交回人」。
+      implementTimeoutSec:
+        type: integer
+        minimum: 1
+        maximum: 86400
+        default: 7200
+        description: |
+          implement 能力的整任务超时（秒）。12 个 implement-* 共用这个值；
+          范围 1..86400（平台 MaxTimeoutSec），非法值在装包期即 400 values_invalid。
+          调它之后重装会因能力正文变化升级为新版本（upgraded）；能力 PATCH 不放行
+          lifecycle.timeoutSec（400 immutable_field），改超时必须重装生成新版本。
+      fixTimeoutSec:
+        type: integer
+        minimum: 1
+        maximum: 86400
+        default: 7200
+        description: |
+          fix 能力的整任务超时（秒）。与 implement 同量级（解冲突/返工可能拉长）；
+          范围 1..86400，非法值在装包期即 400 values_invalid。
+          调它之后重装会因能力正文变化升级为新版本（upgraded）；能力 PATCH 不放行
+          lifecycle.timeoutSec（400 immutable_field），改超时必须重装生成新版本。
       nightlyBranch:
         type: string
         default: develop

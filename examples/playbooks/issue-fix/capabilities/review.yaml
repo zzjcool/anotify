@@ -34,7 +34,7 @@ spec:
   lifecycle:
     idempotent: false
     maxAttempts: 3  # 评论会重复一条；emit 都带 --id，同 task 同 id 跨 attempt 只派发一次（#669）
-    timeoutSec: 3600
+    timeoutSec: 5400
     idleTimeoutSec: 900
     onFailure:
       to: '{{values.project}}-record'
