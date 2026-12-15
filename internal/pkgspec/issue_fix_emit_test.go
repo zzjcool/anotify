@@ -118,12 +118,29 @@ case "$1 $2" in
     [ "${GH_CHECKS_EXIT:-0}" -eq 0 ] || exit "${GH_CHECKS_EXIT}"
     ;;
   'run view')
-    if [ -n "${GH_RUN_ATTEMPT:-}" ]; then printf '%s\n' "$GH_RUN_ATTEMPT"; fi
+    if [ "${GH_RUN_VIEW_EXIT:-0}" -ne 0 ]; then
+      printf '%s\n' "${GH_RUN_VIEW_ERR:-run view failed}" >&2
+      exit "${GH_RUN_VIEW_EXIT}"
+    fi
+    case "$*" in
+      *"--json attempt"*) printf '%s\n' "${GH_RUN_ATTEMPT-1}" ;;
+      *"--json status,conclusion"*)
+        if [ "${GH_RUN_STATUS_EXIT:-0}" -ne 0 ]; then
+          printf '%s\n' "${GH_RUN_VIEW_ERR:-run view failed}" >&2
+          exit "${GH_RUN_STATUS_EXIT}"
+        fi
+        printf '%s\n' "${GH_RUN_RESULT:-in_progress}"
+        ;;
+    esac
     ;;
   'run list')
     printf '%s\n' "${GH_RUN_LIST:-[]}"
     ;;
   'run rerun')
+    if [ -n "${GH_RERUN_FAIL_ID:-}" ] && [ "$3" = "$GH_RERUN_FAIL_ID" ]; then
+      printf '%s\n' "${GH_RERUN_ERR:-rerun rejected}" >&2
+      exit 1
+    fi
     if [ "${GH_RERUN_EXIT:-0}" -ne 0 ]; then
       printf '%s\n' "${GH_RERUN_ERR:-rerun rejected}" >&2
       exit "${GH_RERUN_EXIT}"
@@ -304,20 +321,23 @@ const fixNoCommitRedChecks = `[{"name":"quick（make ci）","state":"FAILURE","l
 
 func TestIssueFixNoCommitRedGateRerunsOnceAndRecordsCovered(t *testing.T) {
 	f := newFixNoCommitFixture(t)
-	first := f.run(fixNoCommitParams(), map[string]string{"GH_PR_CHECKS": fixNoCommitRedChecks})
-	if first.exit != 0 {
-		t.Fatalf("门禁红的无提交分支退出 %d，期望 0\n%s", first.exit, first.output)
+	run := f.run(fixNoCommitParams(), map[string]string{
+		"GH_PR_CHECKS":   fixNoCommitRedChecks,
+		"GH_CHECKS_EXIT": "1",
+	})
+	if run.exit != 0 {
+		t.Fatalf("门禁红的无提交分支退出 %d，期望 0\n%s", run.exit, run.output)
 	}
-	if strings.Count(first.ghCalls, "run rerun ") != 1 || !strings.Contains(first.ghCalls, "run rerun 49254631128 --repo acme/repo --failed") {
-		t.Fatalf("门禁红必须对失败 run 重跑一次（--failed），实际 gh 调用：\n%s\n%s", first.ghCalls, first.output)
+	if strings.Count(run.ghCalls, "run rerun ") != 1 || !strings.Contains(run.ghCalls, "run rerun 49254631128 --repo acme/repo --failed") {
+		t.Fatalf("门禁红必须对失败 run 重跑一次（--failed），实际 gh 调用：\n%s\n%s", run.ghCalls, run.output)
 	}
-	if strings.Contains(first.ghCalls, "issue comment ") {
-		t.Fatalf("门禁红并已重跑时不该留 stuck 评论：\n%s", first.ghCalls)
+	if strings.Contains(run.ghCalls, "issue comment ") {
+		t.Fatalf("门禁红并已重跑时不该留 stuck 评论：\n%s", run.ghCalls)
 	}
-	if len(first.emits) != 1 {
-		t.Fatalf("应只 emit 一条 record(covered)，实际 %d 条：%+v\n%s", len(first.emits), first.emits, first.output)
+	if len(run.emits) != 1 {
+		t.Fatalf("应只 emit 一条 record(covered)，实际 %d 条：%+v\n%s", len(run.emits), run.emits, run.output)
 	}
-	got := first.emits[0]
+	got := run.emits[0]
 	if got.target != "anotify-record" || got.id != "fix-covered" {
 		t.Fatalf("emit 目标/幂等 id 不对：target=%q id=%q", got.target, got.id)
 	}
@@ -328,51 +348,282 @@ func TestIssueFixNoCommitRedGateRerunsOnceAndRecordsCovered(t *testing.T) {
 		t.Fatalf("record(covered) 没带上 PR：%q", pr)
 	}
 	findings, _ := got.data["findings"].(string)
-	if !strings.Contains(findings, "rerun-run-id=49254631128") || !strings.Contains(findings, "没有新提交") {
-		t.Fatalf("findings 没落重跑 run-id 或原因：%q", findings)
-	}
-
-	params := fixNoCommitParams()
-	params["findings"] = findings
-	second := f.run(params, map[string]string{"GH_PR_CHECKS": fixNoCommitRedChecks})
-	if second.exit != 0 {
-		t.Fatalf("带已重跑 run-id 重投退出 %d，期望 0\n%s", second.exit, second.output)
-	}
-	if strings.Contains(second.ghCalls, "run rerun ") {
-		t.Fatalf("findings 已记录同一 run-id 时必须去重，不许再次重跑：\n%s", second.ghCalls)
-	}
-	if len(second.emits) != 1 {
-		t.Fatalf("已重跑过的红门禁应只 emit record(covered)，实际 %+v\n%s", second.emits, second.output)
-	}
-	if outcome, _ := second.emits[0].data["outcome"].(string); outcome != "covered" {
-		t.Fatalf("已重跑过的红门禁 outcome=%q，期望 covered", outcome)
-	}
-	secondFindings, _ := second.emits[0].data["findings"].(string)
-	if !strings.Contains(secondFindings, "rerun-run-id=49254631128") || !strings.Contains(secondFindings, "不重复重跑") {
-		t.Fatalf("去重路径的 findings 没说明已重跑过：%q", secondFindings)
+	if !strings.Contains(findings, "已重跑 run 49254631128 --failed") || !strings.Contains(findings, "没有新提交") {
+		t.Fatalf("findings 没落重跑 run 或原因：%q", findings)
 	}
 }
 
-func TestIssueFixNoCommitRedGateDedupByRunAttempt(t *testing.T) {
+func TestIssueFixNoCommitRedGateAttemptInProgressDoesNotRerunAgain(t *testing.T) {
 	f := newFixNoCommitFixture(t)
 	run := f.run(fixNoCommitParams(), map[string]string{
 		"GH_PR_CHECKS":   fixNoCommitRedChecks,
+		"GH_CHECKS_EXIT": "1",
 		"GH_RUN_ATTEMPT": "2",
+		"GH_RUN_RESULT":  "in_progress",
 	})
 	if run.exit != 0 {
-		t.Fatalf("run attempt=2 的无提交分支退出 %d，期望 0\n%s", run.exit, run.output)
+		t.Fatalf("run attempt=2 无提交分支退出 %d，期望 0\n%s", run.exit, run.output)
 	}
 	if strings.Contains(run.ghCalls, "run rerun ") {
 		t.Fatalf("run attempt 已大于 1 时说明重跑过，不许再重跑：\n%s", run.ghCalls)
 	}
-	if len(run.emits) != 1 || run.emits[0].target != "anotify-record" {
+	if len(run.emits) != 1 || run.emits[0].target != "anotify-record" || run.emits[0].id != "fix-covered" {
 		t.Fatalf("应只 emit record(covered)，实际 %+v\n%s", run.emits, run.output)
 	}
 	if outcome, _ := run.emits[0].data["outcome"].(string); outcome != "covered" {
-		t.Fatalf("attempt>1 的红门禁 outcome=%q，期望 covered", outcome)
+		t.Fatalf("attempt>1 仍在跑的红门禁 outcome=%q，期望 covered", outcome)
 	}
-	if findings, _ := run.emits[0].data["findings"].(string); !strings.Contains(findings, "rerun-run-id=49254631128") {
-		t.Fatalf("attempt 去重路径也必须落 run-id：%q", findings)
+	findings, _ := run.emits[0].data["findings"].(string)
+	if !strings.Contains(findings, "49254631128") || !strings.Contains(findings, "已重跑过一次") || !strings.Contains(findings, "不重复重跑") {
+		t.Fatalf("attempt 去重路径 findings 没说明已重跑过：%q", findings)
+	}
+}
+
+func TestIssueFixNoCommitRedGateAttemptFailedAgainRecordsStuck(t *testing.T) {
+	f := newFixNoCommitFixture(t)
+	run := f.run(fixNoCommitParams(), map[string]string{
+		"GH_PR_CHECKS":   fixNoCommitRedChecks,
+		"GH_CHECKS_EXIT": "1",
+		"GH_RUN_ATTEMPT": "2",
+		"GH_RUN_RESULT":  "completed failure",
+	})
+	if run.exit != 0 {
+		t.Fatalf("run attempt=2 已再次失败的无提交分支退出 %d，期望 0\n%s", run.exit, run.output)
+	}
+	if strings.Contains(run.ghCalls, "run rerun ") {
+		t.Fatalf("attempt=2 已再次失败时不许再重跑：\n%s", run.ghCalls)
+	}
+	if len(run.emits) != 1 || run.emits[0].target != "anotify-record" || run.emits[0].id != "fix-stuck" {
+		t.Fatalf("应 emit record(stuck)，实际 %+v\n%s", run.emits, run.output)
+	}
+	if outcome, _ := run.emits[0].data["outcome"].(string); outcome != "stuck" {
+		t.Fatalf("attempt>1 再次失败 outcome=%q，期望 stuck", outcome)
+	}
+	findings, _ := run.emits[0].data["findings"].(string)
+	if !strings.Contains(findings, "已重跑过一次") || !strings.Contains(findings, "再次失败") || !strings.Contains(findings, "需人接手") {
+		t.Fatalf("stuck 文案没说明重跑后再次失败：%q", findings)
+	}
+	if !strings.Contains(run.ghCalls, "issue comment 1228") {
+		t.Fatalf("stuck 时应在 issue 留评论：\n%s", run.ghCalls)
+	}
+}
+
+func TestIssueFixNoCommitRedGateRerunFailureRecordsStuck(t *testing.T) {
+	f := newFixNoCommitFixture(t)
+	run := f.run(fixNoCommitParams(), map[string]string{
+		"GH_PR_CHECKS":   fixNoCommitRedChecks,
+		"GH_CHECKS_EXIT": "1",
+		"GH_RERUN_EXIT":  "1",
+		"GH_RERUN_ERR":   "HTTP 500 rerun rejected",
+	})
+	if run.exit != 0 {
+		t.Fatalf("gh run rerun 失败的无提交分支退出 %d，期望 0\n%s", run.exit, run.output)
+	}
+	if len(run.emits) != 1 || run.emits[0].target != "anotify-record" || run.emits[0].id != "fix-stuck" {
+		t.Fatalf("gh run rerun 失败应 emit record(stuck)，实际 %+v\n%s", run.emits, run.output)
+	}
+	if outcome, _ := run.emits[0].data["outcome"].(string); outcome != "stuck" {
+		t.Fatalf("gh run rerun 失败 outcome=%q，期望 stuck", outcome)
+	}
+	findings, _ := run.emits[0].data["findings"].(string)
+	if !strings.Contains(findings, "gh run rerun 49254631128 --failed 失败") || !strings.Contains(findings, "HTTP 500 rerun rejected") {
+		t.Fatalf("stuck 文案没带上 rerun 失败原因：%q", findings)
+	}
+	if !strings.Contains(run.ghCalls, "issue comment 1228") {
+		t.Fatalf("stuck 时应在 issue 留评论：\n%s", run.ghCalls)
+	}
+}
+
+func TestIssueFixNoCommitRedGateMultipleRunsMixedResultRecordsStuck(t *testing.T) {
+	checks := `[{"name":"quick","state":"FAILURE","link":"https://github.com/acme/repo/actions/runs/49254631128/job/1"},{"name":"e2e","state":"FAILURE","link":"https://github.com/acme/repo/actions/runs/777000111/job/2"}]`
+	f := newFixNoCommitFixture(t)
+	run := f.run(fixNoCommitParams(), map[string]string{
+		"GH_PR_CHECKS":     checks,
+		"GH_CHECKS_EXIT":   "1",
+		"GH_RERUN_FAIL_ID": "777000111",
+		"GH_RERUN_ERR":     "second rerun rejected",
+	})
+	if run.exit != 0 {
+		t.Fatalf("多个 run 混合结果的无提交分支退出 %d，期望 0\n%s", run.exit, run.output)
+	}
+	if !strings.Contains(run.ghCalls, "run rerun 49254631128 --repo acme/repo --failed") || !strings.Contains(run.ghCalls, "run rerun 777000111 --repo acme/repo --failed") {
+		t.Fatalf("两个失败 run 都应尝试重跑一次：\n%s", run.ghCalls)
+	}
+	if len(run.emits) != 1 || run.emits[0].target != "anotify-record" || run.emits[0].id != "fix-stuck" {
+		t.Fatalf("混合结果里有 rerun 失败时必须 emit record(stuck)，不能吞掉 stuck：%+v\n%s", run.emits, run.output)
+	}
+	if outcome, _ := run.emits[0].data["outcome"].(string); outcome != "stuck" {
+		t.Fatalf("混合结果 outcome=%q，期望 stuck", outcome)
+	}
+	findings, _ := run.emits[0].data["findings"].(string)
+	if !strings.Contains(findings, "777000111") || !strings.Contains(findings, "second rerun rejected") || strings.Contains(findings, "已重跑 run 49254631128") {
+		t.Fatalf("混合结果 stuck 文案不对（应清掉 covered 并保留 rerun 失败）：%q", findings)
+	}
+	if !strings.Contains(run.ghCalls, "issue comment 1228") {
+		t.Fatalf("stuck 时应在 issue 留评论：\n%s", run.ghCalls)
+	}
+}
+
+func TestIssueFixNoCommitChecksUnavailableRecordsStuck(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		checks string
+		exit   string
+	}{
+		{"gh failed", `{"message":"boom"}`, "1"},
+		{"non-array", `{"message":"boom"}`, "0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixNoCommitFixture(t)
+			run := f.run(fixNoCommitParams(), map[string]string{
+				"GH_PR_CHECKS":   tc.checks,
+				"GH_CHECKS_EXIT": tc.exit,
+			})
+			if run.exit != 0 {
+				t.Fatalf("读不到门禁的无提交分支退出 %d，期望 0\n%s", run.exit, run.output)
+			}
+			if strings.Contains(run.ghCalls, "run rerun ") || strings.Contains(run.ghCalls, "run list ") {
+				t.Fatalf("读不到门禁时不许猜 run 去重跑：\n%s", run.ghCalls)
+			}
+			if len(run.emits) != 1 || run.emits[0].id != "fix-stuck" {
+				t.Fatalf("应 emit record(stuck)，实际 %+v\n%s", run.emits, run.output)
+			}
+			if outcome, _ := run.emits[0].data["outcome"].(string); outcome != "stuck" {
+				t.Fatalf("读不到门禁 outcome=%q，期望 stuck", outcome)
+			}
+			if findings, _ := run.emits[0].data["findings"].(string); !strings.Contains(findings, "读不到 PR #1231 的门禁状态") {
+				t.Fatalf("stuck 文案没说明门禁读不到：%q", findings)
+			}
+		})
+	}
+}
+
+func TestIssueFixNoCommitWithoutPRRecordsStuck(t *testing.T) {
+	f := newFixNoCommitFixture(t)
+	params := fixNoCommitParams()
+	delete(params, "pr")
+	run := f.run(params, nil)
+	if run.exit != 0 {
+		t.Fatalf("没有 PR 号的无提交分支退出 %d，期望 0\n%s", run.exit, run.output)
+	}
+	if strings.Contains(run.ghCalls, "pr checks ") || strings.Contains(run.ghCalls, "run rerun ") {
+		t.Fatalf("没有 PR 号时不该去查门禁或重跑：\n%s", run.ghCalls)
+	}
+	if len(run.emits) != 1 || run.emits[0].id != "fix-stuck" {
+		t.Fatalf("应 emit record(stuck)，实际 %+v\n%s", run.emits, run.output)
+	}
+	if outcome, _ := run.emits[0].data["outcome"].(string); outcome != "stuck" {
+		t.Fatalf("没有 PR 号 outcome=%q，期望 stuck", outcome)
+	}
+	if findings, _ := run.emits[0].data["findings"].(string); !strings.Contains(findings, "没有 PR 号") {
+		t.Fatalf("stuck 文案没说明缺 PR 号：%q", findings)
+	}
+}
+
+func TestIssueFixNoCommitRedGateRunListFallback(t *testing.T) {
+	checks := `[{"name":"quick","state":"FAILURE","link":"https://github.com/acme/repo/pull/1231/checks"}]`
+	f := newFixNoCommitFixture(t)
+	run := f.run(fixNoCommitParams(), map[string]string{
+		"GH_PR_CHECKS":   checks,
+		"GH_CHECKS_EXIT": "1",
+		"GH_RUN_LIST":    `[{"databaseId":49300000001}]`,
+	})
+	if run.exit != 0 {
+		t.Fatalf("链接无 run-id 回退 gh run list 的分支退出 %d，期望 0\n%s", run.exit, run.output)
+	}
+	if !strings.Contains(run.ghCalls, "run list --branch pi-subagent/issue-1228-playbook-r1 --repo acme/repo") {
+		t.Fatalf("失败项里没有 Actions run-id 时应回退 gh run list：\n%s", run.ghCalls)
+	}
+	if !strings.Contains(run.ghCalls, "run rerun 49300000001 --repo acme/repo --failed") {
+		t.Fatalf("gh run list 找到的 run 应被重跑一次：\n%s", run.ghCalls)
+	}
+	if len(run.emits) != 1 || run.emits[0].id != "fix-covered" {
+		t.Fatalf("回退找到 run 并重跑后应 emit record(covered)，实际 %+v\n%s", run.emits, run.output)
+	}
+	if findings, _ := run.emits[0].data["findings"].(string); !strings.Contains(findings, "49300000001") {
+		t.Fatalf("findings 没记下回退找到的 run-id：%q", findings)
+	}
+}
+
+func TestIssueFixNoCommitRedGateRunViewUntrustedRecordsStuck(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		extra map[string]string
+		want  string
+	}{
+		{"query failed", map[string]string{"GH_RUN_VIEW_EXIT": "1"}, "读不到 run 49254631128 的重跑次数"},
+		{"non numeric", map[string]string{"GH_RUN_ATTEMPT": "abc"}, "不是数字"},
+		{"empty attempt", map[string]string{"GH_RUN_ATTEMPT": ""}, "不是数字"},
+		{"status query failed", map[string]string{"GH_RUN_ATTEMPT": "2", "GH_RUN_STATUS_EXIT": "1"}, "读不到 run 49254631128 的重跑结果"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixNoCommitFixture(t)
+			extra := map[string]string{
+				"GH_PR_CHECKS":   fixNoCommitRedChecks,
+				"GH_CHECKS_EXIT": "1",
+			}
+			for k, v := range tc.extra {
+				extra[k] = v
+			}
+			run := f.run(fixNoCommitParams(), extra)
+			if run.exit != 0 {
+				t.Fatalf("gh run view 结果不可信的无提交分支退出 %d，期望 0\n%s", run.exit, run.output)
+			}
+			if strings.Contains(run.ghCalls, "run rerun ") {
+				t.Fatalf("读不到 run 状态时不许猜 attempt=1 去重跑：\n%s", run.ghCalls)
+			}
+			if len(run.emits) != 1 || run.emits[0].id != "fix-stuck" {
+				t.Fatalf("应 emit record(stuck)，实际 %+v\n%s", run.emits, run.output)
+			}
+			if outcome, _ := run.emits[0].data["outcome"].(string); outcome != "stuck" {
+				t.Fatalf("run view 结果不可信 outcome=%q，期望 stuck", outcome)
+			}
+			if findings, _ := run.emits[0].data["findings"].(string); !strings.Contains(findings, tc.want) {
+				t.Fatalf("stuck 文案缺 %q：%q", tc.want, findings)
+			}
+		})
+	}
+}
+
+func TestIssueFixNoCommitCancelledCheckIsRedAndReruns(t *testing.T) {
+	checks := `[{"name":"pr-ready","state":"CANCELLED","link":"https://github.com/acme/repo/actions/runs/49254631128/job/1"}]`
+	f := newFixNoCommitFixture(t)
+	run := f.run(fixNoCommitParams(), map[string]string{
+		"GH_PR_CHECKS":   checks,
+		"GH_CHECKS_EXIT": "1",
+	})
+	if run.exit != 0 {
+		t.Fatalf("CANCELLED 门禁红的无提交分支退出 %d，期望 0\n%s", run.exit, run.output)
+	}
+	if !strings.Contains(run.ghCalls, "run rerun 49254631128 --repo acme/repo --failed") {
+		t.Fatalf("CANCELLED 的门禁红也要重跑失败 run：\n%s", run.ghCalls)
+	}
+	if len(run.emits) != 1 || run.emits[0].id != "fix-covered" {
+		t.Fatalf("CANCELLED 门禁红应 emit record(covered)，实际 %+v\n%s", run.emits, run.output)
+	}
+	if findings, _ := run.emits[0].data["findings"].(string); strings.Contains(findings, "门禁没有失败项") || !strings.Contains(findings, "pr-ready") {
+		t.Fatalf("CANCELLED 被误判成门禁没有失败项：%q", findings)
+	}
+}
+
+func TestIssueFixPromptIncludesUpstreamFindings(t *testing.T) {
+	f := newIssueFlow(t)
+	const upstream = "重投时发现覆盖 PR 的合并门禁已红：pr-ready；失败日志尾部：--- FAIL: TestDeleteExpiredEventsSteadyStateCost"
+	run := f.run("anotify-fix", map[string]string{
+		"repo":     "acme/repo",
+		"issue":    "1228",
+		"round":    "1",
+		"branch":   "main",
+		"findings": upstream,
+	}, map[string]string{
+		"PI_MODE":    "fix",
+		"FIX_BRANCH": "main",
+	})
+	if run.exit != 0 {
+		t.Fatalf("fix 带 findings 运行退出 %d，期望 0\n%s", run.exit, run.output)
+	}
+	if !strings.Contains(run.prompt, "上游 findings") || !strings.Contains(run.prompt, upstream) {
+		t.Fatalf("fix 的 prompt 没带上上游 findings 失败明细：\n%s", run.prompt)
 	}
 }
 

@@ -181,6 +181,9 @@ spec:
         review 意见（本 issue 的评论，新→旧，旧到超出 4000 字符的部分被截掉）：
         $review_notes
 
+        上游 findings（triage 重入或上一跳转来的失败明细；空则忽略）：
+        ${findings:-（无）}
+
         硬性要求：
         1. 你已经在分支 ${branch:-当前分支} 的独立 worktree 里。在这个分支上追加提交，
            不要另开分支、不要重开 PR、不要 reset。
@@ -340,12 +343,12 @@ spec:
               if ! printf '%s' "$checks_json" | jq -e 'type == "array"' > /dev/null 2>&1; then
                 stuck_reason="分支 $branch 上没有新提交，且读不到 PR #$pr_num 的门禁状态（gh pr checks 失败）：不猜结论"
               else
-                red_names=$(printf '%s' "$checks_json" | jq -r '[.[] | select(.state == "FAILURE" or .state == "ERROR" or .state == "TIMED_OUT" or .state == "STARTUP_FAILURE") | .name // ""] | join("；")' 2>/dev/null || true)
+                red_names=$(printf '%s' "$checks_json" | jq -r '[.[] | select(.state == "FAILURE" or .state == "ERROR" or .state == "TIMED_OUT" or .state == "STARTUP_FAILURE" or .state == "CANCELLED") | .name // ""] | join("；")' 2>/dev/null || true)
                 if [ -z "$red_names" ]; then
                   stuck_reason="分支 $branch 上没有新提交，门禁没有失败项（不是需重跑的 CI 红）：review 意见确实需要改代码，但 agent 什么都没改"
                 else
                   failed_runs=""
-                  for link in $(printf '%s' "$checks_json" | jq -r '.[] | select(.state == "FAILURE" or .state == "ERROR" or .state == "TIMED_OUT" or .state == "STARTUP_FAILURE") | .link // ""' 2>/dev/null || true); do
+                  for link in $(printf '%s' "$checks_json" | jq -r '.[] | select(.state == "FAILURE" or .state == "ERROR" or .state == "TIMED_OUT" or .state == "STARTUP_FAILURE" or .state == "CANCELLED") | .link // ""' 2>/dev/null || true); do
                     case "$link" in
                       */actions/runs/*)
                         rest=${link#*/actions/runs/}
@@ -374,28 +377,55 @@ spec:
                       case "$rid" in
                         ''|*[!0-9]*) continue ;;
                       esac
-                      already=0
-                      case "$findings" in *"rerun-run-id=$rid"*) already=1 ;; esac
-                      if [ "$already" = 0 ]; then
-                        attempt=$(gh run view "$rid" --repo "$repo" --json attempt -q .attempt 2>/dev/null || true)
-                        case "$attempt" in
-                          ''|*[!0-9]*) attempt=1 ;;
-                        esac
-                        if [ "$attempt" -gt 1 ]; then already=1; fi
+                      if ! attempt=$(gh run view "$rid" --repo "$repo" --json attempt -q .attempt 2>/dev/null); then
+                        rerun_problem="${rerun_problem:+$rerun_problem；}读不到 run $rid 的重跑次数（gh run view 失败）：不猜是否已重跑"
+                        continue
                       fi
-                      if [ "$already" = 1 ]; then
-                        covered_reason="${covered_reason:+$covered_reason；}门禁红（$red_names）的 run $rid 已重跑过一次，不重复重跑（rerun-run-id=$rid）"
+                      case "$attempt" in
+                        ''|*[!0-9]*)
+                          rerun_problem="${rerun_problem:+$rerun_problem；}run $rid 的重跑次数不是数字（得到 \"${attempt:-空}\"）：不猜是否已重跑"
+                          continue ;;
+                      esac
+                      if [ "$attempt" -gt 1 ]; then
+                        if ! run_result=$(gh run view "$rid" --repo "$repo" --json status,conclusion -q '[.status, (.conclusion // "")] | join(" ")' 2>/dev/null); then
+                          rerun_problem="${rerun_problem:+$rerun_problem；}读不到 run $rid 的重跑结果（gh run view 失败）：不猜是否再次失败"
+                          continue
+                        fi
+                        run_status=${run_result%% *}
+                        case "$run_result" in
+                          *" "*) run_conclusion=${run_result#* } ;;
+                          *) run_conclusion="" ;;
+                        esac
+                        if [ "$run_status" != "completed" ]; then
+                          case "$run_status" in
+                            ''|*[!a-z_]*)
+                              rerun_problem="${rerun_problem:+$rerun_problem；}run $rid 的 status 不可用（得到 \"${run_status:-空}\"）：不猜是否还在跑" ;;
+                            *)
+                              covered_reason="${covered_reason:+$covered_reason；}门禁红（$red_names）的 run $rid 已重跑过一次（attempt=$attempt，状态 $run_status），不重复重跑（等待 CI，不判 stuck）" ;;
+                          esac
+                        else
+                          conclusion_lc=$(printf '%s' "$run_conclusion" | tr '[:upper:]' '[:lower:]')
+                          case "$conclusion_lc" in
+                            failure|cancelled|timed_out|startup_failure|action_required)
+                              rerun_problem="${rerun_problem:+$rerun_problem；}门禁红（$red_names）的 run $rid 已重跑过一次（attempt=$attempt）但再次失败（conclusion=${run_conclusion:-空}）：需人接手" ;;
+                            success|neutral|skipped)
+                              covered_reason="${covered_reason:+$covered_reason；}门禁红（$red_names）的 run $rid 已重跑过一次（attempt=$attempt，conclusion=$run_conclusion），不重复重跑" ;;
+                            *)
+                              rerun_problem="${rerun_problem:+$rerun_problem；}run $rid 已重跑过（attempt=$attempt）但 conclusion 无法判定（得到 \"${run_conclusion:-空}\"）：不猜结果" ;;
+                          esac
+                        fi
                       elif gh run rerun "$rid" --repo "$repo" --failed > "$art_dir/rerun-$rid.log" 2>&1; then
-                        covered_reason="${covered_reason:+$covered_reason；}门禁红（$red_names）已重跑 run $rid --failed（rerun-run-id=$rid）"
+                        covered_reason="${covered_reason:+$covered_reason；}门禁红（$red_names）已重跑 run $rid --failed（等待新一次 CI，不判 stuck）"
                       else
                         rerun_err=$(tail -n 3 "$art_dir/rerun-$rid.log" 2>/dev/null | tr '\n' ' ')
                         rerun_problem="${rerun_problem:+$rerun_problem；}gh run rerun $rid --failed 失败：${rerun_err:-未知}"
                       fi
                     done
                     if [ -n "$rerun_problem" ]; then
+                      covered_reason=""
                       stuck_reason="分支 $branch 上没有新提交，$rerun_problem"
                     else
-                      covered_reason="分支 $branch 上没有新提交，$covered_reason；等待 CI，不判 stuck"
+                      covered_reason="分支 $branch 上没有新提交，$covered_reason"
                     fi
                   fi
                 fi
