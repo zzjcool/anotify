@@ -8,9 +8,6 @@ metadata:
 spec:
   concurrency:
     maxPerNode: 4
-    locks:
-      - name: 'issue:$(vars.REPO_DIR):$(params.issue):$(params.scope)'
-        mode: shared
   params:
     type: object
     required: [repo, issue]
@@ -165,7 +162,33 @@ spec:
         fi
 
         wt=$(mktemp -d "${TMPDIR:-/tmp}/anotify-triage-$issue.XXXXXX")
-        cleanup() { git -C "$repo_dir" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"; }
+        worktree_add() {
+          local err n=0
+          until err=$(git -C "$repo_dir" worktree add "$@" 2>&1); do
+            n=$((n + 1))
+            if [ "$n" -ge 2 ]; then
+              echo "git worktree add 连续 $n 次失败：$err" >&2
+              return 1
+            fi
+            echo "git worktree add 第 $n 次失败，退避 $((n * 2)) 秒后重试：$err" >&2
+            sleep $((n * 2))
+          done
+        }
+        worktree_remove() {
+          if [ ! -e "$wt/.git" ]; then rm -rf "$wt" || true; return 0; fi
+          local err n=0
+          until err=$(git -C "$repo_dir" worktree remove --force "$wt" 2>&1); do
+            n=$((n + 1))
+            if [ "$n" -ge 2 ]; then
+              echo "git worktree remove 连续 $n 次失败：$err" >&2
+              rm -rf "$wt" || true
+              return 0
+            fi
+            echo "git worktree remove 第 $n 次失败，退避 $((n * 2)) 秒后重试：$err" >&2
+            sleep $((n * 2))
+          done
+        }
+        cleanup() { worktree_remove; }
         trap cleanup EXIT
         fetch_origin() {
           # fetch origin <branch> 不更新 refs/remotes/origin/<branch>，重试后 worktree add 仍挂（#625/#626）：带 refspec
@@ -176,7 +199,7 @@ spec:
         }
         fetch_origin "$BASE_BRANCH"
         git -C "$repo_dir" fetch --prune origin 2>/dev/null || true
-        git -C "$repo_dir" worktree add --detach "$wt" "origin/$BASE_BRANCH"
+        worktree_add --detach "$wt" "origin/$BASE_BRANCH"
         cd "$wt"
 
         set +e
