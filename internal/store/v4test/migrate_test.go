@@ -20,22 +20,22 @@ func TestMigrationSchemaVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("schema version: %v", err)
 	}
-	if v != 37 {
-		t.Fatalf("v4 库版本 = %d, want 37", v)
+	if v != 38 {
+		t.Fatalf("v4 库版本 = %d, want 38", v)
 	}
 	var n int
 	if err := db.QueryRow(`SELECT count(*) FROM schema_version`).Scan(&n); err != nil {
 		t.Fatalf("count schema_version: %v", err)
 	}
-	if n != 37 {
-		t.Fatalf("schema_version 行数 = %d, want 37（每块只记账一次）", n)
+	if n != 38 {
+		t.Fatalf("schema_version 行数 = %d, want 38（每块只记账一次）", n)
 	}
 	var version int
 	if err := db.QueryRow(`SELECT max(version) FROM schema_version`).Scan(&version); err != nil {
 		t.Fatalf("read version: %v", err)
 	}
-	if version != 37 {
-		t.Fatalf("记账最高版本 = %d, want 37", version)
+	if version != 38 {
+		t.Fatalf("记账最高版本 = %d, want 38", version)
 	}
 }
 
@@ -69,8 +69,8 @@ func TestMigrationIdempotent(t *testing.T) {
 	if err := db2.QueryRow(`SELECT count(*) FROM schema_version`).Scan(&n); err != nil {
 		t.Fatalf("count after reopen: %v", err)
 	}
-	if n != 37 {
-		t.Fatalf("重开后 schema_version 行数 = %d, want 37（每块一行，不重复记账）", n)
+	if n != 38 {
+		t.Fatalf("重开后 schema_version 行数 = %d, want 38（每块一行，不重复记账）", n)
 	}
 	if after := snapshotDatabase(t, path); after != snapshot {
 		t.Fatalf("重开改变了行值/DDL/marker:\n before %s\n after %s", snapshot, after)
@@ -294,6 +294,9 @@ func TestMigration13IndexesReachLibraryRecordedAt12(t *testing.T) {
 			t.Fatalf("drop column nodes.%s: %v", col, err)
 		}
 	}
+	if _, err := db.Exec(`ALTER TABLE task_joins DROP COLUMN scope`); err != nil {
+		t.Fatalf("drop column task_joins.scope: %v", err)
+	}
 	if _, err := db.Exec(`DELETE FROM schema_version WHERE version >= 13`); err != nil {
 		t.Fatalf("delete ledger 13..16: %v", err)
 	}
@@ -309,8 +312,8 @@ func TestMigration13IndexesReachLibraryRecordedAt12(t *testing.T) {
 		t.Fatalf("reopen 1..12 库: %v", err)
 	}
 	defer func() { _ = db2.Close() }()
-	if v, err := db2.SchemaVersion(); err != nil || v != 37 {
-		t.Fatalf("存量库重开后的版本 = %d, %v; want 37", v, err)
+	if v, err := db2.SchemaVersion(); err != nil || v != 38 {
+		t.Fatalf("存量库重开后的版本 = %d, %v; want 38", v, err)
 	}
 	for _, idx := range indexes {
 		if !hasIndex(db2, idx) {
@@ -338,6 +341,47 @@ func revertSecretAuditToV9(t *testing.T, db *store.DB) {
 		if _, err := db.Exec(stmt); err != nil {
 			t.Fatalf("退回审计表结构（%s）: %v", stmt, err)
 		}
+	}
+}
+
+func TestMigration38TaskJoinScopeBackfillsDirect(t *testing.T) {
+	db, path := openTestDBWithPath(t)
+	ns := newNS(t, db, "join-scope")
+	c := createCap(t, db, testCap(ns, "fanout", 1, []string{"collect"}))
+	parent := newTask(t, db, ns, c, "trace-join-scope", "")
+	if _, err := db.Exec(`ALTER TABLE task_joins DROP COLUMN scope`); err != nil {
+		t.Fatalf("drop task_joins.scope: %v", err)
+	}
+	if _, err := db.Exec(
+		`INSERT INTO task_joins (parent_task_id, namespace_id, trace_id, policy, to_ref, created_at)
+		 VALUES (?, ?, ?, 'all_settled', 'collect', ?)`,
+		parent.ID, ns, parent.TraceID, store.Now()); err != nil {
+		t.Fatalf("造旧库扇入行: %v", err)
+	}
+	if _, err := db.Exec(`DELETE FROM schema_version WHERE version >= 38`); err != nil {
+		t.Fatalf("退回记账到 37: %v", err)
+	}
+	if v, err := db.SchemaVersion(); err != nil || v != 37 {
+		t.Fatalf("退回后的版本 = %d, %v; want 37", v, err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	reopened, err := store.Open(path)
+	if err != nil {
+		t.Fatalf("reopen 记账停在 37 的库: %v", err)
+	}
+	defer func() { _ = reopened.Close() }()
+	if v, err := reopened.SchemaVersion(); err != nil || v != 38 {
+		t.Fatalf("迁移后版本 = %d, %v; want 38", v, err)
+	}
+	var scope string
+	if err := reopened.QueryRow(`SELECT scope FROM task_joins WHERE parent_task_id = ?`, parent.ID).Scan(&scope); err != nil {
+		t.Fatalf("读 scope: %v", err)
+	}
+	if scope != "direct" {
+		t.Fatalf("旧扇入行回填 scope = %q, want direct", scope)
 	}
 }
 
@@ -397,6 +441,9 @@ func TestMigrationMaterializesWildcardForExistingNodes(t *testing.T) {
 			t.Fatalf("drop column nodes.%s: %v", col, err)
 		}
 	}
+	if _, err := db.Exec(`ALTER TABLE task_joins DROP COLUMN scope`); err != nil {
+		t.Fatalf("drop column task_joins.scope: %v", err)
+	}
 	if _, err := db.Exec(`DELETE FROM schema_version WHERE version >= 17`); err != nil {
 		t.Fatalf("rollback ledger: %v", err)
 	}
@@ -412,8 +459,8 @@ func TestMigrationMaterializesWildcardForExistingNodes(t *testing.T) {
 		t.Fatalf("reopen 1..16 库: %v", err)
 	}
 	defer func() { _ = db2.Close() }()
-	if v, err := db2.SchemaVersion(); err != nil || v != 37 {
-		t.Fatalf("存量库重开后的版本 = %d, %v; want 37", v, err)
+	if v, err := db2.SchemaVersion(); err != nil || v != 38 {
+		t.Fatalf("存量库重开后的版本 = %d, %v; want 38", v, err)
 	}
 	backfilled, err := db2.GetNodeConfig(context.Background(), legacy.ID)
 	if err != nil {
@@ -450,6 +497,7 @@ func TestMigration32SecretAllowedHostsFailClosed(t *testing.T) {
 	for _, stmt := range []string{
 		`ALTER TABLE namespace_secrets DROP COLUMN allowed_hosts`,
 		`ALTER TABLE users DROP COLUMN bootstrap_only`,
+		`ALTER TABLE task_joins DROP COLUMN scope`,
 		`DELETE FROM schema_version WHERE version >= 32`,
 	} {
 		if _, err := db.Exec(stmt); err != nil {
@@ -468,8 +516,8 @@ func TestMigration32SecretAllowedHostsFailClosed(t *testing.T) {
 		t.Fatalf("reopen 存量库: %v", err)
 	}
 	defer func() { _ = reopened.Close() }()
-	if v, err := reopened.SchemaVersion(); err != nil || v != 37 {
-		t.Fatalf("存量库迁移后的版本 = %d, %v; want 37", v, err)
+	if v, err := reopened.SchemaVersion(); err != nil || v != 38 {
+		t.Fatalf("存量库迁移后的版本 = %d, %v; want 38", v, err)
 	}
 	var raw string
 	if err := reopened.QueryRow(

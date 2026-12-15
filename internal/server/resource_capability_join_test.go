@@ -26,15 +26,25 @@ func TestCapabilityPatchJoin(t *testing.T) {
 	// 写 join：不再被 immutable_field 拒掉，且不产生新版本 / 不改 digest。
 	rec = env.do(t, http.MethodPatch, env.capPath(env.nsA, "fanout", ""), map[string]any{
 		"metadata": map[string]any{"resourceVersion": rv(created)},
-		"spec":     map[string]any{"join": map[string]any{"policy": "all_settled", "to": "collect"}},
+		"spec":     map[string]any{"join": map[string]any{"policy": "all_settled", "to": "collect", "scope": "subtree"}},
 	})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PATCH 写 join: status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	withJoin := decodeCapJSON(t, rec)
 	join := capObject(t, joinOf(withJoin), "spec.join")
-	if join["policy"] != "all_settled" || join["to"] != "collect" {
+	if join["policy"] != "all_settled" || join["to"] != "collect" || join["scope"] != "subtree" {
 		t.Fatalf("spec.join = %#v", join)
+	}
+	rec = env.do(t, http.MethodPatch, env.capPath(env.nsA, "fanout", ""), map[string]any{
+		"metadata": map[string]any{"resourceVersion": rv(withJoin)},
+		"spec":     map[string]any{"join": map[string]any{"policy": "first_succeeded", "to": "collect", "scope": "subtree"}},
+	})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("first_succeeded + subtree 应 400: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if got := capString(t, decodeCapJSON(t, rec), "reason"); got != "join_invalid" {
+		t.Fatalf("reason = %q, want join_invalid", got)
 	}
 	if got := capNumber(t, capObject(t, withJoin["metadata"], "metadata"), "version"); got != 1 {
 		t.Fatalf("改 join 不该长新版本, version=%d", got)
