@@ -135,7 +135,9 @@ spec:
         repo_dir=${REPO_DIR:-}
         branch=""
         conflict_files=""
+        conflict_status=""
         sync_fail=""
+        sync_conflict=0
         wt=""
 
         cleanup_wt() {
@@ -187,7 +189,7 @@ spec:
         3. 解完自检：当前目录没有未解决的冲突，也没有未提交的改动（未跟踪的临时文件不算）。
         4. 不许用 git merge --abort 收工，也不许用空提交糊过去：这次合并要把 $base_branch 的改动带进 PR 分支。
         5. 真做不到（例如冲突要产品决策）就别硬合：判 ok=false 写清原因，
-           脚本会在 PR 上留 anotify:review-rejected 交人接手。
+           脚本会带冲突明细回 fix 或交人接手。
 
         裁决只写成 JSON 文件：$art_dir/agent-verdict.json
         格式（严格）：
@@ -243,9 +245,15 @@ spec:
             echo "本地把 origin/$base_branch 合入 $branch（无冲突）"
           else
             conflict_files=$(git -C "$wt" diff --name-only --diff-filter=U | tr '\n' ' ')
-            echo "合入 origin/$base_branch 出现冲突：${conflict_files:-git 没列出冲突文件}，交给 agent 解" >&2
+            conflict_status=$(git -C "$wt" status --short | head -n 20 | tr '\n' '; ')
+            if [ -z "$conflict_files" ]; then
+              sync_fail="把 origin/$base_branch 合入 $branch 的 git merge 失败（没有冲突文件，见 artifacts/merge.log）"
+              return 1
+            fi
+            echo "合入 origin/$base_branch 出现冲突：${conflict_files}，交给 agent 解" >&2
             if ! resolve_with_agent; then
               git -C "$wt" merge --abort > /dev/null 2>&1 || true
+              sync_conflict=1
               return 1
             fi
           fi
@@ -283,6 +291,26 @@ spec:
           fi
           echo "gh pr update-branch 失败（通常是与 $base_branch 冲突），改用本地合并" >&2
           merge_local
+        }
+
+        emit_fix_event() {
+          _id="$1"
+          _attempt=0
+          while :; do
+            _receipt=$(anode emit '{{values.project}}-fix' --id "$_id" --data-file "$art_dir/emit.json") && _rc=0 || _rc=$?
+            [ "$_rc" -ne 5 ] && break
+            _attempt=$((_attempt + 1))
+            if [ "$_attempt" -ge 4 ]; then
+              echo "emit fix 连续 $_attempt 次结果未知，放弃：$_receipt" >&2
+              return 5
+            fi
+            echo "emit fix 结果未知（第 $_attempt 次），带同一个 id 重发" >&2
+            sleep $((_attempt * 5))
+          done
+          case "$_receipt" in
+            *'"pruned"'*) echo "emit 被剪枝（fix）：$_receipt" >&2; return 1 ;;
+          esac
+          return "$_rc"
         }
 
         watch_after_merge() {
@@ -341,25 +369,16 @@ spec:
                     --arg scope "$scope" --arg findings "$red_findings" --argjson touchesShared "$touches_shared" \
                     '{repo: $repo, issue: $issue, round: $round, pr: $pr, branch: $branch, area: $area, areas: $areas, scope: $scope, findings: $findings, touchesShared: $touchesShared}' \
                     > "$art_dir/emit.json"
-                  _attempt=0
-                  while :; do
-                    _receipt=$(anode emit '{{values.project}}-fix' --id "watch-red-fix-$round" --data-file "$art_dir/emit.json") && _rc=0 || _rc=$?
-                    [ "$_rc" -ne 5 ] && break
-                    _attempt=$((_attempt + 1))
-                    if [ "$_attempt" -ge 4 ]; then
-                      echo "emit fix 连续 $_attempt 次结果未知，放弃：$_receipt" >&2
-                      return 1
-                    fi
-                    echo "emit fix 结果未知（第 $_attempt 次），带同一个 id 重发" >&2
-                    sleep $((_attempt * 5))
-                  done
-                  case "$_receipt" in
-                    *'"pruned"'*) echo "emit 被剪枝（fix）：$_receipt" >&2; return 1 ;;
-                  esac
-                  [ "$_rc" = 0 ] || return 1
+                  if ! emit_fix_event "watch-red-fix-$round"; then
+                    return 1
+                  fi
                   return 0
                 fi
-                gh issue comment "$issue" --repo "$repo" --body "自动合并后门禁红了（$red_findings），review 轮数已到上限（ROUND_LIMIT=${round_limit}），不再回 fix，需要人接手：$pr" || true
+                if [ "$round_limit_ok" = 1 ]; then
+                  gh issue comment "$issue" --repo "$repo" --body "自动合并后门禁红了（$red_findings），review 轮数已到上限（ROUND_LIMIT=${round_limit}），不再回 fix，需要人接手：$pr" || true
+                else
+                  gh issue comment "$issue" --repo "$repo" --body "自动合并后门禁红了（$red_findings），ROUND_LIMIT=${round_limit} 配置无效，不再回 fix，需要人接手：$pr" || true
+                fi
                 gh pr comment "$num" --repo "$repo" --body "<!-- anotify:review-approved --> 自动合并后门禁红了（$red_findings）；请重投 issue #$issue 或人工处理" || true
                 return 1
               fi
@@ -382,7 +401,10 @@ spec:
               line="第 $round_limit 轮 review 仍未通过，需要人接手${pr:+：$pr}"
             else
               echo "ROUND_LIMIT=$round_limit 不是正整数（装包时按 spec.values.roundLimit 的 pattern 校验）：escalate 文案不写轮数，结论照常记录" >&2
-              line="review 轮数已达上限（ROUND_LIMIT 配置无效），需要人接手${pr:+：$pr}"
+              line="review 轮数上限配置无效（ROUND_LIMIT=$round_limit），没法判断是否到上限，需要人接手${pr:+：$pr}"
+            fi
+            if [ -n "$findings" ]; then
+              line="$line；findings：$findings"
             fi ;;
           noop)     line="issue 不是 OPEN（已关闭或不存在）：本轮不做任何改动，也不评论" ;;
           stuck)    line="执行体没能完成：$findings" ;;
@@ -401,14 +423,57 @@ spec:
           *)        line="流程结束：$outcome" ;;
         esac
 
+        sync_bounced=0
         if [ -n "$pr" ] && { [ "$outcome" = "approved" ] \
           || { [ "$outcome" = "stuck" ] && printf '%s' "$findings" | grep -q '合并冲突'; }; }; then
           if ! sync_pr_branch; then
-            record_broken=1
-            case "$outcome" in
-              approved) line="修复完成，review 通过：$pr；分支没能同步到 $base_branch（$(printf '%s' "$sync_fail" | tr '\n' ' ')），没有开启自动合并，需要人接手" ;;
-              *)        line="执行体没能完成：$findings；分支也没能同步到 $base_branch（$(printf '%s' "$sync_fail" | tr '\n' ' ')），需要人接手" ;;
-            esac
+            if [ -z "$branch" ]; then
+              branch=$(gh pr view "$pr" --repo "$repo" --json headRefName -q .headRefName 2>/dev/null || true)
+            fi
+            sync_snap=$(printf '%s' "$sync_fail" | tr '\n' ' ')
+            conflict_detail="冲突文件：${conflict_files:-（未列出）}；git status：${conflict_status:-（无）}"
+            if [ "$sync_conflict" = 1 ]; then
+              sync_findings="分支与 origin/$base_branch 合并冲突：$sync_fail；$conflict_detail；需要 git fetch origin $base_branch && git merge origin/$base_branch 解冲突后推上去"
+            else
+              sync_findings="分支与 origin/$base_branch 同步失败（不是合并冲突）：$sync_snap"
+            fi
+            if [ "$outcome" = "approved" ]; then
+              sync_ctx="修复完成，review 通过：$pr；"
+            else
+              sync_ctx="执行体没能完成：$findings；"
+            fi
+            if [ "$sync_conflict" = 1 ] && [ "$round_limit_ok" = 1 ] && [ "$round" -lt "$round_limit" ] && [ -n "$branch" ]; then
+              jq -n --arg repo "$repo" --argjson issue "$issue" --argjson round "$round" \
+                --arg pr "$pr" --arg branch "$branch" --arg area "$area" --arg areas "$areas" \
+                --arg scope "$scope" --arg findings "$sync_findings" --argjson touchesShared "$touches_shared" \
+                '{repo: $repo, issue: $issue, round: $round, pr: $pr, branch: $branch, area: $area, areas: $areas, scope: $scope, findings: $findings, touchesShared: $touchesShared}' \
+                > "$art_dir/emit.json"
+              if emit_fix_event "record-sync-fix-$round"; then
+                sync_bounced=1
+                line="${sync_ctx}分支没能同步到 $base_branch（$sync_snap）：带 findings 回 fix（第 $round 轮）解冲突"
+              else
+                echo "emit fix 失败：改为交回人" >&2
+              fi
+            fi
+            if [ "$sync_bounced" = 0 ]; then
+              record_broken=1
+              outcome=escalate
+              if [ "$sync_conflict" != 1 ]; then
+                if [ -z "$branch" ]; then
+                  line="${sync_ctx}分支没能同步到 $base_branch（$sync_snap）；读不到 PR 源分支且不是合并冲突，没法自动回 fix，没有开启自动合并，需要人接手"
+                else
+                  line="${sync_ctx}分支没能同步到 $base_branch（$sync_snap）；不是合并冲突，不自动回 fix，没有开启自动合并，需要人接手"
+                fi
+              elif [ "$round_limit_ok" != 1 ]; then
+                line="${sync_ctx}分支没能同步到 $base_branch（$sync_snap）；ROUND_LIMIT=$round_limit 配置无效，没法确认 review 轮数上限，没有开启自动合并，需要人接手"
+              elif [ "$round" -ge "$round_limit" ]; then
+                line="${sync_ctx}分支没能同步到 $base_branch（$sync_snap）；review 轮数已到上限（ROUND_LIMIT=$round_limit），没有开启自动合并，需要人接手"
+              elif [ -z "$branch" ]; then
+                line="${sync_ctx}分支没能同步到 $base_branch（$sync_snap）；读不到 PR 源分支，没法自动回 fix，没有开启自动合并，需要人接手"
+              else
+                line="${sync_ctx}分支没能同步到 $base_branch（$sync_snap），没有开启自动合并，需要人接手（回 fix 派发失败）"
+              fi
+            fi
           elif [ "$outcome" = "stuck" ]; then
             line="执行体没能完成：$findings；分支已同步到 $base_branch（原冲突已解开），但本轮没有新提交，需要人接手"
           fi
@@ -424,6 +489,11 @@ spec:
           *) gh issue comment "$issue" --repo "$repo" --body "$line" || echo "写回 issue 失败（不改变结论）" >&2 ;;
         esac
 
+        if [ "$sync_bounced" = 1 ]; then
+          echo "record: $outcome — $line"
+          exit 0
+        fi
+
         if [ -n "$pr" ]; then
           num=${pr##*/}
           case "$outcome" in
@@ -435,7 +505,13 @@ spec:
                 text="链上 review 通过，但分支没能同步到 $base_branch，未开启自动合并：$sync_fail"
               fi ;;
             escalate) marker='anotify:review-rejected'
-                      if [ "$round_limit_ok" = 1 ]; then text="链上 review 第 $round_limit 轮未通过，需人接手"; else text='链上 review 轮数已达上限，需人接手'; fi ;;
+                      if [ "$record_broken" = 1 ] && [ -n "$sync_fail" ]; then
+                        text="$line"
+                      elif [ "$round_limit_ok" = 1 ]; then
+                        text="链上 review 第 $round_limit 轮未通过，需人接手"
+                      else
+                        text="链上 review 轮数上限配置无效（ROUND_LIMIT=$round_limit），需人接手"
+                      fi ;;
             stuck)    marker='anotify:review-rejected'; text='执行体未完成，review 未发生' ;;
             failure)  marker='anotify:review-rejected'; text='这一跳未能完成，review 未发生' ;;
             *)        marker=''; text='' ;;

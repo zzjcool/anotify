@@ -72,6 +72,98 @@ spec:
           0) echo "roundLimit=0 没有意义（review 第 1 轮就会交回人）" >&2; exit 1 ;;
         esac
 
+        emit_event() {
+          _id="$1"; _target="$2"; shift 2
+          jq -n "$@" > "$art_dir/emit.json"
+          # 退出码 5 = 结果未知（反代 504 落在这里，#829）：同一个 --id 重发只派发一次，安全。
+          _attempt=0
+          while :; do
+            _receipt=$(anode emit "$_target" --id "$_id" --data-file "$art_dir/emit.json") && _rc=0 || _rc=$?
+            [ "$_rc" -ne 5 ] && break
+            _attempt=$((_attempt+1))
+            if [ "$_attempt" -ge 4 ]; then
+              echo "emit $_target 连续 $_attempt 次结果未知，放弃：$_receipt" >&2
+              return 5
+            fi
+            echo "emit $_target 结果未知（第 $_attempt 次），带同一个 id 重发" >&2
+            sleep $((_attempt*5))
+          done
+          case "$_receipt" in
+            *'"pruned"'*) echo "emit 被剪枝（$_target）：$_receipt" >&2; return 1 ;;
+          esac
+          return "$_rc"
+        }
+
+        reject_review() {
+          findings="$1"
+          if [ -z "$branch" ] && [ -n "$pr" ]; then
+            branch=$(gh pr view "$pr" --repo "$repo" --json headRefName -q .headRefName 2>/dev/null || true)
+          fi
+          if [ "$round" -lt "$round_limit" ] && [ -z "$branch" ]; then
+            gh issue comment "$issue" --repo "$repo" --body "review（第 $round 轮）未通过，但读不到 PR 源分支，没法自动回 fix，需要人接手：${findings:-review 未通过}"
+            if ! emit_event review-escalate '{{values.project}}-record' \
+              --arg repo "$repo" --argjson issue "$issue" --argjson round "$round" \
+              --arg outcome escalate --arg pr "$pr" --arg area "$area" --arg areas "$areas" \
+              --arg scope "$scope" --arg findings "读不到 PR ${pr:-（未给 PR 号）} 的源分支，没法自动回 fix：${findings:-review 未通过}" \
+              --argjson touchesShared "${touches_shared:-false}" \
+              '{repo: $repo, issue: $issue, round: $round, outcome: $outcome, pr: $pr, area: $area, areas: $areas, scope: $scope, findings: $findings, touchesShared: $touchesShared}'; then
+              echo "review 升级 record 派发失败" >&2
+              exit 1
+            fi
+            exit 0
+          fi
+          if [ "$round" -lt "$round_limit" ]; then
+            gh issue comment "$issue" --repo "$repo" --body "review（第 $round 轮）未通过，findings 见上一条评论或本条：${findings:-review 未通过}"
+            if ! emit_event review-fix '{{values.project}}-fix' \
+              --arg repo "$repo" --argjson issue "$issue" --argjson round "$round" \
+              --arg pr "$pr" --arg branch "$branch" --arg area "$area" --arg areas "$areas" \
+              --arg scope "$scope" --arg findings "$findings" --argjson touchesShared "${touches_shared:-false}" \
+              '{repo: $repo, issue: $issue, round: $round, pr: $pr, branch: $branch, area: $area, areas: $areas, scope: $scope, findings: $findings, touchesShared: $touchesShared}'; then
+              echo "review 退回 fix 派发失败" >&2
+              exit 1
+            fi
+            exit 0
+          fi
+          if ! emit_event review-escalate '{{values.project}}-record' \
+            --arg repo "$repo" --argjson issue "$issue" --argjson round "$round" \
+            --arg outcome escalate --arg pr "$pr" --arg area "$area" --arg areas "$areas" \
+            --arg scope "$scope" --arg findings "$findings" --argjson touchesShared "${touches_shared:-false}" \
+            '{repo: $repo, issue: $issue, round: $round, outcome: $outcome, pr: $pr, area: $area, areas: $areas, scope: $scope, findings: $findings, touchesShared: $touchesShared}'; then
+            echo "review 升级 record 派发失败" >&2
+            exit 1
+          fi
+          exit 0
+        }
+
+        if [ -n "$pr" ]; then
+          _merge_ok=0
+          _merge_try=0
+          while :; do
+            pr_merge=$(gh pr view "$pr" --repo "$repo" --json mergeable,mergeStateStatus 2>/dev/null) || pr_merge=""
+            mergeable=""
+            merge_state=""
+            if [ -n "$pr_merge" ]; then
+              mergeable=$(printf '%s' "$pr_merge" | jq -r 'if type == "object" then (.mergeable // "") else "" end' 2>/dev/null || true)
+              merge_state=$(printf '%s' "$pr_merge" | jq -r 'if type == "object" then (.mergeStateStatus // "") else "" end' 2>/dev/null || true)
+            fi
+            if [ "$mergeable" = "CONFLICTING" ] || [ "$merge_state" = "DIRTY" ]; then
+              echo "PR $pr 与 origin/$BASE_BRANCH 冲突（mergeable=$mergeable mergeStateStatus=$merge_state）：跳过 agent review，退回 fix 解冲突"
+              reject_review "与 origin/$BASE_BRANCH 冲突（mergeable=${mergeable:-未知}，mergeStateStatus=${merge_state:-未知}），需要 rebase/merge 解冲突"
+            fi
+            _merge_ok=1
+            case "$mergeable" in MERGEABLE) ;; *) _merge_ok=0 ;; esac
+            case "$merge_state" in CLEAN|BLOCKED|UNSTABLE|BEHIND|DRAFT|HAS_HOOKS) ;; *) _merge_ok=0 ;; esac
+            if [ "$_merge_ok" = 1 ]; then break; fi
+            _merge_try=$((_merge_try + 1))
+            if [ "$_merge_try" -ge 3 ]; then break; fi
+            sleep $((_merge_try * 2))
+          done
+          if [ "$_merge_ok" != 1 ]; then
+            echo "PR $pr 合并状态不可确认（mergeable=${mergeable:-未知} mergeStateStatus=${merge_state:-未知}）：不跑 agent review，退回 fix 或交回人"
+            reject_review "无法确认 PR $pr 与 origin/$BASE_BRANCH 的合并状态（mergeable=${mergeable:-未知}，mergeStateStatus=${merge_state:-未知}），不猜是否冲突，需要先同步/确认基线"
+          fi
+        fi
+
         prompt="你在 review 仓库 $repo 上 issue #$issue 的修复 PR${pr:+（$pr）}${branch:+，分支 $branch}。这是第 $round 轮 review（上限 $round_limit 轮；到第 $round_limit 轮仍未通过就交回人，不会再有下一轮）。
 
         要求：
@@ -113,28 +205,6 @@ spec:
         log_file="$art_dir/agent.log"
         exit_file="$art_dir/agent.exit"
         rm -f "$verdict" "$exit_file"
-
-        emit_event() {
-          _id="$1"; _target="$2"; shift 2
-          jq -n "$@" > "$art_dir/emit.json"
-          # 退出码 5 = 结果未知（反代 504 落在这里，#829）：同一个 --id 重发只派发一次，安全。
-          _attempt=0
-          while :; do
-            _receipt=$(anode emit "$_target" --id "$_id" --data-file "$art_dir/emit.json") && _rc=0 || _rc=$?
-            [ "$_rc" -ne 5 ] && break
-            _attempt=$((_attempt+1))
-            if [ "$_attempt" -ge 4 ]; then
-              echo "emit $_target 连续 $_attempt 次结果未知，放弃：$_receipt" >&2
-              return 5
-            fi
-            echo "emit $_target 结果未知（第 $_attempt 次），带同一个 id 重发" >&2
-            sleep $((_attempt*5))
-          done
-          case "$_receipt" in
-            *'"pruned"'*) echo "emit 被剪枝（$_target）：$_receipt" >&2; return 1 ;;
-          esac
-          return "$_rc"
-        }
 
         wt=$(mktemp -d "${TMPDIR:-/tmp}/anotify-review-$issue.XXXXXX")
         worktree_add() {
@@ -202,12 +272,14 @@ spec:
         cat "$verdict"
 
         if grep -q '"approved": *true' "$verdict"; then
-          jq -n --arg repo "$repo" --argjson issue "$issue" --argjson round "$round" \
+          if ! emit_event review-approved '{{values.project}}-record' \
+            --arg repo "$repo" --argjson issue "$issue" --argjson round "$round" \
             --arg outcome approved --arg pr "$pr" --arg area "$area" --arg areas "$areas" \
             --arg scope "$scope" --argjson touchesShared "${touches_shared:-false}" \
-            '{repo: $repo, issue: $issue, round: $round, outcome: $outcome, pr: $pr, area: $area, areas: $areas, scope: $scope, touchesShared: $touchesShared}' \
-            > "$art_dir/emit.json"
-          anode emit '{{values.project}}-record' --id review-approved --data-file "$art_dir/emit.json"
+            '{repo: $repo, issue: $issue, round: $round, outcome: $outcome, pr: $pr, area: $area, areas: $areas, scope: $scope, touchesShared: $touchesShared}'; then
+            echo "review 通过结果派发 record 失败" >&2
+            exit 1
+          fi
           exit 0
         fi
         if ! jq -e '.approved == false' "$verdict" > /dev/null; then
@@ -216,19 +288,7 @@ spec:
         fi
 
         findings=$(jq -r '.findings // ""' "$verdict")
-        if [ "$round" -lt "$round_limit" ]; then
-          gh issue comment "$issue" --repo "$repo" --body "review（第 $round 轮）未通过，findings 见上一条评论或本条：${findings:-review 未通过}"
-          jq -n --arg repo "$repo" --argjson issue "$issue" --argjson round "$round" \
-            --arg pr "$pr" --arg branch "$branch" --arg area "$area" --arg areas "$areas" \
-            --arg scope "$scope" --arg findings "$findings" --argjson touchesShared "${touches_shared:-false}" \
-            '{repo: $repo, issue: $issue, round: $round, pr: $pr, branch: $branch, area: $area, areas: $areas, scope: $scope, findings: $findings, touchesShared: $touchesShared}' \
-            > "$art_dir/emit.json"
-          anode emit '{{values.project}}-fix' --id review-fix --data-file "$art_dir/emit.json"
-          exit 0
-        fi
-        jq -n --arg repo "$repo" --argjson issue "$issue" --arg outcome escalate --arg pr "$pr" \
-          '{repo: $repo, issue: $issue, outcome: $outcome, pr: $pr}' > "$art_dir/emit.json"
-        anode emit '{{values.project}}-record' --id review-escalate --data-file "$art_dir/emit.json"
+        reject_review "$findings"
     env:
       REPO_DIR:
         valueFrom:
