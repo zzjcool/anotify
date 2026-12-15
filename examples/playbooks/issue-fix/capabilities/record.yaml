@@ -49,7 +49,13 @@ spec:
             exit 1
           fi
           prs=$(printf '%s' "$join_payload" | jq -r '[.members[]?.artifacts[]?.path // empty | capture("01-pr-(?<n>[0-9]+)\\.txt$").n] | map(select(. != "0")) | unique | .[]' 2>/dev/null || true)
-          bad=$(printf '%s' "$join_payload" | jq -r '([.members[]? | select(.phase != "succeeded")] | length) + ((.descendants.failed // 0) + (.descendants.cancelled // 0) + (.descendants.abandoned // 0))' 2>/dev/null || echo 1)
+          has_desc=$(printf '%s' "$join_payload" | jq -r 'if (.descendants // null) == null then 0 else 1 end' 2>/dev/null || echo "")
+          case "$has_desc" in 0|1) ;; *) has_desc=0 ;; esac
+          if [ "$has_desc" = 1 ]; then
+            bad=$(printf '%s' "$join_payload" | jq -r '(.descendants.failed // 0) + (.descendants.cancelled // 0) + (.descendants.abandoned // 0)' 2>/dev/null || echo 1)
+          else
+            bad=$(printf '%s' "$join_payload" | jq -r '[.members[]? | select(.phase != "succeeded")] | length' 2>/dev/null || echo 1)
+          fi
           case "$bad" in ''|*[!0-9]*) bad=1 ;; esac
           pr_lines=""
           pr_count=0
@@ -57,17 +63,25 @@ spec:
             pr_count=$((pr_count + 1))
             state=$(gh pr view "$num" --repo "$repo" --json state -q .state 2>/dev/null || true)
             [ -n "$state" ] || state="UNKNOWN"
-            pr_lines="$pr_lines$(printf -- '- PR #%s：%s（https://github.com/%s/pull/%s）\n' "$num" "$state" "$repo" "$num")"
+            line=$(printf -- '- PR #%s：%s（https://github.com/%s/pull/%s）' "$num" "$state" "$repo" "$num")
+            if [ -z "$pr_lines" ]; then pr_lines=$line; else pr_lines=$(printf '%s\n%s' "$pr_lines" "$line"); fi
           done
-          if [ "$pr_count" = 0 ]; then
-            echo "聚合 record 找不到各支的 PR 号（join.members 的产物里没有 01-pr-*.txt）：不猜结论" >&2
-            exit 1
+          if [ "$pr_count" -lt "$join_count" ]; then missing_pr=$((join_count - pr_count)); else missing_pr=0; fi
+          if [ "$pr_count" -gt 0 ]; then
+            body=$(printf 'issue #%s 拆分扇出已结算（%s 支）：\n%s' "$issue" "$join_count" "$pr_lines")
+          else
+            body=$(printf 'issue #%s 拆分扇出已结算（%s 支）：各支都没有产出 PR' "$issue" "$join_count")
           fi
-          body=$(printf 'issue #%s 拆分扇出已结算（%s 支）：\n%s' "$issue" "$join_count" "$pr_lines")
-          if [ "$bad" != 0 ]; then
-            body=$(printf '%s\n%s' "$body" "有分支未成功（failed/cancelled/abandoned 合计 $bad）：不关 issue，交人处理。")
+          if [ "$bad" != 0 ] || [ "$missing_pr" != 0 ]; then
+            reasons=""
+            if [ "$bad" != 0 ]; then reasons="failed/cancelled/abandoned 任务 $bad 个"; fi
+            if [ "$missing_pr" != 0 ]; then
+              [ -z "$reasons" ] || reasons="$reasons；"
+              reasons="${reasons}缺 PR 的分支 $missing_pr 支"
+            fi
+            body=$(printf '%s\n%s' "$body" "有分支未成功（${reasons}）：不关 issue，交人处理。")
             gh issue comment "$issue" --repo "$repo" --body "$body" || echo "写回 issue 失败（不改变结论）" >&2
-            echo "aggregate record: issue #$issue 有未成功分支（$bad），不关单"
+            echo "aggregate record: issue #$issue 有未成功分支（${reasons}），不关单"
             exit 0
           fi
           body=$(printf '%s\n%s' "$body" "全部分支成功：由这里统一关闭 issue（各支 PR 只写 Refs #$issue）。")
@@ -345,6 +359,12 @@ spec:
         echo "record: $outcome — $line"
 
         [ "$record_broken" = 0 ] || exit 1
+        case "$outcome" in
+          approved|covered|closed|noop) exit 0 ;;
+          *)
+            echo "record: outcome=$outcome 记作分支未成功，退出 1（聚合 record 据此不关 issue）" >&2
+            exit 1 ;;
+        esac
     env:
       ROUND_LIMIT: '{{values.roundLimit}}'
       REPO_DIR:
