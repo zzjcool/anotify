@@ -61,7 +61,8 @@ spec:
         description: |
           implement 能力的整任务超时（秒）。12 个 implement-* 共用这个值；
           范围 1..86400（平台 MaxTimeoutSec），非法值在装包期即 400 values_invalid。
-          调它之后重装会因能力正文变化升级为新版本（upgraded）；想原地改而不加版本用 PATCH 能力。
+          调它之后重装会因能力正文变化升级为新版本（upgraded）；能力 PATCH 不放行
+          lifecycle.timeoutSec（400 immutable_field），改超时必须重装生成新版本。
       fixTimeoutSec:
         type: integer
         minimum: 1
@@ -70,7 +71,8 @@ spec:
         description: |
           fix 能力的整任务超时（秒）。与 implement 同量级（解冲突/返工可能拉长）；
           范围 1..86400，非法值在装包期即 400 values_invalid。
-          调它之后重装会因能力正文变化升级为新版本（upgraded）；想原地改而不加版本用 PATCH 能力。
+          调它之后重装会因能力正文变化升级为新版本（upgraded）；能力 PATCH 不放行
+          lifecycle.timeoutSec（400 immutable_field），改超时必须重装生成新版本。
       nightlyBranch:
         type: string
         default: develop

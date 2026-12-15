@@ -58,9 +58,10 @@ install 只**新建**缺失的能力/源；同名的已存在对象一律复用�
 
 这条也适用于调超时 value（见下一节）：改了 `implementTimeoutSec` / `fixTimeoutSec` 后重装，
 能力正文（`timeoutSec`）变了，回执是 `upgraded`（同名新版本 `max+1`，旧版本保留、裸名引用
-自动跟到新版本），**不是** `skipped`；只有同名同内容才是 `skipped`。想让某一条能力原地改而
-不加版本，用 `PATCH /v1/namespaces/{ns}/capabilities/{name}`（merge-patch + CAS，
-`resourceVersion` 必填）。
+自动跟到新版本），**不是** `skipped`；只有同名同内容才是 `skipped`。改 `timeoutSec` 不能走
+能力 PATCH：`PATCH /v1/namespaces/{ns}/capabilities/{name}` 只放行 `spec.next` / `spec.join` /
+`metadata.displayName`，带 `spec.lifecycle.timeoutSec` 会返回 400 `immutable_field`；
+调整超时必须改 values 后重装生成新版本（或提交新版本），不能原地改。
 
 ## 超时调参（`values.implementTimeoutSec` / `values.fixTimeoutSec`）
 
