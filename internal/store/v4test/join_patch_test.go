@@ -20,7 +20,7 @@ func TestCapabilityJoinPatch(t *testing.T) {
 	c := createCap(t, db, testCap(nsID, "fanout", 0, []string{"collect"}))
 	before := *c
 
-	join := &artifact.Join{Policy: "all_settled", To: "collect"}
+	join := &artifact.Join{Policy: "all_settled", To: "collect", Scope: "subtree"}
 	updated, err := db.UpdateJoin(ctx, nsID, "fanout", c.Version, join, store.ResourceVersion(c.ID, c.ResourceVersion))
 	if err != nil {
 		t.Fatalf("UpdateJoin: %v", err)
@@ -35,7 +35,7 @@ func TestCapabilityJoinPatch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get capability: %v", err)
 	}
-	if got.Spec.Join == nil || got.Spec.Join.Policy != "all_settled" || got.Spec.Join.To != "collect" {
+	if got.Spec.Join == nil || got.Spec.Join.Policy != "all_settled" || got.Spec.Join.To != "collect" || got.Spec.Join.Scope != "subtree" {
 		t.Fatalf("join 往返不一致: %+v", got.Spec.Join)
 	}
 
@@ -92,6 +92,19 @@ func TestCapabilityCreateRejectsSilentJoinDrop(t *testing.T) {
 	}
 	if n := countCapRows(t, db, nsID, "fanout"); n != 1 {
 		t.Fatalf("复用不该长新行, rows=%d", n)
+	}
+
+	scoped := testCap(nsID, "fanout", 0, []string{"collect"})
+	scoped.Spec.Join = &artifact.Join{Policy: "all_settled", To: "collect", Scope: "subtree"}
+	if err := db.CreateCapability(ctx, scoped); !errors.Is(err, store.ErrRoutingDiffers) {
+		t.Fatalf("仅 scope 不同应报 routing_differs, got %v", err)
+	}
+	kept, gerr := db.GetCapability(ctx, nsID, "fanout", 1)
+	if gerr != nil {
+		t.Fatalf("get capability: %v", gerr)
+	}
+	if kept.Spec.Join == nil || kept.Spec.Join.Scope != "" {
+		t.Fatalf("被拒的 scope 写进了已存 join: %+v", kept.Spec.Join)
 	}
 }
 

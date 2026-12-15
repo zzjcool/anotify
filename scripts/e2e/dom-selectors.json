@@ -128,7 +128,6 @@
 		{"kind": "id", "token": "ev-more"},
 		{"kind": "id", "token": "ev-namespace"},
 		{"kind": "id", "token": "ev-refresh"},
-		{"kind": "id", "token": "ev-scope-line"},
 		{"kind": "id", "token": "ev-source"},
 		{"kind": "id", "token": "ev-status-notice"},
 		{"kind": "id", "token": "ev-trace"},

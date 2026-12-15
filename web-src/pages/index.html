@@ -21,8 +21,7 @@
     justify-content: space-between;
     gap: 12px;
     margin: 0 20px;
-    padding: 10px 0 14px;
-    border-top: 1px solid var(--line);
+    padding: 16px 0 14px;
   }
   /* ---- 接入细节（一条命令 + 三个动作）：#1115 起收在首页「更多接入方式」折叠里 ---- */
   .qs-strip {
@@ -331,7 +330,7 @@
   }
   .hm-card .hm-foot {
     margin: 0 20px;
-    padding: 10px 0 14px;
+    padding: 16px 0 14px;
   }
   .hm-legend-item {
     display: inline-flex;
@@ -592,8 +591,7 @@
     font-size: 12px;
   }
   .fe-more > .qs-strip {
-    padding: 12px;
-    border-top: 1px solid var(--line);
+    padding: 16px 12px 12px;
   }
   @media (max-width: 639px) {
     .fe-more > .qs-strip {
@@ -628,11 +626,6 @@
      桌面（>=640）保留完整清单：那里一屏装得下，且它是「源→能力→节点」的入口。
      收掉的是重复的清单，不是信息：#fe-done 那行仍指向「去源页面点立即运行」。 */
   @media (max-width: 639px) {
-    /* 三步齐了：副标题与收官行重复 → 收掉副标题。只在窄档（≤639）生效，
-       桌面保留副标题（版面与 #381 交付时一致）。 */
-    #first-event[data-complete="1"] #fe-sub {
-      display: none;
-    }
     #first-event[data-complete="1"] .fe-steps,
     #first-event[data-complete="1"] .fe-step[data-step="auth"] {
       display: none;
@@ -678,16 +671,13 @@
 {{end}} {{define "content"}}
 <div id="page-main">
   <div class="page">
-    <!-- ===== 页头：问候 + 摘要 =====
+    <!-- ===== 页头：标题 =====
          全站唯一 h1 在外壳顶栏（partials.js），页面内容里只用 h2。
          #381：原来这里的主 CTA 是单点「接入新 Agent → docs.html#agent」——文档不是
          路径；现在主路径是下面那张三步卡，页头只留一个二级的文档入口。 -->
     <div class="page-head">
       <div>
-        <h2 class="page-title font-display" id="greeting">
-          {{t "index.greeting.default"}}
-        </h2>
-        <p class="page-sub" id="summary-line">{{t "index.loading"}}</p>
+        <h2 class="page-title">{{t "index.title"}}</h2>
       </div>
       <div class="page-actions">
         <a href="docs.html#agent" class="btn btn-ghost">{{t "index.quickstart.docs"}}</a
@@ -732,7 +722,6 @@
     <section id="first-event" class="card card-pad fe-card" aria-labelledby="fe-title">
       <div class="fe-head">
         <div class="card-title" id="fe-title">{{t "index.steps.title"}}</div>
-        <div class="card-sub" id="fe-sub">{{t "index.steps.subtitle"}}</div>
       </div>
       <div class="fe-step" data-step="auth">
         <a class="fe-link" id="fe-auth-link" href="#quickstart">
@@ -809,10 +798,6 @@
             </span>
             <div class="qs-strip-text">
               <div class="card-title">{{t "index.quickstart.title"}}</div>
-              <div class="card-sub">
-                {{t "ui.index.quickstart_hint"}} ·
-                {{t "index.quickstart.steps_short"}}
-              </div>
             </div>
           </div>
           <div class="qs-strip-actions">
@@ -867,7 +852,6 @@
         </div>
         <div class="stat-label">{{t "index.kpi.total"}}</div>
         <div class="stat-value" id="kpi-total">–</div>
-        <div class="stat-foot"><span>{{t "index.kpi.all_time"}}</span></div>
         <div
           class="stat-spark"
           data-spark-scope="events"
@@ -896,7 +880,6 @@
         </div>
         <div class="stat-label">{{t "index.kpi.today"}}</div>
         <div class="stat-value" id="kpi-today">–</div>
-        <div class="stat-foot"><span>{{t "index.kpi.today_sub"}}</span></div>
         <div
           class="stat-spark"
           data-spark-scope="events"
@@ -987,10 +970,7 @@
          里 #first-event[data-complete] 那段 + renderFirstEvent() 的 data-complete）。 -->
     <section id="events-feed" class="card overflow-hidden">
       <div id="recent" class="card-head card-pad" tabindex="-1">
-        <div>
-          <div class="card-title">{{t "index.events.title"}}</div>
-          <div class="card-sub">{{t "index.events.subtitle"}}</div>
-        </div>
+        <div class="card-title">{{t "index.events.title"}}</div>
         <div class="card-actions">
           <a id="events-open" href="events.html" class="btn btn-ghost btn-sm"
             >{{t "index.events.open"}}</a
@@ -1094,10 +1074,7 @@
          独占一行：53 周铺满整页宽度，格子大一倍，才像一张真的活动日历。 -->
     <section class="card hm-card">
       <div class="card-head card-pad">
-        <div>
-          <div class="card-title">{{t "index.heatmap.title"}}</div>
-          <div class="card-sub">{{t "index.heatmap.subtitle"}}</div>
-        </div>
+        <div class="card-title">{{t "index.heatmap.title"}}</div>
         <div class="card-actions">
           <div class="flex items-center gap-1.5">
             <span class="hm-legend-item">
@@ -1163,12 +1140,7 @@
          未挂图前先占一块同等高度的骨架，数据到达时下面的事件流不会往下跳。 -->
     <section id="latest-flow" class="card">
       <div class="card-head card-pad">
-        <div>
-          <div class="card-title">{{t "index.flow.title"}}</div>
-          <div class="card-sub" id="flow-sub">
-            {{t "index.flow.subtitle"}}
-          </div>
-        </div>
+        <div class="card-title">{{t "index.flow.title"}}</div>
         <div class="card-actions">
           <a id="flow-open" href="events.html" class="btn btn-ghost btn-sm"
             >{{t "index.flow.open"}}</a
@@ -1291,7 +1263,6 @@
     mountLayout({
       active: "overview",
       title: t("index.title", "总览"),
-      subtitle: t("index.subtitle", "事件流一览"),
       username: username || "…",
       /* 首页是唯一支持「全部命名空间」的页面：选择器多第一项（data-ns-id="*"），
        * 全部模式下它带选中态，面包屑写「全部命名空间」。 */
@@ -1558,9 +1529,6 @@
       });
       const doneLine = document.getElementById("fe-done");
       if (doneLine) doneLine.hidden = !allDone;
-      // 三步齐了以后副标题与收官行说的是同一件事，手机档收掉副标题
-      // （选择器见页面 <style> 里 [data-complete="1"] #fe-sub；桌面保持原样，
-      //  否则 1440 下首屏高度会凭空少 20px）。
       // 三轮状态算完才置的「渲染已落地」标记：模板初始态是 todo，读得太早会把
       // 「还没算」当成「还没做」。e2e 靠它等待，不靠 sleep。
       // #385：data-complete 是手机档「收成一行」的开关（CSS 在页面 <style> 里）。
@@ -1597,9 +1565,7 @@
         if (me) username = me.displayName || me.username || username;
       } catch { /* Keep the authenticated shell's existing name, not fake data. */ }
       showRecoveryNudge(me);
-      if (!username) username = t("index.greeting.fallback_name");
       renderKpis();
-      renderSummary();
       renderHeatmap();
       // 三步卡不阻塞主数据：它自己 catch 自己的失败，坏了也不拿走首页其余部分。
       loadFirstEvent().catch(() => {
@@ -1728,8 +1694,6 @@
         return;
       }
       document.getElementById("flow-open").href = traceLink(flowNs, event.traceUID);
-      document.getElementById("flow-sub").textContent =
-        (ALL ? "#" + flowNs + " · " : "") + event.eventType + " · " + event.traceUID;
       try {
         // 按这条 trace 自己的 ns 取（不用 nsPath()：全部模式下它会拼出 `*` 路径）。
         const doc = await api(nsPathIn(flowNs, "traces", event.traceUID));
@@ -2000,42 +1964,6 @@
         node.classList.add("is-ready");
       });
       renderSparks();
-    }
-
-    function renderSummary() {
-      const h = new Date().getHours();
-      let partKey, partFallback;
-      if (h < 6) {
-        partKey = "index.greeting.late_night";
-        partFallback = "夜深了";
-      } else if (h < 12) {
-        partKey = "index.greeting.morning";
-        partFallback = "早上好";
-      } else if (h < 18) {
-        partKey = "index.greeting.afternoon";
-        partFallback = "下午好";
-      } else {
-        partKey = "index.greeting.evening";
-        partFallback = "晚上好";
-      }
-      document.getElementById("greeting").textContent = t(
-        "index.greeting.with_name", { greeting: t(partKey, partFallback), name: username },
-        "{greeting}，{name}");
-      /* F14：接口挂了的时候，「累计 0 条事件」是谎报（0 条 ≠ 没取到）。
-       * 摘要行改说「暂时取不到」，与事件列表里的 loadErrorNode 口径一致。 */
-      const summaryEl = document.getElementById("summary-line");
-      if (loadError) {
-        summaryEl.textContent = t(
-          "index.summary_load_failed",
-          "暂时取不到数据，请重试。",
-        );
-        return;
-      }
-      const total = STATS ? STATS.total ?? 0 : 0;
-      const today = STATS ? STATS.today ?? 0 : 0;
-      summaryEl.textContent = t(
-        "index.summary", { total: total.toLocaleString(), today: today.toLocaleString() },
-        "累计 {total} 条事件，今天 {today} 条。");
     }
 
     document.getElementById("ev-refresh").addEventListener("click", refresh);

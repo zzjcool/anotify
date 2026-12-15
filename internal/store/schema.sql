@@ -1018,7 +1018,6 @@ ALTER TABLE users ADD COLUMN bootstrap_only INTEGER NOT NULL DEFAULT 0;
 
 -- +migration 35 event_created_index
 -- #953：events 的保留期删除取的是**全局**最老的 N 行，idx_events_retention 的前导列帮不到这个排序
--- （实测 SCAN e + USE TEMP B-TREE FOR ORDER BY），每批代价 ∝ 表总行数且全程持写锁。
 CREATE INDEX IF NOT EXISTS idx_events_created_at ON events(created_at);
 
 -- +migration 36 task_domain
@@ -1049,3 +1048,6 @@ END;
 
 -- +migration 37 sessions_expires_index
 CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
+
+-- +migration 38 task_join_scope
+ALTER TABLE task_joins ADD COLUMN scope TEXT NOT NULL DEFAULT 'direct';

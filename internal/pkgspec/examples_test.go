@@ -10,6 +10,7 @@ import (
 
 	"github.com/zzjcool/anotify/internal/artifact"
 	"github.com/zzjcool/anotify/internal/protocol"
+	"github.com/zzjcool/anotify/internal/sourcespec"
 )
 
 var machinePathPrefixes = []string{"/home/", "/Users/", "/root/"}
@@ -25,31 +26,7 @@ func machinePathIn(s string) string {
 
 func loadExample(t *testing.T, dir string, values ...map[string]any) *RenderResult {
 	t.Helper()
-	files := map[string]string{}
-	err := filepath.Walk(dir, func(p string, fi os.FileInfo, werr error) error {
-		if werr != nil || fi.IsDir() {
-			return werr
-		}
-		switch filepath.Ext(p) {
-		case ".yaml", ".json", ".md":
-		default:
-			return nil
-		}
-		b, rerr := os.ReadFile(p)
-		if rerr != nil {
-			return rerr
-		}
-		rel, _ := filepath.Rel(dir, p)
-		files[rel] = string(b)
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("读 %s: %v", dir, err)
-	}
-	pkg, err := Parse(files)
-	if err != nil {
-		t.Fatalf("Parse %s: %v", dir, err)
-	}
+	pkg := loadExamplePackage(t, dir)
 	vals := map[string]any{}
 	var schema struct {
 		Required   []string       `json:"required"`
@@ -79,6 +56,36 @@ func loadExample(t *testing.T, dir string, values ...map[string]any) *RenderResu
 		t.Fatalf("Render %s: %v", dir, err)
 	}
 	return res
+}
+
+func loadExamplePackage(t *testing.T, dir string) *Package {
+	t.Helper()
+	files := map[string]string{}
+	err := filepath.Walk(dir, func(p string, fi os.FileInfo, werr error) error {
+		if werr != nil || fi.IsDir() {
+			return werr
+		}
+		switch filepath.Ext(p) {
+		case ".yaml", ".json", ".md":
+		default:
+			return nil
+		}
+		b, rerr := os.ReadFile(p)
+		if rerr != nil {
+			return rerr
+		}
+		rel, _ := filepath.Rel(dir, p)
+		files[rel] = string(b)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("读 %s: %v", dir, err)
+	}
+	pkg, err := Parse(files)
+	if err != nil {
+		t.Fatalf("Parse %s: %v", dir, err)
+	}
+	return pkg
 }
 
 // 例包必须真的可渲染：库里的示例被人 copy 出去当模板用，它红比它"看起来对"重要。
@@ -187,46 +194,36 @@ func TestIssueFixAgentLogIsBounded(t *testing.T) {
 	}
 }
 
-// TestIssueFixCapabilitiesLockTheRepo pins 例包真的用上 concurrency.locks（#808 的现场）：
-// 能力名不同却共享同一个 REPO_DIR，不声明同名锁的话同机并发会动同一个分支（锁是 opt-in 的，
-// 只能由包声明）。锁名带 issue：不同 issue 各在 mktemp worktree 里，只共享 fetch，可以并行（#625）。
-func TestIssueFixCapabilitiesLockTheRepo(t *testing.T) {
+// TestIssueFixCapabilitiesHaveNoNodeLocks pins #1242：triage/implement-*/review/fix 不在节点侧互斥。
+func TestIssueFixCapabilitiesHaveNoNodeLocks(t *testing.T) {
 	res := loadExample(t, "../../examples/playbooks/issue-fix")
-	wantMode := []struct {
+	want := []struct {
 		why   string
 		match func(string) bool
-		mode  artifact.LockMode
 	}{
-		{"triage", func(n string) bool { return n == "anotify-triage" }, artifact.LockShared},
-		{"implement-*", func(n string) bool { return strings.Contains(n, "-implement-") }, artifact.LockExclusive},
-		{"review", func(n string) bool { return n == "anotify-review" }, artifact.LockShared},
-		{"fix", func(n string) bool { return n == "anotify-fix" }, artifact.LockExclusive},
+		{"triage", func(n string) bool { return n == "anotify-triage" }},
+		{"implement-*", func(n string) bool { return strings.Contains(n, "-implement-") }},
+		{"review", func(n string) bool { return n == "anotify-review" }},
+		{"fix", func(n string) bool { return n == "anotify-fix" }},
 	}
-	vars := map[string]string{"REPO_DIR": "/srv/repo"}
-	matched := make([]int, len(wantMode))
+	matched := make([]int, len(want))
 	for _, c := range res.Capabilities {
-		for gi, g := range wantMode {
+		for gi, g := range want {
 			if !g.match(c.Metadata.Name) {
 				continue
 			}
 			matched[gi]++
-			locks := c.Spec.Concurrency.EffectiveLocks()
-			if len(locks) != 1 {
-				t.Fatalf("%s 必须只声明一把仓库锁，实际 %+v", c.Metadata.Name, locks)
+			if locks := c.Spec.Concurrency.EffectiveLocks(); len(locks) != 0 {
+				t.Fatalf("%s 不应再声明节点锁（#1242 删锁后跨 issue/scope 才能直接并行），实际 %+v", c.Metadata.Name, locks)
 			}
-			if locks[0].Name != "issue:$(vars.REPO_DIR):$(params.issue)" || locks[0].Mode != g.mode {
-				t.Fatalf("%s 的锁必须是 issue:$(vars.REPO_DIR):$(params.issue) mode=%s，实际 %+v",
-					c.Metadata.Name, g.mode, locks[0])
-			}
-			if got := artifact.ResolveLocksForTask(locks, vars, nil, json.RawMessage(`{"issue":7}`)); got[0].Name != "issue:/srv/repo:7" {
-				t.Fatalf("%s 的锁展开成 %q，与其它能力的资源名不同（互斥失效）",
-					c.Metadata.Name, got[0].Name)
+			if c.Spec.Concurrency.MaxPerNode == nil || *c.Spec.Concurrency.MaxPerNode != 4 {
+				t.Fatalf("%s 的 concurrency.maxPerNode 必须保留为 4（按能力名限流），实际 %v", c.Metadata.Name, c.Spec.Concurrency.MaxPerNode)
 			}
 		}
 	}
-	for gi, g := range wantMode {
+	for gi, g := range want {
 		if matched[gi] == 0 {
-			t.Fatalf("没有任何能力匹配 %s：锁声明漏了这一族", g.why)
+			t.Fatalf("没有任何能力匹配 %s：守卫会空转", g.why)
 		}
 	}
 }
@@ -646,7 +643,7 @@ func TestIssueFixFixJudgesRemoteAheadOfCheckout(t *testing.T) {
 		}
 		prior := body[:judge]
 		checkout := strings.Index(prior, `base_sha=$(git rev-parse HEAD)`)
-		added := strings.Index(prior, `worktree add "$wt" "origin/$branch"`)
+		added := strings.Index(prior, `worktree_add "$wt" "origin/$branch"`)
 		if checkout < 0 || added < 0 || checkout < added {
 			t.Fatalf("%s 必须在检出 origin/<branch> 之后立刻记下 base_sha", c.Metadata.Name)
 		}
@@ -713,7 +710,8 @@ func TestIssueFixEmitRetriesUnknownResult(t *testing.T) {
 				continue
 			}
 			fields := strings.Fields(call)
-			if len(fields) < 2 || !strings.HasPrefix(fields[1], "'") || strings.HasPrefix(fields[0], "'") {
+			if len(fields) < 2 || strings.HasPrefix(fields[0], "-") ||
+				(!strings.HasPrefix(fields[1], "'") && !strings.HasPrefix(fields[1], "\"")) {
 				t.Fatalf("%s 有 emit_event 调用没按 (id, target) 传参：%s", c.Metadata.Name, call[:min(len(call), 60)])
 			}
 		}
@@ -752,33 +750,37 @@ func TestIssueFixFetchesWithRetry(t *testing.T) {
 	}
 }
 
-// TestIssueFixLockIsPerIssue：锁的本意是「同一 issue 的 review/fix 别同时动同一分支」，不是整个仓库一把。
-// 写成 repo:REPO_DIR 时 12 核节点同一时刻只跑 1 跳，3 条链并行时第 3 条 pending 45 分钟并触发背压（#625）。
-// 每跳都在自己的 mktemp worktree 里，跨 issue 只共享 fetch 与 refs/remotes，git 本身允许并发。
-func TestIssueFixLockIsPerIssue(t *testing.T) {
+// TestIssueFixSourceConcurrencyKeyStaysSkip pins #1242：删掉节点锁后，源上的 issue key + skip 是重复投递唯一防线。
+func TestIssueFixSourceConcurrencyKeyStaysSkip(t *testing.T) {
 	res := loadExample(t, "../../examples/playbooks/issue-fix")
-	n := 0
-	for _, c := range res.Capabilities {
-		if strings.Contains(c.Metadata.Name, "-nightly-") || strings.Contains(c.Metadata.Name, "-release-") {
-			continue
-		}
-		for _, l := range c.Spec.Concurrency.Locks {
-			if l.Name == "repo:$(vars.REPO_DIR)" {
-				t.Fatalf("%s 的锁是整仓库一把：跨 issue 并行被卡死", c.Metadata.Name)
-			}
-			if !strings.Contains(l.Name, "$(params.issue)") {
-				t.Fatalf("%s 的锁 %q 不含 issue：review/fix 会同时动同一分支", c.Metadata.Name, l.Name)
-			}
-			n++
+	var hook *Source
+	for i := range res.Sources {
+		if res.Sources[i].Name == "anotify-issue-fix-hook" {
+			hook = &res.Sources[i]
+			break
 		}
 	}
-	if n < 4 {
-		t.Fatalf("只检查了 %d 把锁，守卫会空转", n)
+	if hook == nil {
+		t.Fatal("渲染后找不到 anotify-issue-fix-hook")
+	}
+	var triageTarget *sourcespec.Target
+	for i := range hook.Spec.Targets {
+		if hook.Spec.Targets[i].Capability == "anotify-triage" {
+			triageTarget = &hook.Spec.Targets[i]
+			break
+		}
+	}
+	if triageTarget == nil {
+		t.Fatal("issue-fix-hook 没有指向 anotify-triage 的 target")
+	}
+	if triageTarget.Concurrency == nil || triageTarget.Concurrency.Key != "issue-$(payload.issue)" ||
+		triageTarget.Concurrency.EffectivePolicy() != sourcespec.PolicySkip {
+		t.Fatalf("issue-fix-hook 的 concurrency 必须是 issue-$(payload.issue)/skip（重复投递唯一防线）：%+v", triageTarget.Concurrency)
 	}
 }
 
-// TestIssueFixEveryRepoHopAllowsTwoPerNode：锁按 issue 分开之后，同能力并发预算也得跟上：maxPerNode 缺省是 1，
-// 只改锁不改它，一台节点同一时刻仍只跑 1 个 fix（#625/#626 在 host-ws 上 slot_unavailable 40 分钟）。
+// TestIssueFixEveryRepoHopAllowsTwoPerNode：跨 issue 并行需要按能力名限流 ≥2：maxPerNode 缺省是 1，
+// 同节点同一能力只跑 1 个（#625/#626 在 host-ws 上 slot_unavailable 40 分钟）。
 func TestIssueFixEveryRepoHopAllowsTwoPerNode(t *testing.T) {
 	res := loadExample(t, "../../examples/playbooks/issue-fix")
 	n := 0
@@ -790,7 +792,7 @@ func TestIssueFixEveryRepoHopAllowsTwoPerNode(t *testing.T) {
 			continue
 		}
 		if c.Spec.Concurrency.MaxPerNode == nil || *c.Spec.Concurrency.MaxPerNode < 2 {
-			t.Fatalf("%s 的 maxPerNode=%v：锁已按 issue 分开，同节点却仍只跑 1 个", c.Metadata.Name, c.Spec.Concurrency.MaxPerNode)
+			t.Fatalf("%s 的 maxPerNode=%v：锁已删（#1242），同节点却仍只跑 1 个", c.Metadata.Name, c.Spec.Concurrency.MaxPerNode)
 		}
 		n++
 	}
@@ -1020,6 +1022,150 @@ func TestIssueFixReviewPreCheckRetriesGh(t *testing.T) {
 		}
 		if !strings.Contains(run, "for i in 1 2 3") || !strings.Contains(body, "fetch_origin \"${branch:-$BASE_BRANCH}\"") {
 			t.Fatalf("review 的 preCheck 没有重试，或取不到 head_sha 时没有先按分支 fetch：%q", run)
+		}
+	}
+}
+
+func TestIssueFixTimeoutValues(t *testing.T) {
+	const dir = "../../examples/playbooks/issue-fix"
+	checkTimeouts := func(label string, res *RenderResult, implement, fix int) {
+		t.Helper()
+		seen := map[string]bool{}
+		implementCount := 0
+		for _, c := range res.Capabilities {
+			name := c.Metadata.Name
+			switch {
+			case strings.Contains(name, "-implement-"):
+				seen["implement"] = true
+				implementCount++
+				if c.Spec.Lifecycle.TimeoutSec != implement {
+					t.Fatalf("%s: %s 的 timeoutSec=%d，期望 %d", label, name, c.Spec.Lifecycle.TimeoutSec, implement)
+				}
+				if c.Spec.Lifecycle.IdleTimeoutSec == nil || *c.Spec.Lifecycle.IdleTimeoutSec != 1800 {
+					t.Fatalf("%s: %s 的 idleTimeoutSec 必须保持 1800 作为挂死防线", label, name)
+				}
+			case name == "anotify-fix":
+				seen["fix"] = true
+				if c.Spec.Lifecycle.TimeoutSec != fix {
+					t.Fatalf("%s: %s 的 timeoutSec=%d，期望 %d", label, name, c.Spec.Lifecycle.TimeoutSec, fix)
+				}
+				if c.Spec.Lifecycle.IdleTimeoutSec == nil || *c.Spec.Lifecycle.IdleTimeoutSec != 1800 {
+					t.Fatalf("%s: %s 的 idleTimeoutSec 必须保持 1800", label, name)
+				}
+			case name == "anotify-review":
+				seen["review"] = true
+				if c.Spec.Lifecycle.TimeoutSec != 5400 {
+					t.Fatalf("%s: %s 的 timeoutSec=%d，期望 5400", label, name, c.Spec.Lifecycle.TimeoutSec)
+				}
+			case name == "anotify-triage":
+				if c.Spec.Lifecycle.TimeoutSec != 1800 {
+					t.Fatalf("%s: %s 的 timeoutSec=%d，期望 1800", label, name, c.Spec.Lifecycle.TimeoutSec)
+				}
+				seen["triage"] = true
+			case name == "anotify-record":
+				if c.Spec.Lifecycle.TimeoutSec != 5400 {
+					t.Fatalf("%s: %s 的 timeoutSec=%d，期望 5400", label, name, c.Spec.Lifecycle.TimeoutSec)
+				}
+				seen["record"] = true
+			case name == "anotify-release-fix":
+				if c.Spec.Lifecycle.TimeoutSec != 7200 {
+					t.Fatalf("%s: %s 的 timeoutSec=%d，期望 7200", label, name, c.Spec.Lifecycle.TimeoutSec)
+				}
+				seen["release-fix"] = true
+			case name == "anotify-nightly-fix":
+				if c.Spec.Lifecycle.TimeoutSec != 3600 {
+					t.Fatalf("%s: %s 的 timeoutSec=%d，不应被本次调时改动（3600）", label, name, c.Spec.Lifecycle.TimeoutSec)
+				}
+				seen["nightly-fix"] = true
+			}
+		}
+		if implementCount == 0 || !seen["fix"] || !seen["review"] || !seen["triage"] || !seen["record"] ||
+			!seen["release-fix"] || !seen["nightly-fix"] {
+			t.Fatalf("%s: 超时断言没覆盖到全部能力：implement=%d seen=%v", label, implementCount, seen)
+		}
+	}
+
+	checkTimeouts("default", loadExample(t, dir), 7200, 7200)
+	checkTimeouts("custom", loadExample(t, dir, map[string]any{
+		"implementTimeoutSec": 8100,
+		"fixTimeoutSec":       6600,
+	}), 8100, 6600)
+
+	pkg := loadExamplePackage(t, dir)
+	boundary := mustRender(t, pkg, map[string]any{
+		"project":             "anotify",
+		"repo":                "zzjcool/anotify",
+		"implementTimeoutSec": 1,
+		"fixTimeoutSec":       86400,
+	})
+	checkTimeouts("bounds", boundary, 1, 86400)
+
+	for _, tc := range []struct {
+		key   string
+		value any
+	}{
+		{"implementTimeoutSec", 0},
+		{"implementTimeoutSec", -1},
+		{"implementTimeoutSec", 86401},
+		{"implementTimeoutSec", "abc"},
+		{"implementTimeoutSec", ""},
+		{"implementTimeoutSec", "7200"},
+		{"fixTimeoutSec", 0},
+		{"fixTimeoutSec", -1},
+		{"fixTimeoutSec", 86401},
+		{"fixTimeoutSec", "abc"},
+		{"fixTimeoutSec", ""},
+		{"fixTimeoutSec", "7200"},
+	} {
+		vals := map[string]any{"project": "anotify", "repo": "zzjcool/anotify", tc.key: tc.value}
+		assertCode(t, renderErr(t, pkg, vals), CodeValuesInvalid)
+	}
+}
+
+func TestIssueFixTimeoutValueChangePlansUpgrade(t *testing.T) {
+	const dir = "../../examples/playbooks/issue-fix"
+	pkg := loadExamplePackage(t, dir)
+	base := map[string]any{"project": "anotify", "repo": "zzjcool/anotify"}
+	oldRes, err := Render(pkg, base)
+	if err != nil {
+		t.Fatalf("Render default: %v", err)
+	}
+	old := findCap(oldRes.Capabilities, "anotify-implement-web")
+	if old == nil {
+		t.Fatal("默认渲染缺 anotify-implement-web")
+	}
+	fold, err := artifact.FoldKey(old)
+	if err != nil {
+		t.Fatalf("FoldKey: %v", err)
+	}
+	oldV1 := *old
+	oldV1.Metadata.Version = 1
+	digest, err := artifact.Digest(&oldV1)
+	if err != nil {
+		t.Fatalf("Digest: %v", err)
+	}
+	ex := newFakeExisting().withCap("anotify-implement-web", 1, fold, digest, old.Spec.Next...)
+	changed := map[string]any{
+		"project":             "anotify",
+		"repo":                "zzjcool/anotify",
+		"implementTimeoutSec": 8100,
+	}
+	plan, err := Plan(pkg, changed, ex)
+	if err != nil {
+		t.Fatalf("Plan: %v", err)
+	}
+	upgraded := false
+	for _, up := range plan.Upgraded {
+		if up.Capability == "anotify-implement-web" && up.From == 1 && up.To == 2 {
+			upgraded = true
+		}
+	}
+	if !upgraded {
+		t.Fatalf("改 implementTimeoutSec 后重装应升级为新版本，实际 upgraded=%+v", plan.Upgraded)
+	}
+	for _, ref := range plan.Skipped.Capabilities {
+		if ref == "anotify-implement-web@1" {
+			t.Fatalf("改了超时值却把旧能力当成 skipped 复用：%+v", plan.Skipped.Capabilities)
 		}
 	}
 }

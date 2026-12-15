@@ -8,8 +8,6 @@ metadata:
 spec:
   concurrency:
     maxPerNode: 4
-    locks:
-      - name: 'issue:$(vars.REPO_DIR):$(params.issue)'
   params:
     type: object
     required: [repo, issue]
@@ -20,6 +18,7 @@ spec:
       findings: { type: string }
       areas: { type: string }
       touchesShared: { type: boolean }
+      scope: { type: string }
   next:
     - '{{values.project}}-review'
     - '{{values.project}}-record'
@@ -29,7 +28,7 @@ spec:
   lifecycle:
     idempotent: false
     maxAttempts: 1
-    timeoutSec: 5400
+    timeoutSec: '{{values.implementTimeoutSec}}'
     idleTimeoutSec: 1800
     onFailure:
       to: '{{values.project}}-record'
@@ -50,9 +49,11 @@ spec:
         findings=${ANOTIFY_PARAM_FINDINGS:-}
         areas=${ANOTIFY_PARAM_AREAS:-web}
         touches_shared=${ANOTIFY_PARAM_TOUCHESSHARED:-false}
+        scope=${ANOTIFY_PARAM_SCOPE:-}
         area=web
         art_dir=${ANOTIFY_ARTIFACT_DIR}
         mkdir -p "$art_dir"
+        printf '%s\n' "$issue" > "$art_dir/00-issue-$issue.txt"
 
         agent=${AGENT_CMD:-pi}
         agent_args=${AGENT_ARGS:--p --mode json}
@@ -67,7 +68,33 @@ spec:
 
         repo_dir=${REPO_DIR:?该节点没配节点变量 REPO_DIR（spec.vars.REPO_DIR）}
         wt=$(mktemp -d "${TMPDIR:-/tmp}/anotify-issue-$issue-$area.XXXXXX")
-        cleanup() { git -C "$repo_dir" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"; }
+        worktree_add() {
+          local err n=0
+          until err=$(git -C "$repo_dir" worktree add "$@" 2>&1); do
+            n=$((n + 1))
+            if [ "$n" -ge 2 ]; then
+              echo "git worktree add 连续 $n 次失败：$err" >&2
+              return 1
+            fi
+            echo "git worktree add 第 $n 次失败，退避 $((n * 2)) 秒后重试：$err" >&2
+            sleep $((n * 2))
+          done
+        }
+        worktree_remove() {
+          if [ ! -e "$wt/.git" ]; then rm -rf "$wt" || true; return 0; fi
+          local err n=0
+          until err=$(git -C "$repo_dir" worktree remove --force "$wt" 2>&1); do
+            n=$((n + 1))
+            if [ "$n" -ge 2 ]; then
+              echo "git worktree remove 连续 $n 次失败：$err" >&2
+              rm -rf "$wt" || true
+              return 0
+            fi
+            echo "git worktree remove 第 $n 次失败，退避 $((n * 2)) 秒后重试：$err" >&2
+            sleep $((n * 2))
+          done
+        }
+        cleanup() { worktree_remove; }
         trap cleanup EXIT
         branch_on_remote() {
           # 非零退出 = 查询失败，不是「没推送」（#868；判据同 #857：不猜结论）
@@ -165,9 +192,17 @@ spec:
         }
         fetch_origin "$BASE_BRANCH"
         git -C "$repo_dir" fetch --prune origin 2>/dev/null || true
-        git -C "$repo_dir" worktree add --detach "$wt" "origin/$BASE_BRANCH"
+        worktree_add --detach "$wt" "origin/$BASE_BRANCH"
         cd "$wt"
-        git switch -C "pi-subagent/issue-$issue-$area-r$round"
+        branch_name="pi-subagent/issue-$issue-$area-r$round"
+        part_note=""
+        pr_ref_note="并在正文里写一行 Fixes #$issue——没有这个关键字 issue 不会自动关闭，triage 也认不出覆盖"
+        if [ -n "$scope" ]; then
+          branch_name="pi-subagent/issue-$issue-$area-$scope-r$round"
+          part_note="这一条 issue 被 triage 判成 scope=split：你是其中一支（scope=$scope，这一支的范围说明：${findings:-无}）。只做这一支的范围；PR 标题与正文带上这份说明。"
+          pr_ref_note="并在正文里写一行 Refs #$issue（不要写 Fixes #$issue：多个并行分支各写 Fixes 会在第一支合并时就关掉 issue；聚合 record 会在全部支结束后统一评论并关单）"
+        fi
+        git switch -C "$branch_name"
 
         # dist 是 gitignore 产物：internal/server 的产物级用例在它缺失时按 #965 硬失败，
         # 而 agent 会 git clean -fdx，于是「它跑绿、脚本重跑必红」。开工就先建好。
@@ -198,11 +233,12 @@ spec:
         prompt="你要修复仓库 $repo 的 issue #$issue（第 $round 轮）。
 
         $scope_note
+        $part_note
         动手前先读这些约定：$area_agents
 
         硬性要求：
         1. 先 gh issue view $issue --repo $repo 读全文，再读相关代码。
-        2. 你已经在一个独立的 git worktree 里，当前分支就是 pi-subagent/issue-$issue-$area-r$round，
+        2. 你已经在一个独立的 git worktree 里，当前分支就是 $branch_name，
            基线是 origin/$BASE_BRANCH。不许 git checkout、不许 reset、不许动别的 worktree。
            **收工前必须把最新 $BASE_BRANCH 合进来**：git fetch origin $BASE_BRANCH &&
            git merge origin/$BASE_BRANCH（冲突在本分支当场解，不许 force push）。
@@ -243,7 +279,7 @@ spec:
            「解释这段在干什么」的注释一律不写。你加了 N 行实现注释，就在**同一目录**删掉 N 行能自述的旧注释——
            棘轮是新注释自己付账；红了只能删注释，不许改 scripts/check-comment-density.mjs 的基线。
         4. 提交并推送，开一个 PR（base $BASE_BRANCH），PR 正文写清：改了什么、为什么、怎么验证，
-           并在正文里写一行 Fixes #$issue——没有这个关键字 issue 不会自动关闭，triage 也认不出覆盖
+           $pr_ref_note
            （**不要写反引号**：run.sh 是双引号 heredoc，反引号会被 shell 当命令替换执行）。
            **如果 #$issue 是合并 issue**（正文有「## 为什么合并」小节、或验收写成「**来自 #NNNN**」）：
            每个被合并的原始 issue 都要各写一行 Fixes #NNNN。GitHub 的 Fixes 不跨 issue 传递——
@@ -315,6 +351,7 @@ spec:
         fi
         cat "$verdict"
 
+        pr=""
         stuck_reason=""
         if jq -e '.ok == true' "$verdict" > /dev/null; then
           pr=$(jq -r '.pr // ""' "$verdict")
@@ -382,6 +419,10 @@ spec:
           [ -n "$stuck_reason" ] || stuck_reason="agent 判 ok=false（见 agent.log）"
         fi
 
+        pr_num=${pr##*/}
+        case "$pr_num" in ''|*[!0-9]*) pr_num=0 ;; esac
+        if [ "$pr_num" != 0 ]; then printf '%s\n' "$pr" > "$art_dir/01-pr-$pr_num.txt"; fi
+
         if [ -z "$stuck_reason" ]; then
           gh label create "area:$area" --repo "$repo" --color ededed > /dev/null 2>&1 || true
           gh pr edit "$pr" --repo "$repo" --add-label "area:$area" > /dev/null 2>&1 ||
@@ -389,15 +430,18 @@ spec:
           emit_event implement-review '{{values.project}}-review' \
             --arg repo "$repo" --argjson issue "$issue" --argjson round "$round" \
             --arg pr "$pr" --arg branch "$branch" --arg area "$area" --arg areas "$areas" \
+            --arg scope "$scope" \
             --argjson touchesShared "${touches_shared:-false}" \
-            '{repo: $repo, issue: $issue, round: $round, pr: $pr, branch: $branch, area: $area, areas: $areas, touchesShared: $touchesShared}'
+            '{repo: $repo, issue: $issue, round: $round, pr: $pr, branch: $branch, area: $area, areas: $areas, scope: $scope, touchesShared: $touchesShared}'
         else
           echo "implement($area) 未完成：$stuck_reason" >&2
           gh issue comment "$issue" --repo "$repo" --body "implement($area) 没能完成：$stuck_reason" || true
           emit_event implement-stuck '{{values.project}}-record' \
-            --arg repo "$repo" --argjson issue "$issue" --arg outcome stuck \
+            --arg repo "$repo" --argjson issue "$issue" --argjson round "$round" \
+            --arg outcome stuck --arg pr "$pr" --arg area "$area" --arg areas "$areas" \
+            --arg scope "$scope" --argjson touchesShared "${touches_shared:-false}" \
             --arg findings "$stuck_reason" \
-            '{repo: $repo, issue: $issue, outcome: $outcome, findings: $findings}'
+            '{repo: $repo, issue: $issue, round: $round, outcome: $outcome, pr: $pr, area: $area, areas: $areas, scope: $scope, touchesShared: $touchesShared, findings: $findings}'
         fi
     env:
       REPO_DIR:

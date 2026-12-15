@@ -15,122 +15,12 @@
 
       .auth {
         display: grid;
-        grid-template-columns: minmax(0, 1.02fr) minmax(0, 1fr);
+        grid-template-columns: minmax(0, 1fr);
         align-items: stretch;
         gap: 24px;
         width: 100%;
       }
 
-      @media (min-width: 1024px) {
-        .auth {
-          min-height: min(600px, calc(100dvh - 220px));
-        }
-      }
-
-      .auth-brand {
-        position: relative;
-        display: flex;
-        flex-direction: column;
-        justify-content: space-between;
-        gap: 28px;
-        min-width: 0;
-        overflow: hidden;
-        padding: 32px 32px 24px;
-        border: 1px solid var(--line);
-        border-radius: var(--r-xl);
-        background:
-          radial-gradient(
-            720px 420px at 12% 8%,
-            color-mix(in srgb, var(--accent) 22%, transparent),
-            transparent 68%
-          ),
-          radial-gradient(
-            520px 380px at 92% 88%,
-            color-mix(in srgb, var(--accent) 14%, transparent),
-            transparent 70%
-          ),
-          var(--bg-raise);
-      }
-      .auth-brand .grid-overlay {
-        position: absolute;
-        inset: 0;
-        opacity: 0.55;
-        mask-image: radial-gradient(
-          circle at 50% 30%,
-          black 10%,
-          transparent 72%
-        );
-        -webkit-mask-image: radial-gradient(
-          circle at 50% 30%,
-          black 10%,
-          transparent 72%
-        );
-      }
-
-      .auth-brand-inner,
-      .auth-trust {
-        position: relative;
-        z-index: 1;
-      }
-
-      .auth-headline {
-        margin: 0;
-        font-size: 36px;
-        line-height: 1.16;
-        font-weight: 600;
-        letter-spacing: -0.02em;
-        color: var(--text);
-        max-width: 13em;
-      }
-      .auth-lede {
-        margin: 14px 0 0;
-        max-width: 30em;
-        font-size: 13px;
-        line-height: 1.65;
-        color: var(--muted);
-      }
-
-      .auth-props {
-        list-style: none;
-        margin: 30px 0 0;
-        padding: 0;
-        display: grid;
-        gap: 8px;
-      }
-      .auth-props li {
-        display: grid;
-        grid-template-columns: 28px minmax(0, 1fr);
-        align-items: center;
-        gap: 10px;
-        padding: 10px 12px;
-        border: 1px solid var(--line);
-        border-radius: var(--r-md);
-        background: color-mix(in srgb, var(--surface-1) 72%, transparent);
-      }
-      .auth-props-ico {
-        display: grid;
-        place-items: center;
-        width: 28px;
-        height: 28px;
-        border-radius: var(--r-sm);
-        background: var(--accent-soft);
-        border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
-        color: var(--accent);
-      }
-      .auth-props-ico svg {
-        width: 14px;
-        height: 14px;
-      }
-      .auth-props-text {
-        font-size: 12.5px;
-        line-height: 1.5;
-        color: var(--muted);
-      }
-      .auth-trust {
-        margin: 0;
-        font-size: 11px;
-        color: var(--faint);
-      }
 
       /* ---- 右：表单卡（.card + 页级 --r-xl，替代旧 .glass rounded-3xl）---- */
       .auth-main {
@@ -174,12 +64,6 @@
         font-style: normal;
         color: var(--accent-strong);
       }
-      .auth-sub {
-        margin: 6px 0 0;
-        font-size: 13px;
-        line-height: 1.5;
-        color: var(--muted);
-      }
 
       .auth-tabs {
         display: flex;
@@ -208,20 +92,6 @@
         border-color: var(--line-strong);
         color: var(--text);
         box-shadow: var(--shadow-1);
-      }
-
-      /* #381 首跑提示：只在「/v1/auth/me 401 + 本浏览器从未来过」时显示。
-         用中性表面 + 左描边强调，不跟品牌色主按钮抢（那是真正的动作）。 */
-      .first-run-hint {
-        margin: 10px 0 0;
-        padding: 8px 12px;
-        border: 1px solid var(--line);
-        border-left: 3px solid var(--accent-strong);
-        border-radius: var(--r-sm);
-        background: var(--surface-2);
-        color: var(--muted);
-        font-size: 12px;
-        line-height: 1.6;
       }
 
       /* 面板之间的纵向节奏（不声明 display：面板靠 JS 切 .hidden） */
@@ -357,9 +227,7 @@
         font-weight: 600;
       }
       .auth-recovery {
-        margin-top: 18px;
-        padding-top: 16px;
-        border-top: 1px solid var(--line);
+        margin-top: 32px;
       }
       .auth-recovery-toggle {
         width: 100%;
@@ -545,28 +413,10 @@
         animation-iteration-count: 1;
       }
 
-      /* ---- ≤1023px：单列，品牌区压成顶部小条 ---- */
+      /* ---- ≤1023px：卡片占满宽度 ---- */
       @media (max-width: 1023px) {
         .auth {
-          grid-template-columns: minmax(0, 1fr);
           gap: 16px;
-        }
-        .auth-brand {
-          gap: 12px;
-          padding: 18px 18px 16px;
-        }
-        .auth-headline {
-          margin-top: 0;
-          font-size: 22px;
-          max-width: none;
-        }
-        .auth-lede {
-          margin-top: 8px;
-          font-size: 12px;
-        }
-        .auth-props,
-        .auth-trust {
-          display: none;
         }
         .auth-main {
           justify-content: flex-start;
@@ -581,76 +431,6 @@
 
 {{define "content"}}
 <div class="auth">
-  <!-- ============ 左：品牌 / 价值区 ============ -->
-  <aside class="auth-brand">
-    <div class="grid-overlay" aria-hidden="true"></div>
-
-    <div class="auth-brand-inner">
-      <h2 class="auth-headline font-display">{{t "common.brand.tagline"}}</h2>
-      <p class="auth-lede">
-        <span id="auth-lede-login">{{t "login.login.hint"}}</span>
-        <span id="auth-lede-signup" class="hidden"
-          >{{t "login.signup.lede"}}</span
-        >
-      </p>
-
-      <ul class="auth-props">
-        <li>
-          <span class="auth-props-ico" aria-hidden="true">
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <path
-                d="M12 11c0 3.517-1.009 6.799-2.753 9.571m-3.44-2.04l.054-.09A13.916 13.916 0 0 0 8 11a4 4 0 1 1 8 0c0 1.017-.07 2.019-.203 3m-2.118 6.844A21.88 21.88 0 0 0 15.171 17m3.839 1.132c.645-2.266.99-4.659.99-7.132A8 8 0 0 0 8 4.07M3 15.364c.64-1.319 1-2.8 1-4.364 0-1.457.39-2.823 1.07-4"
-              />
-            </svg>
-          </span>
-          <span class="auth-props-text">{{t "login.login.security_note"}}</span>
-        </li>
-        <li>
-          <span class="auth-props-ico" aria-hidden="true">
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-              <path d="m9 12 2 2 4-4" />
-            </svg>
-          </span>
-          <span class="auth-props-text">{{t "login.trust.webauthn"}}</span>
-        </li>
-        <li>
-          <span class="auth-props-ico" aria-hidden="true">
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <rect x="2" y="3" width="20" height="7" rx="2" />
-              <rect x="2" y="14" width="20" height="7" rx="2" />
-              <path d="M6 6.5h.01M6 17.5h.01" />
-            </svg>
-          </span>
-          <span class="auth-props-text">{{t "login.trust.data_local"}}</span>
-        </li>
-      </ul>
-    </div>
-
-    <p class="auth-trust">{{t "login.trust.no_third_party"}}</p>
-  </aside>
-
   <!-- ============ 右：表单卡 ============ -->
   <section class="auth-main">
     <div class="card auth-card">
@@ -675,12 +455,6 @@
           >{{tHTML "login.signup.title"}}</span
         >
       </h1>
-      <p class="auth-sub">
-        <span id="auth-sub-login">{{t "login.subtitle"}}</span>
-        <span id="auth-sub-signup" class="hidden"
-          >{{t "login.signup.subtitle"}}</span
-        >
-      </p>
 
       <!-- 登录 / 注册切换：.tabs/.tab 组件类 + 旧 .tab-btn（e2e 与页面 JS 都用它）。 -->
       <div class="tabs auth-tabs" role="tablist" aria-label="{{t "login.tab.label"}}">
@@ -705,12 +479,6 @@
           {{t "login.tab.signup"}}
         </button>
       </div>
-
-      <!-- #381 首跑：默认 tab 由 JS 决定（实例无会话 + 本浏览器首次来访 → 注册）。
-           这条提示与 tab 切换同步显示，避免用户不知道自己为什么落在注册上。 -->
-      <p id="first-run-hint" class="first-run-hint hidden" role="note">
-        {{t "login.first_run.hint"}}
-      </p>
 
       <!-- 登录面板：Passkey 一键登录（主路径，无需输入用户名）
            + 可收起的「用密码登录」表单（第二套登录模型）。 -->
@@ -1040,8 +808,8 @@
         const signupPanel = document.getElementById("signup-panel");
         const statusBox = document.getElementById("status-box");
         const TAB_PARTS = {
-          login: ["auth-title-login", "auth-sub-login", "auth-lede-login", "recovery-block"],
-          signup: ["auth-title-signup", "auth-sub-signup", "auth-lede-signup"],
+          login: ["auth-title-login", "recovery-block"],
+          signup: ["auth-title-signup"],
         };
         const TABS = window.Anotify.tabs({
           root: document.querySelector(".auth-tabs"),
@@ -1059,9 +827,6 @@
               if (el) el.classList.toggle("hidden", hide);
             }
           }
-          // 用户一旦手动选过 tab，首跑提示就不再需要（否则它会在切回登录后仍挂着）。
-          const firstRunHint = document.getElementById("first-run-hint");
-          if (firstRunHint) firstRunHint.classList.add("hidden");
           // 状态条是两个 tab 共用的。切走时清掉，避免注册错误留在登录页。
           hideStatus();
         }
@@ -1440,8 +1205,6 @@
           if (!firstVisit()) return;
           if (TABS && TABS.fromHash()) return; // 深链已指定页签：首跑默认值不得把它覆盖成另一种读法
           switchTab("signup");
-          const hint = document.getElementById("first-run-hint");
-          if (hint) hint.classList.remove("hidden");
         }
         checkExistingSession().then(applyFirstRunDefault);
 

@@ -13,13 +13,11 @@
 .sd-skel{display:grid;gap:8px;max-width:520px;margin-bottom:8px}
 .sd-skel .skeleton{height:12px;border-radius:var(--r-sm)}
 /* #576：404 / 缺参数的「找不到」空态不再是本页私有样式，统一走共享的 .empty 组件。 */
-/* 区块：独立页没有列表行做层级，区块之间补一条细线，标题抬到正文色 */
-.sd-body{display:flex;flex-direction:column;gap:14px;min-width:0}
+.sd-body{display:flex;flex-direction:column;gap:32px;min-width:0}
 .sd-sec{display:flex;flex-direction:column;gap:8px;min-width:0}
-.sd-sec:not(:first-child){border-top:1px solid var(--line);padding-top:12px}
-.sd-sec-title{font-size:12.5px;font-weight:600;letter-spacing:.01em;color:var(--text)}
+.sd-sec-title{font-size:14px;font-weight:600;letter-spacing:.01em;line-height:1.4;margin:0;color:var(--text)}
 .sd-badges{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
-.sd-warn{display:grid;gap:6px;padding:8px 10px;border:1px solid color-mix(in srgb, var(--warn) 42%, transparent);border-radius:var(--r-sm);background:var(--warn-soft);color:var(--pill-warn-fg);min-width:0}
+.sd-warn{display:grid;gap:6px;padding:2px 0 2px 10px;border-left:2px solid var(--warn);color:var(--pill-warn-fg);min-width:0}
 .sd-warn-row{font-size:12px;line-height:1.5;overflow-wrap:anywhere}
 /* 事实网格：label/value 严格成对，窄屏自动落成一列 */
 .sd-kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:10px 18px;margin:0}
@@ -28,13 +26,12 @@
 .sd-v{margin:0;font-size:13px;line-height:1.45;color:var(--text);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .sd-v.is-muted{color:var(--muted)}
 .sd-pre{margin:0;padding:8px 10px;max-height:14rem;overflow:auto;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface-2);color:var(--text);font-size:11.5px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
-.sd-target{display:grid;gap:8px;padding:12px;border:1px solid var(--line);border-radius:var(--r-md);min-width:0}
+.sd-target{display:grid;gap:8px;min-width:0}
 .sd-sub-title{font-size:11.5px;font-weight:600;color:var(--muted);margin-top:2px} /* 拉取区块：配置/状态两段小标题、URL 行（长 url 折行 + 复制）与游标行（截断 + title 全文） */
 .sd-copyline{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
 .sd-cursor{display:inline-block;max-width:100%;overflow-wrap:anywhere}
 .sd-rows{display:flex;flex-direction:column;gap:6px;min-width:0}
-.sd-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;padding:6px 0;border-bottom:1px dashed var(--line);font-size:12px;color:var(--muted)}
-.sd-line:last-child{border-bottom:0}
+.sd-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;padding:8px 0;font-size:12px;color:var(--muted)}
 /* 载荷契约字段表（有 payloadSchema 才画；没有 properties 时只说没有声明） */
 .sd-schema{width:100%;border-collapse:collapse;font-size:11.5px;table-layout:fixed}
 .sd-schema th,.sd-schema td{padding:6px;text-align:left;vertical-align:top;overflow-wrap:anywhere;border-bottom:1px solid var(--line)}
@@ -44,22 +41,22 @@
    只有一处原始视图：YAML（脱敏后的 config 是它的子集，不再单独给折叠块）。
    每条规则单独一行、类名放在行首：死类检测按「行首 .class」收内联 <style> 里
    定义的类，合并选择器（`.a,.b{`）里的第二个类会被当成没有定义。 */
-.src-raw{border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface-2);min-width:0}
-.src-raw>summary{display:flex;align-items:center;gap:6px;padding:6px 10px;font-size:11px;color:var(--muted);cursor:pointer;list-style:none}
+.src-raw{min-width:0}
+.src-raw>summary{display:flex;align-items:center;gap:6px;padding:6px 0;font-size:11px;color:var(--muted);cursor:pointer;list-style:none}
 .src-raw>summary::-webkit-details-marker{display:none}
 .src-raw>summary::before{content:"▸";color:var(--faint);font-size:11px}
 .src-raw[open]>summary::before{content:"▾"}
 .src-raw>summary:hover{color:var(--text)}
 .src-raw-hint{margin-left:auto;font-size:10.5px;color:var(--faint);text-align:right}
-.src-raw-body{display:grid;gap:6px;padding:0 10px 10px;min-width:0}
+.src-raw-body{display:grid;gap:6px;padding:0 0 0 12px;min-width:0}
 .src-raw .code-body{overflow-x:auto;max-height:20rem}
-.sd-audit{border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface-2);min-width:0}
-.sd-audit>summary{display:flex;align-items:center;gap:6px;padding:6px 10px;cursor:pointer;list-style:none}
+.sd-audit{min-width:0}
+.sd-audit>summary{display:flex;align-items:center;gap:6px;padding:6px 0;cursor:pointer;list-style:none}
 .sd-audit>summary::-webkit-details-marker{display:none}
 .sd-audit>summary::before{content:"▸";color:var(--faint);font-size:11px}
 .sd-audit[open]>summary::before{content:"▾"}
 .sd-audit>summary:hover>.sd-sec-title{color:var(--accent)}
-.sd-audit-body{display:grid;gap:6px;padding:0 10px 10px;min-width:0}
+.sd-audit-body{display:grid;gap:6px;padding:0 0 0 12px;min-width:0}
 .sd-audit-row{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;padding:4px 0;border-bottom:1px dashed var(--line);font-size:12px;color:var(--muted)}
 .sd-audit-row:last-child{border-bottom:0}
 .sd-audit-sep{color:var(--faint)}
@@ -80,7 +77,6 @@
       <div class="sd-wrap">
         <a id="src-detail-back" class="btn btn-ghost" href="sources.html">{{t "sources.v4.back"}}</a>
         <h2 id="src-detail-name" class="page-title sd-wrap">{{t "source_detail.title"}}</h2>
-        <p class="page-sub">{{t "source_detail.sub"}}</p>
       </div>
       <div class="page-actions sd-actions">
         <button type="button" id="src-detail-edit" class="btn hidden">{{t "sources.v4.edit"}}</button>
@@ -91,7 +87,7 @@
     <div id="src-detail-state" class="sd-loading" aria-live="polite">{{t "sources.v4.loading"}}</div>
 
     <!-- 内容块（[data-sec] 由脚本填）+ 原始 YAML 折叠块 -->
-    <div id="src-detail-body" class="card card-pad sd-body hidden"></div>
+    <div id="src-detail-body" class="sd-body hidden"></div>
   </div>
 </div>
 
@@ -135,7 +131,6 @@ const $ = (id) => document.getElementById(id);
 A.mountLayout({
   active: "sources",
   title: t("source_detail.title"),
-  subtitle: t("source_detail.sub"),
 });
 
 /* 「编辑源」= 就地弹层（与列表页共用 web/source-editor.js），不离开本页。
@@ -309,7 +304,7 @@ const traceHref = (res, uid) => {
 function section(titleText, wire) {
   const s = el("div", { class: "sd-sec" });
   if (wire) s.setAttribute("data-sec", wire);
-  s.append(txt("div", "sd-sec-title", titleText));
+  s.append(txt("h3", "sd-sec-title", titleText));
   return s;
 }
 /* 值默认按「服务端原文」渲染（rawText）；`plain` 给已经是本地化文案的值用，
@@ -946,13 +941,12 @@ function render(res) {
   const gSec = section(t("sources.v4.graph", "下游配置图"), "graph"); // 拓扑：源 → targets 能力 → 下游 next 展开
   const gHost = el("div", { class: "source-graph" });
   gHost.id = "src-detail-graph";
-  gSec.append(gHost, txt("p", "field-hint", t("sources.v4.graph_hint", "图只展示能力引用，不代表执行状态。")));
+  gSec.append(gHost);
   body.append(gSec);
   void drawGraph(m.name, res, gHost);
 
   /* ---------- 近期回执：既有 events 端点的 source 过滤 ---------- */
   const rSec = section(t("source_detail.recent", "近期回执"), "recent");
-  rSec.append(txt("p", "field-hint", t("source_detail.recent_hint", "最近 20 条事件（按 source 过滤）；接收成功不代表任务执行成功。")));
   const rows = el("div", { class: "sd-rows" });
   rows.id = "src-detail-recent";
   rSec.append(rows);

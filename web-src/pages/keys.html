@@ -287,59 +287,16 @@
         color: var(--pill-warn-fg);
       }
 
-      /* ---- 安全实践 ---- */
-      .kx-note {
-        display: flex;
-        align-items: flex-start;
-        gap: 14px;
-      }
-      .kx-note-icon {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        width: 36px;
-        height: 36px;
-        flex-shrink: 0;
-        border-radius: var(--r-md);
-        background: var(--warn-soft);
-        color: var(--pill-warn-fg);
-      }
-      .kx-note-body {
-        min-width: 0;
-      }
-      .kx-tips {
-        display: flex;
-        flex-direction: column;
-        gap: 4px;
-        margin: 8px 0 0;
-        padding: 0;
-        list-style: none;
-        font-size: 12.5px;
-        line-height: 1.6;
-        color: var(--muted);
-      }
-      .kx-tips b {
-        font-weight: 500;
-        color: var(--text);
-      }
     </style>
 {{end}}
 
 {{define "content"}}
 <div id="page-main">
   <div class="page">
-    <!-- 页头：标题 + 一句说明 + 页级动作。内容里不出现 h1（顶栏那个是全站唯一的 h1）。
-         副标题类全页只出现这一次，mountLayout 检测到它就不再重复画顶栏副标题。 -->
+    <!-- 页头：标题 + 页级动作。内容里不出现 h1（顶栏那个是全站唯一的 h1）。 -->
     <div class="page-head">
       <div class="min-w-0">
         <h2 class="page-title">{{t "keys.title"}}</h2>
-        <!-- #385：副标题在 390 下原本折成 4 行（~168px 页头），把第一行 Key 挤到
-             587px。这里只留「Agent 用哪条接口上报」这一句（≤2 行），
-             安全提示（只展示一次 / 只存哈希）本来就在下方「Key 的安全实践」卡里
-             逐条写着，不是丢失而是去重；悬停仍能看到被收起的整句。 -->
-        <p class="page-sub" title="{{t "keys.desc_tip"}}">
-          {{t "keys.desc_prefix"}}<code class="kx-inline-code">POST /v1/namespaces/{namespace}/events</code>{{t "keys.desc_suffix"}}
-        </p>
       </div>
       <div class="page-actions">
         <a href="cli-auth.html" class="btn btn-ghost">
@@ -478,42 +435,6 @@
       <div id="keys-error" class="card hidden"></div>
     </section>
 
-    <!-- 安全实践 -->
-    <section class="card card-pad">
-      <div class="kx-note">
-        <span class="kx-note-icon">
-          <svg
-            class="kx-ico"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
-            <line x1="12" y1="9" x2="12" y2="13" />
-            <line x1="12" y1="17" x2="12.01" y2="17" />
-          </svg>
-        </span>
-        <div class="kx-note-body">
-          <div class="card-title">{{t "keys.security.title"}}</div>
-          <ul class="kx-tips">
-            <li>
-              · {{t "keys.security.point1_prefix"}}<b>{{t "keys.security.point1_highlight"}}</b>{{t "keys.security.point1_suffix"}}
-            </li>
-            <li>
-              · {{t "keys.security.point2_prefix"}}<b>{{t "keys.security.point2_highlight"}}</b>{{t "keys.security.point2_suffix"}}
-            </li>
-            <li>
-              · {{t "keys.security.point3_prefix"}}<b>{{t "keys.security.point3_highlight"}}</b>{{t "keys.security.point3_suffix"}}
-            </li>
-            <li>· {{t "keys.security.point4"}}</li>
-          </ul>
-        </div>
-      </div>
-    </section>
   </div>
 </div>
 
@@ -1145,7 +1066,6 @@
         active: "keys",
         scopeLevel: "deployment",
         title: t("keys.title", "API Keys"),
-        subtitle: t("keys.subtitle", "Agent 用它上报通知"),
       });
       /* #377：搜索只在已加载的页上本地过滤；加载更多翻下一页。 */
       $("keys-search").addEventListener("input", (event) => {

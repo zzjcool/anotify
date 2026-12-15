@@ -7,10 +7,9 @@
      ui_shift 的 #384 门禁把「主内容需要横滚才能读」判为失败。行 + 自动换行的
      chip 在窄屏自然折成两行，信息一个不少。 */
   .nsl-list { display: grid; min-width: 0; }
-  .nsl-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 4px; border-top: 1px solid var(--line); min-width: 0; }
-  .nsl-row:first-child { border-top: 0; }
+  .nsl-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 4px; min-width: 0; }
   .nsl-row:hover { background: var(--surface-2); }
-  .nsl-main { display: grid; gap: 10px; padding: 14px 16px; color: inherit; text-decoration: none; min-width: 0; }
+  .nsl-main { display: grid; gap: 10px; padding: 16px; color: inherit; text-decoration: none; min-width: 0; }
   .nsl-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; }
   .nsl-name { color: var(--text); font-weight: 600; }
   .nsl-sub { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
@@ -27,7 +26,7 @@
 {{define "content"}}
 <div id="page-main"><div class="page c2-stack">
   <div class="page-head">
-    <div class="min-w-0"><h2 class="page-title">{{t "namespaces.v4.title"}}</h2><p class="page-sub">{{t "namespaces.v4.subtitle"}}</p></div>
+    <div class="min-w-0"><h2 class="page-title">{{t "namespaces.v4.title"}}</h2></div>
     <div class="page-actions">
       <button id="ns-create" class="btn btn-primary" type="button" data-palette-create>{{t "namespaces.v4.create"}}</button>
       <button id="ns-refresh" class="btn btn-ghost" type="button" data-palette-refresh>{{t "namespaces.v4.refresh"}}</button>
@@ -64,7 +63,7 @@
 <script>
 (() => {
   const A = Anotify, $ = id => document.getElementById(id), t = (key, vars, fallback) => A.t('namespaces.v4.' + key, vars, fallback), NL = window.AnotifyNamespaceList;
-  A.mountLayout({ active: 'namespaces', title: t('title'), subtitle: t('subtitle'), scopeLevel: 'deployment' }); // #573：列表本身是部署级的 ⇒ 侧栏给静态徽标，不再给点了什么都不变的切换器
+  A.mountLayout({ active: 'namespaces', title: t('title'), scopeLevel: 'deployment' }); // #573：列表本身是部署级的 ⇒ 侧栏给静态徽标，不再给点了什么都不变的切换器
   const make = (tag, cls, text) => { const el = document.createElement(tag); if (cls) el.className = cls; if (text != null) el.textContent = text; return el; };
   const NS_SKEL = Array.from($('ns-list').children);
   const NS_EMPTY_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h7l2 3h9v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3 7V5a2 2 0 0 1 2-2h4l2 2"/></svg>';

@@ -194,6 +194,9 @@ func TestSchemaBaselineCapabilityColumns(t *testing.T) {
 		"task_log_tails": {
 			"task_id", "attempt", "node_id", "lines", "truncated", "byte_size", "stored_at",
 		},
+		"task_joins": {
+			"parent_task_id", "namespace_id", "trace_id", "policy", "to_ref", "created_at", "settled_at", "join_task_id", "scope",
+		},
 		"task_artifact_objects":   {"id", "created_at", "expired_at", "purged_at"},
 		"task_artifact_uploads":   {"id", "task_id", "attempt", "path", "sha256", "size", "object_id", "expires_at"},
 		"task_artifact_manifests": {"task_id", "attempt", "namespace_id", "capability_id", "path", "sha256", "size", "object_id", "published_at", "expires_at", "expired_at", "result_ref"},
@@ -642,15 +645,15 @@ func TestSchemaBaselineLayoutMarkerIsSeparateFromLedger(t *testing.T) {
 	if got := rawUserVersion(t, path); got != 4 {
 		t.Fatalf("新库 PRAGMA user_version = %d, want 4（v4 布局格式标记）", got)
 	}
-	if v, err := db.SchemaVersion(); err != nil || v != 37 {
-		t.Fatalf("SchemaVersion = %d, %v; want 37（记账 = 块数，不是布局标记）", v, err)
+	if v, err := db.SchemaVersion(); err != nil || v != 38 {
+		t.Fatalf("SchemaVersion = %d, %v; want 38（记账 = 块数，不是布局标记）", v, err)
 	}
 	var n int
 	if err := db.QueryRow(`SELECT count(*) FROM schema_version`).Scan(&n); err != nil {
 		t.Fatalf("count schema_version: %v", err)
 	}
-	if n != 37 {
-		t.Fatalf("schema_version 行数 = %d, want 37（每块一行账：baseline、release、卸载标记、包版本历史、router 结局表、轮询状态、依赖索引、安装时快照、凭据审计、手动拉取审计、复原审计、保留期表达式索引、能力引用列索引、产物对象回收索引、产物上传按 task 索引、派发过期拒绝计数、节点授权回填、任务重跑关系、终态后置动作标记、补偿尝试计数与终态锚点、源业务并发键、会话凭据哈希、轮询租约、扇入屏障、attempt 时间类型、在途预算回填、cli_auth 授权请求方上下文、重跑边索引、节点排空意图拆列、尾段日志快照、节点进程管理器列、凭据授权集合、凭据审计动作（授权集合变更）、零因子自举标记、事件保留期索引（#953）、任务相位/等待原因值域触发器（#940）、会话过期索引（#955））", n)
+	if n != 38 {
+		t.Fatalf("schema_version 行数 = %d, want 38（每块一行账：baseline、release、卸载标记、包版本历史、router 结局表、轮询状态、依赖索引、安装时快照、凭据审计、手动拉取审计、复原审计、保留期表达式索引、能力引用列索引、产物对象回收索引、产物上传按 task 索引、派发过期拒绝计数、节点授权回填、任务重跑关系、终态后置动作标记、补偿尝试计数与终态锚点、源业务并发键、会话凭据哈希、轮询租约、扇入屏障、attempt 时间类型、在途预算回填、cli_auth 授权请求方上下文、重跑边索引、节点排空意图拆列、尾段日志快照、节点进程管理器列、凭据授权集合、凭据审计动作（授权集合变更）、零因子自举标记、事件保留期索引（#953）、任务相位/等待原因值域触发器（#940）、会话过期索引（#955）、扇入范围列（#1241））", n)
 	}
 }
 

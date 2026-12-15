@@ -124,23 +124,6 @@ body {
 	height: 18px;
 	flex: none;
 }
-/* #1118：字号与分隔间距用 em（折叠态父级 font-size:0 会一并收掉）；侧栏 264px 与抽屉同宽，放不下就折行。 */
-.side-link-hint {
-	flex: 0 1 auto;
-	min-width: 0;
-	font-size: 0.85em;
-	font-weight: 400;
-	color: var(--faint);
-	white-space: normal;
-	overflow-wrap: break-word;
-}
-.side-link-hint::before {
-	content: "·";
-	margin-inline-end: 0.36em;
-}
-.side-link:hover .side-link-hint {
-	color: var(--muted);
-}
 .side-link:hover {
 	color: var(--text);
 	background: var(--surface-2);
@@ -1791,27 +1774,6 @@ html.flograph-fullscreen-open body {
       .wf-row:hover {
         background: var(--surface-2);
       }
-      .wf-name {
-        flex: 0 0 13rem;
-        min-width: 0;
-        display: flex;
-        align-items: center;
-        gap: 0.3rem;
-        overflow: hidden;
-        white-space: nowrap;
-        text-overflow: ellipsis;
-        cursor: default;
-      }
-      .wf-name .cap {
-        color: var(--text);
-        overflow: hidden;
-        text-overflow: ellipsis;
-      }
-      .wf-name .meta {
-        color: var(--faint);
-        font-size: 0.62rem;
-        flex-shrink: 0;
-      }
       .wf-track {
         flex: 1 1 auto;
         position: relative;
@@ -1975,18 +1937,6 @@ html.flograph-fullscreen-open body {
 	color: var(--faint);
 	font-family: var(--font-mono);
 }
-.pb-desc {
-	font-size: 12px;
-	line-height: 1.6;
-	color: var(--muted);
-}
-.pb-meta {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 10px;
-	font-size: 11px;
-	color: var(--faint);
-}
 .pb-bar {
 	height: 4px;
 	border-radius: var(--r-full);
@@ -2058,11 +2008,6 @@ html.flograph-fullscreen-open body {
 .chk-title {
 	font-size: 13px;
 	color: var(--text);
-	line-height: 1.5;
-}
-.chk-sub {
-	font-size: 11px;
-	color: var(--muted);
 	line-height: 1.5;
 }
 .chk-act {
@@ -2495,20 +2440,13 @@ a.side-link svg {
 	backdrop-filter: blur(12px);
 	z-index: var(--z-header);
 }
-.app-topbar-sub {
-	font-size: 12px;
-	line-height: 1.4;
-	color: var(--muted);
-}
-/* ---------- 顶栏标题与上下文（E-4）----------
- * 顶栏 h1 就是**页面名**（o.title，与内容区 .page-title 同一句），
- * 「分组 · 命名空间」降级成它下面的一行 div：
+/* ---------- 顶栏标题与范围（E-4）----------
+ * 顶栏 h1 就是**页面名**（o.title，与内容区 .page-title 同一句）：
  *   .app-topbar-title    通知接收 / 总览        ← 15px / 600，单行，超长省略
- *   .app-topbar-context  工作台 · #default     ← 12px 弱化的一行上下文
- *   .app-topbar-group    工作台 / 资源 / 账户  ← 11px uppercase 弱化
+ *   .app-topbar-context  只放范围（#default / 全部命名空间 / 全部署通用）
  *   .app-topbar-scope    #default              ← 12px / 600，与侧栏切换器同一个 #
  * 内容区 28px 的 .page-title 仍是主标题；顶栏这份字号刻意更小（15px），同一句
- * 文字不抢注意力。标题 20px + 上下文 16px 仍在 --topbar-h 以内，高度不变。 */
+ * 文字不抢注意力。标题 20px + 范围 16px 仍在 --topbar-h 以内，高度不变。 */
 .app-topbar-title {
 	display: block;
 	min-width: 0;
@@ -2533,23 +2471,8 @@ a.side-link svg {
 	line-height: 16px;
 	color: var(--muted);
 }
-.app-topbar-group {
-	font-size: 11px;
-	font-weight: 600;
-	letter-spacing: 0.1em;
-	text-transform: uppercase;
-	color: var(--faint);
-	white-space: nowrap;
-}
-.app-topbar-sep {
-	color: var(--line-strong);
-	font-size: 12px;
-	line-height: 1;
-	user-select: none;
-}
 .app-topbar-scope {
-	/* 上下文行里的命名空间：12px / 600 / 主文字色。分组名是 11px faint，
-	 * 两层信息有明确主次（否则整行读起来像占位符）。 */
+	/* 范围行里的命名空间：12px / 600 / 主文字色。 */
 	font-size: 12px;
 	font-weight: 600;
 	letter-spacing: -0.01em;
@@ -2563,15 +2486,10 @@ a.side-link svg {
 .app-topbar-context .scope-badge {
 	margin-left: 0;
 }
-/* 窄屏：分组名先退（命名空间比“这页属于哪个分组”更关键），
- * 否则 390 宽下 汉堡 + 分组 + 命名空间 + 三个图标会互相挤（SH-5）。 */
+/* 窄屏：范围行只赌命名空间，否则 390 宽下 汉堡 + 命名空间 + 三个图标会互相挤（SH-5）。 */
 @media (max-width: 479px) {
 	.app-topbar-title {
 		font-size: 14px;
-	}
-	.app-topbar-group,
-	.app-topbar-sep {
-		display: none;
 	}
 	.app-topbar-scope {
 		max-width: 14ch;
@@ -2709,12 +2627,6 @@ a.side-link svg {
 	letter-spacing: -0.02em;
 	color: var(--text);
 }
-.page-sub {
-	margin-top: 6px;
-	font-size: 13px;
-	line-height: 1.6;
-	color: var(--muted);
-}
 .page-actions {
 	display: flex;
 	flex-wrap: wrap;
@@ -2773,6 +2685,78 @@ a.side-link svg {
 	align-items: center;
 	gap: 8px;
 	flex-wrap: wrap;
+}
+.devf {
+	margin-top: 12px;
+	min-width: 0;
+}
+.devf > summary {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 6px 0;
+	font-size: 12px;
+	line-height: 1.5;
+	color: var(--muted);
+	cursor: pointer;
+	list-style: none;
+}
+.devf > summary::-webkit-details-marker {
+	display: none;
+}
+.devf > summary::before {
+	content: "▸";
+	color: var(--faint);
+	font-size: 11px;
+}
+.devf[open] > summary::before {
+	content: "▾";
+}
+.devf > summary:hover {
+	color: var(--text);
+}
+.devf-hint {
+	margin-left: auto;
+	font-size: 11px;
+	font-weight: 400;
+	color: var(--faint);
+}
+.devf-body {
+	display: grid;
+	gap: 10px;
+	padding: 0 0 0 14px;
+	min-width: 0;
+}
+.devf-kv {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+	gap: 10px 18px;
+	margin: 0;
+}
+.devf-pair {
+	display: grid;
+	gap: 2px;
+	min-width: 0;
+}
+.devf-k {
+	font-family: var(--font-mono);
+	font-size: 11px;
+	line-height: 1.4;
+	color: var(--faint);
+}
+.devf-v {
+	margin: 0;
+	font-family: var(--font-mono);
+	font-size: 12px;
+	line-height: 1.5;
+	color: var(--text);
+	overflow-wrap: anywhere;
+	font-variant-numeric: tabular-nums;
+}
+.devf-foot {
+	display: flex;
+	align-items: center;
+	gap: 8px;
 }
 
 /* ---------- 统计卡 ---------- */
@@ -3322,7 +3306,6 @@ button.cause-report-item:focus-visible .cause-report-field {
  *     <input type="file" class="file-drop-input" multiple>
  *     <span class="file-drop-icon" aria-hidden="true">…SVG…</span>
  *     <span class="file-drop-text">拖入文件，或点击选择</span>
- *     <span class="file-drop-hint">支持 .yaml / .json，单个 ≤ 1MB</span>
  *     <span class="file-drop-name">未选择文件</span>
  *   </label>
  *
@@ -3392,11 +3375,6 @@ button.cause-report-item:focus-visible .cause-report-field {
 	font-size: 13px;
 	line-height: 1.5;
 	color: var(--text);
-}
-.file-drop-hint {
-	font-size: 11px;
-	line-height: 1.5;
-	color: var(--faint);
 }
 /* 已选文件名：空态弱、选中后提亮（页面切 .is-set 或直接写文字均可） */
 .file-drop-name {
@@ -4025,15 +4003,10 @@ button.palette-item:hover {
 	gap: 12px;
 	min-width: 0;
 	min-height: 56px;
-	padding: 8px 14px;
-	border-bottom: 1px solid var(--line);
+	padding: 16px 14px;
 	transition:
 		background var(--dur-fast) var(--ease),
 		transform var(--dur-fast) var(--ease);
-}
-.list-row:last-child,
-.notif-row:last-child {
-	border-bottom: 0;
 }
 .list-row:hover,
 .notif-row:hover {
@@ -4391,13 +4364,6 @@ html.theme-switching *::after {
 /* ============================================================================
    断点（1280 / 1024 / 640 三档；极窄 479 与图表 HUD 760 为遗留，见文件头）
    ============================================================================ */
-/* 顶栏副标题在 1280 以下隐藏（窄屏位置留给标题与操作） */
-@media (max-width: 1279.98px) {
-	.app-topbar-sub {
-		display: none;
-	}
-}
-
 /* 平板及以下：侧栏改抽屉（宽度仍是展开宽度，不跟折叠变量缩） */
 @media (max-width: 1023.98px) {
 	.app-sidebar {
@@ -4761,11 +4727,6 @@ html.theme-switching *::after {
 	flex-direction: column;
 	height: 100%;
 }
-.card-foot {
-	margin-top: auto;
-	padding-top: 12px;
-	border-top: 1px solid var(--line);
-}
 
 /* 表格底栏（分页 / 计数）：贴在 .table-wrap 之后的一条 11px 辅助行 */
 .table-foot {
@@ -4966,6 +4927,17 @@ html.theme-switching *::after {
 	border: 0;
 	border-radius: 0;
 	background: var(--surface-1);
+}
+.card .flograph--silk:not(.is-fullscreen) {
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	box-shadow: none;
+}
+.card .flograph--silk:not(.is-fullscreen) .flograph-bar {
+	padding: 0;
+	border-bottom: 0;
+	background: transparent;
 }
 /* 全屏占位符：宽高由 JS 内联（撑住原位置），这里只把圆角对齐 silk 外壳 */
 .flograph--silk .flograph-placeholder {

@@ -56,6 +56,26 @@ install 只**新建**缺失的能力/源；同名的已存在对象一律复用�
 - 只想改这一处：`PATCH /v1/namespaces/{ns}/sources/{name}`（源没有 PUT，PUT 一律 404）
 - 想整份对齐：先 `uninstall` 再 `install`（会重建该 release 拥有的对象）
 
+这条也适用于调超时 value（见下一节）：改了 `implementTimeoutSec` / `fixTimeoutSec` 后重装，
+能力正文（`timeoutSec`）变了，回执是 `upgraded`（同名新版本 `max+1`，旧版本保留、裸名引用
+自动跟到新版本），**不是** `skipped`；只有同名同内容才是 `skipped`。改 `timeoutSec` 不能走
+能力 PATCH：`PATCH /v1/namespaces/{ns}/capabilities/{name}` 只放行 `spec.next` / `spec.join` /
+`metadata.displayName`，带 `spec.lifecycle.timeoutSec` 会返回 400 `immutable_field`；
+调整超时必须改 values 后重装生成新版本（或提交新版本），不能原地改。
+
+## 超时调参（`values.implementTimeoutSec` / `values.fixTimeoutSec`）
+
+`implement-*`（12 个）与 `fix` 的 `lifecycle.timeoutSec` 不再写死在能力 YAML 里（#1238）：
+
+| value | 默认 | 作用能力 | 校验 |
+| --- | --- | --- | --- |
+| `implementTimeoutSec` | 7200（2h） | 12 个 `implement-*` | 整数 1..86400（平台 `MaxTimeoutSec`），非法值装包期 400 `values_invalid` |
+| `fixTimeoutSec` | 7200（2h） | `fix` | 同上 |
+
+`review` 固定 5400（90m）。`idleTimeoutSec` 不随墙钟调大：`implement-*` / `fix` 仍是 1800
+（无进展 30 min 判 `no_progress`），是挂死的唯一防线。`timeoutSec: 0` 的平台语义是
+「不设本地执行超时」，本包 schema 的 minimum 是 1，装包期就会拒绝 0，不会静默降级。
+
 ## 派发：单模块走模块 agent，跨模块走全局 agent
 
 triage 产出 `area`（主模块）与 `areas`（全部涉及），**路由由脚本决定**：
@@ -69,6 +89,22 @@ triage 产出 `area`（主模块）与 `areas`（全部涉及），**路由由�
 mux 表）上的改动彼此看不见，review 也收敛不到一起。`cross` 与其它模块一样登记在
 `modules.json` 与 `AGENTS.md` §0 索引表里，`defaultArea` 指向它。
 理由在下一节——同一份 values 对所有节点生效，而各机器的路径本来就不同。
+
+## 体量体检：`scope=single | split`（#1240）
+
+triage 除了判断成立与模块，还判这条 issue **能不能一次做完**（判据是「有几处需要各写各的逻辑」，
+不是文件数）：整层删除 / 全站机械铺开 → `single`（例 #1220：38 文件 21 页 4 locale 的 `.page-sub`
+整层删除 40 分钟一次过）；点名 ≥2 个页面/组件且每处都有自己的 JS/CSS/守卫 → `split`（例 #1224：
+4 页各有各的 JS/CSS/守卫跑满 90 分钟被杀，拆 3 条 53/14/12 分钟全部收完）。`scope` 缺省按 `single` 走。
+
+* `scope=single`：照旧 `triage → implement-<area> → review ⇄ fix → record`。
+* `scope=split`：triage 按每个 part 的 `key` 扇出 N 条 `implement-<area>`，各带 `scope` 与
+  `findings`（这一支的范围说明）；分支名 `pi-subagent/issue-$issue-$area-<scope>-r$round`；
+  triage 声明 `spec.join: {policy: all_settled, scope: subtree, to: record}`，
+  等这 N 支的**整棵子树**终态后平台派聚合 `record`（`params.join`）。
+* 分支 PR 只写 `Refs #N`（不写 `Fixes`，否则第一支合并就把 issue 关了）；聚合 `record` 从
+  join 成员的产物（`00-issue-*.txt` / `01-pr-*.txt`）汇总各 PR 状态，全部分支成功就评论并
+  `gh issue close`，有分支未成功则只评论不关单。`join.count=1`（single 路径的静态屏障）安静跳过。
 
 ## 环是真的，就在图上
 
@@ -89,7 +125,7 @@ mux 表）上的改动彼此看不见，review 也收敛不到一起。`cross` �
 
 ```
 $ANOTIFY_ARTIFACT_DIR/agent-verdict.json
-triage     {"valid": true|false, "reason": "..."}
+triage     {"valid": true|false, "reason": "...", "scope": "single|split", "split": [{"key": "...", "title": "...", "files": ["..."], "why": "..."}]}
 implement  {"ok": true|false, "pr": "...", "branch": "...", "reason": "..."}
 review     {"approved": true|false, "findings": "逐条；通过写空串"}
 fix        {"ok": true|false, "reason": "..."}
@@ -167,24 +203,29 @@ curl -fsS -X PATCH "$SERVER/v1/nodes/host-ws" -b "$COOKIE" \
 `run.sh` 就会落进用户的 git 检出、并参与 `git status`——而这条链的 agent 正是在这个仓库里
 提 PR。所以保持"默认临时目录 + 脚本自己 `cd "$REPO_DIR"`"，目录来源还是一个值。
 
-## 同一仓库的写执行互斥（`concurrency.locks`）
+## 节点侧不互斥（`concurrency.locks` 已删，见 #1242）
 
-`concurrency.maxPerNode` 只按**能力名**限流：`triage` / `implement` / `review` / `fix` 是四个
-不同的名字，却都对同一个 `REPO_DIR` 下手。所以这条链自带一把**节点级命名资源锁**（#808）：
-锁以**资源名**为判据，与声明它的能力叫什么无关。
+`triage` / `implement-*` / `review` / `fix` 不再声明节点级资源锁：每个任务都在自己的
+`mktemp` worktree 里干活、各自开分支与 PR（`scope=split` 时分支名带 `scope`，
+同一 issue 的 N 支是 `pi-subagent/issue-$issue-$area-<scope>-r$round`）。不同 issue、
+同一 issue 的不同 `scope` 都可以在同一节点同一 `REPO_DIR` 上直接并行，不会因为互斥
+停在 `waiting_for_slot`；冲突留到合并时解（#1243）。并发 `git worktree add` / `worktree remove`
+撞 `.git/*.lock` 时会退避重试一次，最终失败会把 git stderr 打出来。
 
-| 能力 | `concurrency.locks` | 为什么 |
-| --- | --- | --- |
-| `triage` | `repo:$(vars.REPO_DIR)` · `mode: shared` | 只读地看这个仓库 |
-| `implement` | `repo:$(vars.REPO_DIR)` | 建分支、reset、提交（写） |
-| `review` | `repo:$(vars.REPO_DIR)` · `mode: shared` | 读代码 + `gh pr view`，不改工作区 |
-| `fix` | `repo:$(vars.REPO_DIR)` | 追加提交（写） |
+`concurrency.maxPerNode: 4` 仍保留：那是按**能力名**限流（同名能力在单节点最多并发 4 个），
+不是仓库级互斥；`triage` / `implement` / `review` / `fix` 是四个不同的能力名，各计各的额度。
 
-同名时**任一方是写锁就互斥**，两个读锁可并发；不同 `REPO_DIR` 的项目照旧并行（锁名展开
-成不同字符串）。被锁挡住的那次执行不消耗 attempt：节点不 accept（`slot_unavailable`），
-任务停在 `waiting_for_slot`，按锁那一档退避重试。省略 `mode` 就是 `exclusive`；
-`name` 里的 `$(vars.NAME)` 必须写进 `spec.requires.values`（这里是 `vars.REPO_DIR`，
-上面那一节已经要求了），写漏了是 `undeclared_need`。
+防重复投递只有一条防线，在 `issue-fix-hook` 源的 target 上，**不要删**：
+
+```yaml
+concurrency:
+  key: 'issue-$(payload.issue)'
+  policy: skip
+```
+
+同一 issue 的投递只展开成同一个 `concurrency.key`（`issue-N`），在飞时再次投递按
+`policy: skip` 剪掉、不建第二条任务。删掉它，重复投递就会真的再跑一遍整条链
+（重复投递不是重试，没有这一层去重就会各开一条修复线）。
 
 ## 失败语义（重要）
 
@@ -242,14 +283,23 @@ resume:
 
 ## 已知边界
 
-1. **`timeoutSec` 是整任务上限**：triage 1800s、implement/review/fix 3600s。agent 跑太久会被杀，
-   现场留在 `agent.log` —— 这时应当改小任务范围，而不是调大超时。
+1. **`timeoutSec` 是整任务上限**：triage 1800s；`implement-*` / `fix` 默认 7200s（可由
+   `values.implementTimeoutSec` / `values.fixTimeoutSec` 调整，范围 1..86400）；review 5400s；
+   record 5400s。同链其它：`release-fix` 7200s、`nightly-check` 5400s、`nightly-fix` 3600s
+   （本次不动）。`implement-*` / `fix` 另有 `idleTimeoutSec: 1800`（无进展判 `no_progress`），
+   `review` 是 900；`timeoutSec: 0` 的平台语义是「不设本地超时」，平台硬上限 86400。
+   这套数字是 2026-12-14 本批 8 次实测（#1237 / #1238）定的：implement 成功 12–53 min
+   （另一次 90 min 超时）、review 6–38 min、fix 6–21 min；下次再调要有新的实测依据。
+   agent 跑太久会被杀，现场留在 `agent.log` —— 这时应当改小任务范围，而不是调大超时。
+   `record` 收到 `interrupted` + `timeout`/`no_progress` 时，issue 评论会带上这条「拆小范围再投」
+   的下一步，但不附失败任务的最后动作：失败 attempt 的 `$ANOTIFY_ARTIFACT_DIR` 是每 attempt 独立
+   的 0700 目录，兜底派发的 `record` 拿不到它（#1239）。
 2. **同一分支上追加提交**：`fix` 不 force push；如果 agent 硬推了共享分支，那是它违约，
    review 里要抓（这也是 review 能力存在的理由之一）。
-3. **同一仓库的并发写已经互斥，但同一 issue 仍可能被并行处理**：`concurrency.locks`
-   保证 `implement`/`fix` 不会同时改同一个 `REPO_DIR`（上一节），但两次投递的 `triage`
-   是读锁、可以并发，于是可能各自开出一条修复线。要防是**业务层**的事：串行触发，
-   或者在上游按 issue 号去重。
+3. **同一 issue 的 split 分支按 `scope` 故意并行**：同一 issue 的 N 支各开各的分支/PR，
+   节点侧不再有 `concurrency.locks` 排队（#1242），冲突留到合并时解（#1243）；
+   两次投递的 `triage` 也可并发，各自开出一条修复线。防重复投递靠源上的
+   `concurrency.key: issue-$(payload.issue)` + `policy: skip`（见上节），别删它。
 4. **`roundLimit` 是保留字段**：当前固定三轮（`review` 里 `round -lt 3` 就回 `fix`）。要再放宽
    就改这一处常量并把 `docs/reports` 里的时长数据重新测一遍 —— 环展开的代价是显式的，
    写在包结构里而不是藏在一个参数后面。

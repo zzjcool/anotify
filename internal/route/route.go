@@ -86,6 +86,7 @@ type Target struct {
 type JoinDecl struct {
 	Policy string
 	ToRef  string
+	Scope  string
 }
 
 // Plan 是一次触发/emit 的完整解析结果。
@@ -405,7 +406,7 @@ func (r *Router) planFromEmit(ctx context.Context, parent *store.Task, to string
 	}
 	plan := &Plan{NamespaceID: parent.NamespaceID, TraceID: parent.TraceID}
 	if decl := parentCap.Spec.Join; decl != nil {
-		plan.Join = &JoinDecl{Policy: decl.Policy, ToRef: decl.To}
+		plan.Join = &JoinDecl{Policy: decl.Policy, ToRef: decl.To, Scope: decl.Scope}
 	}
 	if prune, perr := r.checkBudgetWithin(ctx, parent.NamespaceID, parent.TraceID, parent.ID, quota); perr != nil {
 		return nil, perr

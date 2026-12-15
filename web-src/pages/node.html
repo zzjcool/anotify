@@ -45,20 +45,6 @@
   /* #576：无参 / 404 不再用本页私有空态，统一走共享的 .empty 组件（A.notFoundState）。 */
   /* 左栅比右栅矮时不要被拉高到等高 */
   .nd-grid-top { align-items: start; }
-  /* ---------- #374：开发者信息折叠（内部协议字段不上首屏，一个都不删）---------- */
-  .devf { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-1); margin-top: 12px; min-width: 0; }
-  .devf > summary { display: flex; align-items: center; gap: 6px; padding: 8px 12px; font-size: 12px; line-height: 1.5; color: var(--muted); cursor: pointer; list-style: none; }
-  .devf > summary::-webkit-details-marker { display: none; }
-  .devf > summary::before { content: "▸"; color: var(--faint); font-size: 11px; }
-  .devf[open] > summary::before { content: "▾"; }
-  .devf > summary:hover { color: var(--text); }
-  .devf-hint { margin-left: auto; font-size: 11px; font-weight: 400; color: var(--faint); }
-  .devf-body { display: grid; gap: 10px; padding: 0 12px 12px; min-width: 0; }
-  .devf-kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 10px 18px; margin: 0; }
-  .devf-pair { display: grid; gap: 2px; min-width: 0; }
-  .devf-k { font-family: var(--font-mono); font-size: 11px; line-height: 1.4; color: var(--faint); }
-  .devf-v { margin: 0; font-family: var(--font-mono); font-size: 12px; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-  .devf-foot { display: flex; align-items: center; gap: 8px; }
   /* #375：配置摘要（结构化） */
   .nd-sum { display: grid; gap: 6px; margin-top: 10px; min-width: 0; }
   .nd-sum-k { font-size: 11px; line-height: 1.4; color: var(--faint); }
@@ -75,24 +61,25 @@
   .nd-upg-step[data-state="failed"] .nd-upg-mark { background: var(--error); color: var(--surface-1); }
   .nd-upg-at { font-size: 11.5px; color: var(--faint); font-variant-numeric: tabular-nums; }
   .nd-slot-head { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
-  /* 已部署能力行：能力名 + 状态徽章（digest 指纹进开发者信息） */
-  .nd-dep { align-items: center; gap: 8px; }
+  .nd-dep { overflow-wrap: anywhere; }
   .nd-dep-name { font-family: var(--font-mono); font-size: 12.5px; color: var(--text); overflow-wrap: anywhere; }
+  .nd-dep.is-abnormal { padding-left: 10px; border-left: 2px solid var(--warn); }
+  .nd-dep-state { margin-left: 8px; font-size: 11px; color: var(--pill-warn-fg); }
   /* 配置漂移：不是普通文本，是带周界的警示条 */
-  .nd-drift { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--warn) 42%, transparent); border-radius: var(--r-sm); background: var(--warn-soft); font-size: 12px; line-height: 1.5; color: var(--pill-warn-fg); }
+  .nd-drift { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; padding: 2px 0 2px 10px; border-left: 2px solid var(--warn); font-size: 12px; line-height: 1.5; color: var(--pill-warn-fg); }
   .nd-drift-ico { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; flex: none; border-radius: var(--r-full); background: var(--warn); color: var(--surface-1); font-size: 11px; font-weight: 700; line-height: 1; }
   @media (max-width: 760px) { .c2-grid { grid-template-columns: minmax(0,1fr); } }
   /* ---------- ② Node YAML：唯一的编辑面（读的是服务端原文，写的是同一份文本） ---------- */
   .yd-block { margin-top: 12px; }
   .yd-pre { max-height: 340px; overflow: auto; margin: 0; }
   .yd-errors { margin: 10px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; }
-  .yd-error { display: grid; gap: 2px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--error) 38%, transparent); border-radius: var(--r-sm); background: var(--error-soft); font-size: 12px; line-height: 1.5; color: var(--pill-error-fg); overflow-wrap: anywhere; }
+  .yd-error { display: grid; gap: 2px; padding: 2px 0 2px 10px; border-left: 2px solid var(--error); font-size: 12px; line-height: 1.5; color: var(--pill-error-fg); overflow-wrap: anywhere; }
   .yd-error-field { font-family: var(--font-mono); color: var(--text); }
 </style>
 {{end}}
 {{define "content"}}
 <div id="page-main"><div class="page c2-stack">
-  <div class="page-head"><div class="min-w-0"><h2 class="page-title" id="head-name">{{t "nodes.v4.config"}}</h2><p id="head-sub" class="page-sub">{{t "nodes.v4.node_subtitle"}}</p></div>
+  <div class="page-head"><div class="min-w-0"><h2 class="page-title" id="head-name">{{t "nodes.v4.config"}}</h2></div>
     <div class="page-actions"><a id="node-back" class="btn btn-ghost" href="nodes.html">{{t "nodes.v4.back"}}</a><button id="node-refresh" class="btn btn-ghost" type="button" data-palette-refresh>{{t "nodes.v4.refresh"}}</button></div>
   </div>
   <div id="node-load-state" role="status"></div>
@@ -142,7 +129,6 @@
     </div>
     <section class="card card-pad" id="node-vars-card">
       <div class="card-title">{{t "nodes.v4.vars_table_title"}}</div>
-      <p class="c2-note">{{t "nodes.v4.vars_table_hint"}}</p>
       <p id="node-vars-paused" class="vars-paused" role="status" hidden>{{t "nodes.v4.vars_refresh_paused"}}</p>
       <p id="node-vars-truncated" class="field-hint" hidden></p>
       <div id="node-vars-table"></div>
@@ -157,11 +143,9 @@
     </section>
     <section class="card card-pad">
       <div class="card-title" id="node-ns-title">{{t "nodes.v4.authorized_title"}}</div>
-      <p class="c2-note">{{t "nodes.v4.authorized_note"}}</p>
       <div id="node-authorized" class="nd-sum-chips"></div>
       <div id="node-wildcard-warning" class="nd-drift" role="status" data-wildcard="authorized" hidden></div>
       <div class="card-title">{{t "nodes.v4.effective_title"}}</div>
-      <p class="c2-note">{{t "nodes.v4.effective_hint"}}</p>
       <div id="node-effective-namespaces" class="nd-sum-chips"></div>
       <p id="node-ns-never" class="c2-note" hidden>{{t "nodes.v4.ns_hint"}}</p>
       <div class="c2-actions"><a id="node-open-namespace" class="btn btn-ghost" href="namespaces.html">{{t "nodes.v4.open_namespace"}}</a></div>
@@ -188,7 +172,7 @@
   // IA（#436）：节点是**节点维度**。旧的 `?namespace=` 参数被忽略（书签继续可用），
   // 页面不再请求任何带 ns 上下文的读面。
   let n, nodeId = '', config;
-  A.mountLayout({ active: 'nodes', title: t('config'), subtitle: t('node_subtitle') });
+  A.mountLayout({ active: 'nodes', title: t('config') });
   $('node-back').href = A.listBackHref('nodes.html', 'nodes.html');
   const make = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; };
   const msg = (id, text, error = false) => { $(id).textContent = text; $(id).classList.toggle('is-error', error); };
@@ -299,7 +283,7 @@
   function devFields(id, rows) {
     const box = make('details', 'devf'); if (id) box.id = id;
     const sum = make('summary');
-    sum.append(make('span', null, dev('summary')), make('span', 'devf-hint', dev('hint')));
+    sum.append(make('span', null, dev('summary')));
     const body = make('div', 'devf-body'), dl = make('dl', 'devf-kv');
     for (const [key, value] of rows) {
       const cell = make('div', 'devf-pair');
@@ -661,13 +645,13 @@
       if (!rows.length) $(id).appendChild(make('div', 'c2-note', t('none')));
       const depDev = [];
       for (const x of rows) {
-        const row = make('div', 'c2-row');
-        /* #374：已部署能力首屏只给「能力名 + 状态 + 原因」，digest 指纹（sha256:<64>）进开发者信息 */
+        const row = make('div', 'c2-row nd-dep');
         const cap = x.spec?.capability?.name || x.capability || '—';
-        row.classList.add('nd-dep');
-        const depState = make('span', 'badge badge-neutral', A.codeLabel('deployState', x.state) || t('unknown'));
-        depState.title = A.codeTitle('deployState', x.state) || '';
-        row.append(make('span', 'nd-dep-name', cap), depState);
+        const state = String(x.state || '');
+        row.dataset.state = state;
+        if (state && state !== 'applied') row.classList.add('is-abnormal');
+        row.append(make('span', 'nd-dep-name', cap));
+        if (state && state !== 'applied') row.append(make('span', 'nd-dep-state', A.codeLabel('deployState', state) || state));
         if (x.reason) row.append(make('span', 'c2-note', x.reason));
         depDev.push([cap + ' · digest', x.digest || '']);
         $(id).appendChild(row);
@@ -686,7 +670,9 @@
     if (!TASKS.length) { host.appendChild(make('div', 'c2-note', t('none'))); return; }
     const shown = tasksAll ? TASKS : TASKS.slice(0, TASK_ROWS);
     for (const task of shown) {
-      const row = make('div', 'c2-row'), link = make('a', null, task.metadata.name + ' · ' + (A.codeLabel('phase', task.status.phase) || '—'));
+      const phase = (task.status && task.status.phase) || '';
+      const phaseLabel = phase && phase !== 'succeeded' ? A.codeLabel('phase', phase) : '';
+      const row = make('div', 'c2-row'), link = make('a', null, task.metadata.name + (phaseLabel ? ' · ' + phaseLabel : ''));
       link.href = 'task.html?namespace=' + encodeURIComponent(namespace) + '&id=' + encodeURIComponent(task.metadata.name);
       row.appendChild(link); host.appendChild(row);
     }

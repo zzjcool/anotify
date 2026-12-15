@@ -22,7 +22,6 @@
   <div class="page-head">
     <div class="min-w-0">
       <h2 class="page-title">{{t "orphans.title"}}</h2>
-      <p class="page-sub">{{t "orphans.subtitle"}}</p>
     </div>
     <div class="page-actions">
       <label class="field-label" for="orp-age">{{t "orphans.window"}}</label>
@@ -43,7 +42,6 @@
       <div class="orp-row" aria-hidden="true"><span class="skeleton orp-skel-id"></span><span class="skeleton orp-skel-chip"></span></div>
     </div>
   </section>
-  <p class="orp-note">{{t "orphans.footnote"}}</p>
 </div></div>
 {{end}}
 {{define "script"}}
@@ -58,7 +56,7 @@
       return false;
     }
   })();
-  A.mountLayout({ active: "orphans", title: t("title"), subtitle: t("subtitle"), scopeAll: ALL_NS, scopeAllActive: ALL_NS });
+  A.mountLayout({ active: "orphans", title: t("title"), scopeAll: ALL_NS, scopeAllActive: ALL_NS });
   const make = (tag, cls, text) => {
     const n = document.createElement(tag);
     if (cls) n.className = cls;

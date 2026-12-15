@@ -83,8 +83,8 @@ const GENERATED_JS = /^i18n\.[A-Za-z-]+\.js$/; // 由 sitegen 生成，跳过
 const FLOORS = {
 	files: 28,
 	keys: 2142,
-	refs: 2673,
-	placeholders: 310,
+	refs: 2570,
+	placeholders: 307,
 };
 
 export const UNREFERENCED_MAX = 626;

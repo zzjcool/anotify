@@ -44,7 +44,7 @@
 |---|---|---|
 | `#page-main` | 17 个页面 | 每页恰好一个；`mountLayout` 必需 |
 | `#sidebar` `#sidebar-overlay` `#menu-btn` | `partials.js` | 移动端开合用 `-translate-x-full`/`hidden` 状态类（可增强，不可改名） |
-| `.side-link` + `.active`、`.side-label` | `partials.js` / ui.css | 图标 → 名字文本 →（可选）`.side-link-hint` 释义；名字真源是 `data-label` |
+| `.side-link` + `.active`、`.side-label` | `partials.js` / ui.css | 图标 → 名字文本；名字真源是 `data-label`（释义行 `.side-link-hint` 已按 #1220 删除，不要再加回来） |
 | `#sidebar-username` `#sidebar-avatar` `#topbar-avatar` | `partials.js` | 登录态锚点 |
 | `#scope-switcher` 全套 `.scope-*` + `data-ns-id` + `aria-checked` + role | `partials.js` | 结构/属性不得删改；初始 `hidden` |
 | `#lang-switcher` `#lang-switcher-login [data-lang-list]` `#lang-switcher-data` | layout/partials | 消费后 remove；`[aria-current="true"]` 保留 |
@@ -54,7 +54,7 @@
 | `#notif-list` + `.notif-row` | `index.html` | 错误态 0 行 + 列表内有重试 button |
 | `#ev-list` 事件卡：`<a class="card … cursor-pointer">` + `div.mono.truncate` + 首个 `<code>`=源名 | `events.html` | e2e 用 `document.querySelector('.cursor-pointer')` 点击事件卡，并断言跳转 `trace.html?traceId=`、`.wf-node>0`、`.wf-switch button` ×3、默认图视图 |
 | `#ev-list`、`#ev-list .card div.mono.truncate` | `events.html` | 事件流结构断言 |
-| `#greeting` `#kpi-users` `#current-device-card` `#msg-title` `#recovery-*` | 各页 | 不得改名 |
+| `#kpi-users` `#current-device-card` `#msg-title` `#recovery-*` | 各页 | 不得改名（`#greeting` / `#summary-line` 已按 #1220 删除：内容区主标题位放常量页面名） |
 | hreflang 链接 | layouts | 属性顺序 + 自闭合 `/>` 被正则锁死，不要动 |
 | 文案 | 全部 | 新文案必须进 4 份 locale（zh-CN/en/ja/es），`en/es` 零 CJK |
 
@@ -199,7 +199,7 @@ make fe                             # 指纹 → internal/server/dist（e2e 用�
   `.page-title`（`<h2>`，28px Inter 600 `-0.02em`）。`header h1` 唯一性 + `.scope-badge` 位置不变。
 - **C2 例外**：`login/cli-auth/passkey-enroll`（login/focus 布局、无 `#page-main`/mountLayout）**允许**多个 `<h1>`；
   `base` 布局的 17 个工作台页仍然禁止页面内容里出现 `<h1>`。
-- **C3 采纳新增类**：`.page-narrow`（760px，node/source/trace/message）、`.card-fill`、`.card-foot`、
+- **C3 采纳新增类**：`.page-narrow`（760px，node/source/trace/message）、`.card-fill`、
   `.side-text`、`.side-count`、`.st-text.<state>`、`.btn-quiet`、`.hm-scroll`、`.table-foot`、`.field*`、`.menu*`。
 - **C4 更正事实**：`.toast` 页内副本实为 11 份（不是 7）；wave 2 统一到 `partials.js` 的 `Anotify.toast`。
 - **字体**：Fraunces 只用于 ≥22px 的三类位置（登录大标题、欢迎语、章节主标题）；≤20px 一律 Inter。
@@ -224,8 +224,10 @@ make fe                             # 指纹 → internal/server/dist（e2e 用�
 - **C-4 计数**：未迁移页 = 18（20 − index/events）。
 - **C-5 定案**：`.scope-badge` 保持在 `header h1` 内部（e2e 硬断言），脚本取值用 `h1 > span:not(.scope-badge)` 或
   `h1.textContent.replace(badge.textContent,"")`；不改产品 DOM。
-- **标题重复**：顶栏 h1 与页面 `.page-title` 文案相同属**刻意**（上下文标签 + 页面标题），不算缺陷；
-  但**副标题不得重复**（同一句不得同时出现在顶栏 `.app-topbar-sub` 与 `.page-sub`）。
+- **标题重复**：顶栏 h1 与页面 `.page-title` 文案相同属**刻意**（上下文标签 + 页面标题），不算缺陷。
+- **#1220 定案**：副标题/解释性描述这一层整体删除（`.page-sub` `.app-topbar-sub` `.side-link-hint` `#greeting` `#summary-line`），
+  口径写进数据自己的列头/控件旁；本文件别处提到它们按此执行，`check-ui-copy` 的 `page-sub-channel`/`topbar-sub-channel` 判红。
+- **#1221 定案**：卡片标题下的第二行只放量纲/校验规则/后果/空态；解释机制、教用户读界面、把标题再说一遍的一律删（首页四张卡、`node`/`namespace` 的 vars 与授权说明、`keys` 的「安全实践」整卡、`orphans` 的只读声明等）。`#1221` 的判据落在 `scripts/v4-frontend.test.mjs` 的 `SUBTITLE_ALLOW`：新增一条标题下文案就是新增白名单条目，带理由才行；同时删掉零使用的 `.pb-desc` `.pb-meta` `.chk-sub` `.card-foot` `.file-drop-hint` `.wf-name`/`.meta`。数据与动作不算第二行文案：admin KPI 的 `.stat-foot`（管理员/会话数、今日事件、成功/失败分子分母）、playbook `#pb-summary` 的版本/安装数/体检状态与 `#pb-last-install`（单次回执入口）保留。
 
 ---
 

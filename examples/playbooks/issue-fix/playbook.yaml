@@ -6,9 +6,10 @@ metadata:
   displayName: issue 判断 → 修复 ⇄ review（真环，三轮上限）
   version: 1
   description: |
-    手动投一个 issue 号，用 PI 当执行者把这件事从"成立吗"推到"PR 通过 review"：
+    手动投一个 issue 号，用 PI 当执行者把这件事从"成立吗"推到"PR 合并"：
     判定不成立就关单结束；成立则修、提 PR、由另一个 agent review；
-    有问题回到修复，修完再复审；三轮仍不通过就交回人。
+    有问题回到修复，修完再复审；三轮仍不通过就交回人；review 通过后开自动合并并 watch 到
+    合并或门禁红（红则带 findings 回 fix，受 roundLimit 约束；超时则在 PR 留重投提示）。
 
 spec:
   values:
@@ -50,9 +51,30 @@ spec:
         default: '3'
         description: |
           review 轮数上限：review 第 N 轮未通过时，N < 这个上限才回到 fix，否则 record(escalate) 交回人。
-          review 与 record 都从 env ROUND_LIMIT 读它；改动它等于改动环的长度（默认 3 即当前行为）。
+          record(approved) 开启自动合并后的 watch 也读它：门禁红了且 N < 这个上限才带 findings 回 fix，
+          否则在 PR/issue 上留交回人的提示；改动它等于改动环的长度（默认 3 即当前行为）。
           装包时按 pattern 校验：空串、0、负数、非数字一律 400（values_invalid），
           不会等到 review 跑起来才把「三轮环」静默降成「一轮即交回人」。
+      implementTimeoutSec:
+        type: integer
+        minimum: 1
+        maximum: 86400
+        default: 7200
+        description: |
+          implement 能力的整任务超时（秒）。12 个 implement-* 共用这个值；
+          范围 1..86400（平台 MaxTimeoutSec），非法值在装包期即 400 values_invalid。
+          调它之后重装会因能力正文变化升级为新版本（upgraded）；能力 PATCH 不放行
+          lifecycle.timeoutSec（400 immutable_field），改超时必须重装生成新版本。
+      fixTimeoutSec:
+        type: integer
+        minimum: 1
+        maximum: 86400
+        default: 7200
+        description: |
+          fix 能力的整任务超时（秒）。与 implement 同量级（解冲突/返工可能拉长）；
+          范围 1..86400，非法值在装包期即 400 values_invalid。
+          调它之后重装会因能力正文变化升级为新版本（upgraded）；能力 PATCH 不放行
+          lifecycle.timeoutSec（400 immutable_field），改超时必须重装生成新版本。
       nightlyBranch:
         type: string
         default: develop

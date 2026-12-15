@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash, createHmac } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { openDriver, PAGES, LANGS, GUARDED, ROOT } from './f3-driver.mjs';
+import { gotoGuarded } from './f3-ui-helper.mjs';
 import { capability } from './f3-capability.mjs';
 import { capabilityLifecycle } from './f3-capability-lifecycle.mjs';
 import { source } from './f3-source.mjs';
@@ -305,23 +306,15 @@ add('source-auth-dedup',async d=>{
 add('retained-ux21-identity',async d=>{
   await d.goto('index','namespace=default&u=zheng');
   const me=await d.req('/v1/auth/me'),name=me.displayName||me.username;assert.ok(name);
-  await d.page.waitForFunction(name=>document.getElementById('greeting')?.textContent.includes(name)&&document.getElementById('sidebar-username')?.textContent.includes(name),name);
-  const identity=await d.page.evaluate(()=>({greeting:document.getElementById('greeting').textContent,sidebar:document.getElementById('sidebar-username').textContent.trim()}));
-  assert.ok(identity.greeting.includes(identity.sidebar));assert.ok(name.includes('zheng')||!identity.greeting.includes('zheng'));
-  d.check('F3-UX21 actual auth/me identity matches greeting/sidebar, query cannot replace user');
+  await d.page.waitForFunction(name=>document.getElementById('sidebar-username')?.textContent.includes(name),name);
+  const identity=await d.page.evaluate(()=>({sidebar:document.getElementById('sidebar-username').textContent.trim()}));
+  assert.ok(identity.sidebar.length>0);assert.ok(name.includes('zheng')||!identity.sidebar.includes('zheng'));
+  d.check('F3-UX21 actual auth/me identity matches sidebar, query cannot replace user');
 });
 add('auth-route-guards',async d=>{
   if(d.mock)await d.context.addInitScript(()=>sessionStorage.setItem('f3-guest','1'));else await d.context.clearCookies();
-  // 真实 401 会在**每个**并发请求上各自触发一次跳转：后一次同名跳转会打断前一次
-  // 导航，Playwright 于是拿到 net::ERR_ABORTED（目标没变）。重试一次即可；断言仍是
-  // 「最终落到 login.html」。
-  const waitLogin=async page=>{
-    try{ await page.waitForURL('**/login.html**',{waitUntil:'domcontentloaded'}); }
-    catch(error){ if(!/ERR_ABORTED/.test(String(error))) throw error; await page.waitForURL('**/login.html**',{waitUntil:'domcontentloaded'}); }
-  };
   for(const file of GUARDED){
-    await d.page.goto(d.base+'/'+file+'.html',{waitUntil:'domcontentloaded'});
-    await waitLogin(d.page);
+    await gotoGuarded(d.page, d.base+'/'+file+'.html');
     await d.page.locator('#tab-login').click();
     await d.page.locator('#password-login-toggle').waitFor();
     assert.ok(d.page.url().includes('/login.html'));

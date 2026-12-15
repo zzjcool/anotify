@@ -114,79 +114,38 @@
     margin-top: 4px;
   }
 
-  /* ---------- #374：开发者信息折叠（内部协议字段不上首屏，一个都不删）---------- */
-  .devf {
-    border: 1px solid var(--line);
-    border-radius: var(--r-md);
-    background: var(--surface-1);
-    margin-top: 4px;
+  .attempt-row {
+    display: grid;
+    gap: 8px;
+    padding: 12px 0;
     min-width: 0;
   }
-  .devf > summary {
-    display: flex;
+  .attempt-row + .attempt-row {
+    border-top: 1px solid var(--line);
+  }
+  .attempt-row:first-child {
+    padding-top: 0;
+  }
+  .attempt-head {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
     align-items: center;
-    gap: 6px;
-    padding: 8px 12px;
+    gap: 8px 14px;
+    min-width: 0;
+  }
+  .attempt-slot,
+  .attempt-duration {
     font-size: 12px;
     line-height: 1.5;
     color: var(--muted);
-    cursor: pointer;
-    list-style: none;
-  }
-  .devf > summary::-webkit-details-marker {
-    display: none;
-  }
-  .devf > summary::before {
-    content: "▸";
-    color: var(--faint);
-    font-size: 11px;
-  }
-  .devf[open] > summary::before {
-    content: "▾";
-  }
-  .devf > summary:hover {
-    color: var(--text);
-  }
-  .devf-hint {
-    margin-left: auto;
-    font-size: 11px;
-    font-weight: 400;
-    color: var(--faint);
-  }
-  .devf-body {
-    display: grid;
-    gap: 10px;
-    padding: 0 12px 12px;
-    min-width: 0;
-  }
-  .devf-kv {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
-    gap: 10px 18px;
-    margin: 0;
-  }
-  .devf-pair {
-    display: grid;
-    gap: 2px;
-    min-width: 0;
-  }
-  .devf-k {
-    font-family: var(--font-mono);
-    font-size: 11px;
-    line-height: 1.4;
-    color: var(--faint);
-  }
-  .devf-v {
-    margin: 0;
-    font-family: var(--font-mono);
-    font-size: 12px;
-    line-height: 1.5;
-    color: var(--text);
-    overflow-wrap: anywhere;
     font-variant-numeric: tabular-nums;
   }
-  .devf-foot {
+  .attempt-duration {
+    justify-self: end;
+  }
+  .attempt-actions {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
   }
@@ -198,7 +157,7 @@
     <div class="page-head">
       <div>
         <h2 id="msg-title" class="page-title font-display">{{t "task.task_title"}}</h2>
-        <p id="msg-sub" class="page-sub b2-wrap"></p>
+        <p id="msg-sub" class="mono field-hint b2-wrap"></p>
       </div>
       <div class="page-actions">
         <a id="msg-trace" class="btn btn-ghost" hidden>{{t "events.v4.trace"}}</a>
@@ -407,8 +366,7 @@
        （语言中立），值可一键复制。字段一个不少，只是收起来。 */
     function devFold(rows) {
       const box = el("details", { class: "devf", id: "task-dev" });
-      box.append(el("summary", {}, el("span", { text: t("dev.summary") }),
-        el("span", { class: "devf-hint", text: t("dev.hint") })));
+      box.append(el("summary", {}, el("span", { text: t("dev.summary") })));
       const body = el("div", { class: "devf-body" }), dl = el("dl", { class: "devf-kv" });
       for (const [key, value] of rows) {
         dl.append(el("div", { class: "devf-pair" },
@@ -703,7 +661,7 @@
       const facts = section(t("task.v4.diagnostics"), "task-facts");
       paintFacts(facts);
       const params = section(t("task.v4.params"), "task-params");
-      params.append(kvList(task.params, t("dev.none"), ""), rawFold(t("task.v4.params"), task.params));
+      params.append(kvList(task.params, t("dev.none"), ""), rawFold("JSON", task.params));
       if (task.envDiagnostics.length) {
         const env = section(t("task.v4.env"), "task-env");
         env.append(el("p", { class: "card-sub", text: t("task.v4.env_hint") }), envRows(task.envDiagnostics));
@@ -848,7 +806,6 @@
       slot.hidden = !task.attempts.length;
       if (!task.attempts.length) return;
       const attempts = section(t("task.v4.attempts"), "task-attempts", slot);
-      attempts.append(el("p", { class: "card-sub", text: t("task.v4.attempts_hint") }));
       const attemptDuration = (fact) => {
         if (fact.durationSec != null) return fact.durationSec + "s";
         if (fact.startedAt && fact.finishedAt) {
@@ -860,17 +817,18 @@
 
       task.attempts.forEach(fact => {
         const { ...safeFacts } = fact;
-        const box = el("div", { class: "card card-pad grid gap-4", "data-attempt": String(fact.attempt) });
-        const head = el("div", { class: "flex flex-wrap items-center gap-4" },
+        const box = el("div", { class: "attempt-row", "data-attempt": String(fact.attempt) });
+        const head = el("div", { class: "attempt-head" },
           el("span", { class: "badge badge-neutral", text: "#" + fact.attempt }),
           el("span", { class: "mono b2-wrap", text: fact.nodeName || "—" }),
-          el("span", { class: "card-sub", text: t("task.v4.phase." + fact.phase) }),
-          el("span", { class: "card-sub", text: t("task.v4.slot_label") + " " + (fact.slot == null ? "—" : fact.slot) }),
-          el("span", { class: "card-sub", text: attemptDuration(fact) }));
+          el("span", { class: "attempt-slot", text: t("task.v4.slot_label") + " " + (fact.slot == null ? "—" : fact.slot) }),
+          el("span", { class: "attempt-duration", text: attemptDuration(fact) }));
         const logsButton = el("button", { class: "btn btn-ghost btn-sm", type: "button", text: t("task.v4.attempt_logs") });
         logsButton.addEventListener("click", () => loadLogs(fact.attempt));
-        head.append(logsButton);
-        box.append(head);
+        const actions = el("div", { class: "attempt-actions" },
+          el("span", { class: "badge " + (PHASE_BADGE[fact.phase] || "badge-neutral"), text: t("task.v4.phase." + fact.phase) }),
+          logsButton);
+        box.append(head, actions);
         const facts = el("dl", { class: "grid gap-4" },
           field(t("task.v4.started_at_label"), fact.startedAt || "—"),
           field(t("task.v4.finished_at_label"), fact.finishedAt || "—"),

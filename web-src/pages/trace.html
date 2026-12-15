@@ -11,17 +11,14 @@
   .tr-task {
     display: grid;
     gap: 6px;
-    padding: 12px 14px;
-    border: 1px solid var(--line);
-    border-radius: var(--r-md);
-    background: var(--surface-1);
-    transition:
-      border-color var(--dur) var(--ease),
-      background var(--dur) var(--ease);
+    padding: 12px 0;
+    min-width: 0;
   }
-  .tr-task:hover {
-    border-color: var(--line-strong);
-    background: var(--surface-2);
+  .tr-task + .tr-task {
+    border-top: 1px solid var(--line);
+  }
+  .tr-task:first-child {
+    padding-top: 0;
   }
   .tr-head {
     display: flex;
@@ -155,10 +152,8 @@
     align-items: baseline;
     gap: 4px;
     margin: 0;
-    padding: 8px 10px;
-    border: 1px solid color-mix(in srgb, var(--warn) 38%, transparent);
-    border-radius: var(--r-sm);
-    background: var(--warn-soft);
+    padding: 2px 0 2px 10px;
+    border-left: 2px solid var(--warn);
     font-size: 12px;
     line-height: 1.55;
     color: var(--pill-warn-fg);
@@ -168,50 +163,6 @@
     font-family: var(--font-mono);
     font-weight: 600;
   }
-  .devf {
-    border: 1px solid var(--line);
-    border-radius: var(--r-md);
-    background: var(--surface-1);
-    margin-top: 4px;
-    min-width: 0;
-  }
-  .devf > summary {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 8px 12px;
-    font-size: 12px;
-    line-height: 1.5;
-    color: var(--muted);
-    cursor: pointer;
-    list-style: none;
-  }
-  .devf > summary::-webkit-details-marker {
-    display: none;
-  }
-  .devf > summary::before {
-    content: "▸";
-    color: var(--faint);
-    font-size: 11px;
-  }
-  .devf[open] > summary::before {
-    content: "▾";
-  }
-  .devf > summary:hover {
-    color: var(--text);
-  }
-  .devf-hint {
-    margin-left: auto;
-    font-size: 11px;
-    font-weight: 400;
-    color: var(--faint);
-  }
-  .devf-body {
-    display: grid;
-    gap: 10px;
-    padding: 0 12px 12px;
-    min-width: 0;
-  }
 </style>
 {{end}}
 {{define "content"}}
@@ -220,7 +171,7 @@
     <div class="page-head">
       <div>
         <h2 class="page-title font-display">{{t "trace.title"}}</h2>
-        <p id="trace-sub" class="page-sub b2-wrap"></p>
+        <p id="trace-sub" class="mono field-hint b2-wrap"></p>
       </div>
       <div class="flex flex-wrap items-center gap-4">
         <a id="trace-back" class="btn btn-ghost" href="events.html">{{t "trace.back"}}</a>

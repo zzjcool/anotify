@@ -210,7 +210,6 @@
 					id: "sources",
 					labelKey: "common.nav.sources",
 					fallback: "源",
-					hint: () => t("common.nav.sources_hint", "事件入口"),
 					href: "sources.html",
 					icon: "sources",
 				},
@@ -218,7 +217,6 @@
 					id: "capabilities",
 					labelKey: "common.nav.capabilities",
 					fallback: "能力",
-					hint: () => t("common.nav.capabilities_hint", "要跑的脚本"),
 					href: "capabilities.html",
 					icon: "capabilities",
 				},
@@ -226,7 +224,6 @@
 					id: "playbooks",
 					labelKey: "common.nav.playbooks",
 					fallback: "预案",
-					hint: () => t("common.nav.playbooks_hint", "整套打包"),
 					href: "playbooks.html",
 					icon: "playbooks",
 				},
@@ -1431,22 +1428,6 @@
 		return { syncScope() {} }; // 与真切换器同形：syncScope 空操作（无范围可切），但 namespace.html 的 setScope() 不关心槽位种类
 	}
 
-	/* 导航 id → 所属分组标题。顶栏上下文（SH-4）用：一个页面属于“工作台 / 资源 / 管理”，
-	 * 这个信息侧栏只在展开态给得到，顶栏重复它就比重复页面名有用。
-	 * NAV 之外的 active（admin）单独补一条；未知 active 返回 null。 */
-	const NAV_GROUP_OF = (() => {
-		const map = Object.create(null);
-		for (const g of NAV) {
-			for (const it of g.items) {
-				map[it.id] = g.groupLabelKey
-					? { labelKey: g.groupLabelKey, fallback: g.groupFallback }
-					: null;
-			}
-		}
-		map.admin = { labelKey: "common.nav.admin_section", fallback: "管理" };
-		return map;
-	})();
-
 	/* 抽屉陷阱与弹层 Tab 环共用（契约 D2）：summary 与 contenteditable 也是天然可聚焦元素。 */
 	const FOCUSABLE_SELECTOR =
 		'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [contenteditable]:not([contenteditable="false"]), [tabindex]:not([tabindex="-1"])';
@@ -1464,7 +1445,6 @@
 			{
 				active: "",
 				title: "",
-				subtitle: "",
 				/* #611：首帧不许出现具体人名 —— 账号名只来自 /v1/auth/me。 */
 				username: "",
 				// "deployment" = 这一页确实不随命名空间切换（今天是密钥 / 安全 / 管理
@@ -1651,20 +1631,17 @@
 			for (const item of group.items) {
 				const isActive = item.id === o.active;
 				const label = t(item.labelKey, item.fallback);
-				const hint = item.hint ? item.hint() : "";
 				const a = el("a", {
 					href: item.href,
 					class: `side-link ${isActive ? "active" : ""}`,
 					/* data-tip：折叠态 title 兜底的取名来源（折叠提示只走 title —— 导航
 					   滚动容器会裁掉绝对定位的 tooltip）。data-label 保留为历史名字
-					   （wave 1 的 CSS 与外部脚本可能引用）。 #1118：折叠态看不到释义，
-					   title 必须带上它，否则提示只是把名字再说一遍。 */
-					"data-tip": hint ? `${label} · ${hint}` : label,
+					   （wave 1 的 CSS 与外部脚本可能引用）。 */
+					"data-tip": label,
 					"data-label": label,
 				});
 				if (isActive) a.setAttribute("aria-current", "page");
 				a.append(icon(ICONS[item.icon]), label);
-				if (hint) a.append(el("span", { class: "side-link-hint", text: hint }));
 				if (folded) a.classList.add("hidden");
 				g.append(a);
 				links.push(a);
@@ -2067,25 +2044,12 @@
 					{ class: "min-w-0" },
 					/* 全站唯一的 h1 = **页面名**（E-4）：o.title 由各页 mountLayout 传入，
 					 * 与内容区 .page-title 是同一句，所以「我在哪一页」由标题本身回答。
-					 * 上下文（分组 · 命名空间徽标）降级成紧跟其后的一行 div：
-					 *   工作台 · #default    /    资源 · 全部署通用
-					 * 分组来自侧栏 IA（NAV 的 groupLabelKey），命名空间来自当前 scope。
 					 * 内容区 28px 的 .page-title 仍是主标题；顶栏这份字号刻意更小（15px），
 					 * 同一句文字不抢读者注意力。 */
 					el("h1", { class: "app-topbar-title", text: o.title || "" }),
 					(() => {
 						const ctx = el("div", { class: "app-topbar-context" });
-						const grp = NAV_GROUP_OF[o.active] || null;
-						if (grp) {
-							ctx.append(
-								el("span", {
-									class: "app-topbar-group",
-									text: t(grp.labelKey, grp.fallback),
-								}),
-							);
-						}
 						if (o.scopeLevel === "deployment") {
-							if (grp) ctx.append(el("span", { class: "app-topbar-sep", text: "·" }));
 							ctx.append(
 								el("span", {
 									class: "scope-badge",
@@ -2103,20 +2067,12 @@
 								id: "scope-crumb",
 								class: "app-topbar-scope",
 							});
-							if (grp) ctx.append(el("span", { class: "app-topbar-sep", text: "·" }));
 							ctx.append(scopeEl);
 							scopeCrumbEl = scopeEl;
 							paintScopeCrumb();
 						}
 						return ctx;
 					})(),
-					/* 副标题去重：页面自己渲染了 .page-sub（hero 副标题）时，
-					   顶栏不再渲染同向的 subtitle —— 否则 events / sources 这类页会在
-					   两块相邻区域重复同一句话。运行时判定，不改 17 个页面的调用点。
-					   优先看 [data-page-sub]（显式声明），再退回 .page-sub。 */
-					pageMain.querySelector(".page-sub, [data-page-sub]")
-						? null
-						: el("p", { class: "app-topbar-sub", text: o.subtitle }),
 				),
 			),
 			el(
@@ -2131,10 +2087,7 @@
 
 		const footer = el("footer", {
 			class: "app-footer",
-			text: t(
-				"common.footer.copyright",
-				"Anotify · MIT License · 私有化部署 · 数据仅存于你的服务器",
-			),
+			text: t("common.footer.copyright", "Anotify · MIT License"),
 		});
 		pageMain.parentNode && pageMain.parentNode.removeChild(pageMain);
 		const main = el("main", { class: "app-main flex-1 px-5 py-8 sm:px-8" });

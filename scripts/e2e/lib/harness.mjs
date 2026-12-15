@@ -689,7 +689,7 @@ async function readyStateWithin(page, ms) {
 	}
 }
 
-async function settledUrl(page, before, deadline, quietMs) {
+async function settledUrl(page, before, deadline, quietMs, landing = null) {
 	const started = Date.now();
 	let seen = "";
 	let since = started;
@@ -701,8 +701,9 @@ async function settledUrl(page, before, deadline, quietMs) {
 		}
 		const ready = await readyStateWithin(page, deadline - Date.now());
 		const quiet = Date.now() - since >= quietMs;
-		const moved = seen && seen !== before;
-		if (seen && ready && ready !== "loading" && quiet && (moved || Date.now() - started >= quietMs)) {
+		const moved = Boolean(seen) && seen !== before;
+		const arrived = landing ? landing(seen) : moved;
+		if (seen && ready && ready !== "loading" && quiet && (arrived || (!moved && Date.now() - started >= quietMs))) {
 			return seen;
 		}
 		await new Promise((r) => setTimeout(r, 50));
@@ -710,11 +711,23 @@ async function settledUrl(page, before, deadline, quietMs) {
 	return "";
 }
 
+function landingCheck(expect, target) {
+	if (typeof expect === "function") return (url) => Boolean(url) && Boolean(expect(url));
+	if (expect instanceof RegExp) {
+		const re = expect.global || expect.sticky ? new RegExp(expect.source, expect.flags.replace(/[gy]/g, "")) : expect;
+		return (url) => Boolean(url) && re.test(url);
+	}
+	return (url) => Boolean(url) && documentKey(url) === target;
+}
+
 export async function gotoStable(page, url, opts = {}) {
-	const { attempts = 3, settleMs = 8000, quietMs = 250, ...gotoOpts } = opts;
+	const { attempts = 3, settleMs = 8000, quietMs = 250, expect = null, ...gotoOpts } = opts;
 	const deadline = Date.now() + settleMs;
 	const left = () => deadline - Date.now();
 	const target = documentKey(url);
+	const landing = expect === null ? null : landingCheck(expect);
+	const arrived = landing || landingCheck(null, target);
+	const wanted = landing ? (typeof expect === "function" ? "expect 谓词" : String(expect)) : target;
 	let interruption = null;
 	let landed = "";
 	await page.waitForLoadState("load", { timeout: Math.max(1, left()) }).catch(() => false);
@@ -727,13 +740,13 @@ export async function gotoStable(page, url, opts = {}) {
 			if (!NAVIGATION_INTERRUPTED.test(String((e && e.message) || e))) throw e;
 			interruption = e;
 		}
-		landed = await settledUrl(page, before, deadline, quietMs);
-		if (!landed || documentKey(landed) !== target) continue;
+		landed = await settledUrl(page, before, deadline, quietMs, landing);
+		if (!arrived(landed)) continue;
 		await page.waitForLoadState("load", { timeout: Math.max(1, left()) }).catch(() => false);
 		landed = await currentUrl(page);
-		if (documentKey(landed) === target) return landed;
+		if (arrived(landed)) return landed;
 	}
-	throw interruption || new Error(`page.goto: ${settleMs}ms 预算内没有落定到 ${target}（最后停在 ${landed || "未落定的页面"}）`);
+	throw interruption || new Error(`page.goto: ${settleMs}ms 预算内没有落定到 ${wanted}（最后停在 ${landed || "未落定的页面"}）`);
 }
 
 export async function waitForAppReady(page, pageType, opts = {}) {

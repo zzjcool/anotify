@@ -8,9 +8,6 @@ metadata:
 spec:
   concurrency:
     maxPerNode: 4
-    locks:
-      - name: 'issue:$(vars.REPO_DIR):$(params.issue)'
-        mode: shared
   params:
     type: object
     required: [repo, issue]
@@ -25,6 +22,11 @@ spec:
       area: { type: string }
       areas: { type: string }
       touchesShared: { type: boolean }
+      scope: { type: string }
+  join:
+    policy: all_settled
+    scope: subtree
+    to: '{{values.project}}-record'
   next:
     - '{{values.project}}-record'
     - '{{values.project}}-fix'
@@ -88,9 +90,19 @@ spec:
            如果必须动 sharedHotspots 里的文件（例如 internal/store/schema.sql、api/*.yaml），
            把 touchesShared 置为 true。
 
+        5. 判断体量体检（scope）：看**有几处需要各写各的逻辑**，不是看文件数：
+           - 机械铺开（整层删除 / 全站替换：一处改动复制到很多文件）→ scope=single。
+             校准：issue #1220 是 38 文件 / 21 页 / 4 locale 的 .page-sub 整层删除，40 分钟一次过 → single；
+           - 点名 >=2 个页面/组件，且每一处都要各写各的 JS/CSS/守卫 → scope=split。
+             校准：issue #1224 是 4 页 + 4 locale，每页各有自己的 JS/CSS/守卫，90 分钟超时被杀；
+             拆成 3 条（53 / 14 / 12 分钟）就全部收完 → split；
+           - 拿不准就 single。split 至少 2 条：每条给 key（唯一 slug，小写字母数字连字符）、
+             title（一句话标题）、files（主要涉及文件数组）、why（一句话说明为什么独立）；
+             area 可选，缺省用上面的主模块 area。
+
         把你自己的裁决**只**写成 JSON 文件：$art_dir/agent-verdict.json
         格式（严格）：
-        {\"valid\": true 或 false, \"covered\": true 或 false, \"pr\": \"覆盖它的 PR 号（covered=true 时必有）\", \"reason\": \"一句话理由\", \"area\": \"主模块名\", \"areas\": \"逗号分隔的全部模块\", \"touchesShared\": true 或 false}
+        {\"valid\": true 或 false, \"covered\": true 或 false, \"pr\": \"覆盖它的 PR 号（covered=true 时必有）\", \"reason\": \"一句话理由\", \"area\": \"主模块名\", \"areas\": \"逗号分隔的全部模块\", \"touchesShared\": true 或 false, \"scope\": \"single 或 split\", \"split\": [{\"key\": \"a\", \"title\": \"一句话标题\", \"files\": [\"a.html\"], \"why\": \"为什么独立\"}]}
 
         不要修改仓库、不要开 PR。写不出裁决就说明原因并结束。"
 
@@ -150,7 +162,33 @@ spec:
         fi
 
         wt=$(mktemp -d "${TMPDIR:-/tmp}/anotify-triage-$issue.XXXXXX")
-        cleanup() { git -C "$repo_dir" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"; }
+        worktree_add() {
+          local err n=0
+          until err=$(git -C "$repo_dir" worktree add "$@" 2>&1); do
+            n=$((n + 1))
+            if [ "$n" -ge 2 ]; then
+              echo "git worktree add 连续 $n 次失败：$err" >&2
+              return 1
+            fi
+            echo "git worktree add 第 $n 次失败，退避 $((n * 2)) 秒后重试：$err" >&2
+            sleep $((n * 2))
+          done
+        }
+        worktree_remove() {
+          if [ ! -e "$wt/.git" ]; then rm -rf "$wt" || true; return 0; fi
+          local err n=0
+          until err=$(git -C "$repo_dir" worktree remove --force "$wt" 2>&1); do
+            n=$((n + 1))
+            if [ "$n" -ge 2 ]; then
+              echo "git worktree remove 连续 $n 次失败：$err" >&2
+              rm -rf "$wt" || true
+              return 0
+            fi
+            echo "git worktree remove 第 $n 次失败，退避 $((n * 2)) 秒后重试：$err" >&2
+            sleep $((n * 2))
+          done
+        }
+        cleanup() { worktree_remove; }
         trap cleanup EXIT
         fetch_origin() {
           # fetch origin <branch> 不更新 refs/remotes/origin/<branch>，重试后 worktree add 仍挂（#625/#626）：带 refspec
@@ -161,7 +199,7 @@ spec:
         }
         fetch_origin "$BASE_BRANCH"
         git -C "$repo_dir" fetch --prune origin 2>/dev/null || true
-        git -C "$repo_dir" worktree add --detach "$wt" "origin/$BASE_BRANCH"
+        worktree_add --detach "$wt" "origin/$BASE_BRANCH"
         cd "$wt"
 
         set +e
@@ -187,12 +225,30 @@ spec:
             fail_record "裁决说 covered=true 却没给 PR 号：不猜结果"
           fi
           covered_num=${covered_pr##*/}
-          covered_checks=$(gh pr checks "$covered_num" --repo "$repo" --json name,state 2>/dev/null || true)
+          covered_checks=$(gh pr checks "$covered_num" --repo "$repo" --json name,state,link 2>/dev/null || true)
           covered_gate=$(printf '%s' "$covered_checks" \
             | jq -r '[.[]? | select((.name // "" | startswith("pr-ready")) and .state == "FAILURE")] | length' 2>/dev/null || echo 0)
           if [ "$covered_gate" != 0 ]; then
             covered_red=$(printf '%s' "$covered_checks" \
               | jq -r '[.[]? | select(.state == "FAILURE" or .state == "ERROR") | .name] | join("；")' 2>/dev/null || true)
+            covered_runs=$(printf '%s' "$covered_checks" \
+              | jq -r '.[]? | select(.state == "FAILURE" or .state == "ERROR") | .link // "" | if test("actions/runs/[0-9]+") then capture("actions/runs/(?<id>[0-9]+)").id else empty end' 2>/dev/null | sort -u || true)
+            covered_logs=""
+            for run_id in $covered_runs; do
+              run_log=$(gh run view "$run_id" --repo "$repo" --log-failed 2>/dev/null | tail -n 20 || true)
+              if [ -n "$run_log" ]; then
+                excerpt="run $run_id: $run_log"
+                if [ -n "$covered_logs" ]; then
+                  covered_logs="$covered_logs；$excerpt"
+                else
+                  covered_logs=$excerpt
+                fi
+              fi
+            done
+            covered_findings="重投时发现覆盖 PR 的合并门禁已红：$covered_red"
+            if [ -n "$covered_logs" ]; then
+              covered_findings="${covered_findings}；失败日志尾部：$covered_logs"
+            fi
             covered_branch=$(gh pr view "$covered_num" --repo "$repo" --json headRefName --jq '.headRefName' 2>/dev/null || true)
             if [ -z "$covered_branch" ]; then
               fail_record "覆盖 PR 门禁已红但读不到它的 head 分支：不猜分支名"
@@ -200,7 +256,7 @@ spec:
             echo "覆盖 PR 的合并门禁已红，重入修复（第 1 轮）：$covered_red"
             jq -n --arg repo "$repo" --argjson issue "$issue" --arg pr "$covered_pr" \
               --arg branch "$covered_branch" --argjson round 1 \
-              --arg findings "重投时发现覆盖 PR 的合并门禁已红：$covered_red" \
+              --arg findings "$covered_findings" \
               '{repo: $repo, issue: $issue, pr: $pr, branch: $branch, round: $round, findings: $findings}' \
               > "$art_dir/emit.json"
             anode emit '{{values.project}}-fix' --id triage-red-fix --data-file "$art_dir/emit.json"
@@ -256,9 +312,72 @@ spec:
         if [ -z "$areas" ]; then areas=$area; fi
         area_count=$(printf '%s' "$areas" | tr ',' '\n' | sed '/^[[:space:]]*$/d' | wc -l | tr -d ' ')
         if [ "$touches_shared" = "true" ] || [ "$area_count" -gt 1 ]; then area=cross; fi
+        split_areas="api auth cross e2e edge node playbook routing server store web"
         case "$area" in
           ''|*[!a-z0-9-]*) fail_record "triage 没给可用的 area（得到 \"$area\"）：下游无法注入模块约定" ;;
         esac
+        case " $split_areas " in
+          *" $area "*) ;;
+          *) fail_record "triage 给的 area \"$area\" 没有对应的 implement 能力（可用：$split_areas）" ;;
+        esac
+        scope=$(jq -r '.scope // "single"' "$verdict")
+        case "$scope" in
+          single|'') scope=single ;;
+          split) ;;
+          *) fail_record "裁决里的 scope 只能是 single 或 split（得到 \"$scope\"）" ;;
+        esac
+        if [ "$scope" = "split" ]; then
+          split_n=$(jq -r '(.split // []) | if type == "array" then length else 0 end' "$verdict")
+          case "$split_n" in ''|*[!0-9]*) split_n=0 ;; esac
+          if [ "$split_n" -lt 2 ]; then
+            fail_record "scope=split 但 split 只有 $split_n 条（至少要 2 条才值得拆）：不猜怎么拆"
+          fi
+          seen_keys=" "
+          i=0
+          while [ "$i" -lt "$split_n" ]; do
+            key=$(jq -r --argjson i "$i" '.split[$i].key // ""' "$verdict")
+            case "$key" in
+              ''|*[!a-z0-9-]*|-*|*-) fail_record "split[$i].key 不是可用 slug（得到 \"$key\"）：分支名要用它" ;;
+            esac
+            case "$seen_keys" in
+              *" $key "*) fail_record "split 的 key \"$key\" 重复：并行分支会撞同一个分支名" ;;
+            esac
+            seen_keys="$seen_keys$key "
+            part_area=$(jq -r --argjson i "$i" '.split[$i].area // ""' "$verdict")
+            if [ -z "$part_area" ]; then part_area=$area; fi
+            case " $split_areas " in
+              *" $part_area "*) ;;
+              *) fail_record "split[$i].area 不是可用的 implement 模块 area（得到 \"$part_area\"）：可用 $split_areas" ;;
+            esac
+            i=$((i + 1))
+          done
+          i=0
+          while [ "$i" -lt "$split_n" ]; do
+            key=$(jq -r --argjson i "$i" '.split[$i].key // ""' "$verdict")
+            title=$(jq -r --argjson i "$i" '.split[$i].title // ""' "$verdict")
+            why=$(jq -r --argjson i "$i" '.split[$i].why // ""' "$verdict")
+            files=$(jq -r --argjson i "$i" '(.split[$i].files // []) | if type == "array" then join("、") elif type == "string" then . else "" end' "$verdict")
+            part_area=$(jq -r --argjson i "$i" '.split[$i].area // ""' "$verdict")
+            if [ -z "$part_area" ]; then part_area=$area; fi
+            part_areas=$areas
+            part_shared=$touches_shared
+            if [ "$part_area" != "$area" ] && [ "$part_area" != "cross" ]; then
+              part_areas=$part_area
+              part_shared=false
+            fi
+            part_findings="拆分第 $((i+1))/$split_n 支（scope=$key）：${title:-$key}；${why:-独立的一支}${files:+；涉及文件：$files}"
+            if ! emit_event "triage-split-$key" "{{values.project}}-implement-$part_area" \
+              --arg repo "$repo" --argjson issue "$issue" --argjson round 1 \
+              --arg areas "$part_areas" --argjson touchesShared "${part_shared:-false}" \
+              --arg scope "$key" --arg findings "$part_findings" \
+              '{repo: $repo, issue: $issue, round: $round, areas: $areas, touchesShared: $touchesShared, scope: $scope, findings: $findings}'; then
+              fail_record "拆分第 $key 支派发失败"
+            fi
+            i=$((i+1))
+          done
+          echo "triage: split $split_n 支（每支独立分支与 PR，join 等子树终态后聚合 record）"
+          exit 0
+        fi
         jq -n --arg repo "$repo" --argjson issue "$issue" --argjson round 1 \
           --arg areas "$areas" --argjson touchesShared "${touches_shared:-false}" \
           '{repo: $repo, issue: $issue, round: $round, areas: $areas, touchesShared: $touchesShared}' \

@@ -79,7 +79,6 @@ common:
   resource_version_required: '页面已过期，请刷新后重试'
   brand:
     name: Anotify
-    tagline: Agent 完成即通知
   notfound:
     title: '找不到{kind}「{name}」'
     title_plain: '找不到{kind}'
@@ -105,9 +104,7 @@ common:
     orphans: 阻塞任务
     events: 事件流
     capabilities: 能力
-    capabilities_hint: 要跑的脚本
     playbooks: "预案"
-    playbooks_hint: 整套打包
     nodes: 节点
     namespaces: 命名空间
     keys: API Keys
@@ -123,7 +120,6 @@ common:
     admin_section: 管理
     admin: 管理后台
     sources: 源
-    sources_hint: 事件入口
   lang:
     label: 语言
     switcher_label: 切换语言
@@ -154,8 +150,8 @@ common:
     deployment: 私有化部署 · 主工作台
     not_connected: 未连接
   footer:
-    copyright: Anotify · MIT License · 私有化部署 · 数据仅存于你的服务器
-    login_copyright: © 2026 Anotify · MIT License · Passkey 免密
+    copyright: Anotify · MIT License
+    login_copyright: © 2026 Anotify · MIT License
   time:
     just_now: 刚刚
     never: 从未使用
@@ -223,16 +219,6 @@ common:
     reason: 失败原因
 index:
   title: 总览
-  subtitle: 事件流一览
-  greeting:
-    fallback_name: 你
-    default: 你好
-    late_night: 夜深了
-    morning: 早上好
-    afternoon: 下午好
-    evening: 晚上好
-    with_name: '{greeting}，{name}'
-  loading: 正在加载事件统计…
   recovery_lost:
     title: 你还没有保存恢复码
     body: 恢复码明文只在生成时显示一次，这台浏览器里没有你确认保存过的记录。之前生成过的话，重新生成会立即使旧码失效。
@@ -240,9 +226,7 @@ index:
     ack: 我已保存
   kpi:
     total: 事件总数
-    all_time: 累计
     today: 今日事件
-    today_sub: 今天收到
     trend_live: 实时
     running: 进行中
     running_sub: "排队中 + 执行中 · 本命名空间"
@@ -256,7 +240,6 @@ index:
     unsupported: 该口径暂不支持跨命名空间统计
   heatmap:
     title: 事件活动
-    subtitle: 近一年 · 每天的事件量
     legend:
       zero: '0'
       one: '1-4'
@@ -284,7 +267,6 @@ index:
     scroll_hint: 可横向滑动查看全部 53 周
   steps:
     title: "从 0 到第一条事件"
-    subtitle: "一条主路径：登录授权 → 建源 → 建能力 → 登记节点 → 运行上报。"
     auth:
       title: "接入一个 Agent（登录授权）"
       desc: "在本机跑一条命令完成登录授权，它写下的凭证就是后面上报事件用的。"
@@ -313,7 +295,6 @@ index:
     recommended: 推荐方式
     copy: 复制
     cmd_install: 'curl -fsSL {base}/agent-login.sh | ANOTIFY_BASE_URL={base} sh'
-    steps_short: 登录授权 → 建源 → 上报事件
     copy_prompt: 复制完整指引
     docs: 查看文档 →
     curl_example_title: 部署完成
@@ -326,11 +307,8 @@ index:
       3. 按 docs.html#agent 里的示例，在 Agent 结束时上报一条事件
 
       '
-  summary: '累计 {total} 条事件，今天 {today} 条。'
-  summary_load_failed: 暂时取不到数据，请重试。
   flow:
     title: 最新链路
-    subtitle: 这条事件实际走了哪些能力
     subtitle_of: '最近一条：{src} · {type}'
     open: 查看完整链路 →
     empty: 还没有事件。接上源之后，这里会画出最新一条事件的链路。
@@ -341,7 +319,6 @@ index:
     failed: 这条链路画不出来，点右上角看完整链路。
   events:
     title: 事件流
-    subtitle: 最新事件 · 点击查看链路
     open: 全部事件 →
     refresh: '刷新'
     count: '最近 {n} 条'
@@ -352,7 +329,6 @@ scope:
   switcher_label: "切换命名空间"
   section_ns: "命名空间"
   ns: "命名空间"
-  range_line: "范围：{ns} · 在左侧切换"
   none: "（还没有命名空间）"
   missing: "还没有确定命名空间"
   empty_hint: "还没有命名空间，先建一个再开始。"
@@ -468,7 +444,6 @@ task:
     cancelling_hint: "这次执行已收到停止请求；节点确认回收进程组后进入终态，期间不必重复点取消。"
     stop_reason: "停止原因"
     assignment_window: "派发窗口截止"
-    attempts_hint: "每次执行一行：节点、槽位、运行时长与回收原因；「看这次日志」单独回看那一次的输出。"
     attempt_logs: "看这次日志"
     attempt_running: "运行中"
     slot_label: "槽位"
@@ -525,15 +500,12 @@ task:
 login:
   title: 登录
   welcome: 欢迎回到
-  subtitle: Passkey 一键登录 · 也可选用密码
   tab:
     login: 登录
     signup: 注册
     label: 登录或注册
   login:
-    hint: 点击下方按钮，用本机的 Passkey（Face ID / 指纹 / 设备密钥）直接登录，无需输入用户名。
     button: 用 Passkey 登录
-    security_note: 指纹 / Face ID / 设备密钥 · 抗钓鱼
   password:
     or: 或
     toggle: 用密码登录
@@ -551,8 +523,6 @@ login:
     success: 登录成功，正在进入工作台…
   signup:
     title: 创建你的 <em>Anotify</em> 账号
-    subtitle: 用 Passkey 或用户名 + 密码注册，大约 30 秒
-    lede: 注册后，Agent 完成任务时你会第一时间知道
     username_label: 选择用户名
     username_placeholder: 给自己起个名字
     username_hint: 2–32 位，字母 / 数字 / _ / - / .，且不能以符号开头结尾
@@ -597,8 +567,6 @@ login:
     err_empty: 请填写用户名和恢复码。
     err_failed: '{msg}'
     success: 登录成功，请尽快为本机补建 Passkey…
-  first_run:
-    hint: "第一次使用本站？先注册 —— 如果这是本站的第一个账号，它会自动成为管理员。"
 
   codes:
     title: 请保存你的恢复码
@@ -609,10 +577,6 @@ login:
     warn: 这是唯一一次展示机会。没有恢复码且丢失全部 Passkey 设备时，将无法登录。
     ack: 我已保存这些恢复码
     ack_required: 请先保存恢复码，勾选后再继续。
-  trust:
-    data_local: 数据仅存于你的服务器
-    webauthn: WebAuthn 标准
-    no_third_party: 无第三方账号
   status:
     offline: '连不上服务端：请检查服务是否在运行，然后重试。'
     server_error: '服务端错误（HTTP 5xx）：请稍后重试或查看服务日志。'
@@ -636,10 +600,6 @@ login:
     need_username_short: 先给自己起个用户名。
 keys:
   title: API Keys
-  subtitle: Agent 上报 · 事件流 · 任务链
-  desc_prefix: Agent 携带 Key 调用
-  desc_suffix: 上报通知。
-  desc_tip: Key 仅在创建时完整展示一次，服务端只存哈希——请立即妥善保存（见下方「Key 的安全实践」）。
   create_button: 新建 Key
   cli_auth_entry: CLI 设备授权
   api_endpoint: 上报接口
@@ -655,18 +615,6 @@ keys:
     actions: 操作
   caption:
     my_keys: 我的 API Keys
-  security:
-    title: Key 的安全实践
-    point1_prefix: Key 明文
-    point1_highlight: 只在创建时展示一次
-    point1_suffix: ，之后无法再次查看，只能重新生成
-    point2_prefix: 服务端仅存
-    point2_highlight: argon2id 哈希
-    point2_suffix: ，即使数据库泄露也无法还原 Key
-    point3_prefix: 建议
-    point3_highlight: 每个 Agent / 环境一个 Key
-    point3_suffix: ，泄露时只吊销受影响的那一个
-    point4: 不要把 Key 提交进代码仓库；用环境变量或密钥管理器注入
   create:
     title: 新建 API Key
     subtitle: 给它起个名字，并选择权限范围
@@ -717,13 +665,10 @@ keys:
   emptyTitle: '还没有 API Key'
 security:
   title: 安全与登录
-  subtitle: Passkey · 密码 · 会话 · 恢复码
-  intro: 这里管理「你是谁」的一切：Passkey 凭证、密码、登录会话、恢复码。它与「事件发给谁」（能力与源）是两条独立的轴。
   add_passkey: 添加 Passkey
   stepup_body: '请输入当前密码确认是你本人。'
   passkey:
     title: Passkey 凭证
-    subtitle: 你的免密登录凭证。一个账号可挂多个 Passkey，可经系统同步到同生态设备
     count: 个凭证
     name_label: '名称'
     name_confirm: '添加'
@@ -734,7 +679,6 @@ security:
     prompt_hint: '名字只用于在你自己的设备列表里辨认它。'
   password:
     title: 密码登录
-    subtitle: 除 Passkey 之外的第二套登录方式，适合没有平台认证器的设备。每个账号至少保留一种登录方式
     status_set: 已设置
     status_unset: 未设置
     updated_at: 上次更新：{date}
@@ -765,7 +709,6 @@ security:
       remove: 移除后只能用 Passkey 或恢复码登录。确定继续？
   session:
     title: 登录会话
-    subtitle: 你的账号当前在哪些设备上处于登录态。会话各自独立、可单独吊销
     count: 个活跃会话
     empty_title: '没有活跃会话'
   recovery:
@@ -801,7 +744,6 @@ security:
     nudge_body: 请尽快为本机添加 Passkey，避免再次依赖恢复码。
     nudge_action: 本机添加 Passkey
     nudge_dismiss: 知道了
-  concept:
   unnamed_passkey: 未命名 Passkey
   unknown_device: 未知设备
   credential: 凭证
@@ -846,7 +788,6 @@ security:
     revoke_failed: 吊销失败：{msg}
 docs:
   title: 接入文档
-  subtitle: Agent 上报 · 事件流 · 任务链
   toc_heading: 本页目录
   table:
     method: 方法
@@ -949,9 +890,7 @@ docs:
   api:
     title: API 概览
     base_url: Base URL
-    base_url_desc: 私有化部署时为你的域名或 Tunnel 临时域名
     version: API 版本
-    version_desc: '所有动态接口带版本前缀；静态资源走根路径并带内容指纹（如 /ui.<hash>.css）。'
     map:
       title: 接口地图
       notify: Agent 上报通知（核心）
@@ -991,7 +930,6 @@ cliauth:
   back_home: '返回总览'
   entry:
     heading: 输入授权码
-    sub: 在终端运行登录脚本后，输入终端显示的 10 位短码完成授权
     code_label: 终端显示的 10 位授权码
     placeholder: XXXXX-XXXXX
     hint: 短码 10 分钟内有效 · 不区分大小写 · 不含 0/O、1/I 等易混淆字符
@@ -1038,9 +976,7 @@ cliauth:
     rejected_desc: 授权请求被拒绝，请确认所选权限范围后重试。
     retry: 重试
   trust:
-    local: 授权仅在你的服务器上生效
     ttl: 短码 10 分钟过期
-    revoke: Key 可随时在 API Keys 页吊销
 passkeyenroll:
   title: 在新设备添加 Passkey
   entry_button: 在新设备添加
@@ -1078,11 +1014,8 @@ passkeyenroll:
     via_code: 短码接入
     requester_label: 敲门来源
     sas_label: 配对码
-  trust:
-    approve_only: 旧设备批准后才会创建凭证
   entry:
     heading: 输入添加短码
-    sub: 在已登录设备的「安全与登录」页发起添加后，输入其显示的 10 位短码
     code_label: 另一台设备上显示的 10 位添加码
     continue: 继续
     busy: 正在查找会话…
@@ -1090,7 +1023,6 @@ passkeyenroll:
   overview:
     heading: 在这台设备上添加 Passkey
     session_line: 由「{name}」发起的添加请求
-    desc: 点继续后，你已登录的设备会收到批准请求；批准后本机将弹出系统生物识别完成创建。
     step1: 本设备发出请求
     step2: 在已登录设备上批准
     step3: 本机完成生物识别
@@ -1141,11 +1073,9 @@ admin:
     group_retention: "保留期（可修改）"
     group_retention_note: "三个值都以秒为单位，0 表示永久保留。保存后立刻对清理任务生效。"
     group_yaml: "System YAML（只读）"
-    group_yaml_note: '服务端按当前事实重建的规范化文档，只读。'
     group_danger: "危险操作"
     group_danger_note: "保存保留期会真的改变数据生命周期：超出新窗口的事件 / 任务 / 产物会被清理且不可恢复；把值改成 0 等于永久保留（磁盘只增不减）。确认窗口与影响后再保存。"
     yaml_view: "当前文档"
-  subtitle: 系统总览与用户管理
   loading: 加载中…
   top_users: Top 活跃用户
   success: 操作成功
@@ -1251,7 +1181,6 @@ events:
   v4:
     dedup: "投递 ID 在 30 天保留窗内去重；接收成功不保证下游任务成功。"
     refresh: "刷新"
-    scope_line: "范围：{ns} · 在左侧切换"
     source: "涉及对象 / 源"
     limit: "每页数量"
     filters: "筛选条件"
@@ -1274,8 +1203,6 @@ events:
 
 caps:
   title: '能力'
-  sidebar: '控制台新建，节点执行'
-  subtitle: '能力声明三件事：我要什么（params）、交给谁（next）、怎么跑（run）。全部在节点上执行。'
   new: '新建能力'
   refresh: '刷新'
   search: '搜索'
@@ -1381,7 +1308,6 @@ caps:
     versions_hide: '收起版本'
     yaml: '原始 YAML'
     yaml_error: '原始 YAML 加载失败'
-    yaml_hint: '由存储的定义重建，可整份贴回预案文件'
     yaml_loading: '正在生成 YAML…'
   error:
     immutable: '这个显式版本的内容已经存在且不可变：改 run/params/requires/lifecycle/concurrency 必须换一个版本（next/displayName 例外）。'
@@ -1485,9 +1411,8 @@ caps:
   identity:
     summary: '版本与标识'
   meta:
-    installed_from: '安装来源'
     next: '下游'
-    nodes: '节点 {total}（当前 {deployed} · 旧 {stale} · 未部署 {missing}）'
+    nodes: '节点 {total}'
   next:
     title: '下一步'
     deploy: '部署到节点，脚本才会真的在本地跑起来'
@@ -1649,7 +1574,6 @@ prune:
   budget: 本次 trace 任务数超出预算
 nodes:
   title: 节点
-  subtitle: '节点自己知道怎么跑某个能力，中枢只告诉它"做什么"。'
   refresh: 刷新
   loading: 正在加载节点…
   empty: "这个命名空间里还没有节点。注册第一台，它上线后才会接活。"
@@ -1755,7 +1679,6 @@ nodes:
   v4:
     copy: "复制"
     title: "节点"
-    subtitle: "登记节点 · 在线与配置状态 · 逐台改配置"
     register: "登记节点"
     name: "节点名字"
     cancel: "取消"
@@ -1818,7 +1741,6 @@ nodes:
     slot_note: "只有有效 slot 上的 busy=false 是空闲；slot 0 有效。Task 终态不表示进程组已回收；缺 busy/instances 不推断空闲。"
     effective_namespaces: '实际生效（中枢允许 ∩ 本机申报）'
     authorized: '中枢授权命名空间'
-    authorized_note: '本机申报写在节点的 anode.yaml 里：中枢能把授权收紧，但改不了那台节点申报什么。'
     none: "无"
     config: "节点详情"
     vars: "vars（非敏感值，JSON 名字→字符串）"
@@ -1850,7 +1772,6 @@ nodes:
     effective_vars: '有效 vars（本机覆盖 > 节点默认，每键标明来源）'
     machine_vars: '节点实际生效的 vars（不含命名空间默认）'
     vars_table_title: "变量总览（值 / 来源 / 谁需要）"
-    vars_table_hint: "值按 local > node > namespace 逐键解析，来源由服务端给出；被能力要求但没有生效值的名字会标红 —— 那才是任务解析不到的值。"
     vars_truncated_basis: "必填判定只基于前 {n} 个能力，超出的没有计入"
     vars_col_name: "名字"
     vars_col_value: "值"
@@ -1900,7 +1821,6 @@ nodes:
     ns_config: "命名空间 vars 配置（无 limits）"
     ns_hint: '这台节点从没连上过，还没有「本机申报」，所以实际生效要等它第一次连上 anode。'
     retention: "系统保留配置（管理员）"
-    retention_hint: "单位为秒；0 表示永久保留。"
     admin_only: "仅管理员可读取或编辑系统保留配置。"
     drain: "排空节点"
     drain_done: "已排空 {name}：现在不再接新任务。"
@@ -1962,7 +1882,6 @@ nodes:
     tasks_ns: "{ns}：这台节点上跑过的任务"
     batch_hint: "配置可逐台编辑；批量 API 逐节点原子，允许部分成功。"
 
-    node_subtitle: '这台节点：连接状态、运行能力与配置'
     yaml_title: "节点 YAML（apiVersion anotify/v1 · kind Node）"
     yaml_view: "当前文档"
     yaml_edit: '编辑 YAML'
@@ -1977,7 +1896,6 @@ nodes:
     yaml_unparsable: '这份文档的写法表单读不懂：请在文本框里直接改（保存时由服务端校验）。'
     authorized_title: '中枢允许（谁可以使用这台节点）'
     effective_title: '实际生效（只读）'
-    effective_hint: '实际生效 = 中枢允许 ∩ 本机申报。本机申报写在节点的 anode.yaml 里，改完要重启 anode。'
     open_namespace: "打开命名空间页"
     per_cap_default: '默认'
 sources:
@@ -2123,7 +2041,6 @@ sources:
     config: "配置与状态"
     edges: "只读的目标能力引用"
     graph: "下游配置图"
-    graph_hint: "图只展示能力引用，不代表执行状态。"
     graph_error: "图组件未加载，请重新加载。"
     recent: "最近事件与触发"
     no_events: "还没有事件。"
@@ -2148,13 +2065,9 @@ sources:
   confirm_delete: "删除后不能恢复，确认删除「{n}」？"
   delete_failed: "删除失败"
   title: 源
-  subtitle: '能力回答「能干什么」，源回答「什么时候开始干」：源产生事件，交给选好的能力。'
   new: 新建源
   refresh: 刷新
   empty: 新建一个源，把外部世界的变化接进来。
-  explain:
-    title: 源与能力的分工：
-    body: '能力回答「能干什么」，由节点声明、中枢派任务给它；源回答「什么时候开始干」，有配置、自己产生事件、自己不干活。所以源不需要建下游——你在这里选的能力就是它的目标。'
   kind:
     cron: 定时器
     webhook: Webhook
@@ -2502,7 +2415,6 @@ pb:
     create_source: 创建源
 
   v4:
-    subtitle: "自包含预案：保存模板、预览、试装，再安装；不会自动部署。"
     import: "导入预案"
     package_hint: "引用的能力/源文件必须都在预案内。"
     input_kind: "预案输入"
@@ -2519,7 +2431,6 @@ pb:
     open: "打开预案"
     stored: "模板已保存；尚未安装任何资源。"
     slug_taken: '预案名已存在：打开详情，保存整份模板即可替换（保留当前输入）。'
-    namespace: "命名空间"
     loading: "正在读取…"
     load_failed: "载入失败"
     not_ready: "未就绪（查看体检）"
@@ -2533,7 +2444,6 @@ pb:
     count_matched: "匹配 {k} 条"
     search_scope: "搜索只在已加载的 {n} 条里匹配"
     duplicate_files: "路径重复，请使用保留相对路径的目录输入。"
-    detail_hint: '安装只新增，不覆盖已有能力与源'
     checkup: "体检：conditions / items"
     values: "安装参数（values）"
     release: "安装名（release）"
@@ -2695,7 +2605,6 @@ ui:
     delta_na: 暂无对比
     spark: 近 7 日趋势
   index:
-    quickstart_hint: 一条命令拿到本机上报凭证
     pull_hint: 下拉刷新
     pull_ready: 松开刷新
     pull_loading: 正在刷新…
@@ -2813,7 +2722,6 @@ shell:
 dev:
   summary: '开发者信息'
   instance: '槽位 {n}'
-  hint: '协议内部字段；日常操作不需要，排查时用。'
   copy: '复制'
   raw: '查看原始 JSON'
   event_id: '事件 ID'
@@ -2839,7 +2747,6 @@ paging:
 
 source_detail:
   title: '源详情'
-  sub: '只读视图：身份、定义与字段、目标能力、近期回执与原始 YAML；要改请点右上角「编辑源」。'
   refresh: '刷新'
   basic: '基本信息'
   definition: '定义与字段'
@@ -2897,7 +2804,6 @@ source_detail:
   schema_none: '载荷契约没有声明字段'
   params_none: '没有配置参数'
   recent: '近期回执'
-  recent_hint: '最近 20 条事件（按 source 过滤）；接收成功不代表任务执行成功。'
   recent_loading: '正在加载近期回执…'
   recent_empty: '这个源还没有回执事件。'
   recent_error: '近期回执加载失败'
@@ -2925,7 +2831,6 @@ source_detail:
 namespaces:
   v4:
     title: "命名空间"
-    subtitle: "唯一的硬隔离边界：能力、源、事件、任务都按它隔离；这里管理默认 vars。"
     refresh: "刷新"
     empty: "还没有命名空间。"
     empty_hint: 新建一个命名空间，能力、源、事件与任务都会按它隔离。
@@ -2958,7 +2863,6 @@ namespaces:
 namespace:
   v4:
     title: "命名空间"
-    subtitle: "默认变量 · 逐节点有效变量"
     back: "返回命名空间列表"
     scope_label: "命名空间"
     count_capabilities: "能力"
@@ -2981,13 +2885,9 @@ namespace:
     revisions: "配置版本 {config} · 已生效 {effect}"
     revisions_pending: "配置版本 {config} · 尚未生效"
     advanced: "高级：以文档方式编辑"
-    effective_source_hint: '来源由服务端逐个变量标注：本机快照 > 节点默认 > 命名空间默认。这里配的默认值没有「能力级」这一层，那一层只在节点侧的 limits 里。'
     vars_table_title: "默认变量"
-    vars_table_hint: "值 / 来源按所选节点解析；在这里增删改写的是命名空间默认值，保存会序列化进同一份 YAML 文档（唯一写入口）。"
     vars_raw_title: "原始 JSON"
-    vars_raw_hint: "保存同样写入上面那份 YAML 文档；表格是同一个事实的结构化入口。"
     yaml_title: "命名空间 YAML（只读）"
-    yaml_hint: '服务端按当前配置生成的只读文档。'
     yaml_view: "当前文档"
     context_namespace: "命名空间上下文"
     pick_node: "选择一台节点，看它在这个命名空间下的有效变量。"
@@ -2996,7 +2896,6 @@ namespace:
     not_found: "命名空间不存在（或已被删除）。"
 release:
   title: 安装详情
-  subtitle: '一次安装：它装出了什么，以及最近一次安装的回执与依赖'
   back: 返回预案详情
   loading: 正在读取…
   release_word: 安装
@@ -3005,12 +2904,10 @@ release:
   copy_install_id: 复制安装 ID
   installed_at: 最近安装
   objects: 装出的对象
-  objects_hint: '名字与版本取自当前生效的对象；这里只列这一份安装自己装出来的。'
   capabilities: 能力
   sources: 源
   no_objects: 这一份安装还没有装出任何对象。
   receipt: 最近一次安装的回执
-  receipt_hint: '只读：新建、复用、内容升级与依赖，都来自这一次安装。'
   no_receipt: 没有可读的安装回执。
   dependencies: 外部依赖
   no_dependencies: 没有外部依赖。
@@ -3062,7 +2959,6 @@ site:
     entries: 常用入口
 orphans:
   title: 卡住的任务
-  subtitle: 窗口内停在待执行的任务，以及它们落不了地的节点级原因。
   window: 时间窗口
   win_2m: 最近 2 分钟
   win_10m: 最近 10 分钟
@@ -3070,7 +2966,6 @@ orphans:
   win_24h: 最近 24 小时
   refresh: 刷新
   loading: 正在读取…
-  footnote: 只读视图：这里不执行任何修复动作，按「怎么修」的入口去对应页面处理。
   count: 窗口内卡住 {n} 条
   empty_title: 窗口内没有卡住的任务
   truncated: 仅显示前 {n} 条，缩小时间窗可看全

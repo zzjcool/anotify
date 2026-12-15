@@ -8,7 +8,7 @@
          ------------------------------------------------------------
          六个状态全部预渲染，JS 只切 hidden/.flex（showState 按 id 遍历 STATES，
          并把焦点交给该 section 的 .state-title）。组件一律用 web/ui.css 的共享类
-         （.card/.list-row/.badge/.btn/.status-badge/.field/.dot/.page-head/.page-sub），
+         （.card/.list-row/.badge/.btn/.status-badge/.field/.dot/.page-head），
          这里只留本页独有的骨架与三处动效。
          与 cli-auth.html 的 entry 态同源，但按契约 §12「共享文件冻结」不跨文件抽象，
          两页各自保留一份页级样式。
@@ -375,27 +375,6 @@
         }
       }
 
-      /* ---------- 信任脚注 ---------- */
-      .trust-note {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        justify-content: center;
-        gap: 6px 12px;
-        margin-top: 28px;
-        font-size: 11px;
-        line-height: 1.6;
-        color: var(--faint);
-      }
-      .trust-item {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-      }
-      /* 条目之间只用间距分隔，不画「·」（AU-3）：原来「·」是独立 flex 子项，
-         换行时留在行尾成了悬挂分隔符；改成条目内的 ::before 又会在换行处
-         变成行首的孤点 —— 两种都是「拼接痕迹」。这条脚注只有 2~3 项，
-         加大列间距就够分辨，任何换行位置都不会留下半个分隔符。 */
     </style>
 {{end}}
 
@@ -425,7 +404,6 @@
             <h1 class="state-title page-title" tabindex="-1">
               {{t "passkeyenroll.entry.heading"}}
             </h1>
-            <p class="page-sub">{{t "passkeyenroll.entry.sub"}}</p>
           </div>
 
           <div class="card state-card">
@@ -500,8 +478,6 @@
           </div>
 
           <div class="card state-card">
-            <p class="card-sub">{{t "passkeyenroll.overview.desc"}}</p>
-
             <ol class="steps">
               <li class="step-row">
                 <span class="badge badge-accent step-badge">1</span>
@@ -749,12 +725,6 @@
         </section>
       </div>
 
-      <div id="trust-note" class="trust-note">
-        <span class="trust-item">
-          <span class="dot dot-success"></span>
-          {{t "passkeyenroll.trust.approve_only"}}
-        </span>
-      </div>
 
 {{end}}
 
@@ -815,8 +785,6 @@
           }
           const focusEl = document.querySelector("#" + target + " .state-title");
           if (focusEl) focusEl.focus({ preventScroll: true });
-          const trust = document.getElementById("trust-note");
-          if (trust) trust.classList.toggle("hidden", name === "success");
         }
 
         /* ---------- 短码输入格式化（与 cli-auth 完全一致） ---------- */

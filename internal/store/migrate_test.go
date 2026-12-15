@@ -407,6 +407,7 @@ func TestMigrationTaskBudgetBackfill(t *testing.T) {
 		{"nodes", "draining"}, {"nodes", "drained_at"}, {"nodes", "drained_by"},
 		{"users", "bootstrap_only"},
 		{"namespace_secrets", "allowed_hosts"},
+		{"task_joins", "scope"},
 	} {
 		mustExec(t, db, `ALTER TABLE `+col[0]+` DROP COLUMN `+col[1])
 	}
@@ -547,6 +548,7 @@ func TestMigrationNodeDrainingBackfill(t *testing.T) {
 	}
 	mustExec(t, db, `ALTER TABLE users DROP COLUMN bootstrap_only`)
 	mustExec(t, db, `ALTER TABLE namespace_secrets DROP COLUMN allowed_hosts`)
+	mustExec(t, db, `ALTER TABLE task_joins DROP COLUMN scope`)
 	revertSecretAudit(t, db)
 	mustExec(t, db, `DELETE FROM schema_version WHERE version >= 29`)
 	if v, err := db.SchemaVersion(); err != nil || v != 28 {

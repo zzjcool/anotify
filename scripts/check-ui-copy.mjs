@@ -288,7 +288,7 @@ export function implWordHit(text, ranges = codeRanges(text)) {
  * 页面数留了删页的余量（真实删页就同步下调）；文本节点数同理，但不允许归零 ——
  * 「扫出空集却报绿」正是这个检查最怕的假绿形态。
  */
-const FLOORS = { files: 4, values: 9000, pages: 20, pageNodes: 160, implNodes: 86, proseNodes: 69 }; // 86/69：事件字段表删掉 idemKey/traceId 两行（#593）与 V4-D7 删推送章节，扫描面真实缩小
+const FLOORS = { files: 4, values: 9000, pages: 20, pageNodes: 160, implNodes: 86, proseNodes: 69, channelFiles: 30 }; // 86/69：事件字段表删掉 idemKey/traceId 两行（#593）与 V4-D7 删推送章节，扫描面真实缩小
 
 export function blankLiterals(text) { // 把字面量区间抹成等长空格：命中下标仍对得上原文，句子里剩下的才算散文
 	const ranges = codeRanges(text);
@@ -541,6 +541,33 @@ export function pageExemption(rawLine) {
 		if (r.marked) return r;
 	}
 	return { marked: false, reason: "" };
+}
+
+// @guard scripts/check-ui-copy.mjs#page-sub-channel
+export const CHANNEL_RULES = [
+	{
+		id: "page-sub-channel",
+		why: "`.page-sub` 这个通道已删除（#1220）：标题下不再挂解释页面是什么的句子；数据身份（ns · id）走 .mono/.field-hint",
+		re: /\bclass\s*[:=]\s*["'`][^"'`]*\bpage-sub\b/,
+	},
+	{
+		id: "topbar-sub-channel",
+		why: "`.app-topbar-sub` 已删除（#1220）：顶栏只放页面名，副标题不再有第二个落点",
+		re: /\bapp-topbar-sub\b/,
+	},
+];
+
+export function scanChannels(text, file = "<memory>") {
+	const masked = text.replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, " "));
+	const out = [];
+	for (const [i, raw] of masked.split("\n").entries()) {
+		for (const rule of CHANNEL_RULES) {
+			const m = raw.match(rule.re);
+			if (!m) continue;
+			out.push({ file, line: i + 1, key: null, ruleId: rule.id, why: rule.why, hit: m[0].trim(), value: raw.trim(), exempted: false, reason: "", blankReason: false });
+		}
+	}
+	return out;
 }
 
 /** 数一段区间里的换行数（遮蔽区也要把行号抬到位，否则报错全落在第一行）。 */
@@ -903,6 +930,21 @@ const SELF_TEST = {
 			{ html: `<div>\n  <p>已迁到新页 # ui-copy-ok: 假装是注释</p>\n</div>\n`, ok: false },
 		],
 	},
+	channel: {
+		red: [
+			{ text: `<div class="page-head"><p class="page-sub">{{t "x.y"}}</p></div>\n`, rule: "page-sub-channel", line: 1 },
+			{ text: `<div>\n  <p class="mono page-sub">default · tsk_1</p>\n</div>\n`, rule: "page-sub-channel", line: 2 },
+			{ text: `el("p", { class: "page-sub", text: t("admin.forbidden.body") });\n`, rule: "page-sub-channel", line: 1 },
+			{ text: `<p class="app-topbar-sub">观察 · 全部命名空间</p>\n`, rule: "topbar-sub-channel", line: 1 },
+		],
+		green: [
+			`<p class="mono field-hint">default · tsk_1</p>\n`,
+			`<h2 class="page-title">{{t "x.title"}}</h2>\n`,
+			`<div>\n  <!-- 旧的 class="page-sub" 已删除（#1220） -->\n  <p class="card-sub">x</p>\n</div>\n`,
+			`el("p", { class: "field-hint", text: t("events.v4.dedup") });\n`,
+			`.app-topbar-title { font-size: 15px; }\n`,
+		],
+	},
 };
 
 /** 跑自测。返回 true = 全绿。 */
@@ -918,6 +960,7 @@ export function selfTest(log = console.log) {
 	log("check-ui-copy --self-test");
 	log(`  规则 ${RULES.length} 条；红样例 ${SELF_TEST.red.length} / 绿样例 ${SELF_TEST.green.length} / 豁免 ${SELF_TEST.exempt.length}`);
 	log(`  页面样例：红 ${SELF_TEST.page.red.length} / 绿 ${SELF_TEST.page.green.length} / 豁免 ${SELF_TEST.page.exempt.length}`);
+	log(`  #1220 通道样例：红 ${SELF_TEST.channel.red.length} / 绿 ${SELF_TEST.channel.green.length}（${CHANNEL_RULES.map((r) => r.id).join(" · ")}）`);
 	expect(SELF_TEST.red.length >= 6, `红样例必须 ≥6（当前 ${SELF_TEST.red.length}）`);
 	expect(SELF_TEST.green.length >= 4, `绿样例必须 ≥4（当前 ${SELF_TEST.green.length}）`);
 	expect(SELF_TEST.page.red.length >= 3, `页面红样例必须 ≥3（当前 ${SELF_TEST.page.red.length}）`);
@@ -1028,9 +1071,21 @@ export function selfTest(log = console.log) {
 	const panel = `${segs.map((seg, i) => `${"  ".repeat(i)}${seg}:${i === segs.length - 1 ? ' "节点 YAML（apiVersion anotify/v1 · kind Node）"' : ""}`).join("\n")}\n`;
 	expect(scanLocale(panel, "l.yaml", {}).violations.filter((v) => !v.exempted).length === 0, "「原始 YAML（高级）」面板的型别抬头按 EXEMPT_KEYS 豁免");
 
-	// 页面侧反向证明：删掉命中词后转绿（防「页面规则永远红」的假阳性）。
 	const pageStripped = scanPage(`<p>Namespace and system configuration</p>\n`, "page-strip.html");
 	expect(pageStripped.violations.length === 0, "页面删掉命中词后应转绿（否则规则在乱扫）");
+
+	for (const [i, c] of SELF_TEST.channel.red.entries()) {
+		const got = scanChannels(c.text, `channel-red-${i + 1}.html`);
+		expect(got.length > 0, `channel-red-${i + 1} 应该红，却绿了：${c.text.trim()}`);
+		expect(got.some((v) => v.ruleId === c.rule), `channel-red-${i + 1} 红的规则应是 ${c.rule}，实际 ${got.map((v) => v.ruleId).join(",")}`);
+		expect(got.some((v) => v.line === c.line), `channel-red-${i + 1} 应报在第 ${c.line} 行，实际 ${got.map((v) => v.line).join(",")}`);
+	}
+	for (const [i, text] of SELF_TEST.channel.green.entries()) {
+		const got = scanChannels(text, `channel-green-${i + 1}.html`);
+		expect(got.length === 0, `channel-green-${i + 1} 应该绿，却红了：${got.map((v) => `${v.ruleId}«${v.hit}»@${v.line}`).join(", ")} ← ${text.trim()}`);
+	}
+	expect(SELF_TEST.channel.red.length >= CHANNEL_RULES.length, `每条通道规则都要有红样例（规则 ${CHANNEL_RULES.length} 条 / 样例 ${SELF_TEST.channel.red.length} 条）`);
+	for (const rule of CHANNEL_RULES) expect(rule.why.length > 20, `通道规则 ${rule.id} 的理由必须写清为什么删（不然下一个人只会再加回来）`);
 
 	// 实现词表：正向命中 + 三处结构化例外都不能「扫空」。
 	const implRed = scanPage(`<p>以 CAS 保存</p>\n`, "impl-red.html");
@@ -1126,6 +1181,7 @@ async function main() {
 	const pageDir = path.resolve(src, "pages");
 	const layoutDir = path.resolve(src, "layouts");
 	let pageNames;
+	let layoutNames = [];
 	let layoutTexts;
 	try {
 		pageNames = (await fs.readdir(pageDir)).filter((f) => f.endsWith(".html")).sort();
@@ -1134,7 +1190,7 @@ async function main() {
 		return 2;
 	}
 	try {
-		const layoutNames = (await fs.readdir(layoutDir)).filter((f) => f.endsWith(".html")).sort();
+		layoutNames = (await fs.readdir(layoutDir)).filter((f) => f.endsWith(".html")).sort();
 		layoutTexts = await Promise.all(layoutNames.map((n) => fs.readFile(path.join(layoutDir, n), "utf8")));
 	} catch (e) {
 		console.error(`✗ 读不到 layout 目录 ${layoutDir}（页面文本节点的可见性靠它判定）：${e?.message ?? e}`);
@@ -1153,8 +1209,29 @@ async function main() {
 		all.push(...got.violations);
 	}
 
-	const counts = `${names.length} 份 locale / ${values} 条值 · ${pageNames.length} 个页面 / ${pageNodes} 个文本节点（实现词检查面 ${implNodes} 个 · 散文检查面 ${proseNodes} 个）· ${RULES.length} 条规则 + ${IMPL_WORDS.length} 个实现词 + ${PROSE_RULES.length} 条散文规则 + ${BANNED_TERMS.length} 个禁用词`;
-	const floors = `下限 locale≥${FLOORS.files} 份、值≥${FLOORS.values}；页面≥${FLOORS.pages} 个、文本节点≥${FLOORS.pageNodes}、实现词检查面≥${FLOORS.implNodes}、散文检查面≥${FLOORS.proseNodes}`;
+	let channelFiles = 0;
+	for (const [i, name] of pageNames.entries()) {
+		channelFiles += 1;
+		all.push(...scanChannels(pageTexts[i], `${src}/pages/${name}`));
+	}
+	for (const [i, name] of layoutNames.entries()) {
+		channelFiles += 1;
+		all.push(...scanChannels(layoutTexts[i], `${src}/layouts/${name}`));
+	}
+	let jsNames = [];
+	try {
+		jsNames = (await fs.readdir("web")).filter((f) => f.endsWith(".js") && !f.startsWith("i18n.")).sort();
+	} catch (e) {
+		console.error(`✗ 读不到 web/ 手写 JS 目录（通道类名的扫描面靠它）：${e?.message ?? e}`);
+		return 2;
+	}
+	for (const name of jsNames) {
+		channelFiles += 1;
+		all.push(...scanChannels(await fs.readFile(path.join("web", name), "utf8"), `web/${name}`));
+	}
+
+	const counts = `${names.length} 份 locale / ${values} 条值 · ${pageNames.length} 个页面 / ${pageNodes} 个文本节点（实现词检查面 ${implNodes} 个 · 散文检查面 ${proseNodes} 个）· ${CHANNEL_RULES.length} 条通道规则扫 ${channelFiles} 个源码文件 · ${RULES.length} 条规则 + ${IMPL_WORDS.length} 个实现词 + ${PROSE_RULES.length} 条散文规则 + ${BANNED_TERMS.length} 个禁用词`;
+	const floors = `下限 locale≥${FLOORS.files} 份、值≥${FLOORS.values}；页面≥${FLOORS.pages} 个、文本节点≥${FLOORS.pageNodes}、实现词检查面≥${FLOORS.implNodes}、散文检查面≥${FLOORS.proseNodes}、通道扫描面≥${FLOORS.channelFiles}`;
 
 	// 反假绿：扫描面被改窄（少语言、值为空、页面扫不到、文本节点归零）不能算绿。
 	const seenExempt = new Set(stats.flatMap((st) => st.exemptKeys ?? []));
@@ -1165,6 +1242,7 @@ async function main() {
 	if (pageNodes < FLOORS.pageNodes) floorBreach.push(`只抽到 ${pageNodes} 个页面文本节点（下限 ${FLOORS.pageNodes}）`);
 	if (implNodes < FLOORS.implNodes) floorBreach.push(`实现词检查面只剩 ${implNodes} 个页面文本节点（下限 ${FLOORS.implNodes}）：代码容器标记被写宽了？`);
 	if (proseNodes < FLOORS.proseNodes) floorBreach.push(`散文检查面只剩 ${proseNodes} 个页面文本节点（下限 ${FLOORS.proseNodes}）：字面量判据是不是把整页都当成 <pre> 了？`);
+	if (channelFiles < FLOORS.channelFiles) floorBreach.push(`通道类名只扫到 ${channelFiles} 个源码文件（下限 ${FLOORS.channelFiles}）：页面/JS 扫描面被改窄，红不了`);
 	for (const e of EXEMPT_KEYS) {
 		if (!seenExempt.has(e.key)) floorBreach.push(`EXEMPT_KEYS 里的 ${e.key} 在 4 份 locale 里都不存在 —— 过期的豁免就是下一次增长的口子，删掉或改名`);
 	}

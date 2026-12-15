@@ -229,9 +229,6 @@ async function firstRunCase() {
 			loginActive: !!el("tab-login")?.classList.contains("active"),
 			loginHidden: !!el("login-panel")?.classList.contains("hidden"),
 			signupShown: !el("signup-panel")?.classList.contains("hidden"),
-			hint:
-				!!el("first-run-hint") &&
-				!el("first-run-hint").classList.contains("hidden"),
 			ariaSignup: el("tab-signup")?.getAttribute("aria-selected"),
 			ariaLogin: el("tab-login")?.getAttribute("aria-selected"),
 			role: document.querySelector(".auth-tabs")?.getAttribute("role"),
@@ -243,7 +240,6 @@ async function firstRunCase() {
 	H.eq("首跑：此时「登录」tab 不选中", tabs.loginActive, false);
 	H.eq("首跑：登录面板默认收起", tabs.loginHidden, true);
 	H.eq("首跑：注册面板默认展开", tabs.signupShown, true);
-	H.eq("首跑：给出「第一次使用」提示", tabs.hint, true);
 	H.eq(
 		"首跑 #592：注册 tab 标题是建号口吻",
 		/创建你的\s*Anotify\s*账号/.test(tabs.title),

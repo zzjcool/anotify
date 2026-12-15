@@ -53,7 +53,6 @@
           <span id="rd-badge" class="badge badge-neutral">{{t "release.loading"}}</span>
         </div>
         <p id="rd-identity" class="mono field-hint"></p>
-        <p class="page-sub">{{t "release.subtitle"}}</p>
       </div>
       <div class="page-actions">
         <a id="rd-back" href="playbooks.html" class="btn btn-ghost">{{t "release.back"}}</a>
@@ -72,13 +71,11 @@
     <div id="rd-content" hidden>
       <section class="card card-pad">
         <h3 class="card-title">{{t "release.objects"}}</h3>
-        <p class="card-sub">{{t "release.objects_hint"}}</p>
         <div id="rd-groups" class="rd-pick" hidden></div>
         <div id="rd-objects" class="rd-objects"></div>
       </section>
       <section class="card card-pad rd-section">
         <h3 class="card-title">{{t "release.receipt"}}</h3>
-        <p class="card-sub">{{t "release.receipt_hint"}}</p>
         <div id="rd-receipt-state" aria-live="polite"></div>
         <div id="rd-receipt"></div>
       </section>
@@ -116,7 +113,7 @@
     const params = new URLSearchParams(location.search);
     const name = params.get("id") || "";
     const release = params.get("release") || "";
-    Anotify.mountLayout({ active: "playbooks", title: t("release.title"), subtitle: t("release.subtitle") });
+    Anotify.mountLayout({ active: "playbooks", title: t("release.title") });
     let detail = null;
     const path = suffix => nsPath("playbooks", name) + (suffix || "");
     const scoped = (page, key, value) => page + ".html?namespace=" + encodeURIComponent(getScope().namespace) +

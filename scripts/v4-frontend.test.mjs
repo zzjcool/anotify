@@ -4932,14 +4932,12 @@ test("F2b2 events controller: actual filter/page/refresh/scope clicks reset opaq
     false,
     '事件流页不得再有页内命名空间控件（#573）',
   );
-  assert.match(b2Text(run.get('ev-scope-line')), /default/, '范围行必须写出真实范围');
   assert.equal(run.A.readScope().namespace, 'default');
   const prodRun = await b2Page('events', '?namespace=prod'); // 换范围 = 换文档：深链进场，第一发请求就是新 ns、不带游标
   const prodCall = prodRun.calls.filter(c => String(c.url).includes('/console/events')).at(-1);
   assert.match(prodCall.url, /namespace=prod/);
   assert.equal(prodCall.url.includes('continue='), false);
   assert.ok(prodRun.get('ev-list').children.length > 0, '深链进场后列表按新范围渲染（不是旧范围的残留）');
-  assert.match(b2Text(prodRun.get('ev-scope-line')), /prod/);
 
   run.get('ev-source').value = 'no-such-source-zz';
   run.get('ev-trace').value = '';
@@ -5780,9 +5778,8 @@ test('#1143 index 三步：列表取不到是「暂时取不到，无法判断�
   assert.equal(run.get('fe-done').hidden, true, '三步都没有真值时不收官');
 });
 
-test('#1063 capabilities: 页头写范围行、空态带命名空间名、?name= 置顶高亮并预填搜索', async () => {
+test('#1063 capabilities: 空态带命名空间名、?name= 置顶高亮并预填搜索', async () => {
   const caps = await b2Page('capabilities', '?namespace=default&name=fixer');
-  assert.match(b2Text(caps.get('caps-scope')), /范围：default/, '页头必须有只读范围行（写真实 ns）');
   assert.equal(caps.get('caps-search').value, 'fixer', '?name= 必须预填搜索框');
   const target = () => b2Find(caps.get('caps-list'), n => n.getAttribute && n.getAttribute('data-cap') === 'fixer')[0];
   assert.ok(target(), '命中的能力必须在列表里');
@@ -5829,11 +5826,217 @@ test('#1143 capabilities: 截断时计数带 +，即使同名多版本被归并�
   assert.equal(b2Text(run.get('caps-summary')).includes('500+'), false, '500 是版本行数，不是能力个数');
 });
 
-test('#1063 events: ?namespace=* 跨 ns 读、范围行写全部命名空间；单 ns 行为不变', async () => {
+test('#1231 capabilities: 行内只留一个就绪状态，条件胶囊/安装来源/节点括号注释不再逐行渲染', async () => {
+  const caps = await b2Page('capabilities', '?namespace=default');
+  const list = caps.get('caps-list');
+  const has = (node, cls) => String(node?.className || '').split(/\s+/).includes(cls);
+  const rows = b2Find(list, n => n.getAttribute && n.getAttribute('data-cap'));
+  assert.ok(rows.length >= 5, '默认种子必须有足够的能力行（扫描面不能为空）');
+  const head = b2Find(list, n => has(n, 'cap-head'))[0];
+  assert.ok(head, '四项条件的表头必须保留');
+  const headCols = b2Find(head, n => has(n, 'cap-head-col'));
+  assert.deepEqual(
+    headCols.map(n => n.getAttribute('data-cond')),
+    ['Implemented', 'NodesAvailable', 'DownstreamResolved', 'Deployed'],
+    '表头四个条件只出现一次',
+  );
+  const listTokens = b2Text(list).split(/\s+/).filter(Boolean);
+  for (const col of headCols) {
+    const label = b2Text(col).trim();
+    assert.ok(label, '表头条件名不能为空');
+    assert.equal(listTokens.filter(tok => tok === label).length, 1, '条件名只留在表头一次: ' + label);
+  }
+  for (const row of rows) {
+    const name = row.getAttribute('data-cap');
+    assert.equal(b2Find(row, n => has(n, 'cap-cond-chip')).length, 0, '行内默认不再渲染条件胶囊: ' + name);
+    const badges = b2Find(row, n => has(n, 'cap-ready'));
+    assert.equal(badges.length, 1, '每行只留一个就绪状态: ' + name);
+    assert.equal(b2Find(badges[0], n => has(n, 'cap-dot')).length, 1, '就绪状态带色点: ' + name);
+    const text = b2Text(row);
+    assert.equal(text.includes('ins_mock_7f3a'), false, '行内不渲染安装来源: ' + name);
+    assert.equal(text.includes('当前'), false, '节点计数不再带括号注释: ' + name);
+    assert.equal(text.includes('未部署'), false, '节点计数不再带括号注释: ' + name);
+  }
+  const runTests = rows.find(r => r.getAttribute('data-cap') === 'run-tests');
+  assert.ok(runTests, 'run-tests 行必须存在');
+  const runBadge = b2Find(runTests, n => has(n, 'cap-ready'))[0];
+  assert.match(String(runBadge.className), /\bis-on\b/, '就绪行的徽章是 is-on');
+  assert.equal(b2Text(runBadge).trim(), '就绪', '就绪行只显示短词');
+  assert.equal(b2Find(runTests, n => has(n, 'cap-unready')).length, 0, '就绪行不显示原因');
+  assert.match(b2Text(runTests), /节点 3/, '节点计数只显示总数');
+  const sketch = rows.find(r => r.getAttribute('data-cap') === 'sketch');
+  assert.ok(sketch, 'sketch 行必须存在');
+  const sketchBadge = b2Find(sketch, n => has(n, 'cap-ready'))[0];
+  assert.match(String(sketchBadge.className), /\bis-off\b/, '异常行的徽章是 is-off');
+  assert.match(b2Text(sketch), /未就绪/, '异常行显示短词');
+  assert.match(b2Text(sketch), /Invalid/, '异常行显示原因');
+  const detail = await b2Page('capability', '?namespace=default&name=analyze-pr');
+  assert.match(b2Text(detail.get('cap-body')), /ins_mock_7f3a/, '安装来源仍在能力详情出现');
+});
+
+test('#1232 node: 部署行不再逐行盖「已部署」胶囊，任务行成功态不再写「· 成功」', async () => {
+  const has = (node, cls) => String(node?.className || '').split(/\s+/).includes(cls);
+  const zh = () => Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const page = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = zh(); });
+  const depRows = b2Find(page.get('node-deployments'), n => has(n, 'nd-dep'));
+  assert.ok(depRows.length >= 4, '部署行扫描面不能为空（anode-1 有多条部署事实，实际 ' + depRows.length + '）');
+  for (const row of depRows) {
+    assert.equal(b2Find(row, n => has(n, 'badge')).length, 0, '部署行不再画状态胶囊: ' + b2Text(row));
+    assert.equal(has(row, 'is-abnormal'), false, 'applied 行不带异常标记: ' + b2Text(row));
+    assert.equal(b2Text(row).includes('已部署'), false, '正常行不重复状态文案: ' + b2Text(row));
+    assert.equal(b2Find(row, n => has(n, 'nd-dep-state')).length, 0, '正常行不渲染状态词: ' + b2Text(row));
+    assert.equal(row.getAttribute('data-state'), 'applied', '正常行的 data-state 是 applied');
+  }
+  const abnormal = await b2Page('node', '?id=anode-1&namespace=default', ({ Mock, sandbox }) => {
+    sandbox.AnotifyI18n = zh();
+    const hit = Mock.state.deployments.find(d => d.ns === 'default' && d.node === 'anode-1' && d.capability === 'fixer');
+    assert.ok(hit, '夹具必须含 fixer@anode-1 的部署事实');
+    hit.state = 'pending';
+  });
+  const pendingRow = b2Find(abnormal.get('node-deployments'), n => has(n, 'nd-dep') && n.getAttribute('data-state') === 'pending')[0];
+  assert.ok(pendingRow, '待部署行按 data-state 暴露状态，扫描面不能为空');
+  assert.equal(has(pendingRow, 'is-abnormal'), true, '未 applied 的行带异常标记（左 2px 色条）');
+  assert.equal(b2Find(pendingRow, n => has(n, 'badge')).length, 0, '异常行也不画胶囊');
+  assert.equal(b2Text(pendingRow).includes('已部署'), false, '异常行不盖「已部署」章: ' + b2Text(pendingRow));
+  const stateWord = b2Find(pendingRow, n => has(n, 'nd-dep-state'))[0];
+  assert.ok(stateWord, '异常行用状态词说明原因');
+  assert.equal(b2Text(stateWord).trim(), '部署中', '状态词取 deploy_state 译文');
+  const css = pageStyleCss('web-src/pages/node.html');
+  assert.match(cssRuleBodies(css, '.nd-dep.is-abnormal')[0] || '', /border-left\s*:\s*2px\s+solid/, '异常行用左侧 2px 色条区分，不是胶囊');
+  assert.match(cssRuleBodies(css, '.nd-dep-state')[0] || '', /var\(--pill-warn-fg\)/, '异常状态词用警示色');
+  const taskRows = b2Find(page.get('node-tasks'), n => has(n, 'c2-row'));
+  assert.ok(taskRows.length >= 2, '任务行扫描面不能为空');
+  const succeeded = taskRows.find(r => b2Text(r).includes('tsk_mock_2'));
+  assert.ok(succeeded, '成功的任务行必须存在');
+  assert.equal(b2Text(succeeded).includes('成功'), false, '成功态不再重复「· 成功」: ' + b2Text(succeeded));
+  const failed = taskRows.find(r => b2Text(r).includes('tsk_mock_4'));
+  assert.ok(failed, '失败任务行必须存在');
+  assert.match(b2Text(failed), /· 失败/, '失败态才写原因: ' + b2Text(failed));
+});
+
+test('#1232 capability: 条件行不再同值两次——正常态只出现一次「正常」，异常态仍带不同依据', async () => {
+  const has = (node, cls) => String(node?.className || '').split(/\s+/).includes(cls);
+  const bodyOf = row => b2Find(row, n => has(n, 'cap-cond-body'))[0];
+  const zh = () => Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const okPage = await b2Page('capability', '?namespace=default&name=run-tests', ({ sandbox }) => { sandbox.AnotifyI18n = zh(); });
+  const okConds = b2Find(okPage.get('cap-body'), n => has(n, 'cap-cond'));
+  assert.equal(okConds.length, 4, '四条条件都要渲染（扫描面不能为空）');
+  for (const row of okConds) {
+    const body = bodyOf(row);
+    assert.ok(body, '条件行必须有 cap-cond-body');
+    const tokens = b2Text(body).split(/\s+/).filter(Boolean);
+    assert.equal(tokens.filter(tok => tok === '正常').length, 1, '正常态只剩一个状态位: ' + b2Text(body));
+    assert.equal(b2Text(body).includes('正常 正常'), false, '同一字段不得渲染两遍同值: ' + b2Text(row));
+  }
+  const badPage = await b2Page('capability', '?namespace=default&name=sketch', ({ sandbox }) => { sandbox.AnotifyI18n = zh(); });
+  const implemented = b2Find(badPage.get('cap-body'), n => has(n, 'cap-cond') && n.getAttribute('data-cond') === 'Implemented')[0];
+  assert.ok(implemented, 'Implemented 条件行必须存在');
+  const badBody = bodyOf(implemented);
+  assert.match(b2Text(badBody), /不满足/, '异常态状态位照旧显示');
+  assert.match(b2Text(badBody), /定义不合法/, '异常态的 reason 是另一条信息，必须保留');
+  assert.equal(b2Text(badBody).includes('不满足 不满足'), false, '异常态也不得同值两次');
+});
+
+test('#1233 playbooks: 条目按能力/源分组只写一次标题，行内只留 name@rev，正常态不渲染状态词', async () => {
+  const has = (node, cls) => String(node?.className || '').split(/\s+/).includes(cls);
+  const zh = () => Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const normal = await b2Page('playbooks', '?namespace=default', async run => {
+    await pbCreate(run.req);
+    const installed = await pbAction(run.req, 'install');
+    assert.equal(installed.status, 200, JSON.stringify(installed.body));
+    run.sandbox.AnotifyI18n = zh();
+  });
+  const card = b2Find(normal.get('pb-grid'), n => has(n, 'pb-card') && n.dataset.slug === 'project-chain')[0];
+  assert.ok(card, 'project-chain 卡片必须渲染');
+  const box = b2Find(card, n => has(n, 'pb-items'))[0];
+  assert.ok(box, '条目容器 .pb-items 必须存在');
+  const groups = b2Find(box, n => has(n, 'pb-item-group'));
+  assert.deepEqual(groups.map(g => g.getAttribute('data-kind')), ['capability', 'source'], '条目按能力/源分组');
+  const titles = b2Find(box, n => has(n, 'pb-item-group-title'));
+  assert.deepEqual(titles.map(n => b2Text(n).trim()), ['能力', '源'], '分组标题各出现一次');
+  const tokens = b2Text(box).split(/\s+/).filter(Boolean);
+  assert.equal(tokens.filter(tok => tok === '能力').length, 1, '「能力」只作为分组标题出现一次');
+  assert.equal(tokens.filter(tok => tok === '源').length, 1, '「源」只作为分组标题出现一次');
+  assert.equal(tokens.includes('正常'), false, '正常态不渲染状态词');
+  const rows = b2Find(box, n => has(n, 'pb-item'));
+  assert.equal(rows.length, 3, '安装后 2 个能力 + 1 个源共 3 行');
+  const refs = rows.map(row => b2Text(row).trim());
+  assert.deepEqual(refs, ['a-review@1', 'a-fixer@1', 'a-push'], '行内只留 name@rev');
+  for (const group of groups) {
+    const kind = group.getAttribute('data-kind');
+    const groupRows = b2Find(group, n => has(n, 'pb-item'));
+    assert.ok(groupRows.length > 0, '分组扫描面不能为空: ' + kind);
+    for (const row of groupRows) {
+      assert.equal(row.getAttribute('data-kind'), kind, '行与分组 kind 对齐');
+      assert.equal(row.getAttribute('data-state'), 'ok', '正常态 data-state 仍暴露为 ok');
+      assert.equal(has(row, 'is-abnormal'), false, '正常行不带异常标记');
+      assert.equal(b2Find(row, n => has(n, 'pb-item-kind')).length, 0, '行内不再重复 kind 标签');
+      assert.equal(b2Find(row, n => has(n, 'pb-item-state')).length, 0, '正常行不渲染状态词');
+      assert.equal(b2Find(row, n => has(n, 'badge')).length, 0, '行内不再画状态胶囊');
+    }
+  }
+
+  const abnormal = await b2Page('playbooks', '?namespace=default', async run => {
+    await pbCreate(run.req);
+    await pbAction(run.req, 'install');
+    for (const node of run.Mock.state.nodes) node.connected = false;
+    run.sandbox.AnotifyI18n = zh();
+  });
+  const badCard = b2Find(abnormal.get('pb-grid'), n => has(n, 'pb-card') && n.dataset.slug === 'project-chain')[0];
+  const badBox = b2Find(badCard, n => has(n, 'pb-items'))[0];
+  const badCapRows = b2Find(badBox, n => has(n, 'pb-item') && n.getAttribute('data-kind') === 'capability');
+  assert.equal(badCapRows.length, 2, '能力行扫描面不能为空');
+  for (const row of badCapRows) {
+    assert.equal(has(row, 'is-abnormal'), true, '异常行带左侧 2px 色条');
+    const stateWord = b2Find(row, n => has(n, 'pb-item-state'))[0];
+    assert.ok(stateWord, '异常行渲染状态词');
+    assert.equal(b2Text(stateWord).trim(), '无可用节点', '异常状态词取 item_state 译文');
+  }
+  const okSource = b2Find(badBox, n => has(n, 'pb-item') && n.getAttribute('data-kind') === 'source')[0];
+  assert.ok(okSource, '源行必须存在');
+  assert.equal(has(okSource, 'is-abnormal'), false, '正常源行不带异常标记');
+  assert.equal(b2Find(okSource, n => has(n, 'pb-item-state')).length, 0, '正常源行不渲染状态词');
+  const css = pageStyleCss('web-src/pages/playbooks.html');
+  assert.match(cssRuleBodies(css, '.pb-item.is-abnormal')[0] || '', /border-left\s*:\s*2px\s+solid/, '异常行用左侧 2px 色条区分');
+  assert.match(cssRuleBodies(css, '.pb-item-state')[0] || '', /var\(--pill-warn-fg\)/, '异常状态词用警示色');
+});
+
+test('#1233 task: 任务输入参数只在区块 h3 出现一次，折叠条与代码块头部不再重复', async () => {
+  const has = (node, cls) => String(node?.className || '').split(/\s+/).includes(cls);
+  const zh = () => Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const page = await b2Page('task', '?namespace=default&id=tsk_mock_2', ({ sandbox }) => { sandbox.AnotifyI18n = zh(); });
+  const host = page.get('task-params');
+  assert.ok(host, '#task-params 区块必须存在');
+  const content = page.get('msg-content');
+  const hits = b2Find(content, n => String(n.textContent || '').includes('任务输入参数'));
+  assert.equal(hits.length, 1, '「任务输入参数」只出现一次: ' + hits.map(n => n.tagName).join(','));
+  assert.equal(hits[0].tagName, 'H3', '唯一一处是区块 h3');
+  const summary = b2Find(host, n => n.tagName === 'SUMMARY')[0];
+  assert.ok(summary, '参数原始 JSON 折叠条必须存在');
+  assert.equal(b2Text(summary).includes('任务输入参数'), false, '折叠条右侧不再重复「任务输入参数」: ' + b2Text(summary));
+  const heads = b2Find(host, n => has(n, 'code-head'));
+  assert.ok(heads.length >= 1, '代码块头部扫描面不能为空');
+  for (const head of heads) {
+    assert.equal(b2Text(head).includes('任务输入参数'), false, '代码块头部不再重复「任务输入参数」: ' + b2Text(head));
+  }
+});
+
+test('#1063 events: ?namespace=* 跨 ns 读；单 ns 行为不变', async () => {
   const all = await b2Page('events', '?namespace=*');
   const call = all.calls.filter(c => String(c.url).includes('/console/events')).at(-1);
   assert.match(call.url, /namespace=\*/, '?namespace=* 必须原样进请求（服务端支持跨 ns 汇总）');
-  assert.match(b2Text(all.get('ev-scope-line')), /全部命名空间/, '范围行必须写「全部命名空间」而不是留下单 ns');
   assert.equal(all.get('ev-error').children.length, 0, '跨 ns 汇总不得被判成畸形响应');
   const rows = b2Find(all.get('ev-list'), n => n.tagName === 'ARTICLE' && n.getAttribute('data-uid'));
   assert.ok(rows.length >= 2, '全部命名空间模式必须真的列出多个 ns 的事件');
@@ -5841,7 +6044,6 @@ test('#1063 events: ?namespace=* 跨 ns 读、范围行写全部命名空间；�
   const single = await b2Page('events', '?namespace=default');
   const singleCall = single.calls.filter(c => String(c.url).includes('/console/events')).at(-1);
   assert.match(singleCall.url, /namespace=default/);
-  assert.match(b2Text(single.get('ev-scope-line')), /default/);
 });
 
 test('#1063 index: 全部命名空间模式下「全部事件 →」带 ?namespace=*，失败 KPI 落 orphans', async () => {
@@ -5970,6 +6172,51 @@ test('#1085 选择器：已处于全部模式时点「全部命名空间」保�
     assert.equal(h.assigned.length, 1, '选具体 ns 必须照旧整页导航（URL 是唯一真源）');
     assert.match(h.assigned[0], /namespace=prod/);
   } finally { for (const id of h.timers) clearInterval(id); }
+});
+
+test('#1220 顶栏/页脚：副标题与“分组”两个通道都不再渲染，只留页面名与一句版权', async () => {
+  const h = await layoutHarness();
+  try {
+    h.run.A.mountLayout({ active: 'index', title: '总览', subtitle: '事件流一览' });
+    const shell = h.ids.get('app-shell');
+    assert.ok(shell, '外壳已挂载');
+    const cls = (n) => String(n.className || '').split(/\s+/);
+    const topbar = b2Find(shell, n => cls(n).includes('app-topbar'))[0];
+    assert.ok(topbar, '顶栏已挂载');
+    assert.equal(b2Find(topbar, n => cls(n).includes('app-topbar-sub')).length, 0, '顶栏不再有副标题（传了 subtitle 也不渲染）');
+    assert.equal(b2Find(topbar, n => cls(n).includes('app-topbar-group') || cls(n).includes('app-topbar-sep')).length, 0, '顶栏不再用一行小字重复侧栏分组');
+    assert.equal(b2Find(topbar, n => String(n.tagName).toLowerCase() === 'h1').map(n => String(n.textContent)).join(), '总览', '顶栏 h1 就是页面名');
+    const crumbText = String(h.ids.get('scope-crumb').textContent ?? '');
+    assert.equal(crumbText.includes('·'), false, '范围锚点不再与分组名拼成「分组 · 范围」');
+    const footer = b2Find(shell, n => cls(n).includes('app-footer'))[0];
+    assert.ok(footer, '页脚已挂载');
+    assert.equal(String(footer.textContent), 'Anotify · MIT License', '页脚只剩版权与许可，不再附标语');
+  } finally { for (const id of h.timers) clearInterval(id); }
+});
+
+test('#1220 通道不再长回来：页面没有 .page-sub，首页标题是常量页面名，页脚四语言一致', () => {
+  const pagesDir = path.join(ROOT, 'web-src/pages');
+  const offenders = [];
+  for (const name of readdirSync(pagesDir).filter(f => f.endsWith('.html'))) {
+    const text = readFileSync(path.join(pagesDir, name), 'utf8');
+    if (/class\s*=\s*"[^"]*\bpage-sub\b/.test(text)) offenders.push(name);
+    if (/\bclass\s*:\s*["'][^"']*\bpage-sub\b/.test(text)) offenders.push(name + '(el)');
+  }
+  assert.deepEqual(offenders, [], '21 页的 .page-sub（含运行时拼的那四处）全部删除');
+  const partials = readFileSync(path.join(ROOT, 'web/partials.js'), 'utf8');
+  assert.equal(/\bapp-topbar-sub\b/.test(partials), false, 'partials.js 不再生成顶栏副标题');
+  assert.equal(/\bsubtitle\b/i.test(partials), false, 'mountLayout 不再有 subtitle 选项（否则删页面只会把副标题挪到顶栏）');
+  const index = readFileSync(path.join(pagesDir, 'index.html'), 'utf8');
+  assert.equal(/id="greeting"|summary-line/.test(index), false, '首页标题是常量页面名，不再有问候语与摘要行');
+  assert.match(index, /<h2 class="page-title">\{\{t "index\.title"\}\}<\/h2>/, '首页 h2 渲染 index.title');
+  const want = { 'zh-CN': 'Anotify · MIT License', en: 'Anotify · MIT License', ja: 'Anotify · MIT License', es: 'Anotify · Licencia MIT' };
+  for (const [lang, text] of Object.entries(want)) {
+    const yaml = readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8');
+    const line = yaml.split('\n').find(l => /^\s+copyright: /.test(l));
+    assert.equal(line.trim(), `copyright: ${text}`, `${lang} 页脚不能把标语再加回来`);
+    const login = yaml.split('\n').find(l => /^\s+login_copyright: /.test(l));
+    assert.equal(/私有化|Self-hosted|セルフホスト|datos solo|Passkey/.test(login), false, `${lang} 登录页脚同样只留版权与许可`);
+  }
 });
 
 test('#1085 orphans: ?namespace=* 原样进请求，布局画成全部命名空间；单 ns / 裸 URL 行为不变', async () => {
@@ -8034,7 +8281,7 @@ test("R1 namespace deep link: empty storage + ?namespace=prod reads/renders/inst
   });
   const stored = () => JSON.parse(page.sandbox.localStorage.getItem('anotify.scope') || '{}');
   assert.equal(stored().namespace, 'prod', 'empty storage must adopt the explicit URL namespace');
-  assert.match(page.get('pb-slug').textContent, /^prod \/ project-chain/);
+  assert.match(page.get('pb-slug').textContent, /shared-rv/, '身份行只剩版本令牌（ns 由范围选择器、slug 由标题给出）');
   const bookCalls = () => page.calls.filter(c => c.url.includes('/playbooks'));
   assert.ok(bookCalls().length >= 2);
   assert.ok(bookCalls().every(c => c.url.startsWith('/v1/namespaces/prod/playbooks/project-chain')),
@@ -8081,7 +8328,6 @@ test("R1 namespace deep link: playbooks list and capabilities actions bind the U
   assert.equal(JSON.parse(list.sandbox.localStorage.getItem('anotify.scope')).namespace, 'prod');
   assert.ok(list.fetches.some(c => c.url === '/v1/namespaces/prod/playbooks'));
   assert.equal(list.fetches.some(c => c.url.includes('/namespaces/default/')), false);
-  assert.match(b2Text(list.get('pb-scope')), /prod/);
   assert.equal(b2Text(list.get('pb-grid')).includes('project-chain'), true, 'prod card really rendered');
   list.get('pb-input-name').value = 'second-pack';
   list.get('pb-input-files').value = JSON.stringify(playbookFiles({ slug: 'second-pack' }));
@@ -10875,11 +11121,9 @@ test('S1 nav IA: observe/resources/credentials headers are disclosure buttons an
       assert.equal(hidden.length, rememberedHidden, 'only remembered folded groups hide their links');
       assert.deepEqual(groupLinks.map(l => l.length), [3, 5, 3], 'observe 3 / execution resources 5 / credentials and account 3');
       assert.equal(groupLinks[1].slice(-1)[0].getAttribute('href'), 'namespaces.html', 'namespace management stays in the execution resources group');
-      const hinted = links.filter(a => a.children.length === 3 && String(a.children[2].className || '').split(/\s+/).includes('side-link-hint'));
-      assert.equal(hinted.length, 3, 'source / capability / playbook links carry a visible gloss (#1118)');
-      assert.ok(links.every(a => a.children.length === 2 || hinted.includes(a)), 'every link stays icon then label, at most one gloss after it');
-      assert.ok(hinted.every(a => !a.children[2].children.length && String(a.children[2].textContent).trim().length > 0), 'the gloss is a single leaf text span');
-      assert.ok(hinted.every(a => String(a.getAttribute('data-tip')).includes(String(a.children[2].textContent))), 'collapsed title carries the gloss, not just the name again');
+      assert.ok(links.every(a => a.children.length === 2), 'every link stays icon then label, no second line of gloss');
+      assert.ok(links.every(a => !String(a.children[1].className || '').split(/\s+/).includes('side-link-hint')), 'the removed gloss channel does not survive on the label node');
+      assert.ok(links.every(a => String(a.getAttribute('data-tip')) === String(a.children[1])), 'collapsed title is the page name itself, not a gloss');
       assert.ok(links.every(a => (a.getAttribute('data-label') || '').length > 0), 'collapsed-tip fallback carries a label for every link');
     } finally { for (const id of timers) clearInterval(id); }
   }
@@ -12856,4 +13100,679 @@ test("#1101 capabilities / sources YAML create: the draft kept after the modal c
   assert.ok(sources.calls.some(c => String(c.url).endsWith('/sources/yaml') && c.opts.method === 'POST'), '创建必须真的发一次 YAML POST');
   assert.equal(srcInput.value, '', '创建成功后清空草稿');
   assert.equal(unloadWarns(sources), false, '创建成功后刷新不拦');
+});
+
+const SUBTITLE_ALLOW = {
+  "caps.form.files_hint": "校验规则：入口文件首行必须是 shebang",
+  "caps.form.env_hint": "校验规则：vars.* 必须同时写进 requires.values",
+  "nodes.v4.ns_hint": "空态：这台节点从未申报过命名空间",
+  "nodes.v4.wizard_reinstall_hint": "后果：换新令牌会让旧令牌与旧会话立刻失效",
+  "pb.v4.delete_hint": "后果：删除不是卸载，能力/源/回执都保留，且要版本令牌",
+  "pb.v4.package_hint": "校验规则：引用到的文件必须都在预案包里",
+  "security.recovery.desc_prefix": "后果：丢失全部设备时的唯一后路（恢复码的用途）",
+  "index.heatmap.unit": "单位/量纲：条/天",
+  "nodes.v4.wizard_name_hint": "校验规则：节点名的字符集与长度",
+  "nodes.v4.wizard_ns_hint": "后果/口径：选择全部或部分命名空间决定派发范围",
+  "admin.forbidden.body": "错误态：403 说明与申请权限的路径",
+  "pb.v4.unapplied_hint": "后果/操作：复用不改参数，需比较后人工编辑",
+  "pb.v4.release_conflict_owner": "错误详情：占用方 release 与安装记录 id",
+  "pb.v4.manual_deploy_hint": "后果：安装不部署，需到能力页人工部署",
+  "pb.v4.delete_stale": "错误态：409 后提示需重新确认删除",
+  "source_detail.schema_none": "空态：载荷契约没有声明字段",
+  "source_detail.warnings_hint": "告警后果：回显库内原值、运行期宽松解释",
+  "source_detail.poll_env_hint": "规则：四个指针缺省按下方的默认值",
+  "source_detail.secret_set_yes": "状态：HMAC 签名已设置（只写不读）",
+  "sources.v4.no_target": "空态：无目标合法，事件与 trace 保留",
+  "no_target": "空态：源没有目标",
+  "dedup": "规则/口径：投递 ID 30 天去重",
+  "task.v4.env_hint": "口径/后果：只展示名字与来源，不读取本机值",
+  "scope.new_ns_name_hint": "校验规则：命名空间名的字符集、开头与长度",
+  "scope.new_ns_display_hint": "规则：显示名留空时与名字相同",
+};
+
+const SUBTITLE_CLASSES = new Set(["card-sub", "field-hint", "c2-note", "stat-foot", "sec-sec-sub", "doc-kv-hint"]);
+const TITLE_CLASS = "card-title";
+
+function scanHtmlSubtitlePairs(file, src) {
+  let masked = src.replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, " "));
+  masked = masked.replace(/\{\{\/\*[\s\S]*?\*\/\}\}/g, (m) => m.replace(/[^\n]/g, " "));
+  const tags = [];
+  let i = 0;
+  while ((i = masked.indexOf("<", i)) >= 0) {
+    if (masked.startsWith("{{", i)) { i += 2; continue; }
+    let j = i + 1;
+    let q = null;
+    for (; j < masked.length; j += 1) {
+      const c = masked[j];
+      if (q) { if (c === q) q = null; }
+      else if (c === '"' || c === "'") q = c;
+      else if (c === ">") break;
+    }
+    if (j >= masked.length) break;
+    const raw = masked.slice(i + 1, j);
+    const m = /^(\/?)\s*([a-zA-Z][\w-]*)/.exec(raw);
+    if (!m) { i = j + 1; continue; }
+    const closing = !!m[1];
+    const tag = m[2].toLowerCase();
+    const cls = /class\s*=\s*("([^"]*)"|'([^']*)')/i.exec(raw);
+    const classes = cls ? (cls[2] ?? cls[3] ?? "").trim().split(/\s+/).filter(Boolean) : [];
+    tags.push({ start: i, end: j + 1, closing, tag, classes, raw });
+    i = j + 1;
+    if ((tag === "script" || tag === "style") && !closing) {
+      const close = new RegExp("</" + tag + "\\s*>", "i").exec(masked.slice(i));
+      if (close) i += close.index;
+    }
+  }
+  const voidTags = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]);
+  const root = { tag: "#root", children: [], parent: null, start: 0, end: src.length, classes: [], isRoot: true };
+  const stack = [root];
+  for (const t of tags) {
+    if (t.closing) {
+      for (let k = stack.length - 1; k > 0; k -= 1) {
+        if (stack[k].tag === t.tag) { stack[k].end = t.end; stack.splice(k); break; }
+      }
+      continue;
+    }
+    const node = { tag: t.tag, classes: t.classes, start: t.start, end: Math.min(t.end, src.length), parent: stack[stack.length - 1], children: [] };
+    node.parent.children.push(node);
+    if (!/\/\s*$/.test(t.raw) && !voidTags.has(t.tag)) stack.push(node);
+  }
+  const ownText = (n) => {
+    if (n.isRoot) return "";
+    const openEnd = src.indexOf(">", n.start) + 1;
+    let out = "";
+    let pos = openEnd;
+    for (const c of n.children) {
+      if (c.start >= pos) out += src.slice(pos, c.start);
+      out += ownText(c);
+      pos = Math.max(pos, c.end);
+    }
+    if (n.end > openEnd) out += src.slice(pos, n.end);
+    return out;
+  };
+  const elems = [];
+  const walk = (n) => { if (!n.isRoot) { n.own = ownText(n); elems.push(n); } n.children.forEach(walk); };
+  walk(root);
+  const keyOf = (s) => { const m = /\{\{\s*t\s+"([^"]+)"/.exec(s); return m ? m[1] : null; };
+  const rawText = (s) => s.replace(/\{\{[\s\S]*?\}\}/g, " ").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+  const lineOf = (pos) => src.slice(0, pos).split("\n").length;
+  const hasSub = (root, after) => elems.some((n) => n !== root && n.start >= after && n.start < root.end && n.classes.some((c) => SUBTITLE_CLASSES.has(c)));
+  const containerOf = (el) => {
+    const parent = el.parent;
+    if (hasSub(parent, el.end)) return parent;
+    for (let c = parent.parent; c && !c.isRoot; c = c.parent) {
+      if (["section", "details", "dialog"].includes(c.tag) || c.classes.some((x) => x === "card" || x === "card-pad" || x === "modal-panel")) return c;
+    }
+    return parent;
+  };
+  const depthIn = (n, box) => {
+    let d = 0;
+    for (let c = n.parent; c && c !== box; c = c.parent) d += 1;
+    return d;
+  };
+  const found = [];
+  for (const el of elems) {
+    if (!el.classes.includes(TITLE_CLASS)) continue;
+    const box = containerOf(el);
+    const desc = elems.filter((n) => n !== box && n.start >= el.end && n.start < box.end).sort((a, b) => a.start - b.start);
+    for (const d of desc) {
+      if (d.classes.includes(TITLE_CLASS)) break;
+      if (depthIn(d, box) > 2) continue;
+      if (d.classes.some((c) => SUBTITLE_CLASSES.has(c))) {
+        const key = keyOf(d.own);
+        const raw = rawText(d.own);
+        if (!key && (!/[㐀-鿿A-Za-z]{2}/.test(raw))) continue;
+        found.push({ file, line: lineOf(d.start), titleKey: keyOf(src.slice(el.start, el.end)), subKey: key || "LITERAL:" + raw.slice(0, 40), how: "static" });
+      }
+    }
+  }
+  return found;
+}
+
+function tokenizeJs(src) {
+  const toks = [];
+  let i = 0;
+  while (i < src.length) {
+    const c = src[i];
+    if (/\s/.test(c)) { i += 1; continue; }
+    if (c === "/" && src[i + 1] === "/") { const nl = src.indexOf("\n", i); i = nl < 0 ? src.length : nl; continue; }
+    if (c === "/" && src[i + 1] === "*") { const e = src.indexOf("*/", i + 2); i = e < 0 ? src.length : e + 2; continue; }
+    if (c === '"' || c === "'" || c === "`") {
+      const start = i;
+      const q = c;
+      i += 1;
+      let val = "";
+      while (i < src.length) {
+        const d = src[i];
+        if (d === "\\") { val += src[i + 1] ?? ""; i += 2; continue; }
+        if (d === q) { i += 1; break; }
+        if (q === "`" && d === "$" && src[i + 1] === "{") {
+          let depth = 1;
+          i += 2;
+          val += "${";
+          while (i < src.length && depth > 0) {
+            const e = src[i];
+            if (e === "{") depth += 1;
+            else if (e === "}") depth -= 1;
+            val += e;
+            i += 1;
+          }
+          continue;
+        }
+        val += d;
+        i += 1;
+      }
+      toks.push({ type: "str", value: val, start, end: i });
+      continue;
+    }
+    if (/[A-Za-z_$]/.test(c)) {
+      const start = i;
+      i += 1;
+      while (i < src.length && /[A-Za-z0-9_$]/.test(src[i])) i += 1;
+      toks.push({ type: "ident", value: src.slice(start, i), start, end: i });
+      continue;
+    }
+    if (/[0-9]/.test(c)) {
+      const start = i;
+      i += 1;
+      while (i < src.length && /[0-9.]/.test(src[i])) i += 1;
+      toks.push({ type: "num", value: src.slice(start, i), start, end: i });
+      continue;
+    }
+    toks.push({ type: "punct", value: c, start: i, end: i + 1 });
+    i += 1;
+  }
+  return toks;
+}
+
+function scanJsSubtitlePairs(file, src, lineOffset = 0, allSubtitles = false) {
+  const toks = tokenizeJs(src);
+  const pair = new Map();
+  const stack = [];
+  const opens = new Set(["(", "[", "{"]);
+  const closes = { ")": "(", "]": "[", "}": "{" };
+  for (let i = 0; i < toks.length; i += 1) {
+    const t = toks[i];
+    if (t.type !== "punct") continue;
+    if (opens.has(t.value)) stack.push(i);
+    else if (closes[t.value]) {
+      for (let k = stack.length - 1; k >= 0; k -= 1) {
+        if (toks[stack[k]].value === closes[t.value]) { pair.set(stack[k], i); pair.set(i, stack[k]); stack.splice(k); break; }
+      }
+    }
+  }
+  const splitArgs = (openIdx) => {
+    const closeIdx = pair.get(openIdx);
+    if (closeIdx == null) return [];
+    const args = [];
+    let start = openIdx + 1;
+    let depth = 0;
+    for (let i = openIdx + 1; i < closeIdx; i += 1) {
+      const t = toks[i];
+      if (t.type === "punct" && (t.value === "(" || t.value === "[" || t.value === "{")) depth += 1;
+      else if (t.type === "punct" && (t.value === ")" || t.value === "]" || t.value === "}")) depth -= 1;
+      else if (t.type === "punct" && t.value === "," && depth === 0) {
+        args.push({ from: start, to: i, text: src.slice(toks[start]?.start ?? 0, toks[i - 1]?.end ?? 0) });
+        start = i + 1;
+      }
+    }
+    if (start < closeIdx) args.push({ from: start, to: closeIdx, text: src.slice(toks[start]?.start ?? 0, toks[closeIdx - 1]?.end ?? 0) });
+    return args;
+  };
+  const calls = [];
+  for (let i = 0; i < toks.length - 1; i += 1) {
+    const t = toks[i];
+    if (t.type !== "ident") continue;
+    const n = toks[i + 1];
+    if (!(n.type === "punct" && n.value === "(")) continue;
+    const closeIdx = pair.get(i + 1);
+    if (closeIdx == null) continue;
+    const prev = toks[i - 1];
+    const isMethod = !!(prev && prev.type === "punct" && prev.value === ".");
+    calls.push({ name: t.value, tok: i, openIdx: i + 1, closeIdx, start: t.start, end: toks[closeIdx].end, isMethod, args: splitArgs(i + 1), parent: null });
+  }
+  const byOpen = [...calls].sort((a, b) => a.openIdx - b.openIdx);
+  const active = [];
+  for (const c of byOpen) {
+    while (active.length && active[active.length - 1].closeIdx < c.openIdx) active.pop();
+    c.parent = active[active.length - 1] ?? null;
+    active.push(c);
+  }
+  const lineOf = (pos) => src.slice(0, pos).split("\n").length + lineOffset;
+  const elemNames = new Set(["el", "dom", "txt", "make"]);
+  const appendMethods = new Set(["append", "replaceChildren", "appendChild", "prepend"]);
+  const elems = [];
+  for (const c of calls) {
+    if (!elemNames.has(c.name) || c.isMethod) continue;
+    const callText = src.slice(c.start, c.end);
+    const classArg = c.args[1]?.text ?? "";
+    let classes = [];
+    const strArg = /^\s*(["'`])([^"'`]*)\1\s*$/.exec(classArg);
+    if (strArg) classes = strArg[2].trim().split(/\s+/);
+    else {
+      const prop = /\bclass\s*:\s*["'`]([^"'`]*)["'`]/.exec(classArg);
+      if (prop) classes = prop[1].trim().split(/\s+/);
+    }
+    classes = classes.filter(Boolean);
+    if (!classes.some((x) => x === TITLE_CLASS || SUBTITLE_CLASSES.has(x))) continue;
+    const kind = classes.includes(TITLE_CLASS) ? "title" : "sub";
+    const tm = /\bt\(\s*["']([^"']+)["']/.exec(callText);
+    const key = tm ? tm[1] : null;
+    let receiver = null;
+    if (c.parent && c.parent.isMethod && appendMethods.has(c.parent.name)) {
+      const dot = c.parent.tok - 1;
+      let j = dot - 1;
+      let startTok = dot;
+      while (j >= 0) {
+        const tk = toks[j];
+        if (tk.type === "ident") {
+          startTok = j;
+          j -= 1;
+          if (toks[j]?.value === ".") { j -= 1; continue; }
+          break;
+        }
+        if (tk.type === "punct" && tk.value === ")") {
+          const o = pair.get(j);
+          if (o == null) break;
+          startTok = o;
+          j = o - 1;
+          if (toks[j]?.type === "ident") {
+            startTok = j;
+            j -= 1;
+            if (toks[j]?.value === ".") { j -= 1; continue; }
+          }
+          break;
+        }
+        break;
+      }
+      receiver = src.slice(toks[startTok].start, toks[dot - 1].end).trim();
+    }
+    let parentKey = null;
+    if (c.parent) {
+      if (elemNames.has(c.parent.name) && !c.parent.isMethod) parentKey = "el:" + c.parent.tok;
+      else if (c.parent.isMethod && appendMethods.has(c.parent.name)) parentKey = "m:" + c.parent.tok;
+    }
+    let argIndex = -1;
+    if (c.parent) {
+      const pa = c.parent.args;
+      for (let ai = 0; ai < pa.length; ai += 1) {
+        if (c.tok >= pa[ai].from && c.closeIdx < pa[ai].to) { argIndex = ai; break; }
+      }
+    }
+    elems.push({ ...c, classes, key, kind, parentKey, receiver, argIndex });
+  }
+  const funcs = [];
+  for (let i = 0; i < toks.length; i += 1) {
+    if (toks[i].type !== "ident" || toks[i].value !== "function") continue;
+    let j = i + 1;
+    if (toks[j]?.type === "ident") j += 1;
+    if (toks[j]?.value !== "(") continue;
+    const closeP = pair.get(j);
+    if (closeP == null) continue;
+    let k = closeP + 1;
+    if (toks[k]?.value !== "{") continue;
+    const closeB = pair.get(k);
+    if (closeB == null) continue;
+    funcs.push({ tokStart: i, tokEnd: closeB });
+  }
+  funcs.push({ tokStart: 0, tokEnd: toks.length - 1 });
+  const scopeOf = (tok) => {
+    let best = null;
+    for (const f of funcs) {
+      if (f.tokStart <= tok && tok <= f.tokEnd) {
+        if (!best || f.tokEnd - f.tokStart < best.tokEnd - best.tokStart) best = f;
+      }
+    }
+    return best;
+  };
+  const found = [];
+  const byParent = new Map();
+  for (const e of elems) {
+    if (e.parentKey && e.argIndex >= 0) {
+      if (!byParent.has(e.parentKey)) byParent.set(e.parentKey, []);
+      byParent.get(e.parentKey).push(e);
+    }
+  }
+  for (const arr of byParent.values()) {
+    arr.sort((a, b) => a.argIndex - b.argIndex);
+    let lastTitle = null;
+    for (const e of arr) {
+      if (e.kind === "title") lastTitle = e;
+      else if (e.kind === "sub" && lastTitle) found.push({ file, line: lineOf(e.start), titleKey: lastTitle.key, subKey: e.key, how: "sibling" });
+    }
+  }
+  const seq = new Map();
+  const addSeq = (scope, recv, e) => {
+    const k = (scope ? scope.tokStart : 0) + "|" + recv;
+    if (!seq.has(k)) seq.set(k, []);
+    seq.get(k).push(e);
+  };
+  for (const e of elems) {
+    if (e.receiver) addSeq(scopeOf(e.tok), e.receiver.replace(/\.body$/, ""), e);
+  }
+  for (const c of calls) {
+    if (c.name !== "section" || c.isMethod) continue;
+    const callText = src.slice(c.start, c.end);
+    const tm = /\bt\(\s*["']([^"']+)["']/.exec(callText);
+    if (!tm) continue;
+    const assign = toks[c.tok - 1];
+    const nameTok = toks[c.tok - 2];
+    if (!(assign && assign.value === "=" && nameTok && nameTok.type === "ident")) continue;
+    addSeq(scopeOf(c.tok), nameTok.value, { kind: "title", key: tm[1], start: c.start, tok: c.tok, closeIdx: c.closeIdx });
+  }
+  for (const arr of seq.values()) {
+    arr.sort((a, b) => a.start - b.start);
+    let lastTitle = null;
+    for (const e of arr) {
+      if (e.kind === "title") lastTitle = e;
+      else if (e.kind === "sub" && lastTitle) found.push({ file, line: lineOf(e.start), titleKey: lastTitle.key, subKey: e.key, how: "seq" });
+    }
+  }
+  if (allSubtitles) {
+    for (const e of elems) {
+      if (e.kind === "sub" && e.key) found.push({ file, line: lineOf(e.start), titleKey: null, subKey: e.key, how: "partial" });
+    }
+  }
+  const seen = new Set();
+  return found.filter((p) => {
+    if (!p.subKey) return false;
+    const k = p.line + ":" + p.subKey + ":" + p.how;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
+function scanAllSubtitlePairs() {
+  const pagesDir = path.join(ROOT, "web-src/pages");
+  const found = [];
+  for (const name of readdirSync(pagesDir).filter((f) => f.endsWith(".html"))) {
+    const file = "web-src/pages/" + name;
+    const text = readFileSync(path.join(ROOT, file), "utf8");
+    found.push(...scanHtmlSubtitlePairs(file, text));
+    const re = /<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi;
+    let m;
+    while ((m = re.exec(text))) {
+      const openTag = m[0].slice(0, m[0].indexOf(">") + 1);
+      if (/\bsrc=/.test(openTag)) continue;
+      const offset = text.slice(0, m.index).split("\n").length - 1;
+      found.push(...scanJsSubtitlePairs(file, m[1], offset));
+    }
+  }
+  found.push(...scanJsSubtitlePairs("web/partials.js", readFileSync(path.join(ROOT, "web/partials.js"), "utf8"), 0, true));
+  const seen = new Set();
+  return found.filter((p) => {
+    const k = p.file + ":" + p.line + ":" + p.subKey + ":" + p.how;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
+test('#1221 卡片标题下的第二行只放量纲/规则/后果/空态，解释性副标题不得再长回来', () => {
+  assert.deepEqual(
+    scanJsSubtitlePairs("<memory>", 'box.append(el("h4", "card-title", t("a.t"))); box.append(el("p", "field-hint", t("a.h")));').map((p) => p.subKey),
+    ["a.h"],
+  );
+  assert.deepEqual(
+    scanHtmlSubtitlePairs("<memory>", '<section class="card"><div class="card-title">{{t "a.t"}}</div>' + " ".repeat(400) + '<p class="field-hint">{{t "a.h"}}</p></section>').map((p) => p.subKey),
+    ["a.h"],
+  );
+  assert.deepEqual(
+    scanHtmlSubtitlePairs("<memory>", '<section class="card"><div class="card-title">{{t "a.t"}}</div></section><section class="card"><div class="card-title">{{t "b.t"}}</div><p class="field-hint">{{t "b.h"}}</p></section>').map((p) => p.subKey),
+    ["b.h"],
+  );
+  const found = scanAllSubtitlePairs();
+  assert.ok(found.length >= 20, "扫描面不能是空集（文件或解析器坏掉就等于没检查）");
+  const offenders = found.filter((f) => !Object.hasOwn(SUBTITLE_ALLOW, f.subKey));
+  assert.deepEqual(offenders, [], "标题下的第二行必须是白名单里登记的判据，新加一句解释就是新增条目 → 红");
+  for (const key of Object.keys(SUBTITLE_ALLOW)) {
+    assert.ok(found.some((f) => f.subKey === key), `白名单里的 ${key} 已不在任何页面上：删条目，不要让白名单腐烂`);
+    assert.ok(SUBTITLE_ALLOW[key].length >= 6, `${key} 的保留理由太短，等于没写`);
+  }
+});
+
+test('#1221 死类不再定义：pb-desc / pb-meta / chk-sub / card-foot / file-drop-hint / wf-name', () => {
+  const css = readFileSync(path.join(ROOT, "web/ui.css"), "utf8");
+  const dead = ["pb-desc", "pb-meta", "chk-sub", "card-foot", "file-drop-hint", "wf-name"];
+  const defined = dead.filter((cls) => new RegExp(`^\\s*\\.${cls}(?![\\w-])`, "m").test(css));
+  assert.deepEqual(defined, [], "只在 ui.css 里活着、源码零使用的类会被下一次改动当成组件用，必须删定义");
+  const pagesDir = path.join(ROOT, "web-src/pages");
+  const used = [];
+  for (const name of readdirSync(pagesDir).filter((f) => f.endsWith(".html"))) {
+    const text = readFileSync(path.join(pagesDir, name), "utf8");
+    for (const cls of dead) if (new RegExp(`\\b${cls}\\b`).test(text)) used.push(`${name}:${cls}`);
+  }
+  assert.deepEqual(used, [], "死类只能删，不能重新用起来");
+});
+
+test('#1221 删掉的解释性文案不会悄悄回到四份 locale', () => {
+  const gone = [
+    "index.kpi.all_time", "index.kpi.today_sub", "index.heatmap.subtitle", "index.steps.subtitle",
+    "index.quickstart.steps_short", "index.flow.subtitle", "index.events.subtitle", "scope.range_line",
+    "task.v4.attempts_hint", "keys.security", "keys.security.title",
+    "keys.security.point1_prefix", "keys.security.point1_highlight", "keys.security.point1_suffix",
+    "keys.security.point2_prefix", "keys.security.point2_highlight", "keys.security.point2_suffix",
+    "keys.security.point3_prefix", "keys.security.point3_highlight", "keys.security.point3_suffix",
+    "keys.security.point4", "security.passkey.subtitle", "security.password.subtitle",
+    "security.session.subtitle", "docs.api.base_url_desc", "docs.api.version_desc",
+    "cliauth.trust.local", "cliauth.trust.revoke", "passkeyenroll.trust.approve_only",
+    "passkeyenroll.overview.desc", "admin.system.group_yaml_note", "events.v4.scope_line",
+    "caps.detail.yaml_hint", "nodes.v4.authorized_note", "nodes.v4.vars_table_hint",
+    "nodes.v4.retention_hint", "nodes.v4.effective_hint", "sources.v4.graph_hint",
+    "pb.v4.namespace", "ui.index.quickstart_hint", "dev.hint", "source_detail.recent_hint",
+    "namespace.v4.effective_source_hint", "namespace.v4.vars_table_hint", "namespace.v4.vars_raw_hint",
+    "namespace.v4.yaml_hint", "release.objects_hint", "release.receipt_hint", "orphans.footnote",
+  ];
+  for (const lang of LANGS) {
+    const flat = new Set(parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), "utf8"), lang).entries.keys());
+    const back = gone.filter((key) => flat.has(key));
+    assert.deepEqual(back, [], `${lang} 里这些词条已随文案删除，键集合四语言保持一致`);
+  }
+});
+
+function pageStyleCss(file) {
+  const html = readFileSync(path.join(ROOT, file), "utf8");
+  return [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1]).join("\n").replace(/\/\*[\s\S]*?\*\//g, "");
+}
+
+function cssRuleBodies(css, selector) {
+  const esc = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+  const re = new RegExp(`(?:^|[}\\s;])${esc}\\s*\\{([^{}]*)\\}`, "g");
+  const bodies = [];
+  let m;
+  while ((m = re.exec(css))) bodies.push(m[1]);
+  return bodies;
+}
+
+function nestedCardHits(html) {
+  const stripped = html
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, "");
+  const voidTags = new Set([
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param",
+    "source", "track", "wbr", "path", "circle", "rect", "line", "polyline", "polygon", "stop",
+  ]);
+  const stack = [];
+  const hits = [];
+  const re = /<\/?([a-zA-Z][\w-]*)((?:\s+[^<>]*)?)\/?>/g;
+  let m;
+  while ((m = re.exec(stripped))) {
+    const closing = m[0][1] === "/";
+    const tag = m[1].toLowerCase();
+    const selfClosing = /\/>$/.test(m[0]) || voidTags.has(tag);
+    if (closing) {
+      for (let i = stack.length - 1; i >= 0; i--) {
+        if (stack[i].tag === tag) {
+          stack.length = i;
+          break;
+        }
+      }
+      continue;
+    }
+    const classMatch = /\bclass\s*=\s*["']([^"']*)["']/.exec(m[2] || "");
+    const classes = classMatch ? classMatch[1].split(/\s+/) : [];
+    if (classes.includes("card") && stack.some((entry) => entry.card)) {
+      hits.push({ tag, cls: classMatch[1] });
+    }
+    if (!selfClosing) stack.push({ tag, card: classes.includes("card") });
+  }
+  return hits;
+}
+
+test("#1222 .devf 只在 ui.css 定义一处，且是无框无底色的折叠行", () => {
+  const pages = readdirSync(path.join(ROOT, "web-src/pages")).filter((f) => f.endsWith(".html"));
+  assert.ok(pages.length >= 24, "页面扫描面不能为空");
+  const pageDefs = [];
+  let devfUsers = 0;
+  for (const name of pages) {
+    const css = pageStyleCss("web-src/pages/" + name);
+    if (/\.devf\b/.test(css)) pageDefs.push(name);
+    if (/\bdevf\b/.test(readFileSync(path.join(ROOT, "web-src/pages", name), "utf8"))) devfUsers++;
+  }
+  assert.deepEqual(pageDefs, [], "页面内联 <style> 不得再定义 .devf（统一由 web/ui.css 提供）");
+  assert.ok(devfUsers >= 5, "仍应有多个页面使用 .devf，扫描面不能是空集");
+  const ui = readFileSync(path.join(ROOT, "web/ui.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const defs = cssRuleBodies(ui, ".devf");
+  assert.equal(defs.length, 1, "ui.css 里 .devf 基础规则只能有一处");
+  const body = defs[0];
+  assert.doesNotMatch(body, /\bborder(?:-radius)?\s*:/, ".devf 不得再画边框/圆角");
+  assert.doesNotMatch(body, /\bbackground\s*:/, ".devf 不得再铺底色");
+  const bodyRule = cssRuleBodies(ui, ".devf-body");
+  assert.equal(bodyRule.length, 1, "ui.css 必须提供 .devf-body");
+  assert.match(bodyRule[0], /padding\s*:\s*0\s+0\s+0\s+1[0-9]px/, ".devf-body 靠缩进分层，不再靠框");
+  const login = readFileSync(path.join(ROOT, "web-src/pages/login.html"), "utf8");
+  assert.doesNotMatch(login, /\bauth-props\b/, "login 的三条卖点小框已随品牌面板删除（#1220），不得长回来");
+  assert.doesNotMatch(login, /\bauth-brand\b/, "login 的品牌外框不得长回来");
+});
+
+test("#1222 卡片内不套第二层框：静态无 .card 套 .card，页面私有框类无边框无底色", () => {
+  assert.deepEqual(nestedCardHits('<div class="card"><div class="card">x</div></div>').length, 1, "嵌套卡必须被扫描器抓到");
+  assert.deepEqual(nestedCardHits('<div class="card"><p>a</p></div><section class="card"><p>b</p></section>').length, 0, "并列卡片不是嵌套");
+  assert.deepEqual(nestedCardHits('<div class="card"><script>const x = \'<div class="card">\';</script></div>').length, 0, "脚本里的字符串不算静态 DOM");
+  const pages = readdirSync(path.join(ROOT, "web-src/pages")).filter((f) => f.endsWith(".html"));
+  const nested = [];
+  for (const name of pages) {
+    const html = readFileSync(path.join(ROOT, "web-src/pages", name), "utf8");
+    for (const hit of nestedCardHits(html)) nested.push(name + ":" + hit.cls);
+  }
+  assert.deepEqual(nested, [], "静态页面模板里不得有 .card 套 .card");
+  const taskHtml = readFileSync(path.join(ROOT, "web-src/pages/task.html"), "utf8");
+  const start = taskHtml.indexOf("function paintAttempts()");
+  const end = taskHtml.indexOf("function renderLogsControls()", start);
+  assert.ok(start >= 0 && end > start, "task.html 的 paintAttempts 必须仍在扫描面里");
+  const attemptsFn = taskHtml.slice(start, end);
+  const attemptCards = [...attemptsFn.matchAll(/class:\s*"([^"]*)"/g)]
+    .map((m) => m[1])
+    .filter((cls) => cls.split(/\s+/).includes("card"));
+  assert.deepEqual(attemptCards, [], "执行尝试的内层块不得再用 .card（卡片已经在外面）");
+  assert.match(attemptsFn, /data-attempt/, "尝试块仍保留 data-attempt 钩子");
+  const frameless = {
+    "web-src/pages/trace.html": [".tr-task", ".tr-prune"],
+    "web-src/pages/source-detail.html": [".sd-target", ".sd-warn", ".src-raw", ".sd-audit"],
+    "web-src/pages/capability.html": [".cap-cond", ".cap-raw", ".cap-banner.is-ok"],
+    "web-src/pages/admin.html": [".sys-danger"],
+    "web-src/pages/node.html": [".nd-drift", ".yd-error"],
+    "web-src/pages/cli-auth.html": [".device-row", ".identity"],
+    "web-src/pages/docs.html": [".doc-card-head"],
+    "web-src/pages/namespace.html": [".ns-adv"],
+  };
+  let checked = 0;
+  for (const [file, selectors] of Object.entries(frameless)) {
+    const css = pageStyleCss(file);
+    for (const selector of selectors) {
+      const bodies = cssRuleBodies(css, selector);
+      assert.ok(bodies.length >= 1, `${file} 缺少 ${selector} 的规则：判据不能扫空气`);
+      for (const body of bodies) {
+        for (const decl of body.matchAll(/(?:^|;)\s*(border|border-radius|background)\s*:\s*([^;]+)/g)) {
+          const prop = decl[1], value = decl[2].trim();
+          if (prop === "border") assert.match(value, /^(?:0|none|0px)$/, `${file} ${selector} 不得再画整圈边框`);
+          else assert.match(value, /^(?:0|none|transparent)$/, `${file} ${selector} 的 ${prop} 必须归零`);
+        }
+        checked++;
+      }
+    }
+  }
+  assert.ok(checked >= 16, "去框判据至少覆盖全部 16 条规则");
+  for (const [file, selector] of [
+    ["web-src/pages/trace.html", ".tr-prune"],
+    ["web-src/pages/source-detail.html", ".sd-warn"],
+    ["web-src/pages/admin.html", ".sys-danger"],
+    ["web-src/pages/node.html", ".nd-drift"],
+    ["web-src/pages/node.html", ".yd-error"],
+  ]) {
+    const body = cssRuleBodies(pageStyleCss(file), selector)[0];
+    assert.match(body, /border-left\s*:\s*2px\s+solid/, `${file} ${selector} 的语义警示改为左侧 2px 色条`);
+  }
+  const ui = readFileSync(path.join(ROOT, "web/ui.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const cardFlow = cssRuleBodies(ui, ".card .flograph--silk:not(.is-fullscreen)");
+  assert.equal(cardFlow.length, 1, "卡片内的画布必须去掉自己的外框（.card .flograph--silk 覆盖规则）");
+  assert.match(cardFlow[0], /border\s*:\s*0/);
+  assert.match(cardFlow[0], /border-radius\s*:\s*0/);
+  assert.match(cardFlow[0], /background\s*:\s*transparent/);
+  assert.match(cardFlow[0], /box-shadow\s*:\s*none/);
+  const barFlow = cssRuleBodies(ui, ".card .flograph--silk:not(.is-fullscreen) .flograph-bar");
+  assert.equal(barFlow.length, 1, "卡片内画布的工具条靠间距分隔，不再自带底线与底色");
+  assert.match(barFlow[0], /border-bottom\s*:\s*0/);
+  assert.match(barFlow[0], /background\s*:\s*transparent/);
+});
+
+function cssRuleOf(file, selector) {
+  const raw = readFileSync(path.join(ROOT, file), "utf8");
+  const css = file.endsWith(".html")
+    ? [...raw.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)].map((m) => m[1]).join("\n")
+    : raw;
+  const clean = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const rules = /([^{}]+)\{([^{}]*)\}/g;
+  for (let m = rules.exec(clean); m; m = rules.exec(clean)) {
+    if (m[1].split(",").some((s) => s.trim() === selector)) return m[2];
+  }
+  return null;
+}
+
+function cssPropOf(body, prop) {
+  if (body == null) return null;
+  const m = new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*([^;]+)`, "m").exec(body);
+  return m ? m[1].trim() : null;
+}
+
+test("#1223 行线不再当分组手段：列表行与卡片内 hairline 删除，层级交给间距与标题", () => {
+  const noLine = (file, selector) => {
+    const body = cssRuleOf(file, selector);
+    assert.ok(body != null, `${file} 缺少 ${selector} 规则：选择器改名会让判据空转`);
+    assert.equal(cssPropOf(body, "border-top"), null, `${file} ${selector} 不得用 border-top 当分割线`);
+    assert.equal(cssPropOf(body, "border-bottom"), null, `${file} ${selector} 不得用 border-bottom 当分割线`);
+    return body;
+  };
+  const padTop = (body) => {
+    const raw = cssPropOf(body, "padding");
+    assert.ok(raw, "规则必须有 padding");
+    return Number(/(\d+(?:\.\d+)?)px/.exec(raw)[1]);
+  };
+  assert.ok(padTop(noLine("web/ui.css", ".list-row")) >= 16, "list-row 由 16px+ 上下内距分组");
+  assert.equal(cssRuleOf("web/ui.css", ".list-row:last-child"), null, "没有 border-bottom 后 last-child 清零规则一并删除");
+  assert.ok(padTop(noLine("web-src/pages/events.html", ".ev-row")) >= 16, "ev-row 由 16px+ 上下内距分组");
+  assert.equal(cssRuleOf("web-src/pages/events.html", ".ev-row + .ev-row"), null, "ev-row + .ev-row 的行线规则必须为 0");
+  assert.ok(padTop(noLine("web-src/pages/source-detail.html", ".sd-line")) >= 8);
+  assert.equal(cssRuleOf("web-src/pages/source-detail.html", ".sd-line:last-child"), null);
+  assert.equal(cssRuleOf("web-src/pages/source-detail.html", ".sd-sec:not(:first-child)"), null, "源详情小节之间不再画横线");
+  assert.equal(cssPropOf(cssRuleOf("web-src/pages/source-detail.html", ".sd-body"), "gap"), "32px", "小节由 32px 间距分隔");
+  const sdTitle = cssRuleOf("web-src/pages/source-detail.html", ".sd-sec-title");
+  assert.ok(Number(/^(\d+(?:\.\d+)?)px/.exec(cssPropOf(sdTitle, "font-size"))[1]) >= 13.5, "小节标题用字号承担层级");
+  const sdHtml = readFileSync(path.join(ROOT, "web-src/pages/source-detail.html"), "utf8");
+  assert.match(sdHtml, /txt\("h3", "sd-sec-title"/, "小节标题用 h3");
+  assert.match(sdHtml, /id="src-detail-body" class="sd-body hidden"/, "去外框：整块不再套 .card");
+  noLine("web-src/pages/index.html", ".hm-foot");
+  noLine("web-src/pages/index.html", ".fe-more > .qs-strip");
+  noLine("web-src/pages/login.html", ".auth-recovery");
+  noLine("web-src/pages/sources.html", ".src-more");
+  noLine("web-src/pages/docs.html", ".doc-card-head");
+  noLine("web-src/pages/nodes.html", ".c2-row");
+  noLine("web-src/pages/namespaces.html", ".nsl-row");
+  assert.equal(cssRuleOf("web-src/pages/namespaces.html", ".nsl-row:first-child"), null);
+  assert.ok(padTop(noLine("web-src/pages/namespaces.html", ".nsl-main")) >= 16);
+  assert.ok(padTop(noLine("web-src/pages/sources.html", "#src-list .src-row")) >= 16);
+  assert.equal(cssPropOf(cssRuleOf("web-src/pages/404.html", ".nf-entries"), "border-top"), "1px solid var(--line)", "404 两组不同动作之间的线是真实分组，保留");
+  assert.match(cssPropOf(cssRuleOf("web-src/pages/docs.html", ".param-table th"), "border-bottom"), /^1px solid/);
+  assert.match(cssPropOf(cssRuleOf("web-src/pages/sources.html", ".src-yaml-sample .code-body"), "border-top"), /^1px solid/);
 });
