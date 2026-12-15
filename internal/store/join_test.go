@@ -100,6 +100,58 @@ func TestJoinIntentRewriteUpdatesPolicyToAndScope(t *testing.T) {
 	}
 }
 
+func TestJoinIntentRewriteDoesNotChangeSettledJoin(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	c, _, task, auth, _ := emitFixture(t, db, nsID, "fanout", "join-node", "tr_join_settled")
+	child1 := mkTask(nsID, task.TraceID, c)
+	rec1 := &EmitRecord{
+		TaskID: task.ID, ToRef: "collect", Data: json.RawMessage(`{}`),
+		PlannedJoin: &EmitJoinFact{Policy: "all_settled", ToRef: "collect", Scope: "direct"},
+	}
+	if _, _, err := db.EmitAuthorized(ctx, auth, rec1, []*Task{child1}); err != nil {
+		t.Fatalf("emit 1: %v", err)
+	}
+	collector := v4Cap(t, db, nsID, "collect", 1)
+	aggregate := mkTask(nsID, task.TraceID, collector)
+	aggregate.ID = NewTaskID()
+	aggregate.ParentTaskID = &task.ID
+	settled, err := db.SettleJoin(ctx, JoinSettlement{
+		ParentTaskID: task.ID, Now: Now(),
+		Dispatch: OutcomeDispatchInputs{
+			NamespaceID: nsID, TraceID: task.TraceID, ParentTaskID: task.ID,
+			Tasks: []*Task{aggregate},
+		},
+	})
+	if err != nil || !settled {
+		t.Fatalf("settle join: settled=%v err=%v", settled, err)
+	}
+	child2 := mkTask(nsID, task.TraceID, c)
+	rec2 := &EmitRecord{
+		TaskID: task.ID, ToRef: "collect2", Data: json.RawMessage(`{}`),
+		PlannedJoin: &EmitJoinFact{Policy: "all_succeeded", ToRef: "collect2", Scope: "subtree"},
+	}
+	if _, _, err := db.EmitAuthorized(ctx, auth, rec2, []*Task{child2}); err != nil {
+		t.Fatalf("emit 2: %v", err)
+	}
+	intent, err := db.JoinIntentFor(ctx, task.ID)
+	if err != nil {
+		t.Fatalf("读扇入意图: %v", err)
+	}
+	if intent.Policy != "all_settled" || intent.ToRef != "collect" || intent.Scope != "direct" {
+		t.Fatalf("已结算的扇入意图被二次 emit 改写: %+v", intent)
+	}
+	var joinTaskID string
+	if err := db.QueryRowContext(ctx,
+		`SELECT join_task_id FROM task_joins WHERE parent_task_id = ?`, task.ID).Scan(&joinTaskID); err != nil {
+		t.Fatalf("读 join_task_id: %v", err)
+	}
+	if joinTaskID != aggregate.ID {
+		t.Fatalf("join_task_id = %q, want %q", joinTaskID, aggregate.ID)
+	}
+}
+
 func TestJoinIntentNeedsMembers(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()

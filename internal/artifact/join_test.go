@@ -68,6 +68,10 @@ func TestJoinRejectsInvalid(t *testing.T) {
 		{"未知子键含 scope 形状", "  join:\n    policy: all_settled\n    to: fixer\n    scopeKind: x\n", CodeJoinInvalid},
 		{"未知范围", "  join:\n    policy: all_settled\n    to: fixer\n    scope: tree\n", CodeJoinInvalid},
 		{"非字符串范围", "  join:\n    policy: all_settled\n    to: fixer\n    scope: [subtree]\n", CodeJoinInvalid},
+		{"null 范围", "  join:\n    policy: all_settled\n    to: fixer\n    scope: null\n", CodeJoinInvalid},
+		{"空范围", "  join:\n    policy: all_settled\n    to: fixer\n    scope:\n", CodeJoinInvalid},
+		{"null 策略", "  join:\n    policy: null\n    to: fixer\n", CodeJoinInvalid},
+		{"null 目标", "  join:\n    policy: all_settled\n    to: null\n", CodeJoinInvalid},
 		{"first_succeeded 不支持 subtree", "  join:\n    policy: first_succeeded\n    to: fixer\n    scope: subtree\n", CodeJoinInvalid},
 	}
 	for _, tc := range cases {

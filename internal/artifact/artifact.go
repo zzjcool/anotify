@@ -196,15 +196,15 @@ func (j *Join) UnmarshalJSON(data []byte) error {
 	for key, value := range raw {
 		switch key {
 		case "policy":
-			if err := json.Unmarshal(value, &out.Policy); err != nil {
+			if !decodeJoinString(value, &out.Policy) {
 				return &fieldError{code: CodeJoinInvalid, msg: "spec.join.policy 必须是字符串"}
 			}
 		case "to":
-			if err := json.Unmarshal(value, &out.To); err != nil {
+			if !decodeJoinString(value, &out.To) {
 				return &fieldError{code: CodeJoinInvalid, msg: "spec.join.to 必须是字符串"}
 			}
 		case "scope":
-			if err := json.Unmarshal(value, &out.Scope); err != nil {
+			if !decodeJoinString(value, &out.Scope) {
 				return &fieldError{code: CodeJoinInvalid, msg: "spec.join.scope 必须是字符串"}
 			}
 		default:
@@ -214,6 +214,15 @@ func (j *Join) UnmarshalJSON(data []byte) error {
 	}
 	*j = out
 	return nil
+}
+
+func decodeJoinString(value json.RawMessage, dst *string) bool {
+	var s *string
+	if err := json.Unmarshal(value, &s); err != nil || s == nil {
+		return false
+	}
+	*dst = *s
+	return true
 }
 
 type Run struct {

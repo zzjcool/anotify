@@ -346,7 +346,8 @@ func (d *DB) recordJoinIntentTx(ctx context.Context, ex txExec, rec *EmitRecord,
 		 ON CONFLICT(parent_task_id) DO UPDATE SET
 		     policy = excluded.policy,
 		     to_ref = excluded.to_ref,
-		     scope = excluded.scope`,
+		     scope = excluded.scope
+		 WHERE task_joins.settled_at IS NULL`,
 		rec.TaskID, parent.NamespaceID, parent.TraceID, policy, toRef, scope, now); err != nil {
 		return fmt.Errorf("emit %s: 写扇入意图: %w", rec.TaskID, err)
 	}

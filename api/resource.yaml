@@ -3174,7 +3174,8 @@ components:
         `first_succeeded`）；`scope` 是封闭词表（`direct` 缺省 / `subtree`），
         `subtree` 从直接子任务起算整棵后代子树、不含父任务本身，且不支持
         `first_succeeded`；`to` 必须是本能力 `next` 里的名字——汇聚目标仍是下游，
-        不是旁路。不声明 `join` = 只扇出不汇聚。
+        不是旁路。不声明 `join` = 只扇出不汇聚。父任务被取消/失败**不自动取消子树**
+        （今天 emit 出的子任务也没有级联取消）——保持现状，屏障仍等子树自身终态。
       required: [policy, to]
       additionalProperties: false
       properties:

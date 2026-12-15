@@ -46,6 +46,16 @@ func TestCapabilityPatchJoin(t *testing.T) {
 	if got := capString(t, decodeCapJSON(t, rec), "reason"); got != "join_invalid" {
 		t.Fatalf("reason = %q, want join_invalid", got)
 	}
+	rec = env.do(t, http.MethodPatch, env.capPath(env.nsA, "fanout", ""), map[string]any{
+		"metadata": map[string]any{"resourceVersion": rv(withJoin)},
+		"spec":     map[string]any{"join": map[string]any{"policy": "all_settled", "to": "collect", "scope": nil}},
+	})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("join.scope=null 应 400: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if got := capString(t, decodeCapJSON(t, rec), "reason"); got != "join_invalid" {
+		t.Fatalf("reason = %q, want join_invalid", got)
+	}
 	if got := capNumber(t, capObject(t, withJoin["metadata"], "metadata"), "version"); got != 1 {
 		t.Fatalf("改 join 不该长新版本, version=%d", got)
 	}
