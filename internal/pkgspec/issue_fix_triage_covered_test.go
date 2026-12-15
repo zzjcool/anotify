@@ -36,7 +36,11 @@ case "$1 $2" in
       printf '%s\n' "${GH_RUN_VIEW_ERR:-run view failed}" >&2
       exit "${GH_RUN_VIEW_EXIT}"
     fi
-    printf '%s\n' "${GH_RUN_LOG:-}"
+    if [ "${GH_RUN_LOG_INCLUDE_ID:-0}" = 1 ]; then
+      printf 'logtail for run %s\n' "$3"
+    else
+      printf '%s\n' "${GH_RUN_LOG:-}"
+    fi
     ;;
 esac
 exit 0
@@ -318,6 +322,104 @@ func TestIssueFixTriageCoveredRedLogFailureStillReentersFix(t *testing.T) {
 	findings, _ := run.emits[0].data["findings"].(string)
 	if !strings.Contains(findings, "pr-ready") {
 		t.Fatalf("日志取不到时 findings 仍应保留失败 check 名（%q）", findings)
+	}
+}
+
+func TestIssueFixTriageCoveredRedWithoutActionLinksFallsBackToCheckNames(t *testing.T) {
+	run := runIssueFixTriage(t, map[string]string{
+		"TRIAGE_VERDICT": triageCoveredVerdict,
+		"GH_PR_CHECKS":   `[{"name":"pr-ready","state":"FAILURE"},{"name":"unit","state":"FAILURE","link":"https://github.com/acme/repo/pull/1208/checks"},{"name":"lint","state":"SUCCESS","link":"https://github.com/acme/repo/actions/runs/999/job/1"}]`,
+		"GH_CHECKS_EXIT": "1",
+		"GH_RUN_LOG":     "SHOULD_NOT_BE_FETCHED",
+	})
+	if run.exit != 0 {
+		t.Fatalf("无 actions 链接的失败 check 仍应重入 fix：triage 退出 %d\n%s", run.exit, run.output)
+	}
+	if views := triageRunViews(run); len(views) != 0 {
+		t.Fatalf("链接缺失/非 actions 链接不该调用 gh run view：%v\n%s", views, run.output)
+	}
+	if len(run.emits) != 1 || run.emits[0].target != "anotify-fix" || run.emits[0].id != "triage-red-fix" {
+		t.Fatalf("无日志可取时仍应重入 fix，实际 emit：%+v\n%s", run.emits, run.output)
+	}
+	findings, _ := run.emits[0].data["findings"].(string)
+	for _, want := range []string{"pr-ready", "unit"} {
+		if !strings.Contains(findings, want) {
+			t.Fatalf("findings 缺失败 check 名 %q（%q）\n%s", want, findings, run.output)
+		}
+	}
+	if strings.Contains(findings, "失败日志尾部") || strings.Contains(findings, "SHOULD_NOT_BE_FETCHED") {
+		t.Fatalf("没有可用 run 链接却带上了日志段（%q）\n%s", findings, run.output)
+	}
+}
+
+func TestIssueFixTriageCoveredRedMultipleRunsFetchedOnceEach(t *testing.T) {
+	run := runIssueFixTriage(t, map[string]string{
+		"TRIAGE_VERDICT": triageCoveredVerdict,
+		"GH_PR_CHECKS": `[{"name":"pr-ready","state":"FAILURE","link":"https://github.com/acme/repo/actions/runs/49254631128/job/1"},` +
+			`{"name":"unit","state":"FAILURE","link":"https://github.com/acme/repo/actions/runs/49254631128/job/2"},` +
+			`{"name":"quick","state":"ERROR","link":"https://github.com/acme/repo/actions/runs/777000111/job/3"},` +
+			`{"name":"lint","state":"SUCCESS","link":"https://github.com/acme/repo/actions/runs/999/job/4"}]`,
+		"GH_CHECKS_EXIT":        "1",
+		"GH_RUN_LOG_INCLUDE_ID": "1",
+	})
+	if run.exit != 0 {
+		t.Fatalf("多个失败 run 的覆盖 PR：triage 退出 %d\n%s", run.exit, run.output)
+	}
+	views := triageRunViews(run)
+	if len(views) != 2 {
+		t.Fatalf("两个不同 run id 应各取一次日志，实际 %d 次：%v\n%s", len(views), views, run.output)
+	}
+	for _, id := range []string{"49254631128", "777000111"} {
+		if strings.Count(strings.Join(views, "\n"), id) != 1 {
+			t.Fatalf("run %s 应恰好取一次日志：%v\n%s", id, views, run.output)
+		}
+	}
+	if strings.Contains(strings.Join(views, "\n"), "999") {
+		t.Fatalf("成功的 check 不该取日志：%v", views)
+	}
+	if len(run.emits) != 1 || run.emits[0].id != "triage-red-fix" {
+		t.Fatalf("应重入 fix，实际 emit：%+v\n%s", run.emits, run.output)
+	}
+	findings, _ := run.emits[0].data["findings"].(string)
+	for _, want := range []string{
+		"run 49254631128: logtail for run 49254631128",
+		"run 777000111: logtail for run 777000111",
+	} {
+		if !strings.Contains(findings, want) {
+			t.Fatalf("findings 缺 %q（%q）\n%s", want, findings, run.output)
+		}
+	}
+}
+
+func TestIssueFixTriageCoveredRedFindingsReachFixPrompt(t *testing.T) {
+	const failedLog = "--- FAIL: TestDeleteExpiredEventsSteadyStateCost expected steady state cost <= 3, got 12"
+	f := newIssueFlow(t)
+	tr := f.run("anotify-triage", map[string]string{
+		"repo":  "acme/repo",
+		"issue": "1213",
+	}, map[string]string{
+		"PI_MODE":         "triage",
+		"PI_VERDICT_JSON": triageCoveredVerdict,
+		"GH_PR_CHECKS":    `[{"name":"pr-ready","state":"FAILURE","link":"https://github.com/acme/repo/actions/runs/49254631128/job/1"}]`,
+		"GH_CHECKS_EXIT":  "1",
+		"GH_PR_HEAD":      "main",
+		"GH_RUN_LOG":      failedLog,
+	})
+	if tr.exit != 0 {
+		t.Fatalf("覆盖 PR 门禁已红时 triage 退出 %d\n%s", tr.exit, tr.output)
+	}
+	if len(tr.emits) != 1 || tr.emits[0].target != "anotify-fix" || tr.emits[0].id != "triage-red-fix" {
+		t.Fatalf("triage 应重入 fix，实际 emit：%+v\n%s", tr.emits, tr.output)
+	}
+	fix := f.run("anotify-fix", emitParams(tr.emits[0]), map[string]string{
+		"PI_MODE":    "fix",
+		"FIX_BRANCH": "main",
+	})
+	if fix.exit != 0 {
+		t.Fatalf("fix 退出 %d\n%s", fix.exit, fix.output)
+	}
+	if !strings.Contains(fix.prompt, "上游 findings") || !strings.Contains(fix.prompt, failedLog) {
+		t.Fatalf("fix 的 prompt 没带上 triage 传来的失败日志明细：\n%s", fix.prompt)
 	}
 }
 
