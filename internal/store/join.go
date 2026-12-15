@@ -34,6 +34,7 @@ var ErrJoinNotOpen = errors.New("store: 扇入屏障尚未闭合")
 type EmitJoinFact struct {
 	Policy string
 	ToRef  string
+	Scope  string
 }
 
 // JoinIntent 是一条已落库的扇入声明（一个父任务最多一条）。
@@ -43,6 +44,7 @@ type JoinIntent struct {
 	TraceID      string
 	Policy       string
 	ToRef        string
+	Scope        string
 }
 
 // JoinMember 是一个成员的结算事实（聚合任务 params.join.members 的元素）。
@@ -59,6 +61,14 @@ type JoinMember struct {
 	Artifacts  []protocol.TaskArtifact `json:"artifacts,omitempty"`
 }
 
+type JoinDescendantCounts struct {
+	Total     int
+	Succeeded int
+	Failed    int
+	Cancelled int
+	Abandoned int
+}
+
 // JoinSettlement 是一次屏障结算的输入：CAS + 下游动作同事务落库。
 type JoinSettlement struct {
 	ParentTaskID string
@@ -66,25 +76,45 @@ type JoinSettlement struct {
 	Dispatch     OutcomeDispatchInputs
 }
 
+const joinOpenCTE = `WITH RECURSIVE join_sub(parent_task_id, id) AS (
+    SELECT m.parent_task_id, m.task_id FROM task_join_members m
+    UNION
+    SELECT s.parent_task_id, t.id FROM tasks t JOIN join_sub s ON t.parent_task_id = s.id
+)
+`
+
 const joinOpenGate = `j.settled_at IS NULL
    AND EXISTS (SELECT 1 FROM task_join_members m WHERE m.parent_task_id = j.parent_task_id)
    AND (p.phase IN ('succeeded','failed','cancelled','abandoned') OR j.policy = 'first_succeeded')
-   AND CASE j.policy
-         WHEN 'all_settled' THEN NOT EXISTS (
-             SELECT 1 FROM task_join_members m LEFT JOIN tasks c ON c.id = m.task_id
-              WHERE m.parent_task_id = j.parent_task_id
-                AND COALESCE(c.phase, 'abandoned') NOT IN ('succeeded','failed','cancelled','abandoned'))
-         WHEN 'all_succeeded' THEN NOT EXISTS (
-             SELECT 1 FROM task_join_members m LEFT JOIN tasks c ON c.id = m.task_id
-              WHERE m.parent_task_id = j.parent_task_id
-                AND COALESCE(c.phase, '') <> 'succeeded')
-         WHEN 'first_succeeded' THEN EXISTS (
-             SELECT 1 FROM task_join_members m JOIN tasks c ON c.id = m.task_id
-              WHERE m.parent_task_id = j.parent_task_id AND c.phase = 'succeeded')
-         ELSE 0
+   AND CASE
+         WHEN j.scope = 'subtree' THEN CASE j.policy
+           WHEN 'all_settled' THEN NOT EXISTS (
+               SELECT 1 FROM join_sub s LEFT JOIN tasks c ON c.id = s.id
+                WHERE s.parent_task_id = j.parent_task_id
+                  AND COALESCE(c.phase, 'abandoned') NOT IN ('succeeded','failed','cancelled','abandoned'))
+           WHEN 'all_succeeded' THEN NOT EXISTS (
+               SELECT 1 FROM join_sub s LEFT JOIN tasks c ON c.id = s.id
+                WHERE s.parent_task_id = j.parent_task_id
+                  AND COALESCE(c.phase, '') <> 'succeeded')
+           ELSE 0
+         END
+         ELSE CASE j.policy
+           WHEN 'all_settled' THEN NOT EXISTS (
+               SELECT 1 FROM task_join_members m LEFT JOIN tasks c ON c.id = m.task_id
+                WHERE m.parent_task_id = j.parent_task_id
+                  AND COALESCE(c.phase, 'abandoned') NOT IN ('succeeded','failed','cancelled','abandoned'))
+           WHEN 'all_succeeded' THEN NOT EXISTS (
+               SELECT 1 FROM task_join_members m LEFT JOIN tasks c ON c.id = m.task_id
+                WHERE m.parent_task_id = j.parent_task_id
+                  AND COALESCE(c.phase, '') <> 'succeeded')
+           WHEN 'first_succeeded' THEN EXISTS (
+               SELECT 1 FROM task_join_members m JOIN tasks c ON c.id = m.task_id
+                WHERE m.parent_task_id = j.parent_task_id AND c.phase = 'succeeded')
+           ELSE 0
+         END
        END`
 
-const joinIntentColumns = `j.parent_task_id, j.namespace_id, j.trace_id, j.policy, j.to_ref`
+const joinIntentColumns = `j.parent_task_id, j.namespace_id, j.trace_id, j.policy, j.to_ref, j.scope`
 
 // OpenJoinIntents 返回**屏障已闭合**的扇入意图（最老的在前）。
 //
@@ -94,7 +124,7 @@ func (d *DB) OpenJoinIntents(ctx context.Context, limit int) ([]JoinIntent, erro
 		limit = DefaultJoinSweepLimit
 	}
 	rows, err := d.QueryContext(ctx,
-		`SELECT `+joinIntentColumns+`
+		joinOpenCTE+`SELECT `+joinIntentColumns+`
 		   FROM task_joins j JOIN tasks p ON p.id = j.parent_task_id
 		  WHERE `+joinOpenGate+`
 		  ORDER BY j.created_at, j.parent_task_id
@@ -106,7 +136,7 @@ func (d *DB) OpenJoinIntents(ctx context.Context, limit int) ([]JoinIntent, erro
 	out := []JoinIntent{}
 	for rows.Next() {
 		var in JoinIntent
-		if err := rows.Scan(&in.ParentTaskID, &in.NamespaceID, &in.TraceID, &in.Policy, &in.ToRef); err != nil {
+		if err := rows.Scan(&in.ParentTaskID, &in.NamespaceID, &in.TraceID, &in.Policy, &in.ToRef, &in.Scope); err != nil {
 			return nil, fmt.Errorf("open join intents: scan: %w", err)
 		}
 		out = append(out, in)
@@ -125,7 +155,7 @@ func (d *DB) JoinIntentFor(ctx context.Context, parentTaskID string) (*JoinInten
 	var in JoinIntent
 	err := d.QueryRowContext(ctx,
 		`SELECT `+joinIntentColumns+` FROM task_joins j WHERE j.parent_task_id = ?`, parentTaskID).
-		Scan(&in.ParentTaskID, &in.NamespaceID, &in.TraceID, &in.Policy, &in.ToRef)
+		Scan(&in.ParentTaskID, &in.NamespaceID, &in.TraceID, &in.Policy, &in.ToRef, &in.Scope)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -142,7 +172,7 @@ func (d *DB) JoinOpen(ctx context.Context, parentTaskID string) (bool, error) {
 	}
 	var open bool
 	err := d.QueryRowContext(ctx,
-		`SELECT EXISTS (SELECT 1 FROM task_joins j JOIN tasks p ON p.id = j.parent_task_id
+		joinOpenCTE+`SELECT EXISTS (SELECT 1 FROM task_joins j JOIN tasks p ON p.id = j.parent_task_id
 		                 WHERE j.parent_task_id = ? AND `+joinOpenGate+`)`, parentTaskID).Scan(&open)
 	if err != nil {
 		return false, fmt.Errorf("join open %s: %w", parentTaskID, err)
@@ -214,6 +244,30 @@ func (d *DB) JoinMemberCount(ctx context.Context, parentTaskID string) (int, err
 	return total, nil
 }
 
+func (d *DB) JoinDescendantCounts(ctx context.Context, parentTaskID string) (JoinDescendantCounts, error) {
+	var out JoinDescendantCounts
+	if parentTaskID == "" {
+		return out, fmt.Errorf("join descendant counts: empty parent task id")
+	}
+	err := d.QueryRowContext(ctx,
+		`WITH RECURSIVE sub(id) AS (
+		    SELECT m.task_id FROM task_join_members m WHERE m.parent_task_id = ?
+		    UNION
+		    SELECT t.id FROM tasks t JOIN sub ON t.parent_task_id = sub.id
+		  )
+		  SELECT COUNT(*),
+		         COALESCE(SUM(CASE WHEN c.phase = 'succeeded' THEN 1 ELSE 0 END), 0),
+		         COALESCE(SUM(CASE WHEN c.phase = 'failed' THEN 1 ELSE 0 END), 0),
+		         COALESCE(SUM(CASE WHEN c.phase = 'cancelled' THEN 1 ELSE 0 END), 0),
+		         COALESCE(SUM(CASE WHEN c.phase = 'abandoned' THEN 1 ELSE 0 END), 0)
+		    FROM sub LEFT JOIN tasks c ON c.id = sub.id`, parentTaskID).
+		Scan(&out.Total, &out.Succeeded, &out.Failed, &out.Cancelled, &out.Abandoned)
+	if err != nil {
+		return out, fmt.Errorf("join descendant counts %s: %w", parentTaskID, err)
+	}
+	return out, nil
+}
+
 // SettleJoin 结算一个屏障：CAS 抢到 settled_at 的那个调用方才建下游（恰好一次）。
 //
 // 返回 (false, nil) = 别人已经结算过（幂等回放，不报错）；聚合任务的 id 由调用方在
@@ -269,19 +323,32 @@ func (d *DB) recordJoinIntentTx(ctx context.Context, ex txExec, rec *EmitRecord,
 	if rec.PlannedJoin == nil || len(tasks) == 0 {
 		return nil
 	}
-	policy, toRef := rec.PlannedJoin.Policy, rec.PlannedJoin.ToRef
+	policy, toRef, scope := rec.PlannedJoin.Policy, rec.PlannedJoin.ToRef, rec.PlannedJoin.Scope
 	if !protocol.IsJoinPolicy(policy) {
 		return fmt.Errorf("emit %s: 扇入策略 %q 不在 %v 里", rec.TaskID, policy, protocol.JoinPolicies())
 	}
 	if toRef == "" {
 		return fmt.Errorf("emit %s: 扇入目标为空", rec.TaskID)
 	}
+	if scope == "" {
+		scope = "direct"
+	}
+	if scope != "direct" && scope != "subtree" {
+		return fmt.Errorf("emit %s: 扇入范围 %q 不合法", rec.TaskID, scope)
+	}
+	if policy == protocol.JoinPolicyFirstSucceeded && scope == "subtree" {
+		return fmt.Errorf("emit %s: first_succeeded 不支持 subtree", rec.TaskID)
+	}
 	parent := tasks[0]
 	if _, err := ex.execContext(ctx,
-		`INSERT INTO task_joins (parent_task_id, namespace_id, trace_id, policy, to_ref, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?)
-		 ON CONFLICT(parent_task_id) DO NOTHING`,
-		rec.TaskID, parent.NamespaceID, parent.TraceID, policy, toRef, now); err != nil {
+		`INSERT INTO task_joins (parent_task_id, namespace_id, trace_id, policy, to_ref, scope, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(parent_task_id) DO UPDATE SET
+		     policy = excluded.policy,
+		     to_ref = excluded.to_ref,
+		     scope = excluded.scope
+		 WHERE task_joins.settled_at IS NULL`,
+		rec.TaskID, parent.NamespaceID, parent.TraceID, policy, toRef, scope, now); err != nil {
 		return fmt.Errorf("emit %s: 写扇入意图: %w", rec.TaskID, err)
 	}
 	for _, task := range tasks {

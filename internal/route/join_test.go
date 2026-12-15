@@ -27,6 +27,11 @@ func newJoinFixture(t *testing.T, policy string, collectorParams string) *joinFi
 
 func newJoinFixtureTo(t *testing.T, policy, to string, collectorParams string) *joinFixture {
 	t.Helper()
+	return newJoinFixtureFull(t, policy, to, "", collectorParams)
+}
+
+func newJoinFixtureFull(t *testing.T, policy, to, scope, collectorParams string) *joinFixture {
+	t.Helper()
 	db := testDB(t)
 	ns := testNamespace(t, db)
 	next := []string{"collector"}
@@ -35,7 +40,7 @@ func newJoinFixtureTo(t *testing.T, policy, to string, collectorParams string) *
 	}
 	producer := testCapability(t, db, ns.ID, "producer", 1, capOpts{
 		Next: next,
-		Join: &artifact.Join{Policy: policy, To: to},
+		Join: &artifact.Join{Policy: policy, To: to, Scope: scope},
 	})
 	if collectorParams == "" {
 		collectorParams = `{"type":"object"}`
@@ -100,7 +105,7 @@ func TestEmitRecordsJoinMembers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("读意图: %v", err)
 	}
-	if intent.Policy != "all_settled" || intent.ToRef != "collector" {
+	if intent.Policy != "all_settled" || intent.ToRef != "collector" || intent.Scope != "direct" {
 		t.Fatalf("意图不一致: %+v", intent)
 	}
 	members, err := f.db.JoinMembers(testCtx(), f.parent.ID, 0)
@@ -109,6 +114,18 @@ func TestEmitRecordsJoinMembers(t *testing.T) {
 	}
 	if len(members) != 2 || members[0].TaskID != first || members[1].TaskID != second {
 		t.Fatalf("成员不一致: %+v", members)
+	}
+}
+
+func TestEmitRecordsSubtreeScope(t *testing.T) {
+	f := newJoinFixtureFull(t, "all_settled", "collector", "subtree", "")
+	f.emitChild(t, `{}`)
+	intent, err := f.db.JoinIntentFor(testCtx(), f.parent.ID)
+	if err != nil {
+		t.Fatalf("读意图: %v", err)
+	}
+	if intent.Scope != "subtree" {
+		t.Fatalf("PlanFromEmit 未把 scope 带进扇入意图: %+v", intent)
 	}
 }
 
@@ -141,11 +158,12 @@ func TestDispatchJoinAllSettled(t *testing.T) {
 	}
 	var params struct {
 		Join struct {
-			Group    string             `json:"group"`
-			Policy   string             `json:"policy"`
-			Count    int                `json:"count"`
-			Complete bool               `json:"complete"`
-			Members  []store.JoinMember `json:"members"`
+			Group       string             `json:"group"`
+			Policy      string             `json:"policy"`
+			Count       int                `json:"count"`
+			Complete    bool               `json:"complete"`
+			Descendants *JoinDescendants   `json:"descendants"`
+			Members     []store.JoinMember `json:"members"`
 		} `json:"join"`
 	}
 	if err := json.Unmarshal(aggregate.Params, &params); err != nil {
@@ -154,6 +172,9 @@ func TestDispatchJoinAllSettled(t *testing.T) {
 	if params.Join.Group != f.parent.ID || params.Join.Policy != "all_settled" ||
 		params.Join.Count != 2 || !params.Join.Complete || len(params.Join.Members) != 2 {
 		t.Fatalf("聚合载荷不一致: %+v", params.Join)
+	}
+	if params.Join.Descendants != nil {
+		t.Fatalf("direct scope 不该带 descendants: %+v", params.Join.Descendants)
 	}
 	if params.Join.Members[1].Phase != store.TaskFailed {
 		t.Fatalf("成员相位不一致: %+v", params.Join.Members[1])
@@ -226,6 +247,69 @@ func TestDispatchJoinNoop(t *testing.T) {
 	}
 	if err := New(db).DispatchJoin(context.Background(), ""); err != nil {
 		t.Fatalf("空 id 应 no-op: %v", err)
+	}
+}
+
+func TestOnTaskTerminalSettlesDeepSubtreeJoin(t *testing.T) {
+	f := newJoinFixtureFull(t, "all_settled", "collector", "subtree", `{"type":"object","properties":{"join":{"type":"object"}}}`)
+	childID := f.emitChild(t, `{}`)
+	childTask, err := f.db.GetTaskByID(testCtx(), childID)
+	if err != nil {
+		t.Fatalf("读子任务: %v", err)
+	}
+	collector, err := f.db.GetCapability(testCtx(), f.namespace.ID, "collector", 1)
+	if err != nil {
+		t.Fatalf("读 collector: %v", err)
+	}
+	mkGrandchild := func() *store.Task {
+		t.Helper()
+		g := &store.Task{
+			NamespaceID: f.namespace.ID, TraceID: f.parent.TraceID,
+			CapabilityID: collector.ID, Capability: collector.Name,
+			Version: collector.Version, Digest: collector.Digest,
+			ParentTaskID: &childID, Params: json.RawMessage(`{}`),
+		}
+		if err := f.db.CreateTasks(testCtx(), []*store.Task{g}); err != nil {
+			t.Fatalf("建孙任务: %v", err)
+		}
+		return g
+	}
+	failed := mkGrandchild()
+	cancelled := mkGrandchild()
+	f.phase(t, childID, store.TaskSucceeded)
+	f.phase(t, f.parent.ID, store.TaskSucceeded)
+
+	if err := f.router.OnTaskTerminal(testCtx(), childTask); err != nil {
+		t.Fatalf("OnTaskTerminal(child): %v", err)
+	}
+	if agg := f.aggregate(t); agg != nil {
+		t.Fatalf("孙未终态前不该结算: %s", agg.ID)
+	}
+	f.phase(t, failed.ID, store.TaskFailed)
+	f.phase(t, cancelled.ID, store.TaskCancelled)
+	failedTask, err := f.db.GetTaskByID(testCtx(), failed.ID)
+	if err != nil {
+		t.Fatalf("读孙任务: %v", err)
+	}
+	if err := f.router.OnTaskTerminal(testCtx(), failedTask); err != nil {
+		t.Fatalf("OnTaskTerminal(grandchild): %v", err)
+	}
+	agg := f.aggregate(t)
+	if agg == nil {
+		t.Fatal("深层后代的终态应触发祖先屏障结算")
+	}
+	var params struct {
+		Join JoinPayload `json:"join"`
+	}
+	if err := json.Unmarshal(agg.Params, &params); err != nil {
+		t.Fatalf("解析聚合参数 %s: %v", agg.Params, err)
+	}
+	if len(params.Join.Members) != 1 || params.Join.Members[0].TaskID != childID || params.Join.Count != 1 {
+		t.Fatalf("members 仍应是直接子任务: %+v", params.Join)
+	}
+	want := JoinDescendants{Total: 3, Succeeded: 1, Failed: 1, Cancelled: 1}
+	if params.Join.Descendants == nil || *params.Join.Descendants != want {
+		t.Fatalf("descendants = %+v, want %+v", params.Join.Descendants, want)
 	}
 }
 

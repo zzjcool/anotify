@@ -420,14 +420,21 @@ func joinLabel(j *artifact.Join) string {
 	if j == nil {
 		return "未声明"
 	}
-	return j.Policy + "@" + j.To
+	return j.Policy + "@" + j.To + "[" + joinScope(j.Scope) + "]"
 }
 
 func sameJoin(a, b *artifact.Join) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil
 	}
-	return a.Policy == b.Policy && a.To == b.To
+	return a.Policy == b.Policy && a.To == b.To && joinScope(a.Scope) == joinScope(b.Scope)
+}
+
+func joinScope(scope string) string {
+	if scope == "" {
+		return "direct"
+	}
+	return scope
 }
 
 // sameStringList 判定两个列表是否逐元素相同（nil 与 [] 视为相同）。

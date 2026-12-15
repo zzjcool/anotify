@@ -16,12 +16,21 @@ import (
 // 体积永远 ≤ store.MaxJoinPayloadBytes：超出预算的细节按 store.CoarsenJoinMember 的阶梯
 // 降级，装不下的尾部成员直接不出现（Complete=false，Count 仍是总数）。
 type JoinPayload struct {
-	Group     string             `json:"group"`
-	Policy    string             `json:"policy"`
-	Count     int                `json:"count"`
-	Complete  bool               `json:"complete"`
-	Truncated bool               `json:"truncated,omitempty"`
-	Members   []store.JoinMember `json:"members"`
+	Group       string             `json:"group"`
+	Policy      string             `json:"policy"`
+	Count       int                `json:"count"`
+	Complete    bool               `json:"complete"`
+	Truncated   bool               `json:"truncated,omitempty"`
+	Descendants *JoinDescendants   `json:"descendants,omitempty"`
+	Members     []store.JoinMember `json:"members"`
+}
+
+type JoinDescendants struct {
+	Total     int `json:"total"`
+	Succeeded int `json:"succeeded"`
+	Failed    int `json:"failed"`
+	Cancelled int `json:"cancelled"`
+	Abandoned int `json:"abandoned"`
 }
 
 // DispatchJoins 结算**当前所有已闭合**的屏障（巡检入口）。
@@ -80,6 +89,8 @@ func (r *Router) DispatchJoin(ctx context.Context, parentTaskID string) error {
 	return err
 }
 
+const maxJoinAncestorHops = 64
+
 // OnTaskTerminal 在一个任务进入终态后推进相关屏障。
 //
 // 两个方向都要推进：这条任务自己可能是父（它的最后一次 emit 之后屏障才可能闭合），
@@ -89,13 +100,30 @@ func (r *Router) OnTaskTerminal(ctx context.Context, task *store.Task) error {
 		return nil
 	}
 	var errs []error
-	if err := r.DispatchJoin(ctx, task.ID); err != nil {
-		errs = append(errs, err)
-	}
-	if task.ParentTaskID != nil && *task.ParentTaskID != "" {
-		if err := r.DispatchJoin(ctx, *task.ParentTaskID); err != nil {
+	cur := task
+	for hop := 0; cur != nil && hop <= maxJoinAncestorHops; hop++ {
+		if err := r.DispatchJoin(ctx, cur.ID); err != nil {
 			errs = append(errs, err)
 		}
+		if hop == maxJoinAncestorHops {
+			break
+		}
+		parentID := ""
+		if cur.ParentTaskID != nil {
+			parentID = *cur.ParentTaskID
+		}
+		if parentID == "" {
+			break
+		}
+		parent, err := r.db.GetTaskByID(ctx, parentID)
+		if errors.Is(err, store.ErrNotFound) {
+			break
+		}
+		if err != nil {
+			errs = append(errs, err)
+			break
+		}
+		cur = parent
 	}
 	return errors.Join(errs...)
 }
@@ -190,6 +218,19 @@ func (r *Router) joinPayload(ctx context.Context, parent *store.Task, intent sto
 		Policy:   intent.Policy,
 		Count:    total,
 		Complete: total == len(members),
+	}
+	if intent.Scope == "subtree" {
+		counts, err := r.db.JoinDescendantCounts(ctx, intent.ParentTaskID)
+		if err != nil {
+			return nil, err
+		}
+		payload.Descendants = &JoinDescendants{
+			Total:     counts.Total,
+			Succeeded: counts.Succeeded,
+			Failed:    counts.Failed,
+			Cancelled: counts.Cancelled,
+			Abandoned: counts.Abandoned,
+		}
 	}
 	for level := 0; level <= store.MaxJoinCoarsenLevel; level++ {
 		payload.Truncated = level > 0

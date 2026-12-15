@@ -116,7 +116,7 @@ func (r *Router) Emit(ctx context.Context, in EmitInput) (EmitResult, error) {
 		record.EmitID = &emitID
 	}
 	if plan.Join != nil {
-		record.PlannedJoin = &store.EmitJoinFact{Policy: plan.Join.Policy, ToRef: plan.Join.ToRef}
+		record.PlannedJoin = &store.EmitJoinFact{Policy: plan.Join.Policy, ToRef: plan.Join.ToRef, Scope: plan.Join.Scope}
 	}
 	response := protocol.EmitResponse{To: in.To}
 	switch {

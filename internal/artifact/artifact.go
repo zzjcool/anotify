@@ -182,6 +182,7 @@ type Spec struct {
 type Join struct {
 	Policy string `json:"policy"`
 	To     string `json:"to"`
+	Scope  string `json:"scope,omitempty"`
 }
 
 // UnmarshalJSON 严格解析 join：未知子键与非法形状都是 join_invalid（与 requires 同口径）。
@@ -195,20 +196,33 @@ func (j *Join) UnmarshalJSON(data []byte) error {
 	for key, value := range raw {
 		switch key {
 		case "policy":
-			if err := json.Unmarshal(value, &out.Policy); err != nil {
+			if !decodeJoinString(value, &out.Policy) {
 				return &fieldError{code: CodeJoinInvalid, msg: "spec.join.policy 必须是字符串"}
 			}
 		case "to":
-			if err := json.Unmarshal(value, &out.To); err != nil {
+			if !decodeJoinString(value, &out.To) {
 				return &fieldError{code: CodeJoinInvalid, msg: "spec.join.to 必须是字符串"}
+			}
+		case "scope":
+			if !decodeJoinString(value, &out.Scope) {
+				return &fieldError{code: CodeJoinInvalid, msg: "spec.join.scope 必须是字符串"}
 			}
 		default:
 			return &fieldError{code: CodeJoinInvalid,
-				msg: fmt.Sprintf("spec.join 不认识的子键 %q（只有 policy / to）", key)}
+				msg: fmt.Sprintf("spec.join 不认识的子键 %q（只有 policy / to / scope）", key)}
 		}
 	}
 	*j = out
 	return nil
+}
+
+func decodeJoinString(value json.RawMessage, dst *string) bool {
+	var s *string
+	if err := json.Unmarshal(value, &s); err != nil || s == nil {
+		return false
+	}
+	*dst = *s
+	return true
 }
 
 type Run struct {
@@ -1236,6 +1250,14 @@ func validateJoin(j *Join, next []string) []string {
 	}
 	if !protocol.IsJoinPolicy(j.Policy) {
 		return add("spec.join.policy 必须是 %v 之一，实际 %q", protocol.JoinPolicies(), j.Policy)
+	}
+	switch j.Scope {
+	case "", "direct", "subtree":
+	default:
+		return add("spec.join.scope 必须是 direct / subtree 之一，实际 %q", j.Scope)
+	}
+	if j.Policy == protocol.JoinPolicyFirstSucceeded && j.Scope == "subtree" {
+		return add("spec.join.scope=subtree 不支持 first_succeeded 策略")
 	}
 	to := strings.TrimSpace(j.To)
 	if to == "" {
