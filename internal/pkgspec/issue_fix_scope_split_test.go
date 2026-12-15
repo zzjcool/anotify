@@ -527,9 +527,17 @@ case "$1 $2" in
       *) printf '%s\n' "${GH_ISSUE_STATE:-OPEN}" ;;
     esac
     ;;
+  'pr checks')
+    printf '%s\n' "${GH_PR_CHECKS:-[]}"
+    [ "${GH_CHECKS_EXIT:-0}" -eq 0 ] || exit "${GH_CHECKS_EXIT}"
+    ;;
+  'run view')
+    printf '%s\n' "${GH_RUN_LOG:-}"
+    ;;
   'pr view')
     case "$*" in
       *headRefOid*) ;;
+      *headRefName*) printf '%s\n' "${GH_PR_HEAD:-main}" ;;
       *) printf '%s\n' "${GH_PR_STATE:-OPEN}" ;;
     esac
     ;;
@@ -558,7 +566,7 @@ case "${PI_MODE:?}" in
     git push -q origin "HEAD:$FIX_BRANCH"
     printf '{"ok":true,"reason":"fixed"}\n' > "$ANOTIFY_ARTIFACT_DIR/agent-verdict.json"
     ;;
-  review)
+  review|triage)
     printf '%s' "$PI_VERDICT_JSON" > "$ANOTIFY_ARTIFACT_DIR/agent-verdict.json"
     ;;
   *)

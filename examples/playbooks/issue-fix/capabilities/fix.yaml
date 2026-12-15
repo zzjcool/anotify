@@ -56,6 +56,7 @@ spec:
         areas=${ANOTIFY_PARAM_AREAS:-$area}
         touches_shared=${ANOTIFY_PARAM_TOUCHESSHARED:-false}
         scope=${ANOTIFY_PARAM_SCOPE:-}
+        findings=${ANOTIFY_PARAM_FINDINGS:-}
         art_dir=${ANOTIFY_ARTIFACT_DIR}
         mkdir -p "$art_dir"
 
@@ -179,6 +180,9 @@ spec:
 
         review 意见（本 issue 的评论，新→旧，旧到超出 4000 字符的部分被截掉）：
         $review_notes
+
+        上游 findings（triage 重入或上一跳转来的失败明细；空则忽略）：
+        ${findings:-（无）}
 
         硬性要求：
         1. 你已经在分支 ${branch:-当前分支} 的独立 worktree 里。在这个分支上追加提交，
