@@ -9,7 +9,7 @@ spec:
   concurrency:
     maxPerNode: 4
     locks:
-      - name: 'issue:$(vars.REPO_DIR):$(params.issue)'
+      - name: 'issue:$(vars.REPO_DIR):$(params.issue):$(params.scope)'
         mode: shared
   params:
     type: object
@@ -25,6 +25,11 @@ spec:
       area: { type: string }
       areas: { type: string }
       touchesShared: { type: boolean }
+      scope: { type: string }
+  join:
+    policy: all_settled
+    scope: subtree
+    to: '{{values.project}}-record'
   next:
     - '{{values.project}}-record'
     - '{{values.project}}-fix'
@@ -88,9 +93,19 @@ spec:
            如果必须动 sharedHotspots 里的文件（例如 internal/store/schema.sql、api/*.yaml），
            把 touchesShared 置为 true。
 
+        5. 判断体量体检（scope）：看**有几处需要各写各的逻辑**，不是看文件数：
+           - 机械铺开（整层删除 / 全站替换：一处改动复制到很多文件）→ scope=single。
+             校准：issue #1220 是 38 文件 / 21 页 / 4 locale 的 .page-sub 整层删除，40 分钟一次过 → single；
+           - 点名 >=2 个页面/组件，且每一处都要各写各的 JS/CSS/守卫 → scope=split。
+             校准：issue #1224 是 4 页 + 4 locale，每页各有自己的 JS/CSS/守卫，90 分钟超时被杀；
+             拆成 3 条（53 / 14 / 12 分钟）就全部收完 → split；
+           - 拿不准就 single。split 至少 2 条：每条给 key（唯一 slug，小写字母数字连字符）、
+             title（一句话标题）、files（主要涉及文件数组）、why（一句话说明为什么独立）；
+             area 可选，缺省用上面的主模块 area。
+
         把你自己的裁决**只**写成 JSON 文件：$art_dir/agent-verdict.json
         格式（严格）：
-        {\"valid\": true 或 false, \"covered\": true 或 false, \"pr\": \"覆盖它的 PR 号（covered=true 时必有）\", \"reason\": \"一句话理由\", \"area\": \"主模块名\", \"areas\": \"逗号分隔的全部模块\", \"touchesShared\": true 或 false}
+        {\"valid\": true 或 false, \"covered\": true 或 false, \"pr\": \"覆盖它的 PR 号（covered=true 时必有）\", \"reason\": \"一句话理由\", \"area\": \"主模块名\", \"areas\": \"逗号分隔的全部模块\", \"touchesShared\": true 或 false, \"scope\": \"single 或 split\", \"split\": [{\"key\": \"a\", \"title\": \"一句话标题\", \"files\": [\"a.html\"], \"why\": \"为什么独立\"}]}
 
         不要修改仓库、不要开 PR。写不出裁决就说明原因并结束。"
 
@@ -259,6 +274,64 @@ spec:
         case "$area" in
           ''|*[!a-z0-9-]*) fail_record "triage 没给可用的 area（得到 \"$area\"）：下游无法注入模块约定" ;;
         esac
+        scope=$(jq -r '.scope // "single"' "$verdict")
+        case "$scope" in
+          single|'') scope=single ;;
+          split) ;;
+          *) fail_record "裁决里的 scope 只能是 single 或 split（得到 \"$scope\"）" ;;
+        esac
+        if [ "$scope" = "split" ]; then
+          split_n=$(jq -r '(.split // []) | if type == "array" then length else 0 end' "$verdict")
+          case "$split_n" in ''|*[!0-9]*) split_n=0 ;; esac
+          if [ "$split_n" -lt 2 ]; then
+            fail_record "scope=split 但 split 只有 $split_n 条（至少要 2 条才值得拆）：不猜怎么拆"
+          fi
+          seen_keys=" "
+          i=0
+          while [ "$i" -lt "$split_n" ]; do
+            key=$(jq -r --argjson i "$i" '.split[$i].key // ""' "$verdict")
+            case "$key" in
+              ''|*[!a-z0-9-]*|-*|*-) fail_record "split[$i].key 不是可用 slug（得到 \"$key\"）：分支名要用它" ;;
+            esac
+            case "$seen_keys" in
+              *" $key "*) fail_record "split 的 key \"$key\" 重复：并行分支会撞同一个分支名" ;;
+            esac
+            seen_keys="$seen_keys$key "
+            part_area=$(jq -r --argjson i "$i" '.split[$i].area // ""' "$verdict")
+            if [ -n "$part_area" ]; then
+              case "$part_area" in
+                *[!a-z0-9-]*) fail_record "split[$i].area 不是可用 area（得到 \"$part_area\"）" ;;
+              esac
+            fi
+            i=$((i + 1))
+          done
+          i=0
+          while [ "$i" -lt "$split_n" ]; do
+            key=$(jq -r --argjson i "$i" '.split[$i].key // ""' "$verdict")
+            title=$(jq -r --argjson i "$i" '.split[$i].title // ""' "$verdict")
+            why=$(jq -r --argjson i "$i" '.split[$i].why // ""' "$verdict")
+            files=$(jq -r --argjson i "$i" '(.split[$i].files // []) | if type == "array" then join("、") elif type == "string" then . else "" end' "$verdict")
+            part_area=$(jq -r --argjson i "$i" '.split[$i].area // ""' "$verdict")
+            if [ -z "$part_area" ]; then part_area=$area; fi
+            part_areas=$areas
+            part_shared=$touches_shared
+            if [ "$part_area" != "$area" ] && [ "$part_area" != "cross" ]; then
+              part_areas=$part_area
+              part_shared=false
+            fi
+            part_findings="拆分第 $((i+1))/$split_n 支（scope=$key）：${title:-$key}；${why:-独立的一支}${files:+；涉及文件：$files}"
+            if ! emit_event "triage-split-$key" "{{values.project}}-implement-$part_area" \
+              --arg repo "$repo" --argjson issue "$issue" --argjson round 1 \
+              --arg areas "$part_areas" --argjson touchesShared "${part_shared:-false}" \
+              --arg scope "$key" --arg findings "$part_findings" \
+              '{repo: $repo, issue: $issue, round: $round, areas: $areas, touchesShared: $touchesShared, scope: $scope, findings: $findings}'; then
+              fail_record "拆分第 $key 支派发失败"
+            fi
+            i=$((i+1))
+          done
+          echo "triage: split $split_n 支（每支独立分支与 PR，join 等子树终态后聚合 record）"
+          exit 0
+        fi
         jq -n --arg repo "$repo" --argjson issue "$issue" --argjson round 1 \
           --arg areas "$areas" --argjson touchesShared "${touches_shared:-false}" \
           '{repo: $repo, issue: $issue, round: $round, areas: $areas, touchesShared: $touchesShared}' \

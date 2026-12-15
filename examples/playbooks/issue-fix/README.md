@@ -90,6 +90,22 @@ mux 表）上的改动彼此看不见，review 也收敛不到一起。`cross` �
 `modules.json` 与 `AGENTS.md` §0 索引表里，`defaultArea` 指向它。
 理由在下一节——同一份 values 对所有节点生效，而各机器的路径本来就不同。
 
+## 体量体检：`scope=single | split`（#1240）
+
+triage 除了判断成立与模块，还判这条 issue **能不能一次做完**（判据是「有几处需要各写各的逻辑」，
+不是文件数）：整层删除 / 全站机械铺开 → `single`（例 #1220：38 文件 21 页 4 locale 的 `.page-sub`
+整层删除 40 分钟一次过）；点名 ≥2 个页面/组件且每处都有自己的 JS/CSS/守卫 → `split`（例 #1224：
+4 页各有各的 JS/CSS/守卫跑满 90 分钟被杀，拆 3 条 53/14/12 分钟全部收完）。`scope` 缺省按 `single` 走。
+
+* `scope=single`：照旧 `triage → implement-<area> → review ⇄ fix → record`。
+* `scope=split`：triage 按每个 part 的 `key` 扇出 N 条 `implement-<area>`，各带 `scope` 与
+  `findings`（这一支的范围说明）；分支名 `pi-subagent/issue-$issue-$area-<scope>-r$round`；
+  triage 声明 `spec.join: {policy: all_settled, scope: subtree, to: record}`，
+  等这 N 支的**整棵子树**终态后平台派聚合 `record`（`params.join`）。
+* 分支 PR 只写 `Refs #N`（不写 `Fixes`，否则第一支合并就把 issue 关了）；聚合 `record` 从
+  join 成员的产物（`00-issue-*.txt` / `01-pr-*.txt`）汇总各 PR 状态，全部分支成功就评论并
+  `gh issue close`，有分支未成功则只评论不关单。`join.count=1`（single 路径的静态屏障）安静跳过。
+
 ## 环是真的，就在图上
 
 `review → fix → review` 是一条**真的回边**，平台允许（环是合法编排，由派发预算兜底：
@@ -109,7 +125,7 @@ mux 表）上的改动彼此看不见，review 也收敛不到一起。`cross` �
 
 ```
 $ANOTIFY_ARTIFACT_DIR/agent-verdict.json
-triage     {"valid": true|false, "reason": "..."}
+triage     {"valid": true|false, "reason": "...", "scope": "single|split", "split": [{"key": "...", "title": "...", "files": ["..."], "why": "..."}]}
 implement  {"ok": true|false, "pr": "...", "branch": "...", "reason": "..."}
 review     {"approved": true|false, "findings": "逐条；通过写空串"}
 fix        {"ok": true|false, "reason": "..."}
@@ -195,10 +211,13 @@ curl -fsS -X PATCH "$SERVER/v1/nodes/host-ws" -b "$COOKIE" \
 
 | 能力 | `concurrency.locks` | 为什么 |
 | --- | --- | --- |
-| `triage` | `repo:$(vars.REPO_DIR)` · `mode: shared` | 只读地看这个仓库 |
-| `implement` | `repo:$(vars.REPO_DIR)` | 建分支、reset、提交（写） |
-| `review` | `repo:$(vars.REPO_DIR)` · `mode: shared` | 读代码 + `gh pr view`，不改工作区 |
-| `fix` | `repo:$(vars.REPO_DIR)` | 追加提交（写） |
+| `triage` | `issue:$(vars.REPO_DIR):$(params.issue):$(params.scope)` · `mode: shared` | 只读地看这个仓库 |
+| `implement` | `issue:$(vars.REPO_DIR):$(params.issue):$(params.scope)` | 建分支、reset、提交（写） |
+| `review` | `issue:$(vars.REPO_DIR):$(params.issue):$(params.scope)` · `mode: shared` | 读代码 + `gh pr view`，不改工作区 |
+| `fix` | `issue:$(vars.REPO_DIR):$(params.issue):$(params.scope)` | 追加提交（写） |
+
+锁名末段带 `scope`：`scope=split` 的 N 支各用各的锁并行跑（`waiting_for_slot` 不会串起来），
+`scope` 缺省的 single 路径四类能力展开成同一个名字，互斥照旧生效。
 
 同名时**任一方是写锁就互斥**，两个读锁可并发；不同 `REPO_DIR` 的项目照旧并行（锁名展开
 成不同字符串）。被锁挡住的那次执行不消耗 attempt：节点不 accept（`slot_unavailable`），
@@ -272,10 +291,9 @@ resume:
    agent 跑太久会被杀，现场留在 `agent.log` —— 这时应当改小任务范围，而不是调大超时。
 2. **同一分支上追加提交**：`fix` 不 force push；如果 agent 硬推了共享分支，那是它违约，
    review 里要抓（这也是 review 能力存在的理由之一）。
-3. **同一仓库的并发写已经互斥，但同一 issue 仍可能被并行处理**：`concurrency.locks`
-   保证 `implement`/`fix` 不会同时改同一个 `REPO_DIR`（上一节），但两次投递的 `triage`
-   是读锁、可以并发，于是可能各自开出一条修复线。要防是**业务层**的事：串行触发，
-   或者在上游按 issue 号去重。
+3. **同一 issue 的 split 分支按 `scope` 故意并行**：锁名带 `scope` 后，同一 issue 的
+   N 支各开各的分支/PR/锁，冲突留到合并时解（#1243）；两次投递的 `triage` 是读锁、
+   仍可并发，各自开出一条修复线。要防重复投递是**业务层**的事：串行触发或上游去重。
 4. **`roundLimit` 是保留字段**：当前固定三轮（`review` 里 `round -lt 3` 就回 `fix`）。要再放宽
    就改这一处常量并把 `docs/reports` 里的时长数据重新测一遍 —— 环展开的代价是显式的，
    写在包结构里而不是藏在一个参数后面。
