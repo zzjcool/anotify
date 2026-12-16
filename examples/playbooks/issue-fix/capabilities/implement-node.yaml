@@ -99,9 +99,15 @@ spec:
         branch_on_remote() {
           # 非零退出 = 查询失败，不是「没推送」（#868；判据同 #857：不猜结论）
           local out rc i=0
+          branch_remote_tip=""
           while :; do
             out=$(git -C "$repo_dir" ls-remote --heads origin "$1" 2>/dev/null); rc=$?
-            if [ "$rc" = 0 ]; then [ -n "$out" ]; return; fi
+            if [ "$rc" = 0 ]; then
+              [ -n "$out" ] || return 1
+              set -- $out
+              branch_remote_tip="$1"
+              return 0
+            fi
             i=$((i + 1))
             if [ "$i" -ge 4 ]; then
               echo "git ls-remote origin $1 连续 4 次失败：无法确认分支是否推送（不猜结论）" >&2
@@ -406,11 +412,13 @@ spec:
             if [ -z "$stuck_reason" ]; then
               ahead=$(git rev-list --count "origin/$BASE_BRANCH..HEAD" 2>/dev/null || echo 0)
               local_tip=$(git rev-parse HEAD 2>/dev/null || echo "")
-              remote_tip=$(git rev-parse "origin/$branch" 2>/dev/null || echo "")
               if [ "$ahead" = 0 ]; then
                 stuck_reason="原地修复后分支仍没超前 origin/$BASE_BRANCH"
-              elif [ "$local_tip" != "$remote_tip" ]; then
-                stuck_reason="原地修复后 commit 没有推到 origin/$branch"
+              else
+                branch_on_remote "$branch" || true
+                if [ "$local_tip" != "${branch_remote_tip:-}" ]; then
+                  stuck_reason="原地修复后 commit 没有推到 origin/$branch"
+                fi
               fi
             fi
           fi
