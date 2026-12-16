@@ -149,6 +149,20 @@
     align-items: center;
     gap: 8px;
   }
+  .task-logs-flash {
+    border-radius: var(--r-md);
+    animation: task-logs-flash calc(var(--dur-slow) * 3) var(--ease-out);
+  }
+  @keyframes task-logs-flash {
+    from {
+      background-color: var(--accent-soft);
+      box-shadow: 0 0 0 2px var(--accent);
+    }
+    to {
+      background-color: transparent;
+      box-shadow: 0 0 0 2px transparent;
+    }
+  }
 </style>
 {{end}}
 {{define "content"}}
@@ -824,7 +838,14 @@
           el("span", { class: "attempt-slot", text: t("task.v4.slot_label") + " " + (fact.slot == null ? "—" : fact.slot) }),
           el("span", { class: "attempt-duration", text: attemptDuration(fact) }));
         const logsButton = el("button", { class: "btn btn-ghost btn-sm", type: "button", text: t("task.v4.attempt_logs") });
-        logsButton.addEventListener("click", () => loadLogs(fact.attempt));
+        logsButton.addEventListener("click", () => {
+          stopFollow();
+          followStopped = true;
+          selectLogsAttempt(fact.attempt);
+          syncFollowAvailability();
+          flashLogs();
+          loadLogs(fact.attempt);
+        });
         const actions = el("div", { class: "attempt-actions" },
           el("span", { class: "badge " + (PHASE_BADGE[fact.phase] || "badge-neutral"), text: t("task.v4.phase." + fact.phase) }),
           logsButton);
@@ -842,6 +863,34 @@
         box.append(fold);
         attempts.append(box);
       });
+    }
+    function attemptLabel(n) {
+      return t("trace.attempt_n", { n: String(n) }, "第 {n} 次尝试");
+    }
+    function selectLogsAttempt(attempt) {
+      const select = node("logs-previous");
+      if (!select || !(attempt > 0)) return;
+      const value = "attempt:" + attempt;
+      let found = false;
+      for (const option of select.children) {
+        if (option && option.value === value) { found = true; break; }
+      }
+      if (!found) select.append(el("option", { value, text: attemptLabel(attempt) }));
+      select.value = value;
+    }
+    function selectedLogsAttempt() {
+      const select = node("logs-previous");
+      const match = select ? /^attempt:(\d+)$/.exec(String(select.value || "")) : null;
+      return match ? Number(match[1]) : 0;
+    }
+    function flashLogs() {
+      const logs = node("task-logs");
+      if (!logs) return;
+      const card = (typeof logs.closest === "function" && logs.closest("section")) || logs;
+      if (typeof card.scrollIntoView === "function") card.scrollIntoView({ behavior: "smooth", block: "start" });
+      logs.classList.remove("task-logs-flash");
+      void logs.offsetWidth;
+      logs.classList.add("task-logs-flash");
     }
     function renderLogsControls() {
       const logs = section(t("task.v4.logs"), "task-logs");
@@ -920,7 +969,7 @@
       return t("task.v4.logs_snapshot_at", { at: A.fmt.absolute(at) }, "来自中枢尾部快照（写入于 {at}），不是实时读取");
     }
     function logsStatusLine(doc) {
-      const parts = [t("task.v4.attempt") + " " + doc.attempt,
+      const parts = [attemptLabel(doc.attempt),
         t(doc.truncated ? "task.v4.truncated" : "task.v4.complete")];
       if (doc.snapshot) parts.push(snapshotNote(doc.snapshotAt));
       return parts.join(" · ");
@@ -930,10 +979,15 @@
       const button = followNode();
       if (!button) return;
       const previous = node("logs-previous") && node("logs-previous").value === "true";
-      button.disabled = previous;
-      button.setAttribute("aria-disabled", previous ? "true" : "false");
-      button.setAttribute("title", previous
-        ? t("task.v4.logs_follow_previous", "「上一次执行」不支持实时跟随：切回「当前」再跟随")
+      const selected = selectedLogsAttempt();
+      const otherAttempt = selected > 0 && selected !== currentAttempt();
+      const blocked = previous || otherAttempt;
+      button.disabled = blocked;
+      button.setAttribute("aria-disabled", blocked ? "true" : "false");
+      button.setAttribute("title", blocked
+        ? (previous
+          ? t("task.v4.logs_follow_previous", "「上一次执行」不支持实时跟随：切回「当前」再跟随")
+          : t("task.v4.logs_follow_other", "只有当前尝试支持实时跟随：切回「最近日志档案」或当前尝试再跟随"))
         : "");
     }
     /* 活跃任务的日志默认跟着（#810）；手动停过就不再自动开启。 */
@@ -1001,7 +1055,7 @@
     async function loadLogs(attempt) {
       const current = revision;
       const request = ++logRequest;
-      const wanted = typeof attempt === "number" && attempt > 0 ? attempt : 0;
+      const wanted = typeof attempt === "number" && attempt > 0 ? attempt : selectedLogsAttempt();
       const output = node("logs-output");
       node("logs-status").textContent = "";
       output.replaceChildren(el("p", { class: "card-sub", text: t("events.v4.loading") }));
@@ -1016,9 +1070,10 @@
           }));
           return;
         }
+        if (wanted > 0) node("logs-status").textContent = attemptLabel(wanted);
         const params = new URLSearchParams();
         if (wanted > 0) params.set("attempt", String(wanted));
-        else params.set("previous", node("logs-previous").value);
+        else params.set("previous", node("logs-previous").value === "true" ? "true" : "false");
         if (node("logs-tail").value !== "") params.set("tailLines", node("logs-tail").value);
         if (node("logs-since").value !== "") params.set("sinceSeconds", node("logs-since").value);
         const doc = await api(nsPath("tasks", name) + "/logs?" + params);
@@ -1090,7 +1145,7 @@
       else output.append(logLines(followLines, t("task.v4.logs")));
       const status = node("logs-status");
       if (!status) return;
-      const parts = [t("task.v4.attempt") + " " + (followAttempt || "—"),
+      const parts = [followAttempt > 0 ? attemptLabel(followAttempt) : t("task.v4.attempt") + " —",
         t(followTruncated ? "task.v4.truncated" : "task.v4.complete")];
       if (followSource) parts.push(t("task.v4.logs_live", "实时跟随中"));
       if (followOrigin) parts.push(followOrigin);

@@ -4634,6 +4634,13 @@ test("F2b2 Task logs: exact lines/current/previous/tail/since/truncated and scop
   Mock.state.taskLogs.find(l => l.task === 'tsk_mock_5' && l.attempt === 1).lines[0].at = '2000-01-01T00:00:00Z';
   const recent = (await req(url + '?previous=true&sinceSeconds=3600')).body;
   assert.equal(recent.lines.length, previous.lines.length - 1);
+  const explicit = (await req(url + '?attempt=1')).body;
+  assert.equal(explicit.attempt, 1);
+  const second = (await req('/v1/namespaces/default/tasks/tsk_mock_4/logs?attempt=2')).body;
+  assert.equal(second.attempt, 2);
+  assert.match(second.lines[0].text, /attempt 2/);
+  assert.equal((await req('/v1/namespaces/default/tasks/tsk_mock_4/logs?attempt=1')).status, 410);
+  assert.equal((await req(url + '?attempt=1&previous=true')).status, 400);
   assert.deepEqual((await req('/v1/namespaces/default/tasks/tsk_mock_1/logs?previous=true')).body.lines, []);
   assert.equal((await req('/v1/namespaces/prod/tasks/tsk_mock_5/logs')).status, 404);
   assert.equal((await req('/v1/namespaces/prod/tasks/tsk_mock_10/logs')).status, 503);
@@ -5320,6 +5327,91 @@ test('#586 task logs: an ended-but-never-run task is not "still waiting", and a 
   assert.match(b2Text(rows[0]), /23:59:59\.500/);
   assert.equal(/11-24/.test(b2Text(rows[0])), false, 'first line: no date prefix needed');
   assert.match(b2Text(rows[1]), /11-25 00:00:01\.250/, 'day change is visible, so midnight cannot look like a reversed order');
+});
+
+test('#1257 task logs: 点「看这次日志」把状态/选择器切到该尝试，滚进视口并高亮', async () => {
+  const dict = {
+    'trace.attempt_n': 'Attempt {n}',
+    'task.v4.complete': 'complete',
+    'task.v4.truncated': 'truncated',
+    'task.v4.logs_expired': 'logs expired',
+    'task.v4.logs_expired_gone': 'archive gone',
+    'task.v4.logs_follow_other': 'only the current attempt can be followed',
+  };
+  const run = await b2Page('task', '?namespace=default&id=tsk_mock_4', ({ Mock, sandbox }) => {
+    sandbox.AnotifyI18n = { ...dict };
+    Mock.state.taskLogs.push({ task: 'tsk_mock_4', attempt: 1, truncated: false, lines: [
+      { sequence: 1, stream: 'stdout', text: 'attempt 1: first try', at: '2026-11-24T22:45:00Z' },
+    ] });
+  });
+  assert.match(b2Text(run.get('logs-output')), /attempt 3: max_attempts_exceeded/);
+  assert.match(b2Text(run.get('logs-status')), /Attempt 3/);
+  const logs = run.get('task-logs');
+  const scrolls = [];
+  logs.scrollIntoView = opts => { scrolls.push(opts); };
+  const row = b2Find(run.get('task-attempts-slot'), n => n.getAttribute && n.getAttribute('data-attempt') === '1')[0];
+  assert.ok(row, 'attempt 1 row is listed');
+  const button = b2Find(row, n => n.tagName === 'BUTTON')[0];
+  assert.ok(button, 'attempt row has the logs button');
+  const logCalls = () => run.calls.filter(c => /\/logs\?/.test(String(c.url)));
+  await button.fire('click');
+  await run.settle();
+  assert.match(String(logCalls().at(-1).url), /[?&]attempt=1(&|$)/);
+  assert.match(b2Text(run.get('logs-output')), /attempt 1: first try/);
+  assert.equal(b2Text(run.get('logs-output')).includes('attempt 3: max_attempts_exceeded'), false);
+  assert.match(b2Text(run.get('logs-status')), /Attempt 1/);
+  assert.match(b2Text(run.get('logs-status')), /complete/);
+  const select = run.get('logs-previous');
+  assert.equal(select.value, 'attempt:1');
+  const option = b2Find(select, n => n.tagName === 'OPTION' && n.value === 'attempt:1')[0];
+  assert.ok(option, 'selector gains an explicit option for the clicked attempt');
+  assert.match(b2Text(option), /Attempt 1/);
+  assert.equal(scrolls.length, 1);
+  assert.equal(scrolls[0].behavior, 'smooth');
+  assert.equal(scrolls[0].block, 'start');
+  assert.equal(logs.classList.contains('task-logs-flash'), true);
+
+  await button.fire('click');
+  await run.settle();
+  assert.equal(scrolls.length, 2, 'clicking the attempt already on screen still scrolls and highlights');
+  assert.equal(logs.classList.contains('task-logs-flash'), true);
+  assert.match(b2Text(run.get('logs-output')), /attempt 1: first try/);
+
+  select.value = 'attempt:2';
+  await select.fire('change');
+  await run.settle();
+  assert.match(String(logCalls().at(-1).url), /[?&]attempt=2(&|$)/);
+  assert.match(b2Text(run.get('logs-output')), /attempt 2: script_failed/);
+  assert.match(b2Text(run.get('logs-status')), /Attempt 2/);
+  assert.equal(select.value, 'attempt:2');
+
+  const missing = await b2Page('task', '?namespace=default&id=tsk_mock_4', (setup) => {
+    setup.sandbox.AnotifyI18n = { ...dict };
+  });
+  const missingLogs = missing.get('task-logs');
+  const missingScrolls = [];
+  missingLogs.scrollIntoView = opts => { missingScrolls.push(opts); };
+  const missingRow = b2Find(missing.get('task-attempts-slot'), n => n.getAttribute && n.getAttribute('data-attempt') === '1')[0];
+  await b2Find(missingRow, n => n.tagName === 'BUTTON')[0].fire('click');
+  await missing.settle();
+  assert.match(b2Text(missing.get('logs-output')), /logs expired/);
+  assert.match(b2Text(missing.get('logs-status')), /Attempt 1/);
+  assert.equal(missing.get('logs-previous').value, 'attempt:1');
+  assert.equal(missingScrolls.length, 1);
+  assert.equal(missingLogs.classList.contains('task-logs-flash'), true);
+
+  const live = await b2Page('task', '?namespace=default&id=tsk_mock_5', (setup) => {
+    stubEventSource(setup);
+    setup.sandbox.AnotifyI18n = { ...dict };
+  });
+  assert.ok(live.sources.some(source => !source.closed), 'an active task auto-follows the current attempt');
+  const liveRow = b2Find(live.get('task-attempts-slot'), n => n.getAttribute && n.getAttribute('data-attempt') === '1')[0];
+  await b2Find(liveRow, n => n.tagName === 'BUTTON')[0].fire('click');
+  await live.settle();
+  const follow = live.get('logs-follow');
+  assert.equal(follow.disabled, true, 'a non-current attempt cannot be followed');
+  assert.match(String(follow.getAttribute('title')), /only the current attempt/);
+  assert.equal(live.sources.filter(source => !source.closed).length, 0, 'the old stream is closed when inspecting another attempt');
 });
 
 test("F2b2 trace/index controllers: actual namespace Trace graph and task deep links, stats only", async () => {

@@ -473,6 +473,7 @@ task:
     logs_stream_replaced: "Una ejecución nueva reemplazó a esta — siguiendo la más reciente"
     logs_snapshot_at: "Desde la instantánea del tramo final del hub (escrita en {at}), no es una lectura en vivo"
     logs_follow_previous: "La ejecución anterior no admite seguimiento en vivo: vuelve a «actual»"
+    logs_follow_other: "El seguimiento en vivo solo está disponible para el intento actual: vuelve al último registro o al intento actual"
     logs_offline: "El nodo está desconectado, así que no se puede leer el archivo de esta ejecución"
     logs_timeout: "El nodo no respondió dentro del límite de tiempo"
     logs_unreadable: "El archivo de registros del nodo no se puede leer"

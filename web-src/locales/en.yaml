@@ -473,6 +473,7 @@ task:
     logs_stream_replaced: "A newer attempt replaced this one — following the latest"
     logs_snapshot_at: "From the hub tail snapshot (written at {at}), not a live read"
     logs_follow_previous: "Live follow is not available for the previous attempt: switch back to current"
+    logs_follow_other: "Live follow is only available for the current attempt: switch back to latest logs or the current attempt"
     logs_offline: "The node is offline, so this attempt's log archive cannot be read"
     logs_timeout: "The node did not answer within the time limit"
     logs_unreadable: "The log archive on the node cannot be read"

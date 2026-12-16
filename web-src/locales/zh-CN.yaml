@@ -474,6 +474,7 @@ task:
     logs_stream_replaced: "这次执行已被新的执行取代，跟随最新一次"
     logs_snapshot_at: "来自中枢尾部快照（写入于 {at}），不是实时读取"
     logs_follow_previous: "「上一次执行」不支持实时跟随：切回「当前」再跟随"
+    logs_follow_other: "只有当前尝试支持实时跟随：切回「最近日志档案」或当前尝试再跟随"
     logs_offline: "节点离线，读不到这次的日志档案"
     logs_timeout: "节点没有在时限内回话"
     logs_unreadable: "节点上的日志档案读不出来"
