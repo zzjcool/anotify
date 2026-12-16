@@ -5085,10 +5085,16 @@
 		if (miss) return miss;
 		const row = findTask(ns, decodeURIComponent(ctx.m[2]));
 		if (!row) return notFound("任务 ");
+		const rawAttempt = ctx.query.get("attempt");
+		if (rawAttempt != null && (!Number.isInteger(Number(rawAttempt)) || Number(rawAttempt) < 0)) {
+			return badRequest("BadRequest", "attempt must be >= 0");
+		}
+		const requestedAttempt = rawAttempt == null ? 0 : Number(rawAttempt);
 		const previous = ctx.query.get("previous") === "true";
+		if (previous && requestedAttempt > 0) return badRequest("BadRequest", "attempt and previous are mutually exclusive");
 		const history = (row.attempts || []).filter(a => a.attempt < row.attempt).sort((a, b) => b.attempt - a.attempt);
 		const archives = state.taskLogs.filter(l => l.task === row.name).sort((a, b) => b.attempt - a.attempt);
-		const attempt = previous ? (history[0]?.attempt || 0) : (archives[0]?.attempt || row.attempt);
+		const attempt = requestedAttempt > 0 ? requestedAttempt : (previous ? (history[0]?.attempt || 0) : (archives[0]?.attempt || row.attempt));
 		if (previous && !attempt) return json({ taskId: row.name, attempt: 0, lines: [], truncated: false });
 		const log = archives.find(l => l.attempt === attempt);
 		if (log && log.unavailable) return statusErr(503, log.unavailable, "Node archive is unavailable");
