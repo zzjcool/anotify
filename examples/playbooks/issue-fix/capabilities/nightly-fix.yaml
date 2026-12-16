@@ -84,7 +84,7 @@ spec:
 
         notes_file="$art_dir/nightly-notes.json"
         if gh issue list --repo "$repo" --label nightly --state open --json number,title,body --limit 20 > "$notes_file" 2>/dev/null; then
-          report_notes=$(jq -r '[.[] | "#\(.number) \(.title)\n\(.body)] | join("\n---\n") | .[0:6000]' "$notes_file")
+          report_notes=$(jq -r '[.[] | "#\(.number) \(.title)\n\(.body)"] | join("\n---\n") | .[0:6000]' "$notes_file")
         else
           report_notes="（读不到 nightly issue：gh issue list 失败）"
         fi
