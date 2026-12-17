@@ -10855,7 +10855,8 @@ test("#1296 capability deploy modal: 旧版本标回滚、提交与提示随选�
   const byValue = Object.fromEntries(opts.map((o) => [o.getAttribute("value") || o.value, b2Text(o).trim()]));
   assert.ok(byValue["2"] && byValue["1"], "版本历史里的当前版和旧版都可选");
   assert.match(byValue["2"], /当前/, "当前版本有当前标记");
-  assert.match(byValue["1"], /回滚/, "旧版本标注回滚");
+  assert.equal(byValue["1"], "v1 · 回滚", "旧版本选项精确文案为 v1 · 回滚");
+  assert.equal(byValue["1"].includes("v1 · v1"), false, "旧版本选项不重复版本前缀");
   assert.equal(byValue["1"].includes("当前"), false, "旧版本不标当前");
   const submit = () => b2Text(run.get("deploy-submit")).trim();
   const hint = () => b2Text(run.get("deploy-version-hint")).trim();
@@ -10902,6 +10903,83 @@ test("#1296 capability deploy modal: 旧版本标回滚、提交与提示随选�
   await run.settle();
   assert.equal(run.get("deploy-version").value, "2", "重新打开默认回到当前版本");
   assert.equal(submit(), "部署新版本", "重新打开提交按钮回到部署新版本");
+});
+
+test("#1296 capability deploy modal: /versions 懒加载失败仍可部署当前版本并同步默认提示", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const run = await b2Page("capability", "?namespace=default&name=analyze-pr", ({ sandbox }) => {
+    sandbox.AnotifyI18n = zh;
+    const raw = sandbox.fetch;
+    sandbox.fetch = async (p, init) => {
+      if (/\/capabilities\/analyze-pr\/versions$/.test(String(p))) {
+        return jsonResponse({ reason: "internal", message: "boom" }, 500);
+      }
+      return raw(p, init);
+    };
+  });
+  const openBtn = b2Find(run.get("cap-actions"), (n) => n.dataset && n.dataset.act === "deploy")[0];
+  await openBtn.fire("click");
+  await run.settle();
+  await run.settle();
+  const sel = run.get("deploy-version");
+  const opts = b2Find(sel, (n) => n.tagName === "OPTION");
+  assert.equal(opts.length, 1, "版本历史读不到时仍只有当前版本可选");
+  assert.equal(opts[0].getAttribute("value") || opts[0].value, "2");
+  assert.equal(b2Text(opts[0]).trim(), "v2");
+  assert.equal(sel.value, "2");
+  assert.equal(b2Text(run.get("deploy-version-hint")).trim(), "部署新版本 v2：所选节点之后的新任务会使用 v2；已有任务不受影响。");
+  assert.equal(b2Text(run.get("deploy-submit")).trim(), "部署新版本");
+  assert.equal(run.get("deploy-modal").classList.contains("hidden"), false, "版本列表失败不影响部署弹层打开");
+});
+
+test("#1296 capability deploy modal: 提交中禁用版本选择且保留部署中文案", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const toasts = [];
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const run = await b2Page("capability", "?namespace=default&name=analyze-pr", ({ sandbox, A }) => {
+    sandbox.AnotifyI18n = zh;
+    A.toast = (text) => toasts.push(String(text));
+    const raw = sandbox.fetch;
+    sandbox.fetch = async (p, init) => {
+      if (String(p) === "/v1/namespaces/default/capabilities/analyze-pr/deploy" && init && init.method === "POST") await gate;
+      return raw(p, init);
+    };
+  });
+  const openBtn = b2Find(run.get("cap-actions"), (n) => n.dataset && n.dataset.act === "deploy")[0];
+  await openBtn.fire("click");
+  await run.settle();
+  await run.settle();
+  const sel = run.get("deploy-version");
+  const btn = run.get("deploy-submit");
+  sel.value = "1";
+  await sel.fire("change", { target: sel });
+  const cb = b2Find(run.get("deploy-nodes"), (n) => n.tagName === "INPUT" && n.getAttribute("value") === "anode-2")[0];
+  cb.checked = true;
+  await cb.fire("change");
+  const pending = btn.fire("click");
+  await run.settle();
+  assert.equal(sel.disabled, true, "提交中禁用版本选择");
+  assert.equal(btn.disabled, true, "提交中禁用提交按钮");
+  assert.equal(b2Text(btn).trim(), "部署中…");
+  sel.value = "2";
+  await sel.fire("change", { target: sel });
+  assert.equal(b2Text(btn).trim(), "部署中…", "提交中改选不能把按钮覆盖回提交标签");
+  release();
+  await pending;
+  await run.settle();
+  await run.settle();
+  const deployCalls = run.calls.filter((c) => c.opts && c.opts.method === "POST" && /\/capabilities\/analyze-pr\/deploy$/.test(c.url));
+  assert.equal(deployCalls.length, 1);
+  assert.deepEqual(JSON.parse(deployCalls[0].opts.body), { version: 1, nodes: ["anode-2"] }, "提交版本与提交时选择一致");
+  assert.match(toasts.at(-1), /已回滚到 v1（1 台）/);
+  assert.equal(sel.disabled, false, "提交结束后恢复版本选择可用");
 });
 
 test("#1296 capability deploy modal: 回滚失败保留选择并恢复可重试，成功后关闭并清理 busy", async () => {

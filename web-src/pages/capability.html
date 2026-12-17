@@ -2584,6 +2584,7 @@
         $("deploy-msg").classList.add("hidden");
         const sel = $("deploy-version");
         sel.replaceChildren(el("option", { value: String(META.version), text: "v" + META.version }));
+        sel.value = String(META.version);
         renderDeployNodes();
         syncDeployVersionUi();
         openModal($("deploy-modal"));
@@ -2620,7 +2621,7 @@
             : t("caps.deploy.version_hint", { v: sel.selected }, "部署新版本 v{v}：所选节点之后的新任务会使用 v{v}；已有任务不受影响。");
         }
         const btn = $("deploy-submit");
-        if (btn) btn.textContent = deploySubmitLabel();
+        if (btn && !BUSY) btn.textContent = deploySubmitLabel();
       }
       function fillDeployVersions() {
         const sel = $("deploy-version");
@@ -2635,7 +2636,7 @@
           const isCurrent = current == null ? v.version === selected : v.version === current;
           const text = isCurrent
             ? "v" + v.version + " · " + t("caps.versions.current", "当前")
-            : "v" + v.version + " · " + t("caps.deploy.rollback_option", { v: v.version }, "v{v} · 回滚");
+            : t("caps.deploy.rollback_option", { v: v.version }, "v{v} · 回滚");
           sel.append(el("option", { value: String(v.version), text }));
         }
         sel.value = String(DEPLOY.version);
@@ -2679,7 +2680,9 @@
         const picked = deploySelection();
         BUSY = true;
         const btn = $("deploy-submit");
+        const sel = $("deploy-version");
         btn.disabled = true;
+        if (sel) sel.disabled = true;
         btn.textContent = t("caps.deploy.submitting", "部署中…");
         $("deploy-msg").classList.add("hidden");
         try {
@@ -2707,6 +2710,7 @@
         } finally {
           BUSY = false;
           btn.disabled = false;
+          if (sel) sel.disabled = false;
           if (DEPLOY) syncDeployVersionUi();
           else btn.textContent = t("caps.deploy.submit", "部署新版本");
         }
@@ -3311,6 +3315,7 @@
         CAP_GUARD = A.guardDirty($("cap-modal"), { onDiscard: closeEditor });
 
         $("deploy-version").addEventListener("change", (e) => {
+          if (BUSY) return;
           if (DEPLOY) DEPLOY.version = Number(e.target.value);
           syncDeployVersionUi();
         });
