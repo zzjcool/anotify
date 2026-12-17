@@ -584,13 +584,13 @@ login:
     login_success: 登录成功，正在进入工作台…
     signup_success: 注册成功！正在进入工作台…
     unsupported: 当前浏览器不支持 Passkey（WebAuthn），请换用 Safari / Chrome 最新版。
-    cancelled_login: 已取消。请重试，并在系统提示里选择本机 Passkey；若本机还没有，请先注册。
+    cancelled_login: 已取消。请重试，并在系统提示里选择本机 Passkey；若本机还没有，请先注册。如果设置过密码，也可点击下方「用密码登录」。
     cancelled_signup: 已取消。请重试，并在弹出的提示中允许创建 Passkey。
-    timeout_login: 登录超时，提示已关闭。请重试；如果一直没有提示，说明当前环境没有可用的认证器。
+    timeout_login: 登录超时，提示已关闭。请重试；如果一直没有提示，说明当前环境没有可用的认证器。如果设置过密码，也可点击下方「用密码登录」。
     timeout_signup: 创建 Passkey 超时，提示已关闭。请重试；如果一直没有系统提示，请换一台已设置指纹、Face ID 或 Windows Hello 的设备。也可点击下方用恢复码登录。
-    no_authenticator_login: 当前环境没有可用的平台认证器，浏览器没有弹出 Passkey 提示。请换用已经注册过 Passkey 的设备，或点击下方用恢复码登录。
+    no_authenticator_login: 当前环境没有可用的平台认证器，浏览器没有弹出 Passkey 提示。请换用已经注册过 Passkey 的设备；如果设置过密码，可点击下方「用密码登录」，也可用恢复码登录。
     no_authenticator_signup: 当前环境没有可用的平台认证器，浏览器没有弹出可操作的创建提示。请换用已设置指纹、Face ID 或 Windows Hello 的设备。若已有账号，也可点击下方用恢复码登录。
-    uncertain_login: 未能完成 Passkey 登录。如果没有看到系统提示，请换用已注册 Passkey 的设备；也可点击下方用恢复码登录。如果刚才取消了提示，请重试并在提示中选择 Passkey。
+    uncertain_login: 未能完成 Passkey 登录。如果没有看到系统提示，请换用已注册 Passkey 的设备；如果设置过密码，可点击下方「用密码登录」，也可用恢复码登录。如果刚才取消了提示，请重试并在提示中选择 Passkey。
     uncertain_signup: 未能创建 Passkey。如果没有看到系统提示，请换一台已设置指纹、Face ID 或 Windows Hello 的设备。如果刚才取消了提示，请重试并在提示中允许创建。
     security: 浏览器阻止了 Passkey（页面不是安全来源，或域名与站点配置不一致）。请用 https 或 localhost 打开。
     need_username: 先给自己起个用户名。
