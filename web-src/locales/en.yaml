@@ -2924,6 +2924,8 @@ namespace:
     context_namespace: "Namespace context"
     pick_node: "Pick a node to see its effective vars in this namespace."
     no_nodes: "No nodes yet."
+    no_serving_nodes: "No node serves this namespace yet."
+    no_serving_nodes_link: "Configure authorization on the Nodes page"
     no_param: "Missing the name parameter: enter from the namespace list."
     not_found: "Namespace not found (or deleted)."
 release:

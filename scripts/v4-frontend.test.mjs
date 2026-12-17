@@ -9926,6 +9926,67 @@ test('#1143 namespace: 节点选择器的截断提示按 /v1/nodes 自己的上�
   assert.equal(hint().hidden, true, '重载失败后不能还挂着上一次的「仅显示前 N 条」');
   assert.match(b2Text(run.get('namespace-effective-vars')), /载入失败/, '失败本身照旧说清楚');
 });
+test('#1274 namespace: 节点表与下拉只列服务本命名空间的节点；过滤后为空给空态且不解析有效变量', async () => {
+  const prod = await b2Page('namespace', '?name=prod');
+  assert.deepEqual(prod.get('namespace-node').children.map(o => o.value), ['anode-1', 'anode-offline'], '只列授权∩申报覆盖 prod 的节点');
+  assert.deepEqual(b2Find(prod.get('namespace-nodes'), n => n && n.dataset && n.dataset.node).map(n => n.dataset.node), ['anode-1', 'anode-offline']);
+  assert.equal(prod.get('namespace-node').value, 'anode-1', '默认选中第一台服务本命名空间的节点');
+  assert.ok(prod.fetches.some(c => c.url === '/v1/nodes/anode-1?namespace=prod'));
+  assert.equal(prod.fetches.some(c => /^\/v1\/nodes\/(anode-2|anode-3|anode-laptop)\?namespace=prod$/.test(c.url)), false, '不服务 prod 的节点不参与有效变量解析');
+
+  const writes = [];
+  const team = await b2Page('namespace', '?name=team-a&node=anode-3', ({ sandbox }) => {
+    sandbox.URL = URL;
+    sandbox.URLSearchParams = URLSearchParams;
+    sandbox.location.href = 'https://app.example/namespace.html?name=team-a&node=anode-3';
+    sandbox.history = { replaceState: (_s, _t, url) => { writes.push(String(url)); sandbox.location.search = new URL(url, 'https://app.example').search; } };
+  });
+  const teamNodes = team.get('namespace-nodes');
+  assert.equal(b2Find(teamNodes, n => n && n.dataset && n.dataset.node).length, 0, '没有节点服务该命名空间时逐节点表为空');
+  assert.match(b2Text(teamNodes), /namespace\.v4\.no_serving_nodes/, '空态说明没有节点服务本命名空间');
+  const link = b2Find(teamNodes, n => n && n.tagName === 'A')[0];
+  assert.ok(link, '空态提供去节点页配置授权的入口');
+  assert.equal(link.href, 'nodes.html');
+  assert.equal(team.get('namespace-node').disabled, true, '无服务节点时选择器禁用');
+  assert.equal(team.get('namespace-node').children.length, 0);
+  assert.equal(team.get('namespace-node').value, '', '选择器值清空，不留旧节点');
+  assert.deepEqual(writes, ['/namespace.html?name=team-a'], '不服务本命名空间的 ?node= 从地址栏摘掉');
+  assert.equal(team.fetches.some(c => /^\/v1\/nodes\/[^/?]+\?namespace=team-a$/.test(c.url)), false, '不服务 team-a 的节点不参与有效变量解析');
+
+  const wild = await b2Page('namespace', '?name=default', (run) => {
+    const real = run.A.api;
+    run.A.api = async (url, opts) => {
+      const u = String(url);
+      if (u === '/v1/nodes?limit=500') return { items: [{ metadata: { name: 'wild-node' }, spec: { namespaces: ['*'] }, status: { effectiveNamespaces: ['*'], online: true } }] };
+      if (u === '/v1/nodes/wild-node?namespace=default') return { apiVersion: 'anotify/v1', kind: 'Node', metadata: { name: 'wild-node' }, spec: {}, context: { namespace: 'default' }, status: { online: true, configRevision: '1', appliedRevision: '1', effectiveNamespaces: ['*'], effectiveVars: {}, machineVars: {}, localVars: {}, nodeVars: {}, namespaceVars: {} } };
+      return real(url, opts);
+    };
+  });
+  assert.deepEqual(wild.get('namespace-node').children.map(o => o.value), ['wild-node'], '生效列表含通配符 * 时覆盖所有命名空间');
+
+  const sw = await b2Page('namespace', '?name=default', ({ sandbox }) => {
+    sandbox.URL = URL;
+    sandbox.URLSearchParams = URLSearchParams;
+    sandbox.location.href = 'https://app.example/namespace.html?name=default';
+    sandbox.history = { replaceState: (_s, _t, url) => { sandbox.location.href = 'https://app.example' + url; } };
+  });
+  assert.equal(sw.get('namespace-node').value, 'anode-1');
+  sw.get('config-namespace').value = 'team-a';
+  await sw.get('config-namespace').onchange();
+  await sw.settle();
+  assert.equal(sw.get('namespace-node').value, '', '切换命名空间后旧节点选中态清零');
+  assert.equal(sw.get('namespace-node').disabled, true);
+  await sw.get('namespace-vars-reset').onclick();
+  await sw.settle();
+  assert.equal(sw.fetches.some(c => /^\/v1\/nodes\/anode-1\?namespace=team-a$/.test(c.url)), false, '重置变量不会拿旧选中节点去解析');
+
+  const none = await b2Page('namespace', '?name=default', (run) => {
+    const real = run.A.api;
+    run.A.api = async (url, opts) => String(url) === '/v1/nodes?limit=500' ? { items: [] } : real(url, opts);
+  });
+  assert.match(b2Text(none.get('namespace-nodes')), /namespace\.v4\.no_nodes/, '集群里一台节点也没有时保留原有空态');
+  assert.doesNotMatch(b2Text(none.get('namespace-nodes')), /no_serving_nodes/);
+});
 test('R1b prod graph click opens task controller with exact Task GET and displayed identity; baseGraph exact mapping', async () => {
   const run = await b2Page('trace', '?namespace=prod&traceUID=trace_mock_t1', ({ Mock }) => {
     const ts = Mock.state.tasks.filter(t => t.traceUID === 'trace_mock_t1'); for (const t of ts) t.ns = 'prod';

@@ -2925,6 +2925,8 @@ namespace:
     context_namespace: "命名空间上下文"
     pick_node: "选择一台节点，看它在这个命名空间下的有效变量。"
     no_nodes: "还没有节点。"
+    no_serving_nodes: "还没有节点服务这个命名空间。"
+    no_serving_nodes_link: "去节点页配置授权"
     no_param: "缺少 name 参数：从命名空间列表进入。"
     not_found: "命名空间不存在（或已被删除）。"
 release:

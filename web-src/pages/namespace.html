@@ -34,6 +34,7 @@
   .ns-adv > summary::before { content: "▸"; color: var(--faint); font-size: 11px; }
   .ns-adv[open] > summary::before { content: "▾"; }
   .ns-adv-body { display: grid; gap: 16px; padding: 0 0 0 14px; min-width: 0; }
+  .ns-empty-link { margin-left: 6px; color: var(--accent); text-decoration: underline; }
 </style>
 {{end}}
 {{define "content"}}
@@ -438,9 +439,15 @@
      它需要「选一台节点」而不是在节点页选 ns。读的就是 v4 的
      `GET /v1/nodes/{name}?namespace=`（status.namespaceVars / status.effectiveVars），
      来源由服务端逐键解析，页面不自己拿三层变量表猜。 */
-  let nodes = [];
+  let nodes = [], fetchedNodes = 0;
   const NODES_LIMIT = 500;
   const nodeOf = name => nodes.find(row => row.metadata?.name === name);
+  const nodeServes = (row, ns) => {
+    const eff = row?.status?.effectiveNamespaces;
+    if (Array.isArray(eff)) return eff.includes('*') || eff.includes(ns);
+    const auth = row?.spec?.namespaces;
+    return Array.isArray(auth) && (auth.includes('*') || auth.includes(ns));
+  };
   /* 节点状态：online（派生：这一刻有无已认证会话）/ draining（落库：nodes.draining）是两个**独立**的
      boolean（api/resource.yaml·NodeStatus，#868）；缺一个就把「排空中的在线节点」错报成离线。 */
   const nodeStatusText = row => {
@@ -452,7 +459,16 @@
      节点页回答「这台节点能用于哪些 ns」，这里回答「这个 ns 下每台节点的状态」。 */
   function renderNodeTable() {
     $('namespace-nodes').replaceChildren();
-    if (!nodes.length) { $('namespace-nodes').appendChild(make('div', 'c2-note', t('no_nodes'))); return; }
+    if (!nodes.length) {
+      const note = make('div', 'c2-note');
+      if (fetchedNodes) {
+        const link = make('a', 'ns-empty-link', t('no_serving_nodes_link'));
+        link.href = 'nodes.html';
+        note.append(make('span', null, t('no_serving_nodes')), link);
+      } else note.textContent = t('no_nodes');
+      $('namespace-nodes').appendChild(note);
+      return;
+    }
     const tbl = make('table', 'c2-table'), head = make('tr');
     for (const title of [t('col_node'), t('col_status')]) head.appendChild(make('th', null, title));
     const thead = make('thead'); thead.appendChild(head); tbl.appendChild(thead);
@@ -577,13 +593,17 @@
   async function loadNodes(force = false) {
     try {
       const doc = await A.api('/v1/nodes?limit=' + NODES_LIMIT);
-      nodes = Array.isArray(doc.items) ? doc.items : [];
-      A.paintTruncated('namespace-node-truncated', nodes.length >= NODES_LIMIT, NODES_LIMIT);
+      const all = Array.isArray(doc.items) ? doc.items : [];
+      fetchedNodes = all.length;
+      nodes = all.filter(row => nodeServes(row, selectedNamespace));
+      A.paintTruncated('namespace-node-truncated', all.length >= NODES_LIMIT, NODES_LIMIT);
       const keep = $('namespace-node').value;
       $('namespace-node').replaceChildren(...nodes.map(row => { const o = make('option', null, row.metadata.name); o.value = row.metadata.name; return o; }));
       if (!nodes.length) {
         if (urlNode()) writeNodeParam('');
-        $('namespace-node').disabled = true; $('namespace-node-status').textContent = '';
+        effectiveNode = '';
+        $('namespace-node').value = ''; $('namespace-node').disabled = true; $('namespace-node-status').textContent = ''; $('namespace-node-status').removeAttribute('title');
+        $('namespace-context-revision').replaceChildren();
         renderNodeTable();
         await refreshNamespaceVars({ force });
         return;
@@ -597,6 +617,10 @@
       syncSelectedRow();
       await loadEffective({ force });
     } catch (e) {
+      nodes = []; fetchedNodes = 0; effectiveNode = '';
+      $('namespace-node').replaceChildren(); $('namespace-node').value = ''; $('namespace-node').disabled = true;
+      $('namespace-node-status').textContent = ''; $('namespace-node-status').removeAttribute('title');
+      $('namespace-context-revision').replaceChildren(); $('namespace-nodes').replaceChildren();
       A.paintTruncated('namespace-node-truncated', false, NODES_LIMIT);
       $('namespace-effective-vars').replaceChildren(A.loadErrorNode(e, () => loadNodes()));
     }

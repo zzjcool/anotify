@@ -12,6 +12,8 @@
  */
 import * as H from "../lib/harness.mjs";
 import * as V from "../lib/v4.mjs";
+import { nodeHello, waitForFrame } from "../lib/nodes.mjs";
+import { wsConnect } from "../lib/wsclient.mjs";
 
 const NS = V.DEFAULT_NS;
 const NODE = "anode-vars";
@@ -30,6 +32,18 @@ async function injectSession(ctx, sessionValue, base) {
 			secure: u.protocol === "https:",
 		},
 	]);
+}
+
+async function declareNode(base, session, name, namespace) {
+	const tok = await H.req(base, V.P.nodeTokens(name), { session, body: {} });
+	V.expectStatus(`签发 ${name} 的令牌`, tok, 200);
+	const token = tok.json?.token || "";
+	const conn = await wsConnect(base, token);
+	const frames = [];
+	conn.onFrame((f) => frames.push(f));
+	conn.send(nodeHello({ name, token, namespaces: [namespace], slots: 1 }));
+	if (!(await waitForFrame(frames, (f) => f.type === "welcome", 3000))) throw new Error(`节点 ${name} 没有收到 welcome`);
+	conn.close();
 }
 
 /* 「scope = default」必须落在页面脚本读到 localStorage 之前：节点页没有自己的 ns 选择器（IA：节点是节点维度），它的有效值表跟着侧栏作用域走。 */
@@ -305,6 +319,7 @@ async function main() {
 		},
 	});
 	V.expectStatus("登记节点（带 spec.vars / limits / tags）", created, 201);
+	await declareNode(server.base, s.session, NODE, NS);
 
 	// 命名空间默认值：NS_ONLY 只有 ns 层有。走真实 API（页面写的是同一份事实）。
 	const nsCfg = await H.req(server.base, V.P.namespaceConfig(NS), { session: s.session });
@@ -873,6 +888,7 @@ async function main() {
 		session: s.session,
 		body: { apiVersion: V.API_VERSION, kind: "Node", metadata: { name: ALT }, spec: { namespaces: [NS] } },
 	}), 201);
+	await declareNode(server.base, s.session, ALT, NS);
 	{
 		const ctx = await browser.newContext();
 		await H.mockExternalCdn(ctx);
