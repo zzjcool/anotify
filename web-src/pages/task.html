@@ -234,6 +234,8 @@
     const { el, api, ready, nsPath, readScope, saveScope, model, t, pruneReason, icon, copyText, loadErrorNode } = A;
     const query = new URLSearchParams(location.search);
     const name = query.get("id") || "";
+    const LOGS_DEFAULT_TAIL_LINES = "200";
+    const EMISSIONS_PAGE_SIZE = "20";
     const fromOrphans = query.get("from") === "orphans";
     const backToList = () =>
       fromOrphans
@@ -899,9 +901,11 @@
         el("option", { value: "false", text: t("task.v4.current") }),
         el("option", { value: "true", text: t("task.v4.previous") }));
       controls.append(el("label", { class: "field-label", text: t("task.v4.attempt") }, choice),
-        el("label", { class: "field-label", text: "tailLines" }, el("input", { id: "logs-tail", class: "input", type: "number", min: "0", value: "100" })),
-        el("label", { class: "field-label", text: "sinceSeconds" }, el("input", { id: "logs-since", class: "input", type: "number", min: "0" })),
-        el("button", { class: "btn btn-ghost", type: "submit", text: t("events.v4.refresh") }));
+        el("label", { class: "field-label", text: t("task.v4.logs_tail_label", "最后 N 行（0–5000）") },
+          el("input", { id: "logs-tail", class: "input", type: "number", min: "0", max: "5000", value: LOGS_DEFAULT_TAIL_LINES })),
+        el("label", { class: "field-label", text: t("task.v4.logs_since_label", "最近 N 秒（空=全部）") },
+          el("input", { id: "logs-since", class: "input", type: "number", min: "0" })),
+        el("button", { class: "btn btn-ghost", type: "submit", text: t("task.v4.logs_reload", "重新读取日志") }));
       if (followSupported) {
         const follow = el("button", { id: "logs-follow", class: "btn btn-ghost btn-sm", type: "button",
           "aria-pressed": "false", text: t("task.v4.logs_follow", "实时跟随") });
@@ -1192,7 +1196,7 @@
         followOrigin = "";
         followNote = "";
       }
-      const params = new URLSearchParams({ tailLines: "200" });
+      const params = new URLSearchParams({ tailLines: LOGS_DEFAULT_TAIL_LINES });
       if (followAttempt > 0) params.set("attempt", String(followAttempt));
       if (resume) params.set("afterSequence", String(afterSequence));
       const output = node("logs-output");
@@ -1252,7 +1256,7 @@
       node("emissions-more").disabled = true;
       node("emissions-error").replaceChildren();
       try {
-        const params = new URLSearchParams({ limit: "2" });
+        const params = new URLSearchParams({ limit: EMISSIONS_PAGE_SIZE });
         if (more && emissionCursor) params.set("continue", emissionCursor);
         const doc = await api(nsPath("tasks", name) + "/emissions?" + params);
         if (current !== revision) return;
