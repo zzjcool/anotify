@@ -17684,6 +17684,48 @@ test('#1295 playbook: 状态行显示最近安装时间不发内部 ID，实例�
   assert.equal(b2Text(digestLine).trim(), dict['pb.v4.version_digest'], '版本历史可见文字只留内容指纹标签');
 });
 
+test('#1295 playbook: 最近安装时间只取生效安装，已卸载历史更晚也不顶替状态行', async () => {
+  const dict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const activeAt = '2026-01-01T00:00:00Z';
+  const goneAt = '2026-02-01T00:00:00Z';
+  let activeId = '';
+  const page = await b2Page('playbook', '?namespace=default&id=project-chain', async run => {
+    run.sandbox.AnotifyI18n = dict;
+    await pbCreate(run.req);
+    const installed = await pbAction(run.req, 'install', { project: 'a' });
+    assert.equal(installed.status, 200);
+    activeId = installed.body.install.id;
+    const original = run.A.api;
+    run.A.api = async (url, opts) => {
+      const result = await original(url, opts);
+      if (String(url).includes('/installs?include=uninstalled')) {
+        result.total = 2;
+        result.installs = [
+          { release: 'project-chain', valuesDigest: 'sha256:active', firstAt: activeAt, lastAt: activeAt, attempts: 1, lastInstallId: activeId, capabilities: [], sources: [] },
+          { release: 'project-chain-gone', valuesDigest: 'sha256:gone', firstAt: goneAt, lastAt: goneAt, attempts: 1, lastInstallId: 'ins_mock_gone', capabilities: [], sources: [], uninstalledAt: goneAt },
+        ];
+      }
+      return result;
+    };
+  });
+  const activeRow = b2Find(page.get('pb-installs'), n => n && n.getAttribute && n.getAttribute('data-release') === 'project-chain')[0];
+  assert.ok(activeRow, '生效安装行必须渲染');
+  const last = b2Find(page.get('pb-summary'), n => n && n.id === 'pb-last-install')[0];
+  assert.ok(last, '状态行最近安装入口存在');
+  const lastTime = b2Find(last, n => n && n.tagName === 'TIME')[0];
+  const rowTime = b2Find(activeRow, n => n && n.tagName === 'TIME')[0];
+  assert.ok(lastTime && rowTime, '状态行与生效行都渲染时间');
+  assert.equal(lastTime.getAttribute('datetime'), activeAt, '状态行取生效安装的最近安装时间');
+  assert.equal(rowTime.getAttribute('datetime'), activeAt, '生效行显示同一个时间');
+  assert.notEqual(lastTime.getAttribute('datetime'), goneAt, '已卸载历史的时间不顶替状态行');
+  page.get('pb-receipt').scrollIntoView = () => {};
+  await last.fire('click'); await page.settle();
+  assert.ok(page.calls.some(c => String(c.url).endsWith('/installs/' + activeId)), '点击状态行仍打开生效安装的回执');
+});
+
 test('#1295 playbook: 回执与未生效差异首屏给人话结论，原始 JSON 默认折叠', async () => {
   const dict = Object.fromEntries(
     [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
@@ -17730,6 +17772,19 @@ test('#1295 playbook: 回执与未生效差异首屏给人话结论，原始 JSO
   assert.match(unappliedText, /声明的目标与参数未生效/, '目标差异给人话说明');
   assert.equal(unappliedText.includes('routing_unapplied'), false, '首屏不露出 wire 原因码');
   assert.equal(b2Find(unapplied, n => n && n.tagName === 'A' && /source-detail\.html/.test(String(n.href || ''))).length, 1, '源链接仍可见');
+  const pbItems = page.get('pb-items');
+  const itemDetails = b2Find(pbItems, n => n && n.tagName === 'DETAILS');
+  assert.ok(itemDetails.length >= 2, 'items targets 与整体 sources 都收进折叠详情');
+  assert.ok(itemDetails.every(d => !d.open), 'items targets 与 sources 默认折叠');
+  assert.ok(itemDetails.every(d => {
+    const summary = b2Find(d, n => n && n.tagName === 'SUMMARY')[0];
+    return summary && b2Text(summary).trim() === dict['pb.v4.developer_details'];
+  }), '折叠标题统一是详情（原始数据）');
+  const sourceItem = b2Find(pbItems, n => n && n.dataset && n.dataset.kind === 'source')[0];
+  const targetsDetail = b2Find(sourceItem, n => n && n.tagName === 'DETAILS')[0];
+  assert.ok(targetsDetail && !targetsDetail.open, '源项 targets 默认折叠');
+  assert.match(b2FullText(targetsDetail), /"a-review"/, '源项折叠里保留 targets');
+  assert.ok(itemDetails.some(d => /"total"/.test(b2FullText(d))), '整体 sources 摘要保留在折叠里');
 
   const last = b2Find(page.get('pb-summary'), n => n && n.id === 'pb-last-install')[0];
   page.get('pb-receipt').scrollIntoView = () => {};
@@ -17760,8 +17815,8 @@ test('#1295 playbook: 整行卸载与详情页一致，有安装记录给撤销�
     [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
       .map(([k, v]) => [k, v.value]),
   );
-  const make = async (detail, restoreFailure) => {
-    const log = { undo: [], toast: [], restores: [], deletes: 0 };
+  const make = async (detail, restoreFailure, options = {}) => {
+    const log = { undo: [], toast: [], restores: [], deletes: 0, errorBars: [] };
     const page = await b2Page('playbook', '?namespace=default&id=project-chain', async run => {
       run.sandbox.AnotifyI18n = dict;
       await pbCreate(run.req);
@@ -17770,7 +17825,10 @@ test('#1295 playbook: 整行卸载与详情页一致，有安装记录给撤销�
       let deleted = false;
       run.A.api = async (url, opts) => {
         const target = String(url);
-        if (target.includes('/releases/project-chain?include=uninstalled')) return JSON.parse(JSON.stringify(detail));
+        if (target.includes('/releases/project-chain?include=uninstalled')) {
+          if (options.detailFailure) throw Object.assign(new Error('release detail unavailable'), { status: 503, reason: 'unavailable' });
+          return JSON.parse(JSON.stringify(detail));
+        }
         if (target.includes('/releases/project-chain/restore')) {
           log.restores.push(JSON.parse(opts.body));
           if (restoreFailure) throw Object.assign(new Error('no snapshot'), { status: 409, reason: restoreFailure });
@@ -17778,6 +17836,7 @@ test('#1295 playbook: 整行卸载与详情页一致，有安装记录给撤销�
         }
         if (target.includes('/releases/project-chain') && opts && opts.method === 'DELETE') {
           log.deletes += 1;
+          if (options.deleteGate) await options.deleteGate;
           deleted = true;
           return { release: 'project-chain', removed: { capabilities: [], sources: [] }, kept: [] };
         }
@@ -17789,6 +17848,7 @@ test('#1295 playbook: 整行卸载与详情页一致，有安装记录给撤销�
       };
       run.A.toast = (msg, kind) => log.toast.push({ msg, kind: kind || 'ok' });
       run.A.undoBar = opts => { log.undo.push(opts); return { close() {}, undo() {} }; };
+      run.A.errorBar = value => { log.errorBars.push(value); };
     });
     return { page, log };
   };
@@ -17822,5 +17882,31 @@ test('#1295 playbook: 整行卸载与详情页一致，有安装记录给撤销�
   await fb.fire('click'); await failed.page.settle();
   await failed.log.undo[0].onUndo(); await failed.page.settle();
   assert.ok(failed.log.toast.some(t => t.kind === 'error' && t.msg.includes('这次安装没有留下可恢复的安装记录')), '恢复失败的稳定原因翻成可读文案');
+
+  const detailDown = await make(null, null, { detailFailure: true });
+  const db = rowButton(detailDown.page);
+  await db.fire('click'); await detailDown.page.settle();
+  assert.equal(detailDown.page.confirmCalls.length, 0, '详情读取失败不假装无记录进入确认');
+  assert.equal(detailDown.log.deletes, 0, '详情读取失败不发卸载请求');
+  assert.equal(detailDown.log.undo.length, 0, '详情读取失败不出撤销条');
+  assert.equal(detailDown.log.toast.some(t => t.msg.includes('没有留下可恢复的安装记录')), false, '详情读取失败不能误报没有安装记录');
+  assert.equal(detailDown.log.errorBars.length, 1, '详情读取失败给出错误条');
+  assert.equal(db.disabled, false, '详情读取失败后按钮状态恢复');
+
+  let releaseDelete;
+  const deleteGate = new Promise(resolve => { releaseDelete = resolve; });
+  const rapid = await make({ valuesDigest: 'sha256:abc', pinned: [{ kind: 'capability', name: 'a-review', version: 1 }] }, null, { deleteGate });
+  const rapidButton = rowButton(rapid.page);
+  const firstClick = rapidButton.fire('click');
+  const secondClick = rapidButton.fire('click');
+  assert.equal(rapidButton.disabled, true, '进入卸载即禁用按钮');
+  await rapid.page.settle();
+  assert.equal(rapid.log.deletes, 1, '快速双击只发一次卸载请求');
+  releaseDelete();
+  await Promise.all([firstClick, secondClick]);
+  await rapid.page.settle();
+  assert.equal(rapid.log.deletes, 1, '快速双击不重复 DELETE');
+  assert.equal(rapid.log.undo.length, 1, '快速双击只叠一条撤销条');
+  assert.equal(rapidButton.disabled, false, '卸载完成后按钮状态恢复');
 });
 

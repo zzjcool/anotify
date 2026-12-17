@@ -924,13 +924,9 @@
       restore_conflict: "pb.v4.restore_conflict",
     };
     async function releaseUndoDigest(release) {
-      try {
-        const detail = await api(path("/releases/" + encodeURIComponent(release) + "?include=uninstalled"));
-        const pinned = Array.isArray(detail && detail.pinned) ? detail.pinned : [];
-        return pinned.length && typeof detail.valuesDigest === "string" ? detail.valuesDigest : "";
-      } catch (error) {
-        return "";
-      }
+      const detail = await api(path("/releases/" + encodeURIComponent(release) + "?include=uninstalled"));
+      const pinned = Array.isArray(detail && detail.pinned) ? detail.pinned : [];
+      return pinned.length && typeof detail.valuesDigest === "string" ? detail.valuesDigest : "";
     }
     async function undoUninstall(release, valuesDigest) {
       try {
@@ -944,10 +940,17 @@
       await installs();
     }
     async function uninstallRelease(release, button) {
-      const digest = await releaseUndoDigest(release);
-      if (!digest && !(await confirmDanger({ body: t("pb.v4.uninstall_confirm", { release }) }))) return;
+      if (button && button.disabled) return;
       if (button) button.disabled = true;
       try {
+        let digest;
+        try {
+          digest = await releaseUndoDigest(release);
+        } catch (error) {
+          errorBar(error);
+          return;
+        }
+        if (!digest && !(await confirmDanger({ body: t("pb.v4.uninstall_confirm", { release }) }))) return;
         const done = await requestUninstall(force => api(
           path("/releases/" + encodeURIComponent(release) + (force ? "?force=true" : "")),
           { method: "DELETE" }));
@@ -1003,7 +1006,7 @@
         for (const release of installedReleases) uninstalledReleases.delete(release);
         const active = rows.filter(row => !row.uninstalled);
         const history = rows.filter(row => row.uninstalled);
-        lastInstallAt = rows.reduce((latest, row) => (row.lastAt > latest ? row.lastAt : latest), "");
+        lastInstallAt = active.reduce((latest, row) => (row.lastAt > latest ? row.lastAt : latest), "");
         status.instances = t("pb.v4.status_instances", { n: String(active.length) });
         renderStatus();
         paintInstallButton();
