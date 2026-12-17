@@ -23,9 +23,20 @@ n=$((n + 1))
 printf '%s\n' "$n" > "$PI_COUNT"
 printf '%s\n' "$sid" >> "$PI_SID_LOG"
 printf '%s' "$last" > "$PI_PROMPT_LOG.$n"
-if [ "$PI_WRITE_AT" = "$n" ]; then
+write_now=0
+for at in $PI_WRITE_AT; do
+  if [ "$at" = "$n" ]; then write_now=1; fi
+done
+if [ "$write_now" = 1 ]; then
   printf '%s' "$PI_VERDICT_JSON" > "$ANOTIFY_ARTIFACT_DIR/$PI_WRITE_NAME"
-  if [ -n "${PI_TOUCH_FILE:-}" ]; then : > "$PI_TOUCH_FILE"; fi
+  if [ -n "${PI_TOUCH_FILE:-}" ]; then
+    touch_now=0
+    if [ -z "${PI_TOUCH_AT:-}" ]; then touch_now=1; fi
+    for at in ${PI_TOUCH_AT:-}; do
+      if [ "$at" = "$n" ]; then touch_now=1; fi
+    done
+    if [ "$touch_now" = 1 ]; then : > "$PI_TOUCH_FILE"; fi
+  fi
 fi
 exit "${PI_EXIT_CODE:-0}"
 `
@@ -466,6 +477,75 @@ func TestIssueFixReleaseFixVerdictMissingNudgesSameSessionOnce(t *testing.T) {
 	assertSameRetrySession(t, run, extras, "2", true)
 	if len(run.emits) != 1 || run.emits[0].target != "anotify-release-review" {
 		t.Fatalf("release-fix 续催写出裁决、门禁转绿后应派 release-review，实际 %+v\n%s", run.emits, run.output)
+	}
+}
+
+func TestIssueFixReleaseFixSecondRoundClearsStaleVerdictBeforeRetry(t *testing.T) {
+	f := newIssueFlow(t)
+	runFlowGit(t, f.repoDir, "branch", "release/1.0.0")
+	runFlowGit(t, f.repoDir, "push", "-q", "origin", "release/1.0.0")
+	writeFlowStub(t, f, "gh", releaseRetryGhStub)
+	writeFlowStub(t, f, "pi", retryCountPiStub)
+	green := filepath.Join(f.root, "checks-green")
+	extras := retryExtras(f.root, "1 3", `{"ok":true,"reason":"done","fixed":["x"]}`, "agent-verdict.json")
+	extras["PI_TOUCH_AT"] = "3"
+	extras["PI_TOUCH_FILE"] = green
+	extras["GH_CHECKS_GREEN"] = green
+	run := f.run("anotify-release-fix", map[string]string{
+		"repo": "acme/repo", "version": "v1.0.0", "branch": "release/1.0.0",
+		"source": "main", "main": "main", "pr": "https://github.com/acme/repo/pull/1311",
+		"round": "1",
+	}, extras)
+	if run.exit != 0 {
+		t.Fatalf("release-fix 第 2 轮清旧裁决后续催应成功，实际退出 %d\n%s", run.exit, run.output)
+	}
+	if got := strings.TrimSpace(readRetryFile(t, extras["PI_COUNT"])); got != "3" {
+		t.Fatalf("release-fix 第 2 轮缺裁决应续催到 3 次，实际 %q 次\n%s", got, run.output)
+	}
+	sids := readRetryLines(t, extras["PI_SID_LOG"])
+	if len(sids) != 3 || sids[0] == "" || sids[1] == "" || sids[0] == sids[1] || sids[1] != sids[2] {
+		t.Fatalf("release-fix 第 2 轮续催未复用本轮会话或错用上一轮会话：%v\n%s", sids, run.output)
+	}
+	prompt3 := readRetryFile(t, extras["PI_PROMPT_LOG"]+".3")
+	if !strings.Contains(prompt3, "你还没有把裁决写到") {
+		t.Fatalf("release-fix 第 2 轮缺裁决没有续催 prompt：%s\n%s", prompt3, run.output)
+	}
+	if len(run.emits) != 1 || run.emits[0].target != "anotify-release-review" {
+		t.Fatalf("release-fix 第 2 轮续催写出裁决、门禁转绿后应派 release-review，实际 %+v\n%s", run.emits, run.output)
+	}
+}
+
+func TestIssueFixReleaseFixSecondRoundStaleVerdictNotReusedWhenRetryMissing(t *testing.T) {
+	f := newIssueFlow(t)
+	runFlowGit(t, f.repoDir, "branch", "release/1.0.0")
+	runFlowGit(t, f.repoDir, "push", "-q", "origin", "release/1.0.0")
+	writeFlowStub(t, f, "gh", releaseRetryGhStub)
+	writeFlowStub(t, f, "pi", retryCountPiStub)
+	extras := retryExtras(f.root, "1", `{"ok":true,"reason":"done","fixed":["x"]}`, "agent-verdict.json")
+	run := f.run("anotify-release-fix", map[string]string{
+		"repo": "acme/repo", "version": "v1.0.0", "branch": "release/1.0.0",
+		"source": "main", "main": "main", "pr": "https://github.com/acme/repo/pull/1311",
+		"round": "1",
+	}, extras)
+	if run.exit != 1 {
+		t.Fatalf("release-fix 第 2 轮旧裁决被清且续催仍缺失应退出 1，实际 %d\n%s", run.exit, run.output)
+	}
+	if got := strings.TrimSpace(readRetryFile(t, extras["PI_COUNT"])); got != "3" {
+		t.Fatalf("release-fix 第 2 轮缺裁决应续催到 3 次，实际 %q 次\n%s", got, run.output)
+	}
+	sids := readRetryLines(t, extras["PI_SID_LOG"])
+	if len(sids) != 3 || sids[0] == "" || sids[1] == "" || sids[0] == sids[1] || sids[1] != sids[2] {
+		t.Fatalf("release-fix 第 2 轮续催会话不对：%v\n%s", sids, run.output)
+	}
+	prompt3 := readRetryFile(t, extras["PI_PROMPT_LOG"]+".3")
+	if !strings.Contains(prompt3, "你还没有把裁决写到") {
+		t.Fatalf("release-fix 第 2 轮缺裁决没有续催 prompt：%s\n%s", prompt3, run.output)
+	}
+	if _, err := os.Stat(filepath.Join(run.artDir, "agent-verdict.json")); !os.IsNotExist(err) {
+		t.Fatalf("release-fix 第 2 轮失败后残留旧裁决：%v\n%s", err, run.output)
+	}
+	if len(run.emits) != 0 {
+		t.Fatalf("release-fix 第 2 轮续催仍缺裁决不该 emit，实际 %+v\n%s", run.emits, run.output)
 	}
 }
 

@@ -185,6 +185,7 @@ spec:
             pi) agent_sid="anotify-release-fix-r$round-$$" ;;
           esac
           if [ -n "$agent_sid" ]; then echo "agent 会话 id=$agent_sid（缺裁决会在同一会话里续催）"; fi
+          rm -f "$verdict"
           set +e
           run_agent "$prompt" > "$full_log" 2>&1
           agent_code=$?
