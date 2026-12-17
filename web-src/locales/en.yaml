@@ -692,6 +692,7 @@ security:
     set_button: Set password
     change_button: Change password
     remove_button: Remove password
+    remove_needs_passkey: Add a Passkey before removing the password
     modal:
       set_title: Set a password
       change_title: Change password
@@ -712,7 +713,7 @@ security:
       removed: Password removed
       failed: 'Action failed: {msg}'
     confirm:
-      remove: After removing it you can only sign in with Passkey or a recovery code. Continue?
+      remove: After removing it you can only sign in with Passkey. Continue?
   session:
     title: Login sessions
     count: ' active sessions'
@@ -729,15 +730,13 @@ security:
     hint_plaintext: Copy and save now · after you leave or refresh, only the remaining count is shown
     confirm_regen: Regenerating voids all old recovery codes immediately. Continue?
     stepup_password_title: 'Confirm it''s you'
-    stepup_password_body: 'Regenerating invalidates every old code. Enter your current password to continue.'
+    stepup_password_body: 'Regenerating requires verifying your identity first. Enter your current password; all old recovery codes will stop working.'
     stepup_continue: 'Continue'
     stepup_no_passkey: 'This browser has no Passkey support, so identity can''t be verified again. Set a password first.'
     stepup_no_passkey_setting: 'This browser has no Passkey support, and the account already has a Passkey, so identity can''t be verified to set a password. Use a browser that supports Passkeys, or a device where the Passkey is registered.'
     stepup_failed: 'Could not verify your identity: {msg}'
-    stepup_requirement: 'Regenerating asks you to verify again (current password or Passkey), and that credential must predate this sign-in: a password set or a Passkey added during this session does not count, so sign out and back in first. An account with neither cannot regenerate: setting a password now only keeps you able to sign in later, it does not restore regeneration (that bootstrap marks the account). Save your current recovery codes somewhere safe right away — once they run out you can never sign in again.'
-    stepup_requirement_have: 'Regenerating asks you to verify again (current password or Passkey). That credential must predate this sign-in, so a password set or a Passkey added in this session means signing out and back in first.'
-    stepup_requirement_bootstrapped: 'The sign-in credential of this account was bootstrapped from the session alone (it had neither a password nor a Passkey): recovery codes cannot be regenerated, and adding a Passkey or approving a new device is refused as well — signing in again does not lift this. Keep the recovery codes you have; restoring these actions requires an operator to clear the bootstrap flag of the account (users.bootstrap_only).'
-    stepup_no_credential: 'This account has no password and no Passkey, so the codes cannot be regenerated. Sign in with an existing recovery code and set a password so you can still sign in after the codes run out; this does not restore regeneration — an operator has to clear the bootstrap flag.'
+    stepup_requirement_bootstrapped: 'This account cannot regenerate recovery codes, add a Passkey, or approve a new device right now. Keep your existing recovery codes safe.'
+    stepup_no_credential: 'This account has no password and no Passkey, so recovery codes cannot be regenerated. Sign in with an existing recovery code and set a password so you can still sign in after the codes run out.'
     toast_regen: New recovery codes generated — save them now
     toast_regen_failed: Generation failed. Please try again.
     toast_status_failed: Could not load recovery-code status
@@ -752,7 +751,6 @@ security:
     nudge_dismiss: Got it
   unnamed_passkey: Unnamed Passkey
   unknown_device: Unknown device
-  credential: Credential
   current_session: Current session
   revoke_others: Sign out other devices
   revoking_others: Signing out…

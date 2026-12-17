@@ -167,10 +167,10 @@ add('namespace-detail',d=>nodeRetained(d,'namespace-detail'),{expectHttpStatus:[
 // 这条用例用**真实 PUT** 证明「顶栏显示 prod ⇒ 写进 prod、default 不变」。
 add('ns-scope-topbar',nsScopeTopbar);
 add('node-aba',aba);
-// retained-security-permissions：用错误的当前密码移除密码必须 400（账户已有密码，
+// retained-security-permissions：用错误的当前密码改密码必须 400（账户已有密码，
 // 用例先走真实 POST /v1/auth/password 建密码再验这个失败面）。
 add('retained-security-permissions',d=>nodeRetained(d,'retained'),{expectHttpStatus:[
-  {status:400,path:'/v1/auth/password',exact:true,note:'wrong_current_password：错误的当前密码移除密码必须 400，页面显示失败'},
+  {status:400,path:'/v1/auth/password',exact:true,note:'wrong_current_password：错误的当前密码改密码必须 400，页面显示失败'},
   {status:401,path:'/v1/auth/me',exact:true,note:'guest：未登录时读 me 必须 401（登录页/CLI 页都靠它判游客）'},
   {status:401,path:'/v1/auth/password/login',exact:true,note:'AUTH1：未知用户/错密码登录必须 401，页面显示服务端 message 且不吞'},
 ]});
