@@ -380,6 +380,16 @@
     badge.dataset.drift = 'config-vs-applied';
     return badge;
   }
+  function upgradeBadge(n) {
+    const state = A.nodeUpgradeState(n);
+    if (!state) return null;
+    const target = n.targetVersion || '';
+    const label = state === 'latest' ? t('upgrade_latest') : t('upgrade_available', { version: target });
+    const badge = make('span', 'badge ' + (state === 'latest' ? 'badge-success' : 'badge-warn'), label);
+    badge.dataset.upgradeState = state;
+    if (target) badge.dataset.targetVersion = target;
+    return badge;
+  }
   function pair(label, value, hint) {
     const cell = make('div', 'nd-pair'), dt = make('dt', 'nd-k', label), dd = make('dd', 'nd-v', value);
     if (hint) dt.title = hint;
@@ -448,7 +458,7 @@
       const main = make('div', 'c2-main'), head = make('div', 'nd-head'), link = make('a', 'c2-name', n.name);
       link.href = 'node.html?id=' + encodeURIComponent(n.name) + '&namespace=' + encodeURIComponent(A.scopeNamespace());
       head.append(link, statusBadge(n));
-      for (const badge of [drainBadge(n), pendingBadge(n)]) if (badge) head.append(badge);
+      for (const badge of [drainBadge(n), pendingBadge(n), upgradeBadge(n)]) if (badge) head.append(badge);
       if ((n.spec.tags || []).includes('demo')) {
         const demo = make('span', 'badge badge-neutral', xc('demo_badge'));
         demo.dataset.demo = 'true';

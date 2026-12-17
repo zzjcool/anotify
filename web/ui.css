@@ -6447,6 +6447,12 @@ html {
 .src-group-hint{font-size:11px;color:var(--faint)}
 .src-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 @media(max-width:640px){.src-cols{grid-template-columns:minmax(0,1fr)}}
+.src-advanced{display:grid;gap:8px;min-width:0}
+.src-advanced>summary{font-size:12px;color:var(--muted);cursor:pointer;list-style:none;min-height:24px}
+.src-advanced>summary::-webkit-details-marker{display:none}
+.src-advanced>summary::before{content:"▸";margin-right:6px;color:var(--faint)}
+.src-advanced[open]>summary::before{content:"▾"}
+.src-advanced>summary:hover{color:var(--text)}
 .src-modal-body .input.is-invalid{border-color:var(--error);box-shadow:0 0 0 3px var(--error-soft)}
 .is-invalid:focus{border-color:var(--error)}
 #src-modal .modal-panel{width:min(760px,calc(100vw - 24px))}
