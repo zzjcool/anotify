@@ -818,6 +818,9 @@
           <a class="doc-chip" href="#node" data-toc="#node"
             >{{t "docs.toc.node"}}</a
           >
+          <a class="doc-chip" href="#playbooks" data-toc="#playbooks"
+            >{{t "docs.toc.playbooks"}}</a
+          >
           <a class="doc-chip" href="#design-notes" data-toc="#design-notes"
             >{{t "docs.toc.design"}}</a
           >
@@ -1200,6 +1203,44 @@ GET /v1/system/config</pre>
           </div>
         </section>
 
+        <section id="playbooks" class="doc-anchor doc-sec reveal visible">
+          <h2 class="doc-h2">{{t "docs.playbooks.title"}}</h2>
+          <p class="doc-lede">{{t "docs.playbooks.intro"}}</p>
+          <div class="code-block">
+            <div class="code-head">
+              <span>{{t "docs.playbooks.minimal.title"}}</span
+              ><button class="copy-btn" onclick="copyBlock(this)">
+                {{t "docs.copy"}}
+              </button>
+            </div>
+            <pre class="code-body">apiVersion: anotify/v1
+kind: Playbook
+metadata:
+  name: hello-playbook
+  displayName: Hello playbook
+  version: 1
+spec:
+  values:
+    type: object
+    properties:
+      message:
+        type: string
+        default: hello
+  capabilities: []
+  sources: []</pre>
+          </div>
+          <h3 class="doc-h2">{{t "docs.playbooks.fields.title"}}</h3>
+          <ul class="doc-list">
+            <li>{{tHTML "docs.playbooks.fields.name"}}</li>
+            <li>{{tHTML "docs.playbooks.fields.values"}}</li>
+            <li>{{tHTML "docs.playbooks.fields.capabilities"}}</li>
+            <li>{{tHTML "docs.playbooks.fields.sources"}}</li>
+            <li>{{tHTML "docs.playbooks.fields.requires"}}</li>
+            <li>{{tHTML "docs.playbooks.fields.files"}}</li>
+          </ul>
+          <div class="doc-note">{{t "docs.playbooks.open"}} <a href="playbooks.html" class="doc-link">{{t "pb.title"}}</a></div>
+        </section>
+
         <!-- #379：设计取舍说明。四个页面首屏上那些「讲设计」的旁白（源的配置图语义、
              预案包的边界、节点配置的原子性与保留期默认值）集中到这里；
              首屏只留「要你做决定」的信息。 -->
@@ -1236,6 +1277,9 @@ GET /v1/system/config</pre>
           >
           <a class="toc-link" href="#node" data-toc="#node"
             >{{t "docs.toc.node"}}</a
+          >
+          <a class="toc-link" href="#playbooks" data-toc="#playbooks"
+            >{{t "docs.toc.playbooks"}}</a
           >
           <a class="toc-link" href="#design-notes" data-toc="#design-notes"
             >{{t "docs.toc.design"}}</a
