@@ -537,14 +537,31 @@ function causeFields(kind){
   "config.envelope":"f-envelope-json","config.signature":"f-signature-json"
   });
 }
+function serverFieldError(kind,err){
+  if(kind!=="webhook")return "";
+  const message=err&&typeof err.message==="string" ? err.message.trim() : "";
+  const hit=/\bconfig\.(envelope|signature)\b/.exec(message);
+  return hit ? (hit[1]==="envelope" ? "f-envelope-json" : "f-signature-json") : "";
+}
 function error(box, err, action){
-  const map=causeFields($("f-kind").value);
-  for(const cause of (err&&err.details&&err.details.causes)||[]){
-    const input=cause&&map[cause.field] ? $(map[cause.field]) : null;
-    const details=input&&input.closest ? input.closest("details") : null;
+  const kind=$("f-kind").value;
+  const map=causeFields(kind);
+  const res=A.applyCauses($("src-modal-body"),err,map);
+  for(const hit of res.fields||[]){
+    const details=hit.control&&hit.control.closest ? hit.control.closest("details") : null;
     if(details)details.open=true;
   }
-  const res=A.applyCauses($("src-modal-body"),err,map);
+  const field=res.causes.length ? "" : serverFieldError(kind,err);
+  if(field){
+    flagField(field,err.message);
+    const p=el("p","source-error",err.message);
+    if(A.errorFacts){
+      const facts=A.errorFacts(err);
+      if(facts.copy)p.title=facts.copy;
+    }
+    box.replaceChildren(p);
+    return;
+  }
   if(res.causes.length){
     box.replaceChildren(A.causeReport(err,res,{action}));
     return;
@@ -762,6 +779,7 @@ function syncSender(){
   $("f-envelope-advanced").classList.toggle("hidden",!advancedVisible(sender,SENDER_AT_OPEN,ENVELOPE_AT_OPEN));
   syncCredentialsHint(sender);
   syncGithubTypesHint();
+  syncKept();
 }
 function syncCredentialsHint(sender){
   const keys=credentialsHintKeys(!!EDITING,sender,!!EDITING?.spec?.config?.secretSet);
@@ -1331,7 +1349,7 @@ function watchPing(name,watermark){
       const causes=err.details&&Array.isArray(err.details.causes)?err.details.causes:[];
       if(err.field)flagField(err.field,err.message);
       else if(causes.length)A.toast(A.causeTitle("save",causes.length),"error");
-      else A.toast(A.errorLine(err),"error");
+      else if(!serverFieldError($("f-kind").value,err))A.toast(A.errorLine(err),"error");
       if(err.field==="targets")A.toast(err.message,"error");
       if(A.isConflict(err)||err.reason==="resource_version_required"){
         if(!A.isConflict(err))$("form-result").append(el("p","field-hint",t("draft_preserved")));
@@ -1374,7 +1392,7 @@ function watchPing(name,watermark){
       else error($("form-result"),err,"preview");
       const causes=err.details&&Array.isArray(err.details.causes)?err.details.causes:[];
       if(causes.length)A.toast(A.causeTitle("preview",causes.length),"error");
-      else A.toast(A.errorLine(err),"error");
+      else if(!serverFieldError($("f-kind").value,err))A.toast(A.errorLine(err),"error");
     }finally{
       btn.disabled=false;
       syncEditorLocks();
