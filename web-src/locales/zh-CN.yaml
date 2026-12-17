@@ -839,6 +839,7 @@ docs:
     stream: WebSocket 接收
     events: POST /v1/namespaces/{namespace}/events
     node: 节点协议
+    playbooks: 编写预案
     endpoints: 全部端点
     design: "行为与边界"
   design:
@@ -847,6 +848,20 @@ docs:
     sources: '源产生事件，目标能力接收参数。源详情页的下游配置图只反映引用关系，不是执行成功的证明：事件有没有被接收要看事件流，任务有没有跑成功要看任务详情。deliveryId 默认去重 30 天，同一个 id 只表示「已接收」。'
     playbooks: "playbook.yaml 是唯一根清单，它引用的能力/源文件必须都在预案内。预案页只保存这份预案，不安装、不部署——安装是单独的 POST …/install，部署是能力的 POST …/deploy。"
     nodes: '节点配置可以逐台编辑；批量配置 API 逐节点原子，允许部分成功。保留期单位为秒，0 表示永久；默认值为日志/产物 604800 秒、事件与终态任务 2592000 秒，活动任务与引用保护仍然生效，用户的 workDir 不会被清理。配置版本与已应用版本显示的是服务端当前值，读不到时显示「未知」，不会填默认值。'
+  playbooks:
+    title: 编写预案（playbook.yaml）
+    intro: '一份预案就是一个目录：唯一的入口 playbook.yaml 列出包内引用的能力与源文件，安装时按 values 填参并渲染。下面是最小可保存的示例；凡是被引用的文件，都必须放在同一份预案里。'
+    minimal:
+      title: '最小示例 · playbook.yaml'
+    fields:
+      title: 字段说明
+      name: '<code class="doc-code">metadata.name</code>：预案名（slug），只能用小写字母、数字和单个短横线，长度不超过 64。'
+      values: '<code class="doc-code">spec.values</code>：可选的安装参数定义（对象类型，可列出属性），用于校验输入、给默认值和生成表单。'
+      capabilities: '<code class="doc-code">spec.capabilities</code>：包内能力文件的相对路径列表（最多 32 个）；引用的文件必须存在，除 <code class="doc-code">playbook.yaml</code> 外，包内每个 <code class="doc-code">.yaml</code> / <code class="doc-code">.yml</code> 文件都必须被引用。'
+      sources: '<code class="doc-code">spec.sources</code>：包内源文件的相对路径列表（最多 32 个）；引用的文件必须存在，源文件要写 <code class="doc-code">spec.kind</code>。'
+      requires: '<code class="doc-code">spec.requires</code>：可选，列出安装前命名空间里必须已有的能力。'
+      files: '不要在包里写 <code class="doc-code">metadata.namespace</code>：命名空间由安装位置决定；除 <code class="doc-code">playbook.yaml</code> 外，包内每个 <code class="doc-code">.yaml</code> / <code class="doc-code">.yml</code> 文件都要被 <code class="doc-code">spec.capabilities</code> 或 <code class="doc-code">spec.sources</code> 引用。'
+    open: '保存模板后打开「预案」页，导入文件集或目录；预览、试装和安装都在那之后单独进行。'
   endpoints:
     title: 全部端点
   openapi:
@@ -2425,7 +2440,7 @@ pb:
   install_failed: 补齐失败：
   installed_n: 补齐了 {n} 项
   installed_none: 没有可自动补齐的项了
-  empty: 这个命名空间里还没有预案。
+  empty: '从已有预案文件导入，或先填入最小示例再补齐能力与源文件。'
   empty_title: 还没有预案
   load_failed: 载入失败，请刷新重试。
   meta: '能力 {c} · 下游 {e} · 源 {tr}'
@@ -2496,10 +2511,16 @@ pb:
     files: "原始文件"
     oci: "OCI 来源"
     slug: "预案名（slug）"
+    slug_hint: "只能用小写字母、数字和单个短横线，不能以短横线开头或结尾；最长 64 个字符，例如 my-playbook。"
+    docs_link: "编写文档"
+    sample_title: "最小示例（playbook.yaml）"
+    sample_fill: "填入示例"
     upload_files: "选择文件 / 导出的 JSON 文件集"
     upload_directory: "选择自包含预案目录"
-    upload_hint: "多文件请选目录以保留 capabilities/、sources/ 相对路径；或粘贴完整文件集 JSON。"
-    file_map: "完整文件集 JSON（路径 → 未渲染原文）"
+    upload_hint: "多文件请选目录以保留 capabilities/、sources/ 相对路径；也可以在下方「高级」区直接编辑完整文件集 JSON。"
+    file_map: "完整文件集 JSON"
+    file_map_summary: "高级：直接编辑文件集 JSON"
+    invalid_json: "不是合法的 JSON：{msg}"
     oci_hint: '中枢只拉取一次并保存内容指纹。OCI 与文件集二选一；私有仓库凭据只在中枢配置。'
     store: "保存预案"
     saving: "正在保存…"
@@ -2605,7 +2626,7 @@ pb:
     yaml_title: "安装 YAML"
     yaml_empty: "该安装没有可展示的对象"
     yaml_load_failed: "YAML 载入失败"
-    raw_missing: '缺少原始 <code>spec.files</code> / <code>playbook.yaml</code>；不能用摘要保存模板。'
+    raw_missing: '缺少原始预案文件（需要包含 playbook.yaml）；不能用摘要保存模板。'
     missing_id: "缺少预案 slug。"
     invalid_path: "文件路径无效或已存在；请使用预案内相对路径。"
     entry_required: "playbook.yaml 是唯一入口，不能移除。"
