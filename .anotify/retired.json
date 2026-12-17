@@ -82,6 +82,24 @@
 					"reason": "压测报告原件：记录 v3 两把 Key 的形态与当时的 403 行为",
 					"witness": "SEND_KEY",
 					"hits": 4
+				},
+				{
+					"file": "scripts/v4-frontend.test.mjs",
+					"reason": "负例：回归测试覆盖已退役 scope 在列表里显示已下线与吊销提示",
+					"witness": "退役 notify:receive 显示本地化释义",
+					"hits": 4
+				},
+				{
+					"file": "web-src/pages/keys.html",
+					"reason": "负例：历史 Key 的已退役 scope 需要本地化释义、下线标记与吊销提示",
+					"witness": "keys.scope.receive_retired",
+					"hits": 2
+				},
+				{
+					"file": "web/mock.js",
+					"reason": "负例：前端预览 seed 保留一条已退役 scope Key 用于展示下线态",
+					"witness": "节点接收",
+					"hits": 1
 				}
 			]
 		},
