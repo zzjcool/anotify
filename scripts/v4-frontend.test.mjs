@@ -34,6 +34,7 @@ const PALETTE_SRC = readFileSync(path.join(ROOT, "web/palette.js"), "utf8");
 const YAMLDOC_SRC = readFileSync(path.join(ROOT, "web/yamldoc.js"), "utf8");
 const VARS_SRC = readFileSync(path.join(ROOT, "web/vars-table.js"), "utf8");
 const VARS_VIEW_SRC = readFileSync(path.join(ROOT, "web/vars-view.js"), "utf8");
+const NAMESPACE_LIST_SRC = readFileSync(path.join(ROOT, "web/namespace-list.js"), "utf8");
 const MOCK_SRC = readFileSync(path.join(ROOT, "web/mock.js"), "utf8");
 const GRAPHS_SRC = readFileSync(path.join(ROOT, "web/graphs.js"), "utf8");
 const FLOGRAPH_SRC = readFileSync(path.join(ROOT, "web/flograph.js"), "utf8");
@@ -4888,6 +4889,7 @@ async function b2Page(pageName, search, setup = () => {}, options = {}) {
     };
   }
   const source = readFileSync(path.join(ROOT, 'web-src/pages/' + pageName + '.html'), 'utf8');
+  if (source.includes('src="/namespace-list.js"')) vm.runInContext(NAMESPACE_LIST_SRC, run.ctx, { filename: 'web/namespace-list.js' });
   /* 步骤分组/步骤条是静态标记（真浏览器由 HTML 解析器建），页面脚本只对它们 toggle class：
      按源码里真实的 data-cap-step 值造同构节点挂进 #cap-modal，「非当前步带 hidden」才可断言。 */
   const stepBodies = [];
@@ -5182,6 +5184,197 @@ test("#1060 namespaces controller: 删除成功后只拿掉那一行，不整表
   run.get('ns-refresh').onclick();
   assert.ok(skelRows().length > 0 && liveList().hasAttribute('aria-busy'), '同一对锚点在加载态确实会亮（上面三条不是空转）');
   await run.settle();
+});
+
+test("#1275 namespaces controller: 改名走 PATCH+CAS，成功后换新令牌可连续改，冲突保留弹层且不卡忙碌态", async () => {
+  const toasts = [];
+  const run = await b2Page('namespaces', '', ({ sandbox }) => {
+    sandbox.AnotifyI18n = Object.assign({}, sandbox.AnotifyI18n, {
+      'namespaces.v4.rename': '重命名',
+      'namespaces.v4.rename_title': '重命名命名空间 {name}',
+      'namespaces.v4.rename_label': '显示名',
+      'namespaces.v4.rename_empty': '显示名不能为空。',
+      'namespaces.v4.rename_save': '保存',
+      'namespaces.v4.renamed': '已更新显示名：{name}',
+      'namespaces.v4.stale': '这个命名空间刚在别处被改过，请刷新后重试。',
+      'common.request_failed': '请求失败',
+    });
+  });
+  run.A.toast = text => toasts.push(String(text));
+  const list = run.get('ns-list');
+  const rowOf = name => b2Find(list, n => n.dataset && n.dataset.nsName === name)[0];
+  const open = name => {
+    const row = rowOf(name);
+    const btn = b2Find(row, n => n.tagName === 'BUTTON' && n.dataset && n.dataset.act === 'ns-rename')[0];
+    assert.ok(btn && typeof btn.onclick === 'function', '行尾菜单必须有改名动作');
+    btn.onclick();
+  };
+  const modal = run.get('ns-rename-modal');
+  const input = run.get('ns-rename-input');
+  const ok = run.get('ns-rename-ok');
+  const err = run.get('ns-rename-error');
+  const closed = () => modal.classList.contains('hidden') || modal.classList.contains('is-closing');
+  const row = () => run.Mock.state.namespaces.find(n => n.name === 'default');
+  const rv0 = row().rv;
+  open('default');
+  assert.equal(modal.classList.contains('hidden'), false, '改名动作打开弹层');
+  assert.equal(input.value, '默认命名空间', '预填当前显示名');
+  assert.match(run.get('ns-rename-title').textContent, /default/, '标题点名要改的命名空间');
+  input.value = '   ';
+  await ok.fire('click');
+  assert.equal(err.hidden, false, '空白显示名就地报错');
+  assert.equal(err.textContent, '显示名不能为空。');
+  assert.equal(ok.disabled, false, '校验失败不锁按钮');
+  assert.equal(run.calls.filter(c => c.opts && c.opts.method === 'PATCH').length, 0, '空白不发 PATCH');
+
+  input.value = '  新名字  ';
+  await ok.fire('click');
+  await run.settle();
+  const patches = run.calls.filter(c => c.opts && c.opts.method === 'PATCH');
+  assert.equal(patches.length, 1);
+  assert.equal(patches[0].url, '/v1/namespaces/default');
+  const body = JSON.parse(patches[0].opts.body);
+  assert.deepEqual(body.metadata, { name: 'default', resourceVersion: rv0, displayName: '新名字' });
+  assert.equal(body.kind, 'Namespace');
+  assert.equal(closed(), true, '成功后关闭弹层');
+  assert.equal(ok.hasAttribute('aria-busy'), false, '成功后清掉忙碌态');
+  assert.equal(ok.disabled, false);
+  assert.equal(rowOf('default').dataset.nsName, 'default', '改名不改 slug 行键');
+  assert.match(b2Text(rowOf('default')), /新名字/, '列表行显示新的 displayName');
+  assert.equal(row().displayName, '新名字');
+  assert.match(toasts.at(-1), /新名字/, '成功提示带新显示名');
+
+  const rv1 = row().rv;
+  assert.notEqual(rv1, rv0);
+  open('default');
+  assert.equal(input.value, '新名字', '再次打开预填最新显示名');
+  input.value = '第二次改名';
+  await ok.fire('click');
+  await run.settle();
+  const allPatches = run.calls.filter(c => c.opts && c.opts.method === 'PATCH');
+  assert.equal(allPatches.length, 2);
+  assert.equal(JSON.parse(allPatches[1].opts.body).metadata.resourceVersion, rv1, '第二次改名用第一次回执的新 CAS 令牌');
+  assert.equal(row().displayName, '第二次改名');
+
+  row().rv = 'stale-rv';
+  open('default');
+  input.value = '冲突改名';
+  await ok.fire('click');
+  await run.settle();
+  assert.equal(closed(), false, '409 冲突后弹层保持打开');
+  assert.equal(err.hidden, false);
+  assert.equal(err.textContent, '这个命名空间刚在别处被改过，请刷新后重试。');
+  assert.equal(ok.disabled, false, '失败路径也必须释放提交按钮');
+  assert.equal(ok.hasAttribute('aria-busy'), false, '失败路径清掉 aria-busy');
+  assert.equal(row().displayName, '第二次改名', '冲突不改服务端数据');
+});
+
+test("#1275 namespace controller: 详情页显示并改名 displayName，刷新后可用新令牌恢复，缺席时不给改名入口", async () => {
+  const toasts = [];
+  const run = await b2Page('namespace', '?name=default', ({ sandbox }) => {
+    sandbox.AnotifyI18n = Object.assign({}, sandbox.AnotifyI18n, {
+      'namespace.v4.rename': '重命名',
+      'namespace.v4.rename_title': '重命名命名空间 {name}',
+      'namespace.v4.rename_label': '显示名',
+      'namespace.v4.rename_empty': '显示名不能为空。',
+      'namespace.v4.rename_save': '保存',
+      'namespace.v4.renamed': '已更新显示名：{name}',
+      'namespaces.v4.stale': '这个命名空间刚在别处被改过，请刷新后重试。',
+      'common.request_failed': '请求失败',
+    });
+  });
+  run.A.toast = text => toasts.push(String(text));
+  const display = () => run.get('ns-display');
+  const renameBtn = () => run.get('ns-rename');
+  const modal = run.get('ns-rename-modal');
+  const input = run.get('ns-rename-input');
+  const ok = run.get('ns-rename-ok');
+  const err = run.get('ns-rename-error');
+  const closed = () => modal.classList.contains('hidden') || modal.classList.contains('is-closing');
+  const row = () => run.Mock.state.namespaces.find(n => n.name === 'default');
+  assert.equal(renameBtn().hidden, false, '加载到命名空间后显示改名入口');
+  assert.equal(display().textContent, '默认命名空间');
+  assert.equal(display().hasAttribute('data-raw-content'), true, 'displayName 是用户数据，带 raw 标记');
+  const rv0 = row().rv;
+  await renameBtn().fire('click');
+  assert.equal(modal.classList.contains('hidden'), false);
+  assert.equal(input.value, '默认命名空间');
+  input.value = '  详情新名  ';
+  await ok.fire('click');
+  await run.settle();
+  await run.settle();
+  const patches = run.calls.filter(c => c.opts && c.opts.method === 'PATCH');
+  assert.equal(patches.length, 1);
+  assert.equal(patches[0].url, '/v1/namespaces/default');
+  assert.deepEqual(JSON.parse(patches[0].opts.body).metadata, { name: 'default', resourceVersion: rv0, displayName: '详情新名' });
+  assert.equal(closed(), true);
+  assert.equal(display().textContent, '详情新名');
+  assert.equal(ok.disabled, false);
+  assert.equal(ok.hasAttribute('aria-busy'), false);
+  assert.match(toasts.at(-1), /详情新名/);
+
+  const rv1 = row().rv;
+  row().rv = 'stale-detail';
+  await renameBtn().fire('click');
+  input.value = '冲突名';
+  await ok.fire('click');
+  await run.settle();
+  assert.equal(closed(), false, '冲突时弹层保留');
+  assert.equal(err.hidden, false);
+  assert.equal(err.textContent, '这个命名空间刚在别处被改过，请刷新后重试。');
+  assert.equal(display().textContent, '详情新名', '失败不改页面显示');
+  assert.equal(ok.disabled, false, '失败后释放提交按钮');
+  assert.equal(ok.hasAttribute('aria-busy'), false, '失败后清掉 aria-busy');
+
+  await run.get('ns-rename-cancel').fire('click');
+  assert.equal(closed(), true);
+  row().rv = 'fresh-detail';
+  row().displayName = '别处改的名字';
+  await run.get('ns-refresh').fire('click');
+  await run.settle();
+  await run.settle();
+  assert.equal(display().textContent, '别处改的名字', '刷新重新取回服务端当前显示名与令牌');
+  await renameBtn().fire('click');
+  assert.equal(input.value, '别处改的名字');
+  input.value = '恢复后改名';
+  await ok.fire('click');
+  await run.settle();
+  await run.settle();
+  assert.equal(row().displayName, '恢复后改名');
+  assert.equal(display().textContent, '恢复后改名');
+  assert.equal(JSON.parse(run.calls.filter(c => c.opts && c.opts.method === 'PATCH').at(-1).opts.body).metadata.resourceVersion, 'fresh-detail');
+  assert.equal(ok.disabled, false);
+
+  const missing = await b2Page('namespace', '?name=not-there');
+  assert.equal(missing.get('ns-rename').hidden, true, '不存在的命名空间不显示改名入口');
+});
+
+test("#1275 命名空间改名词条四语言齐全且占位符一致", () => {
+  const keys = [
+    'namespaces.v4.rename',
+    'namespaces.v4.rename_title',
+    'namespaces.v4.rename_label',
+    'namespaces.v4.rename_empty',
+    'namespaces.v4.rename_save',
+    'namespaces.v4.renamed',
+    'namespace.v4.rename',
+    'namespace.v4.display_name',
+    'namespace.v4.rename_title',
+    'namespace.v4.rename_label',
+    'namespace.v4.rename_empty',
+    'namespace.v4.rename_save',
+    'namespace.v4.renamed',
+  ];
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+    for (const key of keys) {
+      const entry = entries.get(key);
+      assert.ok(entry && typeof entry.value === 'string' && entry.value.trim().length > 0, `${lang} 缺 ${key}`);
+    }
+    for (const key of ['namespaces.v4.rename_title', 'namespaces.v4.renamed', 'namespace.v4.rename_title', 'namespace.v4.renamed']) {
+      assert.match(entries.get(key).value, /\{name\}/, `${lang} 的 ${key} 必须带 {name} 占位符`);
+    }
+  }
 });
 
 test("#1128 namespace controller: 加载中改了 vars 走 stale 早退，保存按钮不能永久转圈", async () => {

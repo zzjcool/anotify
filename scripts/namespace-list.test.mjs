@@ -94,6 +94,54 @@ test("nextScope：优先 default，其次剩下的第一个，删空了给空串
 	assert.equal(nextScope(null, "x"), "");
 });
 
+test("renameBody：只提交 displayName，保留 slug 与 CAS 令牌并去空白", () => {
+	const { renameBody } = load();
+	const resource = { metadata: { name: "team a", resourceVersion: "rv-7", displayName: "旧名字" } };
+	const body = plain(renameBody(resource, "  新名字  "));
+	assert.deepEqual(body, {
+		apiVersion: "anotify/v1",
+		kind: "Namespace",
+		metadata: { name: "team a", resourceVersion: "rv-7", displayName: "新名字" },
+	});
+	assert.equal(resource.metadata.displayName, "旧名字", "构造请求体不改输入资源");
+	assert.equal(plain(renameBody(resource, "   ")).metadata.displayName, "", "纯空白原样保留为空串，由页面/服务端拒绝");
+	assert.equal(plain(renameBody({ metadata: {} }, "x")).metadata.resourceVersion, "");
+	assert.equal(plain(renameBody(null, "x")).metadata.name, "");
+});
+
+function mutateRenameTrim(src) {
+	const start = src.indexOf("function renameBody(");
+	const end = src.indexOf("function errorText(", start);
+	assert.ok(start >= 0 && end > start, "变异锚点必须命中 renameBody 的函数体");
+	const body = src.slice(start, end);
+	const mutated = body.replace("displayName: String(displayName == null ? '' : displayName).trim(),", "displayName: String(displayName == null ? '' : displayName),");
+	assert.notEqual(mutated, body, "变异点必须真的命中 trim");
+	return src.slice(0, start) + mutated + src.slice(end);
+}
+
+test("变异自证：renameBody 漏掉 trim 会被单测钉红", () => {
+	const mutated = load(mutateRenameTrim(MODULE_SRC));
+	assert.equal(plain(mutated.renameBody({ metadata: { name: "a", resourceVersion: "1" } }, "  新名字  ")).metadata.displayName, "  新名字  ");
+	assert.equal(plain(load().renameBody({ metadata: { name: "a", resourceVersion: "1" } }, "  新名字  ")).metadata.displayName, "新名字");
+});
+
+test("页面接线：两页都经 NL.renameBody 发 PATCH 改名并带齐改名词条", () => {
+	const pages = {
+		"namespaces.html": readFileSync(path.join(ROOT, "web-src/pages/namespaces.html"), "utf8"),
+		"namespace.html": readFileSync(path.join(ROOT, "web-src/pages/namespace.html"), "utf8"),
+	};
+	for (const [name, src] of Object.entries(pages)) {
+		assert.match(src, /NL\.renameBody\(/, name + " 必须复用共享的 renameBody 构造 PATCH 体");
+		assert.match(src, /method: 'PATCH'/, name + " 改名必须发 PATCH");
+		assert.match(src, /id="ns-rename-modal"/, name + " 必须有改名弹层");
+		assert.match(src, /id="ns-rename-input"/, name + " 必须有显示名输入框");
+		assert.match(src, /id="ns-rename-ok"/, name + " 必须有提交按钮");
+	}
+	assert.match(pages["namespace.html"], /<script src="\/namespace-list\.js"><\/script>/, "详情页必须先加载共享逻辑模块");
+	assert.match(pages["namespace.html"], /id="ns-rename"/, "详情页必须有改名入口");
+	assert.match(pages["namespaces.html"], /act: 'ns-rename'/, "列表页行操作菜单必须有改名动作");
+});
+
 test("errorText：已知 reason 翻人话，未知只给通用失败（原文进 data-reason）", () => {
 	const { errorText } = load();
 	assert.equal(errorText({ reason: "resource_version_conflict" }, t), DICT["namespaces.v4.stale"]);

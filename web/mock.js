@@ -3186,6 +3186,24 @@
 		return json(namespaceResource(row));
 	});
 
+	on("PATCH", /^\/v1\/namespaces\/([^/]+)$/, (ctx) => {
+		const name = decodeURIComponent(ctx.m[1]);
+		const row = nsRow(name);
+		if (!row) return notFound("命名空间 ");
+		const body = ctx.body;
+		const derr = validateWriteBody(body, "Namespace", null);
+		if (derr) return derr;
+		const meta = (body && body.metadata) || {};
+		if (meta.name && String(meta.name) !== row.name) return badRequest("name_immutable", "metadata.name is immutable");
+		const displayName = String(meta.displayName == null ? "" : meta.displayName).trim();
+		if (!displayName) return badRequest("BadRequest", "metadata.displayName is required");
+		const cas = checkCas(body, row);
+		if (cas) return cas;
+		row.displayName = displayName;
+		row.rv = nextRV();
+		return json(namespaceResource(row));
+	});
+
 	on("DELETE", /^\/v1\/namespaces\/([^/]+)$/, (ctx) => {
 		const name = decodeURIComponent(ctx.m[1]);
 		const row = nsRow(name);

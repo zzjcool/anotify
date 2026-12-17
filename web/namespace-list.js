@@ -62,6 +62,19 @@
 		return rest.length ? String(rest[0]) : '';
 	}
 
+	function renameBody(resource, displayName) {
+		var meta = (resource && resource.metadata) || {};
+		return {
+			apiVersion: 'anotify/v1',
+			kind: 'Namespace',
+			metadata: {
+				name: meta.name || '',
+				resourceVersion: meta.resourceVersion || '',
+				displayName: String(displayName == null ? '' : displayName).trim(),
+			},
+		};
+	}
+
 	function errorText(err, t) {
 		var reason = String((err && err.reason) || '');
 		if (reason === 'resource_version_conflict') return t('namespaces.v4.stale');
@@ -73,6 +86,7 @@
 		blockersOf: blockersOf,
 		cleanupTarget: cleanupTarget,
 		nextScope: nextScope,
+		renameBody: renameBody,
 		errorText: errorText,
 		CLEANUP_PAGE: CLEANUP_PAGE,
 	};

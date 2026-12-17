@@ -40,11 +40,12 @@
 <div id="page-main"><div class="page c2-stack">
   <div class="page-head">
     <div class="min-w-0"><h2 class="page-title" id="ns-name">{{t "namespace.v4.title"}}</h2></div>
-    <div class="page-actions"><a class="btn btn-ghost" href="namespaces.html">{{t "namespace.v4.back"}}</a><button id="ns-refresh" class="btn btn-ghost" type="button" data-palette-refresh>{{t "nodes.v4.refresh"}}</button></div>
+    <div class="page-actions"><button id="ns-rename" class="btn btn-ghost" type="button" hidden>{{t "namespace.v4.rename"}}</button><a class="btn btn-ghost" href="namespaces.html">{{t "namespace.v4.back"}}</a><button id="ns-refresh" class="btn btn-ghost" type="button" data-palette-refresh>{{t "nodes.v4.refresh"}}</button></div>
   </div>
   <div id="ns-load-state" role="status"></div>
   <div id="ns-body" class="c2-stack" hidden>
     <section class="card card-pad ns-overview">
+      <div class="ns-scope"><span class="field-label">{{t "namespace.v4.display_name"}}</span><span id="ns-display" class="c2-note" data-raw-content="" hidden></span></div>
       <div id="ns-counts" class="ns-counts"></div>
       <div class="ns-scope"><label class="field-label" for="config-namespace">{{t "namespace.v4.scope_label"}}</label><select id="config-namespace" class="select"></select></div>
     </section>
@@ -90,13 +91,33 @@
     </details>
   </div>
 </div></div>
+<div id="ns-rename-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ns-rename-title">
+  <div class="modal-panel">
+    <div class="modal-head">
+      <div class="modal-head-main"><div class="modal-title-wrap"><h2 id="ns-rename-title" class="modal-title"></h2></div></div>
+      <button id="ns-rename-close" class="modal-close" type="button" aria-label="{{t "common.close"}}">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="field">
+        <label id="ns-rename-label" class="field-label" for="ns-rename-input"></label>
+        <input id="ns-rename-input" class="input" type="text" autocomplete="off">
+      </div>
+      <p id="ns-rename-error" class="field-error" hidden></p>
+    </div>
+    <div class="modal-foot">
+      <button id="ns-rename-cancel" class="btn btn-ghost" type="button">{{t "common.dialog.cancel"}}</button>
+      <button id="ns-rename-ok" class="btn btn-primary" type="button"></button>
+    </div>
+  </div>
+</div>
 {{end}}
 {{define "script"}}
+<script src="/namespace-list.js"></script>
 <script src="/vars-table.js"></script>
 <script src="/vars-view.js"></script>
 <script>
 (() => {
-  const A = Anotify, $ = id => document.getElementById(id), t = (key, vars, fallback) => A.t('namespace.v4.' + key, vars, fallback);
+  const A = Anotify, $ = id => document.getElementById(id), t = (key, vars, fallback) => A.t('namespace.v4.' + key, vars, fallback), NL = window.AnotifyNamespaceList;
   // 配置编辑器的公共文案与节点页共用同一批 key（同一套 CAS 语义，不抄第二份译文）。
   const n = (key, vars, fallback) => A.t('nodes.v4.' + key, vars, fallback);
   const make = (tag, cls, text) => { const el = document.createElement(tag); if (cls) el.className = cls; if (text != null) el.textContent = text; return el; };
@@ -108,7 +129,7 @@
   // scopeParam: 'name' —— 本页范围由 `?name=` 表达；顶栏切 ns 必须跳 `namespace.html?name=<新ns>`，否则顶栏显示 B、表单还在写 A（#455）。
   A.mountLayout({ active: 'namespaces', title: t('title'), scopeParam: 'name' });
   let selectedNamespace = new URLSearchParams(location.search).get('name') || '';
-  let nsConfig = null, nsOriginal = '', nsLoaded = '';
+  let nsConfig = null, nsOriginal = '', nsLoaded = '', nsResource = null, RENAME = null, RENAME_SEQ = 0;
   // 命名空间配置的「当前编辑器身份」：请求代号 + 真正加载进来的范围（与节点页同一套
   // ABA 判据：并发切 ns 不能让「最后返回的响应」决定显示，也不能拿当前选择拼保存路径）。
   let nsLoadSeq = 0, nsEditEpoch = 0;
@@ -155,6 +176,72 @@
     const head = selectedNamespace && selectedNamespace !== nsMissing ? selectedNamespace : t('title');
     $('ns-name').textContent = head;
     document.title = head + ' · Anotify';
+  }
+  function paintDisplayName() {
+    const el = $('ns-display');
+    const display = String((nsResource && nsResource.metadata && nsResource.metadata.displayName) || '');
+    el.setAttribute('data-raw-content', '');
+    el.textContent = display;
+    el.hidden = !display;
+  }
+  function closeRename() { A.closeModal($('ns-rename-modal')); RENAME = null; }
+  function showRenameError(e) {
+    const box = $('ns-rename-error');
+    box.hidden = false;
+    box.textContent = NL.errorText(e, A.t);
+    box.dataset.reason = String((e && e.reason) || '');
+  }
+  function openRename() {
+    if (!nsResource) return;
+    RENAME = nsResource;
+    RENAME_SEQ++;
+    const name = RENAME.metadata.name;
+    $('ns-rename-title').textContent = t('rename_title', { name });
+    $('ns-rename-label').textContent = t('rename_label');
+    $('ns-rename-input').value = RENAME.metadata.displayName || '';
+    $('ns-rename-error').hidden = true;
+    $('ns-rename-error').dataset.reason = '';
+    $('ns-rename-ok').textContent = t('rename_save');
+    $('ns-rename-ok').disabled = false;
+    $('ns-rename-ok').removeAttribute('aria-busy');
+    A.openModal($('ns-rename-modal'));
+    try { $('ns-rename-input').focus({ preventScroll: true }); $('ns-rename-input').select(); } catch (e) {}
+  }
+  async function submitRename() {
+    if (!RENAME) return;
+    const ok = $('ns-rename-ok');
+    if (ok.disabled) return;
+    const resource = RENAME, name = resource.metadata.name;
+    const value = $('ns-rename-input').value.trim();
+    const current = String(resource.metadata.displayName || '').trim();
+    if (!value) {
+      $('ns-rename-error').hidden = false;
+      $('ns-rename-error').textContent = t('rename_empty');
+      $('ns-rename-error').dataset.reason = 'displayName_required';
+      return;
+    }
+    if (value === current) { closeRename(); return; }
+    const seq = ++RENAME_SEQ;
+    ok.disabled = true;
+    ok.setAttribute('aria-busy', 'true');
+    $('ns-rename-error').hidden = true;
+    try {
+      const updated = await A.api('/v1/namespaces/' + encodeURIComponent(name), { method: 'PATCH', body: JSON.stringify(NL.renameBody(resource, value)) });
+      if (!updated || !updated.metadata || updated.metadata.name !== name || typeof updated.metadata.resourceVersion !== 'string' || !updated.metadata.resourceVersion) {
+        throw new Error(A.t('common.request_failed'));
+      }
+      if (selectedNamespace === name) { nsResource = updated; paintDisplayName(); }
+      if (RENAME === resource) closeRename();
+      A.toast(t('renamed', { name: updated.metadata.displayName || value }));
+    } catch (e) {
+      if (RENAME === resource) showRenameError(e);
+      else A.toast(NL.errorText(e, A.t), 'error');
+    } finally {
+      if (seq === RENAME_SEQ) {
+        ok.disabled = false;
+        ok.removeAttribute('aria-busy');
+      }
+    }
   }
 
   /* #576：404 / 缺参用共享的「找不到」组件。命名空间自己不在时没有「当前 ns」可显示，
@@ -511,6 +598,9 @@
   async function loadAll(force = false) {
     nsMissing = '';
     if (!selectedNamespace) {
+      nsResource = null;
+      paintDisplayName();
+      $('ns-rename').hidden = true;
       $('ns-body').hidden = true;
       paintHead();
       $('ns-load-state').replaceChildren(nsIncomplete());
@@ -524,19 +614,28 @@
       if (!namespaces.some(row => row.metadata.name === selectedNamespace)) {
         /* 不在列表里 = 这个 ns 不存在（或已被删除）：统一的「找不到」态，
            标题区不再把不存在的名字当标题（paintHead 看 nsMissing）。 */
+        nsResource = null;
+        paintDisplayName();
+        $('ns-rename').hidden = true;
         $('ns-body').hidden = true;
         nsMissing = selectedNamespace;
         paintHead();
         $('ns-load-state').replaceChildren(nsNotFound(selectedNamespace));
         return;
       }
+      nsResource = namespaces.find(row => row.metadata.name === selectedNamespace);
+      paintDisplayName();
+      $('ns-rename').hidden = false;
       paintPickers(namespaces);
-      renderCounts(namespaces.find(row => row.metadata.name === selectedNamespace));
+      renderCounts(nsResource);
       $('ns-body').hidden = false; $('ns-load-state').textContent = '';
       await loadNamespace(selectedNamespace, { force });
       await loadNodes(force);
       await loadNamespaceYAML();
     } catch (e) {
+      nsResource = null;
+      paintDisplayName();
+      $('ns-rename').hidden = true;
       $('ns-body').hidden = true;
       // 不直接把 `loadAll` 当回调：点击事件会被当成 `force` 传进去，绕过上面那道守卫。
       $('ns-load-state').replaceChildren(A.loadErrorNode(e, () => loadAll()));
@@ -553,7 +652,7 @@
     history.replaceState(null, '', url);
     // 顶栏（面包屑 + 切换器勾选）跟着走：同一页不允许「显示 A、实际改 B」（#455）。
     A.setScope(selectedNamespace);
-    nsConfig = null; nsLoaded = ''; paintHead();
+    nsConfig = null; nsLoaded = ''; nsResource = null; RENAME = null; paintDisplayName(); $('ns-rename').hidden = true; paintHead();
     // nsOriginal 一起清空：否则空框相对上一个 ns 的原始值会被判成脏，新 ns 首次加载会卡在自己的守卫上。
     $('namespace-vars').value = ''; $('namespace-vars').disabled = true; nsOriginal = '';
     varsRows = []; varsEditing = null; varsDirty = false;
@@ -561,6 +660,13 @@
   };
   /* #639：页头「刷新」原来直连 `loadAll`，静默覆盖未保存的草稿（同页另两个入口都先确认）—— 先问再刷。 */
   $('ns-refresh').onclick = async () => { if (!(await confirmDiscardDrafts())) return; await loadAll(true); };
+  $('ns-rename').onclick = openRename;
+  $('ns-rename-ok').onclick = submitRename;
+  $('ns-rename-input').oninput = () => { $('ns-rename-error').hidden = true; $('ns-rename-error').dataset.reason = ''; };
+  $('ns-rename-input').addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); submitRename(); } });
+  for (const id of ['ns-rename-cancel', 'ns-rename-close']) $(id).onclick = closeRename;
+  $('ns-rename-modal').addEventListener('click', event => { if (event.target === $('ns-rename-modal')) closeRename(); });
+  $('ns-rename-modal').addEventListener('modal:dismiss', event => { event.preventDefault(); closeRename(); });
   loadAll();
 })();
 </script>
