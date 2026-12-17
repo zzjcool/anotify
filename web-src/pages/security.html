@@ -133,6 +133,20 @@
     font-weight: 600;
     color: var(--text);
   }
+  .sec-session-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+  #session-list .list-row.is-current {
+    background: var(--accent-soft);
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+  #session-list .list-row.is-current:hover {
+    background: var(--accent-soft);
+  }
   .sec-row-head {
     display: flex;
     flex-wrap: wrap;
@@ -690,10 +704,20 @@
         <div class="min-w-0">
           <h3 class="sec-sec-title">{{t "security.session.title"}}</h3>
         </div>
-        <span class="sec-count"
-          ><span class="sec-count-n" id="session-count">—</span> {{t
-          "security.session.count"}}</span
-        >
+        <div class="sec-session-tools">
+          <span class="sec-count"
+            ><span class="sec-count-n" id="session-count">—</span> {{t
+            "security.session.count"}}</span
+          >
+          <button
+            type="button"
+            id="session-revoke-others"
+            class="btn btn-danger btn-sm"
+            disabled
+          >
+            {{t "security.revoke_others"}}
+          </button>
+        </div>
       </div>
       <p id="session-truncated" class="field-hint" hidden></p>
       <div id="session-skel" class="card list mt-3" aria-hidden="true">
@@ -1222,6 +1246,7 @@
   let SESSIONS = [];
   const PASSKEY_BUSY = new Set();
   const SESSION_BUSY = new Set();
+  let SESSION_BULK_BUSY = false;
   let loadFailed = { passkeys: false, sessions: false };
 
   const fmt = window.Anotify.fmt; // 展示层唯一时间实现；模型里存原始时间
@@ -1267,6 +1292,42 @@
     if (n.includes("macos") || n.includes("mac") || n.includes("linux"))
       return "laptop";
     return "desktop";
+  }
+
+  function sessionDeviceLabel(s) {
+    const ua = String(s.userAgent || "");
+    const low = ua.toLowerCase();
+    let browser = "";
+    let os = "";
+    if (low) {
+      if (low.includes("edg/")) browser = "Edge";
+      else if (low.includes("opr/")) browser = "Opera";
+      else if (low.includes("chrome/") || low.includes("crios")) browser = "Chrome";
+      else if (low.includes("firefox/") || low.includes("fxios")) browser = "Firefox";
+      else if (low.includes("safari/")) browser = "Safari";
+      if (low.includes("iphone") || low.includes("ipad") || low.includes("ipod")) os = "iOS";
+      else if (low.includes("android")) os = "Android";
+      else if (low.includes("mac os") || low.includes("macintosh")) os = "macOS";
+      else if (low.includes("windows")) os = "Windows";
+      else if (low.includes("linux")) os = "Linux";
+    }
+    const legacy = String(s.deviceName || s.device || "").trim();
+    const parts = legacy.split(" · ");
+    const legacyBrowser = parts.length === 2 ? parts[0].trim() : legacy;
+    const legacyOS = parts.length === 2 ? parts[1].trim() : "";
+    if (!browser && legacyBrowser) {
+      const k = legacyBrowser.toLowerCase();
+      browser =
+        k === "browser" ? t("security.device.browser", "浏览器") : legacyBrowser;
+    }
+    if (!os && legacyOS) {
+      const k = legacyOS.toLowerCase();
+      os =
+        k === "unknown os" ? t("security.device.unknown_os", "未知系统") : legacyOS;
+    }
+    if (browser === "Browser") browser = t("security.device.browser", "浏览器");
+    if (os === "Unknown OS") os = t("security.device.unknown_os", "未知系统");
+    return [browser, os].filter(Boolean).join(" · ") || t("security.unknown_device", "未知设备");
   }
 
   function defaultPasskeyName() {
@@ -1346,24 +1407,35 @@
     loadError.sessions = error;
     if (data) {
       SESSIONS = (data.sessions || data || []).map((s, i) => {
-        const deviceName =
-          s.deviceName ||
-          s.device ||
-          s.userAgent ||
-          t("security.unknown_device", "未知设备");
+        const deviceName = s.deviceName || s.device || "";
+        const userAgent = s.userAgent || "";
+        const device = sessionDeviceLabel({
+          deviceName,
+          device: s.device,
+          userAgent,
+        });
         return {
           id: s.id || String(i),
-          device: deviceName,
+          device,
           browser: "",
-          icon: platformKindFromName(deviceName),
+          icon: userAgent
+            ? platformKind(userAgent)
+            : platformKindFromName(deviceName || device),
+          ip: s.ip || s.location || "",
           passkey: s.passkey || "",
-          location: s.location || "",
+          location: "",
           current: !!s.current,
+          createdAt: s.createdAt || 0,
           // SEC-2：这里一律是真实时间。当前会话的身份由行首 chip 表达，
           // 副标题再写一遍「当前会话」就是同一句话说两次。
           lastActiveAt: s.lastSeen || s.lastActive || null,
         };
       });
+      SESSIONS.sort(
+        (a, b) =>
+          Number(b.current) - Number(a.current) ||
+          (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0),
+      );
       loadFailed.sessions = false;
     } else {
       SESSIONS = [];
@@ -1675,10 +1747,25 @@
 
   // ==================== 渲染会话 ====================
   // 与 Passkey 列表同一套行语言：.list-row > (.list-main, .list-meta)。
+  function syncRevokeOthersButton() {
+    const btn = document.getElementById("session-revoke-others");
+    if (!btn) return;
+    const others = SESSIONS.filter((s) => !s.current).length;
+    btn.disabled =
+      loadFailed.sessions ||
+      SESSION_BULK_BUSY ||
+      SESSION_BUSY.size > 0 ||
+      others === 0;
+    btn.textContent = SESSION_BULK_BUSY
+      ? t("security.revoking_others", "退出中…")
+      : t("security.revoke_others", "退出其他全部设备");
+  }
+
   function renderSessions() {
     const list = document.getElementById("session-list");
     dropSkeleton("session-skel");
     list.removeAttribute("aria-busy");
+    syncRevokeOthersButton();
     const count = document.getElementById("session-count");
 
     // 失败 ≠ 没有活跃会话：错误卡 + 重试，计数保持「—」
@@ -1720,20 +1807,25 @@
         // 元信息一行：浏览器 · 位置 · 最后活跃，空字段不留下孤立的间隔点
         const meta = el("div", { class: "sec-row-sub" });
         const parts = [];
+        if (s.ip) parts.push("IP " + s.ip);
         if (s.browser) parts.push(s.browser);
         if (s.location) parts.push(s.location);
-        if (parts.length) meta.append(parts.join(" · "));
+        if (parts.length) meta.append(document.createTextNode(parts.join(" · ")));
         if (s.passkey) {
-          meta.append((parts.length ? " · " : "") + s.passkey);
+          meta.append(document.createTextNode((parts.length ? " · " : "") + s.passkey));
         }
-        if (parts.length || s.passkey) meta.append(" · ");
+        if (parts.length || s.passkey) meta.append(document.createTextNode(" · "));
         meta.append(
           stampSentence("security.last_active", "最后活跃 {time}", s.lastActiveAt, "{time}"),
         );
 
         return el(
           "div",
-          { class: "list-row", "data-uid": s.id },
+          {
+            class: "list-row" + (s.current ? " is-current" : ""),
+            "data-uid": s.id,
+            "aria-current": s.current ? "true" : null,
+          },
           platTile(s.icon),
           el(
             "div",
@@ -1762,8 +1854,10 @@
                     type: "button",
                     class: "btn btn-danger btn-sm",
                     "data-act": "revoke",
-                    disabled: SESSION_BUSY.has(s.id) ? "" : null,
-                    "aria-busy": SESSION_BUSY.has(s.id) ? "true" : null,
+                    disabled:
+                      SESSION_BUSY.has(s.id) || SESSION_BULK_BUSY ? "" : null,
+                    "aria-busy":
+                      SESSION_BUSY.has(s.id) || SESSION_BULK_BUSY ? "true" : null,
                     onclick: (ev) => revokeSession(s, ev.currentTarget),
                   },
                   t("security.revoke", "吊销"),
@@ -1774,8 +1868,53 @@
     );
   }
 
+  async function revokeOtherSessions(trigger) {
+    if (SESSION_BULK_BUSY || SESSION_BUSY.size > 0) return;
+    const others = SESSIONS.filter((s) => !s.current);
+    if (!others.length) return;
+    if (
+      !(await Anotify.confirmDanger({
+        title: t("security.revoke_others", "退出其他全部设备"),
+        body: t(
+          "security.confirm.revoke_others",
+          { n: others.length },
+          "吊销其余 {n} 个登录会话？这些设备需要重新登录。",
+        ),
+        confirmLabel: t("security.revoke_others", "退出其他全部设备"),
+        undo: false,
+      }))
+    )
+      return;
+    SESSION_BULK_BUSY = true;
+    renderSessions();
+    try {
+      await Anotify.api(API + "/auth/sessions", { method: "DELETE" });
+      SESSIONS = SESSIONS.filter((s) => s.current);
+      toast(
+        t("security.toast.revoked_others", { n: others.length }, "已退出其他 {n} 台设备"),
+      );
+    } catch (e) {
+      toast(
+        t(
+          "security.toast.revoke_others_failed",
+          { msg: Anotify.errorFacts(e).copy },
+          "操作失败：{msg}",
+        ),
+        "error",
+      );
+    } finally {
+      SESSION_BULK_BUSY = false;
+      renderSessions();
+      if (trigger && typeof trigger.focus === "function") {
+        try {
+          trigger.focus();
+        } catch (_) {}
+      }
+    }
+  }
+
   async function revokeSession(s, trigger) {
-    if (SESSION_BUSY.has(s.id)) return;
+    if (SESSION_BUSY.has(s.id) || SESSION_BULK_BUSY) return;
     const restore = Anotify.focusAfterRender("#session-list", trigger);
     if (
       !(await Anotify.confirmDanger({
@@ -2424,6 +2563,12 @@
     scopeLevel: "deployment",
     title: t("security.title", "安全与登录"),
   });
+  const revokeOthersBtn = document.getElementById("session-revoke-others");
+  if (revokeOthersBtn) {
+    revokeOthersBtn.addEventListener("click", (ev) =>
+      revokeOtherSessions(ev.currentTarget),
+    );
+  }
   Promise.allSettled([
     loadPasskeys(),
     loadSessions(),

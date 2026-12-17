@@ -163,8 +163,8 @@ func TestOpenAPIParitySpecLoadAndRefs(t *testing.T) {
 
 	ops, _ := collectSpecOps(docs)
 	// 快照逐次只增（历次增量见 git log）：#554 的凭据 CRUD 四条 + #555 的立即拉取 + #561 的按快照重装。
-	if len(ops) != 155 {
-		t.Errorf("五份 spec 的 operation 总数 = %d，本门禁冻结的是 155（152 + #598 身份复核的两条 stepup 路径 + #810 任务日志实时流）", len(ops))
+	if len(ops) != 156 {
+		t.Errorf("五份 spec 的 operation 总数 = %d，本门禁冻结的是 156（155 + #1271 退出其他全部设备）", len(ops))
 	}
 	// 至少一条来自 components.pathItems（agent.yaml 四条 + events/ingress 的共享 pathItem）。
 	fromPathItems := 0
@@ -2431,6 +2431,7 @@ func bareMountSpec() []bareMountEntry {
 			HandlerFile: "auth_handlers.go",
 			Ops: []bareOp{
 				{"GET", "/v1/auth/sessions", `case http.MethodGet:`, "", `case "sessions":`},
+				{"DELETE", "/v1/auth/sessions", `case http.MethodDelete:`, "", `func (h *authHandler) revokeOtherSessions(w http.ResponseWriter`},
 			},
 		},
 		{

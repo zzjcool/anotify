@@ -749,6 +749,11 @@ security:
   unknown_device: Unknown device
   credential: Credential
   current_session: Current session
+  revoke_others: Sign out other devices
+  revoking_others: Signing out…
+  device:
+    browser: Browser
+    unknown_os: Unknown OS
   empty_passkeys: Add a Passkey to sign in on this device with fingerprint or Face ID instead of typing a password.
   empty_sessions: No active sessions.
   in_use: In use
@@ -768,6 +773,7 @@ security:
 
       Devices using it will no longer be able to sign in (recovery codes can be used as fallback).'
     revoke: Revoke the session for "{name}"? That device will need to sign in again.
+    revoke_others: 'Sign out other devices? This revokes the remaining {n} sessions; those devices will need to sign in again.'
   alert:
     add_requirement: 'Adding a Passkey requires:
 
@@ -787,6 +793,8 @@ security:
     add_failed: 'Add failed: {msg}'
     revoked: Revoked session for "{name}"
     revoke_failed: 'Revoke failed: {msg}'
+    revoked_others: 'Signed out {n} other devices'
+    revoke_others_failed: 'Failed: {msg}'
 docs:
   title: Integration docs
   toc_heading: On this page

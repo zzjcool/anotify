@@ -209,7 +209,7 @@ func (s *Service) FinishRegister(username string, r *http.Request) (sessionID st
 		return "", nil, err
 	}
 	// 建会话。
-	sess, err := s.sess.Create(user.ID, DeviceNameFromUA(r.UserAgent()))
+	sess, err := s.sess.CreateWithSource(user.ID, DeviceNameFromUA(r.UserAgent()), clientIPFromContext(r.Context()), r.UserAgent())
 	if err != nil {
 		return "", nil, err
 	}
@@ -425,7 +425,7 @@ func (s *Service) FinishLogin(username string, r *http.Request) (sessionID strin
 		return "", fmt.Errorf("finish login: %w", err)
 	}
 	s.recordSignCount(cred)
-	sess, err := s.sess.Create(user.ID, DeviceNameFromUA(r.UserAgent()))
+	sess, err := s.sess.CreateWithSource(user.ID, DeviceNameFromUA(r.UserAgent()), clientIPFromContext(r.Context()), r.UserAgent())
 	if err != nil {
 		return "", err
 	}
@@ -470,7 +470,7 @@ func (s *Service) FinishDiscoverableLogin(token string, r *http.Request) (sessio
 		return "", fmt.Errorf("finish discoverable login: %w", err)
 	}
 	s.recordSignCount(cred)
-	sess, err := s.sess.Create(string(waUser.WebAuthnID()), DeviceNameFromUA(r.UserAgent()))
+	sess, err := s.sess.CreateWithSource(string(waUser.WebAuthnID()), DeviceNameFromUA(r.UserAgent()), clientIPFromContext(r.Context()), r.UserAgent())
 	if err != nil {
 		return "", err
 	}

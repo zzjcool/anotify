@@ -74,6 +74,7 @@ func newPasswordTestEnv(t *testing.T) *passwordTestEnv {
 	mux := http.NewServeMux()
 	// 与生产 mux.go 一致：显式的密码路由 + Passkey 路由 + /v1/auth/ 兜底。
 	mux.Handle("/v1/auth/me", noStore(sessMW(http.HandlerFunc(authH.me))))
+	mux.Handle("/v1/auth/sessions", noStore(sessMW(http.HandlerFunc(authH.sessions))))
 	mux.Handle("/v1/auth/passkeys", noStore(sessMW(http.HandlerFunc(authH.passkeysRoot))))
 	mux.Handle("/v1/auth/passkeys/", noStore(sessMW(http.HandlerFunc(authH.passkeysItem))))
 	mux.Handle(passwordLoginPath, noStore(http.HandlerFunc(authH.passwordLogin)))
@@ -733,5 +734,67 @@ func TestPasskeyLoginOptions_InternalErrorStays500(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "database is closed") {
 		t.Errorf("原文必须进日志（否则系统 500 无法排障）：%s", logs.String())
+	}
+}
+
+func TestPassword_LoginRecordsSessionSource(t *testing.T) {
+	env := newPasswordTestEnv(t)
+	if _, err := env.svc.SetPassword(env.userID, "", testPassword); err != nil {
+		t.Fatalf("set password: %v", err)
+	}
+	body, err := json.Marshal(map[string]any{"username": "pwuser", "password": testPassword})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, passwordLoginPath, bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	const ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+	req.Header.Set("User-Agent", ua)
+	req.RemoteAddr = "203.0.113.7:4321"
+	rr := httptest.NewRecorder()
+	env.mux.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("密码登录失败: %d %s", rr.Code, rr.Body.String())
+	}
+	var loginCookie *http.Cookie
+	for _, c := range rr.Result().Cookies() {
+		if c.Name == auth.SessionCookieName {
+			loginCookie = c
+		}
+	}
+	if loginCookie == nil {
+		t.Fatal("密码登录未种会话 Cookie")
+	}
+
+	listReq := httptest.NewRequest(http.MethodGet, "/v1/auth/sessions?limit=50", nil)
+	listReq.AddCookie(loginCookie)
+	listRec := httptest.NewRecorder()
+	env.mux.ServeHTTP(listRec, listReq)
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("列出会话失败: %d %s", listRec.Code, listRec.Body.String())
+	}
+	var doc struct {
+		Sessions []struct {
+			Current    bool   `json:"current"`
+			DeviceName string `json:"deviceName"`
+			IP         string `json:"ip"`
+			UserAgent  string `json:"userAgent"`
+		} `json:"sessions"`
+	}
+	if err := json.Unmarshal(listRec.Body.Bytes(), &doc); err != nil {
+		t.Fatalf("decode sessions: %v", err)
+	}
+	var found bool
+	for _, s := range doc.Sessions {
+		if !s.Current {
+			continue
+		}
+		found = true
+		if s.IP != "203.0.113.7" || s.UserAgent != ua || s.DeviceName != "Chrome · macOS" {
+			t.Fatalf("登录会话来源 = ip=%q ua=%q device=%q", s.IP, s.UserAgent, s.DeviceName)
+		}
+	}
+	if !found {
+		t.Fatalf("未在会话列表里找到当前登录会话: %s", listRec.Body.String())
 	}
 }
