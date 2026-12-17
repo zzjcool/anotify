@@ -14456,6 +14456,8 @@ test("#1279 capability YAML modal ships an insertable minimal example and a hint
   assert.match(html, /id="cap-yaml-sample-fill"/, "示例块必须带填入按钮");
   assert.match(html, /\{\{t "caps\.yaml\.example"\}\}/);
   assert.match(html, /\{\{t "caps\.yaml\.example_fill"\}\}/);
+  assert.match(html, /\{\{tHTML "caps\.yaml\.hint"\}\}/, "hint 带 <code> 内联标记，必须走 {{tHTML}} 渲染");
+  assert.doesNotMatch(html, /\{\{t "caps\.yaml\.hint"\}\}/, "hint 不能走会转义标记的 {{t}}");
   const sampleMatch = /<pre id="cap-yaml-sample-body"[^>]*>([\s\S]*?)<\/pre>/.exec(html);
   assert.ok(sampleMatch, "示例正文必须真的在页面里");
   const sample = sampleMatch[1].trim();
@@ -14467,11 +14469,15 @@ test("#1279 capability YAML modal ships an insertable minimal example and a hint
   for (const lang of LANGS) {
     const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), "utf8"), lang).entries;
     const hint = entries.get("caps.yaml.hint");
-    assert.ok(hint && hint.value.includes("spec.run.entrypoint") && hint.value.includes("spec.run.files"), `${lang} 的 hint 必须点名两个必填字段`);
+    assert.ok(hint && hint.value.includes("<code>spec.run.entrypoint</code>") && hint.value.includes("<code>spec.run.files</code>"), `${lang} 的 hint 必须用 <code> 点名两个必填字段`);
     for (const key of ["caps.yaml.example", "caps.yaml.example_fill"]) {
       const entry = entries.get(key);
       assert.ok(entry && entry.value.trim().length > 0, `${lang} 缺 ${key}`);
     }
+    const pagePath = lang === "zh-CN" ? "web/capabilities.html" : `web/${lang}/capabilities.html`;
+    const rendered = readFileSync(path.join(ROOT, pagePath), "utf8");
+    assert.ok(rendered.includes("<p class=\"field-hint\">") && rendered.includes("<code>spec.run.entrypoint</code>") && rendered.includes("<code>spec.run.files</code>"), `${lang} 生成页必须把 hint 的 <code> 渲染成标记`);
+    assert.ok(!rendered.includes("&lt;code&gt;spec.run."), `${lang} 生成页不得把 hint 的 <code> 转义成裸标签`);
   }
 
   const run = await b2Page("capabilities", "?namespace=default");
