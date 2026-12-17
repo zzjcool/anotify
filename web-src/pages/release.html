@@ -56,6 +56,7 @@
       </div>
       <div class="page-actions">
         <a id="rd-back" href="playbooks.html" class="btn btn-ghost">{{t "release.back"}}</a>
+        <a id="rd-upgrade" class="btn btn-primary" href="playbook.html" data-palette-skip="升级要回安装抽屉重填参数，不给单键快捷键" hidden>{{t "release.upgrade"}}</a>
         <button id="rd-yaml" type="button" class="btn btn-ghost">{{t "pb.v4.view_yaml"}}</button>
         {{/* #561：按快照重装只对「已卸载 + 安装时留了快照（pinned）」的实例出现，默认 hidden；
              显隐与 #rd-uninstall 同一套机制（都在 load() 里按 detail 决定），
@@ -115,6 +116,7 @@
     const release = params.get("release") || "";
     Anotify.mountLayout({ active: "playbooks", title: t("release.title") });
     let detail = null;
+    let installedVersionNode = null;
     const path = suffix => nsPath("playbooks", name) + (suffix || "");
     const scoped = (page, key, value) => page + ".html?namespace=" + encodeURIComponent(getScope().namespace) +
       (key ? "&" + key + "=" + encodeURIComponent(value) : "");
@@ -141,8 +143,12 @@
         wrap.append(node);
         host.append(wrap);
       };
-      add("playbook", el("span", "mono", detail.playbook.name + "@v" + detail.playbook.version));
+      const playbook = el("span", "mono", detail.playbook.name + "@v" + detail.playbook.version);
+      playbook.append(" ", el("span", "badge badge-neutral", t("release.current_badge")));
+      add("playbook", playbook);
       add("release", el("span", "mono", detail.release));
+      installedVersionNode = el("span", "mono", "—");
+      add("installed-version", installedVersionNode);
       const digest = el("span", "mono", t("release.params_full") + " " + shortDigest(group.valuesDigest));
       digest.title = group.valuesDigest;
       const copy = el("button", "copy-btn", t("release.copy_digest"));
@@ -246,6 +252,14 @@
       const host = $("rd-receipt");
       host.replaceChildren();
       const grid = el("div", "rd-stack");
+      const pb = rcpt.playbook || {};
+      const versionBox = el("div", "rd-check");
+      versionBox.dataset.receiptAxis = "playbook";
+      versionBox.append(el("h4", "field-label", t("release.receipt_playbook")));
+      const versionLine = el("p", "mono field-hint", pb.name ? pb.name + "@v" + (pb.version == null ? "?" : pb.version) : "—");
+      if (pb.filesDigest) versionLine.append(" · " + shortDigest(pb.filesDigest));
+      versionBox.append(versionLine);
+      grid.append(versionBox);
       for (const axis of ["created", "skipped"]) {
         const box = el("div", "rd-check");
         box.dataset.receiptAxis = axis;
@@ -270,16 +284,27 @@
       grid.append(deps);
       host.append(grid);
     }
+    function paintInstalledVersion(version) {
+      if (!installedVersionNode) return;
+      installedVersionNode.textContent = version == null || version === "" ? "—" : t("release.installed_version", { n: String(version) });
+    }
     async function receipt(installId) {
       if (!installId) {
+        paintInstalledVersion(null);
+        $("rd-receipt-state").replaceChildren();
         $("rd-receipt").replaceChildren(el("p", "field-hint", t("release.no_receipt")));
         return;
       }
       $("rd-receipt-state").textContent = t("release.loading");
       try {
-        receiptView(await api(path("/installs/" + encodeURIComponent(installId))));
+        const rcpt = await api(path("/installs/" + encodeURIComponent(installId)));
+        if (!current() || current().lastInstallId !== installId) return;
+        receiptView(rcpt);
+        paintInstalledVersion(rcpt && rcpt.playbook ? rcpt.playbook.version : null);
         $("rd-receipt-state").replaceChildren();
       } catch (error) {
+        if (!current() || current().lastInstallId !== installId) return;
+        paintInstalledVersion(null);
         $("rd-receipt-state").replaceChildren(loadErrorNode(error, () => receipt(installId)));
       }
     }
@@ -290,6 +315,7 @@
     function goneState(node) {
       $("rd-content").hidden = true;
       $("rd-groups").hidden = true;
+      $("rd-upgrade").hidden = true;
       const host = $("rd-gone");
       host.hidden = false;
       host.replaceChildren();
@@ -522,6 +548,7 @@
       for (const id of ["rd-yaml", "rd-uninstall", "rd-restore"]) $(id).disabled = false;
       $("rd-uninstall").hidden = false;
       $("rd-restore").hidden = true;
+      $("rd-upgrade").hidden = true;
       try {
         await ready();
         if (!name || !release) {
@@ -536,10 +563,12 @@
         if (!detail || !Array.isArray(detail.groups) || !detail.groups.length) throw new Error(t("release.invalid_detail"));
         $("rd-name").textContent = detail.playbook.name + " · " + detail.release;
         $("rd-identity").textContent = getScope().namespace + " / " + detail.playbook.name + "@v" +
-          detail.playbook.version + " · " + t("release.release_word") + " " + detail.release;
+          detail.playbook.version + " · " + t("release.current_badge") + " · " + t("release.release_word") + " " + detail.release;
         const uninstalledView = detail.objectsGone === true;
         badge(uninstalledView ? t("release.uninstalled") : t("pb.v4.release_active"), uninstalledView ? "badge-warn" : "badge-success");
         $("rd-uninstall").hidden = uninstalledView;
+        $("rd-upgrade").hidden = uninstalledView;
+        if (!uninstalledView) $("rd-upgrade").href = scoped("playbook", "id", name) + "&release=" + encodeURIComponent(release) + "&install=1";
         $("rd-restore").hidden = !(uninstalledView && pinnedRefs().length); // 已卸载且有快照才出「按快照重装」
         if (uninstalledView) uninstalledNotice(); else $("rd-notice")?.remove(); // 只在已卸载视图出现，生效中实例的 DOM 不变；撤销回到生效态要清掉旧说明（#1071）
         $("rd-content").hidden = false;

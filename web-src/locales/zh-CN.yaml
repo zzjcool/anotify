@@ -2532,6 +2532,9 @@ pb:
     install_new: "安装（只新增）"
     install_upgrade: "升级到 v{n}"
     install_upgrade_hint: "这个安装名已经存在：装完会换成这一版的参数"
+    install_reinstall: "重新安装"
+    install_reinstall_hint: "这个安装名曾经装过，当前已卸载：装完会重新按这一版的参数安装"
+    release_installed_version: "安装时版本 v{n}"
     actions_hint: "渲染不读冲突库；试装不保存回执；每次普通安装都产生新回执。以上操作均不会自动部署。"
     open_install: "安装 / 升级"
     drawer_title: "安装这份预案"
@@ -2991,6 +2994,10 @@ release:
   copy_digest: 复制完整摘要
   copy_install_id: 复制安装 ID
   installed_at: 最近安装
+  current_badge: "当前"
+  installed_version: "安装时版本 v{n}"
+  receipt_playbook: "安装时版本"
+  upgrade: "升级这个安装"
   objects: 装出的对象
   capabilities: 能力
   sources: 源
