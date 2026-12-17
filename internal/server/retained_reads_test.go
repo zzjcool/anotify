@@ -22,6 +22,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zzjcool/anotify/internal/store"
 )
@@ -44,6 +45,33 @@ func retainedDo(t *testing.T, mux http.Handler, path string) *httptest.ResponseR
 	rr := httptest.NewRecorder()
 	mux.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, path, nil))
 	return rr
+}
+
+// statsTodayBase 把事件夹具钉在本地当天且不晚于 now（#1263 跨日界夹具）。
+func statsTodayBase(now time.Time) int64 {
+	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).Unix()
+	if base := now.Unix() - 100; base > dayStart {
+		return base
+	}
+	return dayStart
+}
+
+func TestStatsTodayBaseStaysInLocalDay(t *testing.T) {
+	loc := time.FixedZone("UTC+8", 8*3600)
+	day := time.Date(2026, 12, 16, 0, 0, 0, 0, loc)
+	for _, offset := range []time.Duration{0, 30 * time.Second, 99 * time.Second, 100 * time.Second, 12 * time.Hour, 24*time.Hour - time.Second} {
+		now := day.Add(offset)
+		base := statsTodayBase(now)
+		if base < day.Unix() || base > now.Unix() {
+			t.Fatalf("now=%s: base=%d 不在 [%d,%d]（本地当天且不晚于 now）", now, base, day.Unix(), now.Unix())
+		}
+		if got := time.Unix(base, 0).In(loc).Format("2006-01-02"); got != day.Format("2006-01-02") {
+			t.Fatalf("now=%s: base 落在 %s，want 与 now 同一天 %s", now, got, day.Format("2006-01-02"))
+		}
+	}
+	if got := statsTodayBase(day.Add(30 * time.Second)); got != day.Unix() {
+		t.Fatalf("本地 00:00:30 的夹具基准 = %d, want %d（旧夹具 now-100 会落进昨天）", got, day.Unix())
+	}
 }
 
 // nsSlugByID 从真库读 slug（路径与 ?namespace= 都接受 slug，这里用实测值）。
@@ -69,12 +97,12 @@ func TestRetainedStatsRequiresNamespaceAndScopes(t *testing.T) {
 	env, mux := newRetainedReadMux(t)
 	slugA := nsSlugByID(t, env.db, env.ns)
 	slugB := nsSlugByID(t, env.db, env.ns2)
-	base := store.Now() - 100
+	base := statsTodayBase(time.Now())
 
 	// 两个命名空间各落真实事件：A 2 条、B 1 条。
 	env.seedEvent(env.ns, "trace_stats", "github", "push", `{"n":1}`, "", base)
-	env.seedEvent(env.ns, "trace_stats", "github", "push", `{"n":2}`, "", base+1)
-	env.seedEvent(env.ns2, "trace_stats_b", "github", "push", `{"n":3}`, "", base+2)
+	env.seedEvent(env.ns, "trace_stats", "github", "push", `{"n":2}`, "", base)
+	env.seedEvent(env.ns2, "trace_stats_b", "github", "push", `{"n":3}`, "", base)
 
 	// 缺 namespace → 400（统一 Status 体；不回退默认命名空间）。
 	// 这条是本次语义变更的**红线**：`*` 现在是合法显式值，但缺参数绝不能变成隐式全量。
@@ -102,7 +130,6 @@ func TestRetainedStatsRequiresNamespaceAndScopes(t *testing.T) {
 		t.Fatalf("按 id 取 B 的 stats.total = %v, want 1", got)
 	}
 
-	// B 的 slug 同样可解析，且与上面按 id 的结果一致。
 	doc = trWant(t, retainedDo(t, mux, "/v1/stats?namespace="+slugB), http.StatusOK)
 	if got := trNumber(t, doc, "total"); got != 1 {
 		t.Fatalf("按 slug 取 B 的 stats.total = %v, want 1", got)
@@ -118,17 +145,17 @@ func TestRetainedStatsRequiresNamespaceAndScopes(t *testing.T) {
 func TestRetainedStatsAllNamespacesAggregates(t *testing.T) {
 	env, mux := newRetainedReadMux(t)
 	slugA := nsSlugByID(t, env.db, env.ns)
-	base := store.Now() - 100
+	base := statsTodayBase(time.Now())
 
 	env.seedEvent(env.ns, "trace_all", "github", "push", `{"n":1}`, "", base)
-	env.seedEvent(env.ns, "trace_all", "github", "push", `{"n":2}`, "", base+1)
-	env.seedEvent(env.ns2, "trace_all_b", "github", "push", `{"n":3}`, "", base+2)
+	env.seedEvent(env.ns, "trace_all", "github", "push", `{"n":2}`, "", base)
+	env.seedEvent(env.ns2, "trace_all_b", "github", "push", `{"n":3}`, "", base)
 	nsC, err := env.db.CreateNamespace(context.Background(), "taskres-c", "Task 资源 C")
 	if err != nil {
 		t.Fatalf("create third namespace: %v", err)
 	}
 	for i := 0; i < 3; i++ {
-		env.seedEvent(nsC.ID, "trace_all_c", "github", "push", `{"n":4}`, "", base+10+int64(i))
+		env.seedEvent(nsC.ID, "trace_all_c", "github", "push", `{"n":4}`, "", base)
 	}
 
 	doc := trWant(t, retainedDo(t, mux, "/v1/stats?namespace=*"), http.StatusOK)
@@ -163,10 +190,10 @@ func TestRetainedStatsAllNamespacesAggregates(t *testing.T) {
 // 每行回显事件自己的 ns。
 func TestConsoleEventsAllNamespacesPerNamespaceAuth(t *testing.T) {
 	env := newTaskResEnv(t)
-	base := store.Now() - 100
+	base := statsTodayBase(time.Now())
 	env.seedEvent(env.ns, "tr_console_all", "github", "push", `{"n":1}`, "", base)
-	env.seedEvent(env.ns, "tr_console_all", "github", "push", `{"n":2}`, "", base+1)
-	env.seedEvent(env.ns2, "tr_console_all_b", "github", "push", `{"n":3}`, "", base+2)
+	env.seedEvent(env.ns, "tr_console_all", "github", "push", `{"n":2}`, "", base)
+	env.seedEvent(env.ns2, "tr_console_all_b", "github", "push", `{"n":3}`, "", base)
 
 	doc := trWant(t, retainedDo(t, env.mux, consoleEventsPath+"?namespace=*&limit=50"), http.StatusOK)
 	items := trArray(t, doc, "items")
