@@ -6473,6 +6473,113 @@ test('#1232 node: 部署行不再逐行盖「已部署」胶囊，任务行成�
   assert.match(b2Text(failed), /· 失败/, '失败态才写原因: ' + b2Text(failed));
 });
 
+test('#1276 node: YAML 草稿纳入离开守卫与刷新确认，取消保留草稿、确认后重读', async () => {
+  const dict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const page = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
+  let answer = false;
+  const asks = [];
+  page.A.confirmDanger = async opts => { asks.push(opts); return answer; };
+  assert.equal(unloadWarns(page), false, '刚载入无草稿：不拦刷新');
+  const input = page.get('node-yaml-input');
+  const source = page.get('node-yaml-text').textContent;
+  assert.ok(source.includes('apiVersion:'), 'YAML 读面必须先载入');
+  const draft = source + '\n# draft\n';
+  input.value = draft;
+  await input.fire('input');
+  assert.equal(page.get('node-yaml-state').textContent, dict['nodes.v4.yaml_dirty']);
+  assert.equal(unloadWarns(page), true, '只改 YAML 草稿不碰表格，也必须拦离开');
+  const before = page.calls.length;
+  await page.get('node-refresh').onclick();
+  assert.equal(asks.at(-1).body, dict['nodes.v4.vars_refresh_confirm'], '只改 YAML 也要先确认刷新');
+  assert.equal(input.value, draft, '取消刷新保留 YAML 草稿');
+  assert.equal(unloadWarns(page), true, '取消刷新后仍是草稿');
+  assert.equal(page.calls.length, before, '取消刷新不发任何请求');
+  answer = true;
+  await page.get('node-refresh').onclick();
+  await page.settle();
+  assert.equal(asks.at(-1).body, dict['nodes.v4.vars_refresh_confirm']);
+  assert.equal(page.get('node-yaml-input').value, page.get('node-yaml-text').textContent, '确认刷新后输入框回到服务端原文');
+  assert.equal(page.get('node-yaml-state').textContent, '', '确认刷新后 YAML 状态行清空');
+  assert.equal(unloadWarns(page), false, '确认刷新后 yamlDirty 清零');
+});
+
+test('#1276 node: 表格保存前确认覆盖 YAML 草稿，取消不写、确认写入并刷新', async () => {
+  const dict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const page = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
+  let answer = false;
+  const asks = [];
+  page.A.confirmDanger = async opts => { asks.push(opts); return answer; };
+  const input = page.get('node-yaml-input');
+  const draft = page.get('node-yaml-text').textContent + '\n# draft\n';
+  input.value = draft;
+  await input.fire('input');
+  await page.get('node-vars-add').onclick();
+  const editorInputs = b2Find(page.get('node-vars-table'), n => n.tagName === 'INPUT');
+  const nameInput = editorInputs.find(n => n.dataset.field === 'name');
+  const valueInput = editorInputs.find(n => n.dataset.field === 'value');
+  assert.ok(nameInput && valueInput, '新增行必须给出名字与值输入框');
+  nameInput.value = 'NEW_VAR';
+  valueInput.value = 'v2';
+  const apply = b2Find(page.get('node-vars-table'), n => n.tagName === 'BUTTON' && n.dataset.act === 'vars-apply')[0];
+  assert.ok(apply, '编辑行必须给出确定按钮');
+  await apply.fire('click');
+  assert.equal(page.get('node-vars-save').disabled, false, '表格改动后保存按钮启用');
+  const puts = () => page.calls.filter(c => c.opts && c.opts.method === 'PUT' && /\/v1\/nodes\/anode-1\/yaml$/.test(c.url));
+  await page.get('node-vars-save').onclick();
+  await page.settle();
+  assert.equal(asks.at(-1).body, dict['nodes.v4.vars_save_yaml_confirm'], '表格保存前必须先问覆盖 YAML 草稿');
+  assert.equal(puts().length, 0, '取消后不发 PUT …/yaml');
+  assert.equal(input.value, draft, '取消后 YAML 草稿逐字保留');
+  assert.equal(page.get('node-vars-save').disabled, false, '取消后表格保存入口仍在');
+  answer = true;
+  await page.get('node-vars-save').onclick();
+  await page.settle();
+  assert.equal(asks.at(-1).body, dict['nodes.v4.vars_save_yaml_confirm']);
+  assert.equal(puts().length, 1, '确认后发一次 PUT …/yaml');
+  assert.notEqual(input.value, draft, '确认后 YAML 输入改为生成的文档');
+  assert.match(input.value, /NEW_VAR/);
+  assert.equal(unloadWarns(page), false, '保存成功后两个草稿标记都清零');
+  assert.equal(page.get('node-vars-save').disabled, true);
+  const row = b2Find(page.get('node-vars-table'), n => n.tagName === 'TR' && n.dataset && n.dataset.key === 'NEW_VAR')[0];
+  assert.ok(row, '保存成功后表格按服务端值重建出新行');
+});
+
+test('#1276 node: YAML 保存后变量总览自动刷新；生效 vars/limits 来源列本地化', async () => {
+  const dict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const page = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
+  const cellText = (hostId, key, col) => {
+    const row = b2Find(page.get(hostId), n => n.tagName === 'TR' && n.dataset && n.dataset.key === key)[0];
+    assert.ok(row, hostId + ' 缺少行 ' + key);
+    return b2Find(row, n => n.tagName === 'TD')[col]?.textContent;
+  };
+  assert.equal(cellText('node-machine-vars', 'SOURCE_ROOT', 2), dict['nodes.v4.vars_source_local'], '本机来源显示译文，不是 wire 字面量 local');
+  assert.equal(cellText('node-machine-vars', 'TOOLCHAIN', 2), dict['nodes.v4.vars_source_node'], '节点来源显示译文，不是 wire 字面量 node');
+  assert.equal(cellText('node-machine-limits', 'total', 2), dict['nodes.v4.vars_source_node'], 'limits 来源列同样本地化');
+  const tableValue = () => {
+    const row = b2Find(page.get('node-vars-table'), n => n.tagName === 'TR' && n.dataset && n.dataset.key === 'TOOLCHAIN')[0];
+    return row ? b2Find(row, n => n.tagName === 'TD')[1]?.textContent : null;
+  };
+  assert.equal(tableValue(), '/opt/go1.25', '表格初始值来自服务端');
+  const input = page.get('node-yaml-input');
+  const draft = input.value.replace('/opt/go1.25', '/opt/go1.26');
+  assert.notEqual(draft, input.value, '夹具 YAML 必须含 TOOLCHAIN 值');
+  input.value = draft;
+  await input.fire('input');
+  await page.get('node-yaml-save').onclick();
+  await page.settle();
+  assert.equal(tableValue(), '/opt/go1.26', 'YAML 保存后变量总览按服务端值刷新');
+  assert.equal(unloadWarns(page), false, 'YAML 保存成功后草稿标记清零');
+});
+
 test('#1232 capability: 条件行不再同值两次——正常态只出现一次「正常」，异常态仍带不同依据', async () => {
   const has = (node, cls) => String(node?.className || '').split(/\s+/).includes(cls);
   const bodyOf = row => b2Find(row, n => has(n, 'cap-cond-body'))[0];
