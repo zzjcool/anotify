@@ -270,20 +270,23 @@ index:
       title: "Agent を連携（ログイン承認）"
       desc: "このマシンでコマンド 1 本を実行するとログイン承認が完了し、上報用のキーが書き込まれます。"
       state: "ステップ 1 · コマンドは下の「その他の連携方法」にあります"
-    source:
-      title: "ソースを作成"
-      desc: "イベントの入口：スケジュール、Webhook、手動トリガー。"
     capability:
       title: "能力を作成"
       desc: "イベント到着後に実行するもの（スクリプトとパラメータ）。"
     node:
-      title: "ノードを登録"
-      desc: "能力が実際に動く場所。登録するとインストール用トークンが発行されます。"
+      title: "ノードを登録してオンラインにする"
+      desc: "能力が実際に動く場所。登録後にトークンでインストールし、ノードがオンラインになって完了です。"
+    deploy:
+      title: "能力をノードへデプロイ"
+      desc: "能力ページで現在のバージョンをオンラインのノードへデプロイします。未デプロイの間、新しいタスクは待機します。"
+    source:
+      title: "ソースを作成"
+      desc: "イベントの入口：スケジュール、Webhook、手動トリガー。デプロイ済みの能力を指定します。"
     state_done: "完了"
     state_current: "今この手順"
     state_todo: "前の手順待ち"
     state_unknown: "取得できず、判定できません"
-    all_done: "3 つが揃いました。ソースページを開いて「今すぐ実行」を押すと、最初のイベントが書き込まれます。"
+    all_done: "5 つすべてが揃いました。ソースページを開いて「今すぐ実行」を押すと最初のイベントが書き込まれます。イベントは先に保存され、タスクは能力がオンラインのノードへデプロイされてから実行されます。"
     all_done_link: "ソースページへ →"
   quickstart:
     cta: 新しい Agent を連携
@@ -301,9 +304,13 @@ index:
 
       1. curl -fsSL {base}/agent-login.sh | ANOTIFY_BASE_URL={base} sh を実行し、ブラウザで承認すると証明書が本機に保存されます
 
-      2. sources.html で手動ソースを agent という名前で作成
+      2. capabilities.html で能力（スクリプトとパラメータ）を作成
 
-      3. docs.html#agent の例に従い、Agent 終了時にイベントを上報
+      3. nodes.html でノードを登録してトークンでインストールし、オンラインになるまで待つ
+
+      4. 能力ページで現在のバージョンをオンラインのノードへデプロイ
+
+      5. sources.html で手動ソースを agent という名前で作成し、デプロイ済みの能力を指定する。続いて docs.html#agent の例に従い、Agent 終了時にイベントを上報
 
       '
   flow:
@@ -905,7 +912,7 @@ docs:
     note: イベントを保存した時点で 200 を返します。派発に失敗しても 200 です — 下流の失敗でイベントが失われることはなく、後から再送できます。
     curl:
       title: curl の例
-      prereq: '例のソース <code class="doc-code">agent</code> を先に作成してください（「Agent 連携」の手順 1）。無いまま実行すると 404 source not found になります。'
+      prereq: '例のソース <code class="doc-code">agent</code> を先に作成してください（「Agent 連携」の手順 5）。無いまま実行すると 404 source not found になります。'
   node:
     intro: 'ノードはコードを実行する側です。ハブに接続し、実行できる能力を宣言して assign フレームを受け取ります。'
     connect:
@@ -921,13 +928,22 @@ docs:
   your_domain: hub.example.com
   agent:
     title: Agent 連携
-    intro: Anotify の中核シナリオ：<b class="doc-em">Agent がタスクを完了すると、その完了イベントがイベントストリームに入ります</b>。ソースの下流テーブルに沿ってケイパビリティへ配信されます。連携は 2 ステップ — ソースと上報用 Key を作成し、タスク終了時に POST リクエストを送るだけです。
+    intro: 'Anotify の中核シナリオ：<b class="doc-em">Agent がタスクを完了すると、その完了イベントがイベントストリームに入ります</b>。ソースの下流テーブルに沿ってケイパビリティへ配信されます。全体は 5 ステップ — Agent を連携し、能力を作成し、ノードを登録してオンラインにし、能力をノードへデプロイし、ソースを作成して上報します。タスクは能力がオンラインのノードへデプロイされてから実行されます。'
     step1:
-      title: ソースと上報用 Key を作成
-      desc: <a href="sources.html" class="doc-link">ソース</a> ページで手動ソースを新規作成（例では <code class="doc-code">agent</code>）。続いて <a href="keys.html" class="doc-link">API Keys</a> ページで <code class="doc-code">notify:send</code> 権限の Key を作成し、すぐに保存してください。
+      title: Agent を連携（ログイン承認）
+      desc: 下のログインコマンドを本機で実行し、ブラウザで承認すると証明書が <code class="doc-code">~/.config/anotify/credentials.json</code> に保存されます。イベントの上報と Key の代行作成に使います。
     step2:
-      title: タスク終了時に上報
-      desc: Agent の終了イベント（例：pi の <code class="doc-code">agent_settled</code>）またはスクリプトの末尾で、Key を添えて <code class="doc-code">POST /v1/namespaces/{namespace}/events</code> を送信します（namespace は自分の名前空間に置き換え）。
+      title: 能力を作成
+      desc: <a href="capabilities.html" class="doc-link">能力</a> ページで、実行するスクリプトとパラメータを指定して能力を作成します。
+    step3:
+      title: ノードを登録してオンラインにする
+      desc: <a href="nodes.html" class="doc-link">ノード</a> ページでノードを登録し、表示されたトークンでインストールして、状態がオンラインになるまで待ちます。
+    step4:
+      title: 能力をノードへデプロイ
+      desc: 能力の詳細ページを開き、現在のバージョンをオンラインのノードへデプロイします。未デプロイの間、新しいタスクは待機します。
+    step5:
+      title: ソースを作成してイベントを上報
+      desc: <a href="sources.html" class="doc-link">ソース</a> ページで手動ソース（例では <code class="doc-code">agent</code>）を作成し、デプロイ済みの能力を指定します。続いて <a href="keys.html" class="doc-link">API Keys</a> ページで <code class="doc-code">notify:send</code> 権限の Key を作成し、すぐに保存してください。Agent の終了イベント（例：pi の <code class="doc-code">agent_settled</code>）またはスクリプトの末尾で、Key を添えて <code class="doc-code">POST /v1/namespaces/{namespace}/events</code> を送信します（namespace は自分の名前空間に置き換え）。
     login:
       title: スクリプトでキーを作ることもできます
       note: '次のコマンドを本機で実行してブラウザで承認すると、証明書が <code class="doc-code">~/.config/anotify/credentials.json</code> に保存されます。<code class="doc-code">ANOTIFY_BASE_URL</code> とコマンド内のドメインを自分のハブのアドレスに置き換えてください（2 か所とも同じ値）。スクリプトはこの環境変数か最初の位置引数しか見ないため、無ければ終了します。'
