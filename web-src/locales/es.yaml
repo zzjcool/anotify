@@ -116,8 +116,8 @@ common:
     logout: Cerrar sesión
     menu: Menú
     notification: Notificaciones
-    notification_count: 'Notificaciones: {n} incidencias nuevas'
-    notification_quiet: 'Notificaciones: sin tareas fallidas nuevas'
+    notification_count: 'Notificaciones: {n} tareas bloqueadas nuevas'
+    notification_quiet: 'Notificaciones: sin tareas bloqueadas nuevas'
     notification_unavailable: Notificaciones no disponibles ahora
     admin_section: Admin
     admin: Consola Admin
@@ -233,7 +233,7 @@ index:
     running: En curso
     running_sub: "En cola + en curso en este espacio"
     running_sub_all: "En cola + en curso en todos los espacios"
-    failed: Tareas con error
+    failed: Tareas bloqueadas
     failed_sub: "Ejecuciones fallidas en este espacio"
     failed_sub_all: "Ejecuciones fallidas en todos los espacios"
     failed_none: No hay tareas fallidas
@@ -392,7 +392,7 @@ task:
   task_title: Detalle de tarea
   chain_title: Traza
   back_events: 'Volver a eventos'
-  back_orphans: 'Volver a tareas atascadas'
+  back_orphans: 'Volver a tareas bloqueadas'
   missing_id_hint: Los enlaces directos deben incluir el id de la tarea, por ejemplo task.html?id=tsk_xxx.
   not_found_hint: Esta tarea no existe; puede que se haya eliminado o que pertenezca a otro espacio de nombres.
   node:
@@ -840,7 +840,7 @@ docs:
     auth: Autenticación
     stream: Recepción WebSocket
     events: POST /v1/namespaces/{namespace}/events
-    node: Protocolo de nodo
+    node: "anode: ejecución y configuración local"
     playbooks: Escribir playbooks
     endpoints: Todos los endpoints
     design: "Comportamiento y límites"
@@ -3082,7 +3082,7 @@ site:
     docs: Abrir la documentación de integración
     entries: Páginas frecuentes
 orphans:
-  title: Tareas atascadas
+  title: Tareas bloqueadas
   tab_failed: Tareas fallidas
   failed_count: "{n} tareas fallidas"
   failed_truncated: "Solo se muestran las primeras {n} tareas fallidas"

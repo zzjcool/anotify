@@ -1629,7 +1629,8 @@
 		for (const group of NAV) {
 			const g = el("div", { class: "side-group" });
 			const links = [];
-			let folded = foldedGroups.has(group.key);
+			const activeInGroup = group.items.some((item) => item.id === o.active);
+			let folded = foldedGroups.has(group.key) && !activeInGroup;
 			let toggle = null;
 			let caret = null;
 			if (group.groupLabelKey) {
@@ -1929,12 +1930,12 @@
 				bellDot.textContent = "";
 				const quiet = t("common.nav.notification", "通知");
 				bellBtn.setAttribute("aria-label", quiet);
-				bellBtn.title = t("common.nav.notification_quiet", "通知：没有新的失败任务");
+				bellBtn.title = t("common.nav.notification_quiet", "通知：没有新的阻塞任务");
 				return;
 			}
 			bellDot.hidden = false;
 			bellDot.textContent = fresh > 9 ? "9+" : String(fresh);
-			const label = t("common.nav.notification_count", { n: String(fresh) }, "通知：{n} 条新异常");
+			const label = t("common.nav.notification_count", { n: String(fresh) }, "通知：{n} 条新阻塞任务");
 			bellBtn.setAttribute("aria-label", label);
 			bellBtn.title = label;
 		}
