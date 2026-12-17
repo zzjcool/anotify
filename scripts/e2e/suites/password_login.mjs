@@ -636,8 +636,44 @@ async function main() {
 	H.eq("纯密码账号（0 个 Passkey）可登录 → 200", pureLogin.status, 200);
 	sess = sessionFromSetCookie(pureLogin.headers["set-cookie"]);
 	H.check("纯密码登录返回会话 Cookie", !!sess);
+	await ctx.addCookies([
+		{
+			name: "anotify_session",
+			value: sess,
+			domain: new URL(server.base).hostname,
+			path: "/",
+			httpOnly: true,
+		},
+	]);
 
 	// ---------- 12. 无 Passkey 时移除密码 → 409，且密码没被清掉 ----------
+	await H.gotoStable(page, server.base + "/security.html");
+	await H.waitForAppReady(page, "workspace", { dataAnchor: "#password-status" });
+	await waitForText("#password-status", "已设置");
+	const removeDisabled = await page
+		.waitForFunction(() => {
+			const btn = document.getElementById("password-remove-btn");
+			const hint = document.getElementById("password-remove-hint");
+			return (
+				!!btn &&
+				btn.disabled &&
+				!btn.classList.contains("hidden") &&
+				!!hint &&
+				!hint.classList.contains("hidden") &&
+				(hint.textContent || "").includes("先添加 Passkey 才能移除密码")
+			);
+		}, null, { timeout: 8000 })
+		.then(() => true)
+		.catch(() => false);
+	H.check(
+		"#1270 纯密码账号 0 Passkey 时移除密码按钮直接禁用并给行内说明",
+		removeDisabled,
+		await page.evaluate(() => ({
+			btnDisabled: document.getElementById("password-remove-btn")?.disabled,
+			btnHidden: document.getElementById("password-remove-btn")?.classList.contains("hidden"),
+			hint: document.getElementById("password-remove-hint")?.textContent || "",
+		})).then((v) => JSON.stringify(v)),
+	);
 	const removeResp = await H.req(server.base, "/v1/auth/password", {
 		session: sess,
 		method: "DELETE",
@@ -943,11 +979,17 @@ async function main() {
 			pkLoaded && pkRows === 1,
 			`loaded=${pkLoaded} rows=${pkRows}`,
 		);
-		const hint = (await page.textContent("#recovery-stepup-hint")) || "";
+		const hintState = await page.evaluate(() => {
+			const el = document.getElementById("recovery-stepup-hint");
+			return {
+				text: (el && el.textContent) || "",
+				hidden: !!el && el.classList.contains("hidden"),
+			};
+		});
 		H.check(
-			"#598⑤ 有 Passkey 时提示条是「会再验一次」而非零因子锁定警告",
-			hint.includes("Passkey") && !hint.includes("再也进不来"),
-			hint,
+			"#1270 正常账号的恢复码区块不常驻规则说明",
+			hintState.hidden && hintState.text.trim() === "",
+			JSON.stringify(hintState),
 		);
 
 		const errsBefore = pageErrors.length;
@@ -970,7 +1012,7 @@ async function main() {
 		const st = await H.req(server.base, "/v1/auth/recovery/status", {
 			session: stepupSess,
 		});
-		H.eq("#598⑤ 服务端确认重签后未用码数为 8", st.json?.unusedCount, 8);
+		H.eq("#598⑤ 服务端确认重新生成后未用码数为 8", st.json?.unusedCount, 8);
 		H.check(
 			"#598⑤ WebAuthn 复核路径无 JS pageerror",
 			pageErrors.length === errsBefore,

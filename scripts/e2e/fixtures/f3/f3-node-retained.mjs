@@ -479,25 +479,34 @@ export async function nodeRetained(d,mode){
     await shot('missing-instances-unknown'); check('A3 slot0 presence; missing busy/instances are unknown, explicit false idle, terminal Task and pending reservation still occupied; real unavailable/checksum failure, drain without confirm does not reap and undo undrains');
   }
   if (mode === 'retained') {
+    let bootstrapOnly = false;
     if (!d.mock) {
-      // devseed 的账号**本来没有密码**：移除密码的按钮在「未设置密码」时是禁用的
-      // （security.html 按 GET /v1/auth/password 的 hasPassword 决定）。先走真实的
-      // POST /v1/auth/password 设一个密码，再断言按钮可用 —— 不是把"按钮不存在"当通过。
       const before = await d.api('/v1/auth/password');
       assert.equal(before.status, 200);
       if (!before.body.hasPassword) {
         const set = await d.api('/v1/auth/password', { method: 'POST', body: JSON.stringify({ newPassword: '{{SECRET_tnvqj0zz}}' }) });
         assert.equal(set.status, 200);
       }
-      assert.equal((await d.api('/v1/auth/password')).body.hasPassword, true);
+      const after = await d.api('/v1/auth/password');
+      assert.equal(after.body.hasPassword, true);
+      bootstrapOnly = after.body.bootstrapOnly === true;
     }
     await goto('security'); await page.locator('#password-edit-btn:not([disabled])').waitFor();
     assert.ok((await page.locator('#passkey-list').innerText()).includes('No Passkeys'));
-    await page.locator('#password-remove-btn').click(); await page.locator('#pwd-current').fill('wrong-current'); await page.locator('#password-modal-submit').click();
+    assert.equal(await page.locator('#password-remove-btn').isDisabled(), true, '0 Passkeys disables remove password');
+    if (bootstrapOnly) {
+      assert.equal(await page.locator('#password-remove-btn').isVisible(), false, 'bootstrapOnly hides remove password');
+      const hintState = await page.locator('#password-remove-hint').evaluate(el => ({ text: (el.textContent || '').trim(), hidden: el.classList.contains('hidden') }));
+      assert.deepEqual(hintState, { text: '', hidden: true }, 'bootstrapOnly clears remove hint');
+    } else {
+      const removeHintText = ((await page.locator('#password-remove-hint').textContent()) || '').trim();
+      assert.match(removeHintText, /先添加 Passkey|Add a Passkey|Passkey を追加|Añade un Passkey/i, 'inline reason: ' + removeHintText);
+    }
+    await page.locator('#password-edit-btn').click(); await page.locator('#pwd-current').fill('wrong-current'); await page.locator('#pwd-new').fill('ValidPass!123'); await page.locator('#pwd-confirm').fill('ValidPass!123'); await page.locator('#password-modal-submit').click();
     if (d.mock) {
       await page.waitForFunction(() => document.getElementById('password-modal').textContent.includes('Current password is incorrect'));
     } else {
-      // 真实的 DELETE /v1/auth/password 带错当前密码必须 400；#587 之后页面展示的是
+      // 真实的 POST /v1/auth/password 带错当前密码必须 400；#587 之后页面展示的是
       // 服务端可读文案（认证域回 {error}），不再只剩「HTTP 400」。
       await page.waitForFunction(() => {
         const modal = document.getElementById('password-modal');
@@ -505,7 +514,8 @@ export async function nodeRetained(d,mode){
       });
       const modalText = await page.locator('#password-modal').innerText();
       assert.ok(!/HTTP 400/.test(modalText), "错误弹层不该只剩状态码（#587 已改成展示服务端文案）");
-      const rejected = (await calls()).findLast(c => c.url === '/v1/auth/password' && c.method === 'DELETE');
+      assert.ok(!/auth:/.test(modalText), "错误弹层不得显示内部包前缀 auth:");
+      const rejected = (await calls()).findLast(c => c.url === '/v1/auth/password' && c.method === 'POST');
       assert.equal(rejected.status, 400);
       assert.equal((await d.api('/v1/auth/password')).body.hasPassword, true, '错误的当前密码不得改动密码');
     }
@@ -552,7 +562,7 @@ export async function nodeRetained(d,mode){
     if(d.mock) await waitState('status-box', 'Actual retained rejection sentinel');
     else { await page.waitForFunction(()=>__f3Calls.some(c=>c.url==='/v1/auth/password/login'&&c.httpStatus>=400)); const rejected=(await calls()).findLast(c=>c.url==='/v1/auth/password/login'); assert.deepEqual(Object.keys(rejected.result),['error']); await waitState('status-box',rejected.result.error); }
     await shot('login-actual400-status-message');
-    check('Retained password/passkey empty anchor + real400; API-key error preserves draft and CLI/docs anchors; actual delivery-rate admin facts; CLI/passkey-enroll DOM retained; login AUTH1 identity.error is not swallowed');
+    check('Retained password/passkey empty anchor + disabled remove + real400; API-key error preserves draft and CLI/docs anchors; actual delivery-rate admin facts; CLI/passkey-enroll DOM retained; login AUTH1 identity.error is not swallowed');
   }
   if (mode === 'namespace-detail') {
     /* IA ③④：列表 → 详情这条路必须真的通（导航入口在共享侧栏 web/partials.js 的 NAV，

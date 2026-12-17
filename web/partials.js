@@ -882,6 +882,22 @@
 			if (slot) slot.classList.add("scope-slot--empty");
 		};
 		let list = [];
+		const mapList = (j) => {
+			if (!j || !Array.isArray(j.items)) return null;
+			return j.items
+				.map((it) => {
+					const meta = it && it.metadata;
+					if (!meta || typeof meta.name !== "string" || !meta.name) return null;
+					return {
+						name: meta.name,
+						displayName:
+							typeof meta.displayName === "string" && meta.displayName
+								? meta.displayName
+								: meta.name,
+					};
+				})
+				.filter(Boolean);
+		};
 		try {
 			if ((await bootMe()).status === 401) {
 				giveUp();
@@ -897,23 +913,12 @@
 			 * #scope-switcher 永远 hidden —— 比直接不渲染更难排查。
 			 * 空 `items:[]` 仍是合法列表 → 走 .scope-empty 空态。 */
 			const j = await r.json().catch(() => null);
-			if (!j || !Array.isArray(j.items)) {
+			const mapped = mapList(j);
+			if (mapped === null) {
 				giveUp();
 				return;
 			}
-			list = j.items
-				.map((it) => {
-					const meta = it && it.metadata;
-					if (!meta || typeof meta.name !== "string" || !meta.name) return null;
-					return {
-						name: meta.name,
-						displayName:
-							typeof meta.displayName === "string" && meta.displayName
-								? meta.displayName
-								: meta.name,
-					};
-				})
-				.filter(Boolean);
+			list = mapped;
 		} catch (e) {
 			giveUp();
 			return;
@@ -1202,7 +1207,21 @@
 			nsId = name;
 			paint();
 		}
-		return { syncScope };
+		async function refresh() {
+			try {
+				const r = await apiFetch("/v1/namespaces", null);
+				if (!r.ok) return false;
+				const mapped = mapList(await r.json().catch(() => null));
+				if (mapped === null) return false;
+				list = mapped;
+				if (!allActive && !list.some((n) => n.name === nsId)) nsId = (list[0] || {}).name || "";
+				paint();
+				return true;
+			} catch (e) {
+				return false;
+			}
+		}
+		return { syncScope, refresh };
 	}
 
 	async function createNamespace() { // 返回新建的 name（取消/失败返回空串，提示已留在弹层里）；调用方决定建完去哪（切换器 or 详情页）
@@ -2128,6 +2147,10 @@
 						switcherApi && typeof switcherApi.syncScope === "function"
 							? switcherApi.syncScope
 							: null;
+					scopeSwitcherRefresh =
+						switcherApi && typeof switcherApi.refresh === "function"
+							? switcherApi.refresh
+							: null;
 					paintScopeCrumb();
 				})
 				.catch(() => {});
@@ -2326,6 +2349,7 @@
 	 *   scopeParam           —— 本页用哪个 query 参数表达范围（空串 = 全站约定的 `namespace`） */
 	let scopeCrumbPaint = null;
 	let scopeSwitcherSync = null;
+	let scopeSwitcherRefresh = null;
 	let scopeParam = "";
 
 	function readScope() {
@@ -2471,6 +2495,10 @@
 			if (scopeSwitcherSync) scopeSwitcherSync(namespace);
 		}
 		if (scopeCrumbPaint) scopeCrumbPaint();
+	}
+
+	async function refreshNamespaceSwitcher() {
+		if (scopeSwitcherRefresh) await scopeSwitcherRefresh();
 	}
 
 	// 切换范围：持久化 scope 与 URL 一起改，再整页重载。
@@ -2757,7 +2785,8 @@
 	function apiError(status, body, requestId) {
 		const st = body && typeof body === "object" ? body : null;
 		const isStatus = !!st && (st.kind === "Status" || typeof st.reason === "string");
-		const message = st ? statusText(st.message != null ? st.message : st.error) : "";
+		const rawMessage = st ? statusText(st.message != null ? st.message : st.error) : "";
+		const message = rawMessage.replace(/^auth:\s*/, "");
 		const err = new Error(message || "HTTP " + status);
 		err.status = status;
 		err.detail = message;
@@ -7667,6 +7696,7 @@
 		adoptUrlNamespace,
 		switchScope,
 		setScope,
+		refreshNamespaceSwitcher,
 		ensureScope,
 		createNamespace,
 		ready,

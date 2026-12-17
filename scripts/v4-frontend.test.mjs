@@ -34,6 +34,7 @@ const PALETTE_SRC = readFileSync(path.join(ROOT, "web/palette.js"), "utf8");
 const YAMLDOC_SRC = readFileSync(path.join(ROOT, "web/yamldoc.js"), "utf8");
 const VARS_SRC = readFileSync(path.join(ROOT, "web/vars-table.js"), "utf8");
 const VARS_VIEW_SRC = readFileSync(path.join(ROOT, "web/vars-view.js"), "utf8");
+const NAMESPACE_LIST_SRC = readFileSync(path.join(ROOT, "web/namespace-list.js"), "utf8");
 const MOCK_SRC = readFileSync(path.join(ROOT, "web/mock.js"), "utf8");
 const GRAPHS_SRC = readFileSync(path.join(ROOT, "web/graphs.js"), "utf8");
 const FLOGRAPH_SRC = readFileSync(path.join(ROOT, "web/flograph.js"), "utf8");
@@ -1377,6 +1378,8 @@ test("api 错误文案（#587/#611）：Status.message 优先、扁平 error 原
 		[{ kind: "Status", status: "Failure", code: 400, reason: "bad_request", message: "当前密码不正确" }, 400, "当前密码不正确"],
 		[{ message: "Status 的话", error: "扁平的话" }, 400, "Status 的话"],
 		[{ error: "至少保留一种登录方式：请先设置密码，再删除最后一个 Passkey。" }, 409, "至少保留一种登录方式：请先设置密码，再删除最后一个 Passkey。"],
+		[{ error: "auth: 至少保留一种登录方式：请先添加 Passkey 再移除密码" }, 409, "至少保留一种登录方式：请先添加 Passkey 再移除密码"],
+		[{ kind: "Status", status: "Failure", code: 403, reason: "Forbidden", message: "auth: 这个凭据是本次登录后新设的，请退出后重新登录再试" }, 403, "这个凭据是本次登录后新设的，请退出后重新登录再试"],
 		[{ error: { code: "upstream", message: "bad gateway from proxy" } }, 502, "bad gateway from proxy"],
 		[{ message: "", error: "" }, 400, "HTTP 400"],
 	];
@@ -4888,6 +4891,7 @@ async function b2Page(pageName, search, setup = () => {}, options = {}) {
     };
   }
   const source = readFileSync(path.join(ROOT, 'web-src/pages/' + pageName + '.html'), 'utf8');
+  if (source.includes('src="/namespace-list.js"')) vm.runInContext(NAMESPACE_LIST_SRC, run.ctx, { filename: 'web/namespace-list.js' });
   /* 步骤分组/步骤条是静态标记（真浏览器由 HTML 解析器建），页面脚本只对它们 toggle class：
      按源码里真实的 data-cap-step 值造同构节点挂进 #cap-modal，「非当前步带 hidden」才可断言。 */
   const stepBodies = [];
@@ -5305,6 +5309,317 @@ test("#1060 namespaces controller: 删除成功后只拿掉那一行，不整表
   run.get('ns-refresh').onclick();
   assert.ok(skelRows().length > 0 && liveList().hasAttribute('aria-busy'), '同一对锚点在加载态确实会亮（上面三条不是空转）');
   await run.settle();
+});
+
+test("#1275 namespaces controller: 改名走 PATCH+CAS，成功后换新令牌可连续改，冲突保留弹层且不卡忙碌态", async () => {
+  const toasts = [];
+  const run = await b2Page('namespaces', '', ({ sandbox }) => {
+    sandbox.AnotifyI18n = Object.assign({}, sandbox.AnotifyI18n, {
+      'namespaces.v4.rename': '重命名',
+      'namespaces.v4.rename_title': '重命名命名空间 {name}',
+      'namespaces.v4.rename_label': '显示名',
+      'namespaces.v4.rename_empty': '显示名不能为空。',
+      'namespaces.v4.rename_save': '保存',
+      'namespaces.v4.renamed': '已更新显示名：{name}',
+      'namespaces.v4.stale': '这个命名空间刚在别处被改过，请刷新后重试。',
+      'common.request_failed': '请求失败',
+    });
+  });
+  run.A.toast = text => toasts.push(String(text));
+  const list = run.get('ns-list');
+  const rowOf = name => b2Find(list, n => n.dataset && n.dataset.nsName === name)[0];
+  const open = name => {
+    const row = rowOf(name);
+    const btn = b2Find(row, n => n.tagName === 'BUTTON' && n.dataset && n.dataset.act === 'ns-rename')[0];
+    assert.ok(btn && typeof btn.onclick === 'function', '行尾菜单必须有改名动作');
+    btn.onclick();
+  };
+  const modal = run.get('ns-rename-modal');
+  const input = run.get('ns-rename-input');
+  const ok = run.get('ns-rename-ok');
+  const err = run.get('ns-rename-error');
+  const closed = () => modal.classList.contains('hidden') || modal.classList.contains('is-closing');
+  const row = () => run.Mock.state.namespaces.find(n => n.name === 'default');
+  const rv0 = row().rv;
+  open('default');
+  assert.equal(modal.classList.contains('hidden'), false, '改名动作打开弹层');
+  assert.equal(input.value, '默认命名空间', '预填当前显示名');
+  assert.match(run.get('ns-rename-title').textContent, /default/, '标题点名要改的命名空间');
+  input.value = '   ';
+  await ok.fire('click');
+  assert.equal(err.hidden, false, '空白显示名就地报错');
+  assert.equal(err.textContent, '显示名不能为空。');
+  assert.equal(ok.disabled, false, '校验失败不锁按钮');
+  assert.equal(run.calls.filter(c => c.opts && c.opts.method === 'PATCH').length, 0, '空白不发 PATCH');
+
+  input.value = '  新名字  ';
+  await ok.fire('click');
+  await run.settle();
+  const patches = run.calls.filter(c => c.opts && c.opts.method === 'PATCH');
+  assert.equal(patches.length, 1);
+  assert.equal(patches[0].url, '/v1/namespaces/default');
+  const body = JSON.parse(patches[0].opts.body);
+  assert.deepEqual(body.metadata, { name: 'default', resourceVersion: rv0, displayName: '新名字' });
+  assert.equal(body.kind, 'Namespace');
+  assert.deepEqual(body.spec, {}, 'NamespaceWrite 必填 spec');
+  assert.equal(closed(), true, '成功后关闭弹层');
+  assert.equal(ok.hasAttribute('aria-busy'), false, '成功后清掉忙碌态');
+  assert.equal(ok.disabled, false);
+  assert.equal(rowOf('default').dataset.nsName, 'default', '改名不改 slug 行键');
+  assert.match(b2Text(rowOf('default')), /新名字/, '列表行显示新的 displayName');
+  assert.equal(row().displayName, '新名字');
+  assert.match(toasts.at(-1), /新名字/, '成功提示带新显示名');
+
+  const rv1 = row().rv;
+  assert.notEqual(rv1, rv0);
+  open('default');
+  assert.equal(input.value, '新名字', '再次打开预填最新显示名');
+  input.value = '第二次改名';
+  await ok.fire('click');
+  await run.settle();
+  const allPatches = run.calls.filter(c => c.opts && c.opts.method === 'PATCH');
+  assert.equal(allPatches.length, 2);
+  assert.equal(JSON.parse(allPatches[1].opts.body).metadata.resourceVersion, rv1, '第二次改名用第一次回执的新 CAS 令牌');
+  assert.equal(row().displayName, '第二次改名');
+
+  row().rv = 'stale-rv';
+  open('default');
+  input.value = '冲突改名';
+  await ok.fire('click');
+  await run.settle();
+  assert.equal(closed(), false, '409 冲突后弹层保持打开');
+  assert.equal(err.hidden, false);
+  assert.equal(err.textContent, '这个命名空间刚在别处被改过，请刷新后重试。');
+  assert.equal(ok.disabled, false, '失败路径也必须释放提交按钮');
+  assert.equal(ok.hasAttribute('aria-busy'), false, '失败路径清掉 aria-busy');
+  assert.equal(row().displayName, '第二次改名', '冲突不改服务端数据');
+});
+
+test("#1275 namespace controller: 详情页显示并改名 displayName，刷新后可用新令牌恢复，缺席时不给改名入口", async () => {
+  const toasts = [];
+  const run = await b2Page('namespace', '?name=default', ({ sandbox }) => {
+    sandbox.AnotifyI18n = Object.assign({}, sandbox.AnotifyI18n, {
+      'namespace.v4.rename': '重命名',
+      'namespace.v4.rename_title': '重命名命名空间 {name}',
+      'namespace.v4.rename_label': '显示名',
+      'namespace.v4.rename_empty': '显示名不能为空。',
+      'namespace.v4.rename_save': '保存',
+      'namespace.v4.renamed': '已更新显示名：{name}',
+      'namespaces.v4.stale': '这个命名空间刚在别处被改过，请刷新后重试。',
+      'common.request_failed': '请求失败',
+    });
+  });
+  run.A.toast = text => toasts.push(String(text));
+  const display = () => run.get('ns-display');
+  const renameBtn = () => run.get('ns-rename');
+  const modal = run.get('ns-rename-modal');
+  const input = run.get('ns-rename-input');
+  const ok = run.get('ns-rename-ok');
+  const err = run.get('ns-rename-error');
+  const closed = () => modal.classList.contains('hidden') || modal.classList.contains('is-closing');
+  const row = () => run.Mock.state.namespaces.find(n => n.name === 'default');
+  assert.equal(renameBtn().hidden, false, '加载到命名空间后显示改名入口');
+  assert.equal(display().textContent, '默认命名空间');
+  assert.equal(display().hasAttribute('data-raw-content'), true, 'displayName 是用户数据，带 raw 标记');
+  const rv0 = row().rv;
+  await renameBtn().fire('click');
+  assert.equal(modal.classList.contains('hidden'), false);
+  assert.equal(input.value, '默认命名空间');
+  input.value = '  详情新名  ';
+  await ok.fire('click');
+  await run.settle();
+  await run.settle();
+  const patches = run.calls.filter(c => c.opts && c.opts.method === 'PATCH');
+  assert.equal(patches.length, 1);
+  assert.equal(patches[0].url, '/v1/namespaces/default');
+  assert.deepEqual(JSON.parse(patches[0].opts.body).metadata, { name: 'default', resourceVersion: rv0, displayName: '详情新名' });
+  assert.deepEqual(JSON.parse(patches[0].opts.body).spec, {}, 'NamespaceWrite 必填 spec');
+  assert.equal(closed(), true);
+  assert.equal(display().textContent, '详情新名');
+  assert.equal(ok.disabled, false);
+  assert.equal(ok.hasAttribute('aria-busy'), false);
+  assert.match(toasts.at(-1), /详情新名/);
+
+  const rv1 = row().rv;
+  row().rv = 'stale-detail';
+  await renameBtn().fire('click');
+  input.value = '冲突名';
+  await ok.fire('click');
+  await run.settle();
+  assert.equal(closed(), false, '冲突时弹层保留');
+  assert.equal(err.hidden, false);
+  assert.equal(err.textContent, '这个命名空间刚在别处被改过，请刷新后重试。');
+  assert.equal(display().textContent, '详情新名', '失败不改页面显示');
+  assert.equal(ok.disabled, false, '失败后释放提交按钮');
+  assert.equal(ok.hasAttribute('aria-busy'), false, '失败后清掉 aria-busy');
+
+  await run.get('ns-rename-cancel').fire('click');
+  assert.equal(closed(), true);
+  row().rv = 'fresh-detail';
+  row().displayName = '别处改的名字';
+  await run.get('ns-refresh').fire('click');
+  await run.settle();
+  await run.settle();
+  assert.equal(display().textContent, '别处改的名字', '刷新重新取回服务端当前显示名与令牌');
+  await renameBtn().fire('click');
+  assert.equal(input.value, '别处改的名字');
+  input.value = '恢复后改名';
+  await ok.fire('click');
+  await run.settle();
+  await run.settle();
+  assert.equal(row().displayName, '恢复后改名');
+  assert.equal(display().textContent, '恢复后改名');
+  assert.equal(JSON.parse(run.calls.filter(c => c.opts && c.opts.method === 'PATCH').at(-1).opts.body).metadata.resourceVersion, 'fresh-detail');
+  assert.equal(ok.disabled, false);
+
+  const missing = await b2Page('namespace', '?name=not-there');
+  assert.equal(missing.get('ns-rename').hidden, true, '不存在的命名空间不显示改名入口');
+});
+
+test("#1275 namespace detail: 改名后同步命名空间配置 CAS 令牌，继续保存 vars/表格不报 409", async () => {
+  const run = await b2Page('namespace', '?name=default', ({ sandbox }) => {
+    sandbox.AnotifyI18n = Object.assign({}, sandbox.AnotifyI18n, {
+      'namespace.v4.rename': '重命名',
+      'namespace.v4.rename_title': '重命名命名空间 {name}',
+      'namespace.v4.rename_label': '显示名',
+      'namespace.v4.rename_empty': '显示名不能为空。',
+      'namespace.v4.rename_save': '保存',
+      'namespace.v4.renamed': '已更新显示名：{name}',
+      'namespaces.v4.stale': '这个命名空间刚在别处被改过，请刷新后重试。',
+    });
+  });
+  const row = () => run.Mock.state.namespaces.find(n => n.name === 'default');
+  const modal = run.get('ns-rename-modal');
+  const input = run.get('ns-rename-input');
+  const ok = run.get('ns-rename-ok');
+  const closed = () => modal.classList.contains('hidden') || modal.classList.contains('is-closing');
+  const rv0 = row().rv;
+  await run.get('ns-rename').fire('click');
+  input.value = '改名后保存';
+  await ok.fire('click');
+  await run.settle();
+  await run.settle();
+  assert.equal(closed(), true);
+  const rv1 = row().rv;
+  assert.notEqual(rv1, rv0, '改名推进命名空间 resource_version');
+  assert.match(run.get('namespace-revisions').textContent, new RegExp('resourceVersion=' + rv1));
+  assert.match(run.get('namespace-yaml-text').textContent, new RegExp('resourceVersion: "?' + rv1 + '"?'), 'YAML 文档令牌同步到改名后的值');
+
+  run.get('namespace-vars').value = JSON.stringify({ AFTER_RENAME: 'saved' });
+  await run.get('namespace-vars').fire('input');
+  const save = run.get('namespace-save');
+  await save.onclick();
+  await run.settle();
+  await run.settle();
+  const puts = run.calls.filter(c => c.opts && c.opts.method === 'PUT');
+  assert.equal(puts.length, 1, '改名后首次保存只发一次 PUT');
+  assert.equal(puts[0].url, '/v1/namespaces/default/yaml');
+  assert.match(JSON.parse(puts[0].opts.body).yaml, new RegExp('resourceVersion: "?' + rv1 + '"?'), '保存使用改名后的新 CAS 令牌');
+  assert.deepEqual(plain(run.Mock.state.nsVars.default), { AFTER_RENAME: 'saved' });
+  assert.match(b2Text(run.get('namespace-state')), /nodes\.v4\.saved/, '保存成功而不是 409 冲突');
+
+  const rv2 = row().rv;
+  await run.get('ns-rename').fire('click');
+  input.value = '再改名';
+  await ok.fire('click');
+  await run.settle();
+  await run.settle();
+  assert.notEqual(row().rv, rv2);
+  run.get('namespace-vars-add').onclick();
+  const editing = b2Find(run.get('namespace-effective-vars'), n => n && n.dataset && n.dataset.editing === 'true')[0];
+  assert.ok(editing, '表格新增行进入编辑态');
+  b2Find(editing, n => n && n.dataset && n.dataset.field === 'name')[0].value = 'TABLE_AFTER_RENAME';
+  b2Find(editing, n => n && n.dataset && n.dataset.field === 'value')[0].value = 'table-saved';
+  b2Find(editing, n => n && n.dataset && n.dataset.act === 'vars-apply')[0].onclick();
+  const tableSave = run.get('namespace-vars-save');
+  assert.equal(tableSave.disabled, false, '表格改动后可保存');
+  await tableSave.onclick();
+  await run.settle();
+  await run.settle();
+  assert.equal(run.Mock.state.nsVars.default.AFTER_RENAME, 'saved');
+  assert.equal(run.Mock.state.nsVars.default.TABLE_AFTER_RENAME, 'table-saved');
+  assert.equal(run.calls.filter(c => c.opts && c.opts.method === 'PUT').length, 2, '改名后表格保存成功发出第二次 PUT');
+});
+
+test("#1275 namespace rename detach: 取消后在途响应不关闭也不污染重新打开的弹层", async () => {
+  const run = await b2Page('namespace', '?name=default', ({ sandbox }) => {
+    sandbox.AnotifyI18n = Object.assign({}, sandbox.AnotifyI18n, {
+      'namespace.v4.rename': '重命名',
+      'namespace.v4.rename_title': '重命名命名空间 {name}',
+      'namespace.v4.rename_label': '显示名',
+      'namespace.v4.rename_empty': '显示名不能为空。',
+      'namespace.v4.rename_save': '保存',
+      'namespace.v4.renamed': '已更新显示名：{name}',
+      'namespaces.v4.stale': '这个命名空间刚在别处被改过，请刷新后重试。',
+    });
+  });
+  const modal = run.get('ns-rename-modal');
+  const input = run.get('ns-rename-input');
+  const ok = run.get('ns-rename-ok');
+  const err = run.get('ns-rename-error');
+  const closed = () => modal.classList.contains('hidden') || modal.classList.contains('is-closing');
+  const original = run.A.api;
+  const held = [];
+  run.A.api = async (url, opts) => {
+    if (opts && opts.method === 'PATCH' && String(url) === '/v1/namespaces/default') {
+      return new Promise(resolve => held.push(resolve));
+    }
+    return original(url, opts);
+  };
+  await run.get('ns-rename').fire('click');
+  input.value = '在途名字';
+  const pending1 = ok.onclick();
+  await run.settle();
+  assert.equal(held.length, 1, '改名请求已发出并挂起');
+  await run.get('ns-rename-cancel').fire('click');
+  assert.equal(closed(), true);
+  await run.get('ns-rename').fire('click');
+  assert.equal(closed(), false, '重新打开同一行的改名弹层');
+  input.value = '新会话草稿';
+  held[0]({ metadata: { name: 'default', resourceVersion: 'fresh-rv', displayName: '在途名字' } });
+  await pending1;
+  await run.settle();
+  assert.equal(closed(), false, '旧成功响应不得关掉新弹层');
+  assert.equal(err.hidden, true, '旧响应不得污染新弹层错误区');
+  held.length = 0;
+  const pending2 = ok.onclick();
+  await run.settle();
+  assert.equal(held.length, 1, '新弹层自己发出的请求独立在途');
+  await run.get('ns-rename-cancel').fire('click');
+  await run.get('ns-rename').fire('click');
+  held[0](Promise.reject(Object.assign(new Error('conflict'), { reason: 'resource_version_conflict' })));
+  await pending2;
+  await run.settle();
+  assert.equal(closed(), false, '旧失败响应不得关掉新弹层');
+  assert.equal(err.hidden, true, '旧错误不得写进新弹层');
+});
+
+test("#1275 命名空间改名词条四语言齐全且占位符一致", () => {
+  const keys = [
+    'namespaces.v4.rename',
+    'namespaces.v4.rename_title',
+    'namespaces.v4.rename_label',
+    'namespaces.v4.rename_empty',
+    'namespaces.v4.rename_save',
+    'namespaces.v4.renamed',
+    'namespace.v4.rename',
+    'namespace.v4.display_name',
+    'namespace.v4.rename_title',
+    'namespace.v4.rename_label',
+    'namespace.v4.rename_empty',
+    'namespace.v4.rename_save',
+    'namespace.v4.renamed',
+  ];
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+    for (const key of keys) {
+      const entry = entries.get(key);
+      assert.ok(entry && typeof entry.value === 'string' && entry.value.trim().length > 0, `${lang} 缺 ${key}`);
+    }
+    for (const key of ['namespaces.v4.rename_title', 'namespaces.v4.renamed', 'namespace.v4.rename_title', 'namespace.v4.renamed']) {
+      assert.match(entries.get(key).value, /\{name\}/, `${lang} 的 ${key} 必须带 {name} 占位符`);
+    }
+  }
 });
 
 test("#1128 namespace controller: 加载中改了 vars 走 stale 早退，保存按钮不能永久转圈", async () => {
@@ -8998,8 +9313,8 @@ test("R1 writeOnly masking: integer/boolean/object/array leaves stay secret in r
 test("R1 namespace config: 保存把 CAS 令牌绑在已加载的 RV 上、写 /yaml、不跨命名空间；刷新失败与 saved 同时可见", async () => {
   /* #436/#476：编辑器在 namespace.html(?name=)，/config 只剩 GET，写入口是 PUT …/yaml。 */
   const run = await b2Page('namespace', '?name=default', ({ sandbox, Mock }) => {
-    Mock.state.nsConfig.default.rv = 'shared-config-rv';
-    Mock.state.nsConfig.prod.rv = 'shared-config-rv';
+    Mock.state.namespaces.find(n => n.name === 'default').rv = 'shared-config-rv';
+    Mock.state.namespaces.find(n => n.name === 'prod').rv = 'shared-config-rv';
     const original = sandbox.fetch;
     let failDefaultRead = false;
     sandbox.fetch = (url, opts = {}) => {
@@ -9413,7 +9728,7 @@ for (const [journey, outcome] of [['ABA', 'success'], ['ABA', '409'], ['ABA', 'e
       const held = [];
       sandbox.fetch = async (url, opts = {}) => {
         if (String(url) === '/v1/namespaces/default/yaml' && opts.method === 'PUT') {
-          if (outcome === '409') Mock.state.nsConfig.default.rv = 'concurrent-rv';
+          if (outcome === '409') Mock.state.namespaces.find(n => n.name === 'default').rv = 'concurrent-rv';
           const response = await original(url, opts); // execute the real PUT before deferring its response
           return new Promise(resolve => held.push({ resolve, response }));
         }
@@ -9684,6 +9999,67 @@ test('#1143 namespace: 节点选择器的截断提示按 /v1/nodes 自己的上�
   assert.equal(hint().hidden, true, '重载失败后不能还挂着上一次的「仅显示前 N 条」');
   assert.match(b2Text(run.get('namespace-effective-vars')), /载入失败/, '失败本身照旧说清楚');
 });
+test('#1274 namespace: 节点表与下拉只列服务本命名空间的节点；过滤后为空给空态且不解析有效变量', async () => {
+  const prod = await b2Page('namespace', '?name=prod');
+  assert.deepEqual(prod.get('namespace-node').children.map(o => o.value), ['anode-1', 'anode-offline'], '只列授权∩申报覆盖 prod 的节点');
+  assert.deepEqual(b2Find(prod.get('namespace-nodes'), n => n && n.dataset && n.dataset.node).map(n => n.dataset.node), ['anode-1', 'anode-offline']);
+  assert.equal(prod.get('namespace-node').value, 'anode-1', '默认选中第一台服务本命名空间的节点');
+  assert.ok(prod.fetches.some(c => c.url === '/v1/nodes/anode-1?namespace=prod'));
+  assert.equal(prod.fetches.some(c => /^\/v1\/nodes\/(anode-2|anode-3|anode-laptop)\?namespace=prod$/.test(c.url)), false, '不服务 prod 的节点不参与有效变量解析');
+
+  const writes = [];
+  const team = await b2Page('namespace', '?name=team-a&node=anode-3', ({ sandbox }) => {
+    sandbox.URL = URL;
+    sandbox.URLSearchParams = URLSearchParams;
+    sandbox.location.href = 'https://app.example/namespace.html?name=team-a&node=anode-3';
+    sandbox.history = { replaceState: (_s, _t, url) => { writes.push(String(url)); sandbox.location.search = new URL(url, 'https://app.example').search; } };
+  });
+  const teamNodes = team.get('namespace-nodes');
+  assert.equal(b2Find(teamNodes, n => n && n.dataset && n.dataset.node).length, 0, '没有节点服务该命名空间时逐节点表为空');
+  assert.match(b2Text(teamNodes), /namespace\.v4\.no_serving_nodes/, '空态说明没有节点服务本命名空间');
+  const link = b2Find(teamNodes, n => n && n.tagName === 'A')[0];
+  assert.ok(link, '空态提供去节点页配置授权的入口');
+  assert.equal(link.href, 'nodes.html');
+  assert.equal(team.get('namespace-node').disabled, true, '无服务节点时选择器禁用');
+  assert.equal(team.get('namespace-node').children.length, 0);
+  assert.equal(team.get('namespace-node').value, '', '选择器值清空，不留旧节点');
+  assert.deepEqual(writes, ['/namespace.html?name=team-a'], '不服务本命名空间的 ?node= 从地址栏摘掉');
+  assert.equal(team.fetches.some(c => /^\/v1\/nodes\/[^/?]+\?namespace=team-a$/.test(c.url)), false, '不服务 team-a 的节点不参与有效变量解析');
+
+  const wild = await b2Page('namespace', '?name=default', (run) => {
+    const real = run.A.api;
+    run.A.api = async (url, opts) => {
+      const u = String(url);
+      if (u === '/v1/nodes?limit=500') return { items: [{ metadata: { name: 'wild-node' }, spec: { namespaces: ['*'] }, status: { effectiveNamespaces: ['*'], online: true } }] };
+      if (u === '/v1/nodes/wild-node?namespace=default') return { apiVersion: 'anotify/v1', kind: 'Node', metadata: { name: 'wild-node' }, spec: {}, context: { namespace: 'default' }, status: { online: true, configRevision: '1', appliedRevision: '1', effectiveNamespaces: ['*'], effectiveVars: {}, machineVars: {}, localVars: {}, nodeVars: {}, namespaceVars: {} } };
+      return real(url, opts);
+    };
+  });
+  assert.deepEqual(wild.get('namespace-node').children.map(o => o.value), ['wild-node'], '生效列表含通配符 * 时覆盖所有命名空间');
+
+  const sw = await b2Page('namespace', '?name=default', ({ sandbox }) => {
+    sandbox.URL = URL;
+    sandbox.URLSearchParams = URLSearchParams;
+    sandbox.location.href = 'https://app.example/namespace.html?name=default';
+    sandbox.history = { replaceState: (_s, _t, url) => { sandbox.location.href = 'https://app.example' + url; } };
+  });
+  assert.equal(sw.get('namespace-node').value, 'anode-1');
+  sw.get('config-namespace').value = 'team-a';
+  await sw.get('config-namespace').onchange();
+  await sw.settle();
+  assert.equal(sw.get('namespace-node').value, '', '切换命名空间后旧节点选中态清零');
+  assert.equal(sw.get('namespace-node').disabled, true);
+  await sw.get('namespace-vars-reset').onclick();
+  await sw.settle();
+  assert.equal(sw.fetches.some(c => /^\/v1\/nodes\/anode-1\?namespace=team-a$/.test(c.url)), false, '重置变量不会拿旧选中节点去解析');
+
+  const none = await b2Page('namespace', '?name=default', (run) => {
+    const real = run.A.api;
+    run.A.api = async (url, opts) => String(url) === '/v1/nodes?limit=500' ? { items: [] } : real(url, opts);
+  });
+  assert.match(b2Text(none.get('namespace-nodes')), /namespace\.v4\.no_nodes/, '集群里一台节点也没有时保留原有空态');
+  assert.doesNotMatch(b2Text(none.get('namespace-nodes')), /no_serving_nodes/);
+});
 test('R1b prod graph click opens task controller with exact Task GET and displayed identity; baseGraph exact mapping', async () => {
   const run = await b2Page('trace', '?namespace=prod&traceUID=trace_mock_t1', ({ Mock }) => {
     const ts = Mock.state.tasks.filter(t => t.traceUID === 'trace_mock_t1'); for (const t of ts) t.ns = 'prod';
@@ -9852,6 +10228,31 @@ test('F3 public API Node root/config share one opaque resourceVersion token', as
   assert.equal(root.body.metadata.resourceVersion, saved.body.metadata.resourceVersion);
   assert.notEqual(root.body.metadata.resourceVersion, initial.body.metadata.resourceVersion);
   assert.deepEqual(Object.keys(saved.body.metadata), ['resourceVersion']);
+});
+
+test('F3 public API Namespace root/config/rename share one opaque resourceVersion token', async () => {
+  const { req } = loadMock();
+  const root = await req('/v1/namespaces/default');
+  const config = await req('/v1/namespaces/default/config');
+  assert.equal(root.status, 200); assert.equal(config.status, 200);
+  assert.equal(config.body.metadata.resourceVersion, root.body.metadata.resourceVersion, 'config 与命名空间根资源同源令牌');
+  assert.deepEqual(Object.keys(config.body.metadata), ['resourceVersion'], 'config 不带额外 metadata 字段');
+  const renamed = await req('/v1/namespaces/default', jsonInit('PATCH', {
+    apiVersion: 'anotify/v1', kind: 'Namespace',
+    metadata: { name: 'default', resourceVersion: root.body.metadata.resourceVersion, displayName: '改名后' },
+    spec: {},
+  }));
+  assert.equal(renamed.status, 200);
+  const afterRename = await req('/v1/namespaces/default/config');
+  assert.equal(afterRename.body.metadata.resourceVersion, renamed.body.metadata.resourceVersion, '改名推进配置 CAS 令牌');
+  assert.notEqual(afterRename.body.metadata.resourceVersion, root.body.metadata.resourceVersion);
+  const saved = await req('/v1/namespaces/default/yaml', jsonInit('PUT', {
+    yaml: 'apiVersion: anotify/v1\nkind: Namespace\nmetadata:\n  name: default\n  resourceVersion: "' + afterRename.body.metadata.resourceVersion + '"\nspec:\n  vars:\n    F3_VAR: saved\n',
+  }));
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  const afterSave = await req('/v1/namespaces/default/config');
+  assert.notEqual(afterSave.body.metadata.resourceVersion, afterRename.body.metadata.resourceVersion, '配置写入推进命名空间令牌');
+  assert.equal((await req('/v1/namespaces/default')).body.metadata.resourceVersion, afterSave.body.metadata.resourceVersion, '根资源回读与新令牌一致');
 });
 
 for (const kind of ['Source', 'Playbook']) {
@@ -11291,7 +11692,7 @@ test('L1D AUTH1 postJSON keeps exact identity error and status without resource 
   const source=readFileSync(path.join(ROOT,'web-src/pages/login.html'),'utf8');
   const start=source.indexOf('async function postJSON(');
   const fn=source.slice(start,source.indexOf('// 登录成功后跳回'));
-  for(const [status,body,message] of [[401,{error:'raw identity error'},'raw identity error'],[429,{error:'retry identity'},'retry identity'],[400,{kind:'Status',message:'wrong-domain'},'HTTP 400']]) {
+  for(const [status,body,message] of [[401,{error:'raw identity error'},'raw identity error'],[429,{error:'retry identity'},'retry identity'],[400,{kind:'Status',message:'wrong-domain'},'HTTP 400'],[400,{error:'auth: 内部前缀错误'},'内部前缀错误']]) {
     const {ctx}=loadAnotify({pathname:'/login.html',fetch:async()=>jsonResponse(body,status)});
     vm.runInContext(fn,ctx);
     await assert.rejects(vm.runInContext("postJSON('/v1/auth/password/login',{})",ctx),e=>e.message===message&&e.status===status);
@@ -13986,6 +14387,230 @@ test("security 深链：异步列表落地后重新对齐 #recovery-regen-btn，
 		"异步列表落地后必须重新对齐一次：上方内容变高会把按钮推出视口",
 	);
 	assert.equal(dom.doc.activeElement, btn, "重新对齐后焦点仍在按钮上");
+});
+
+async function bootSecurityPage1270(opts = {}) {
+	const state = {
+		passkeys: opts.passkeys || [],
+		pwd: opts.pwd || { hasPassword: true, updatedAt: 1700000000, bootstrapOnly: false },
+		recovery: opts.recovery || { unusedCount: 4, hasCodes: true },
+		failPwd: !!opts.failPwd,
+		failPasskeys: !!opts.failPasskeys,
+	};
+	const dom = securityPageDom();
+	const { A, ctx, sandbox } = loadAnotify({ document: dom.doc });
+	sandbox.URLSearchParams = URLSearchParams;
+	sandbox.URL = URL;
+	let refresh = null;
+	let releaseGate = null;
+	const gate = opts.deferPasskeys ? new Promise((resolve) => { releaseGate = resolve; }) : null;
+	A.mountLayout = () => {};
+	A.mountPullRefresh = (fn) => { refresh = fn; };
+	A.toast = () => {};
+	A.confirmDanger = async () => true;
+	A.promptInput = async () => null;
+	A.api = async (path, init = {}) => {
+		const p = String(path);
+		if (init.method === "DELETE" && p.includes("/auth/passkeys/")) {
+			const id = decodeURIComponent(p.slice(p.lastIndexOf("/") + 1));
+			state.passkeys = state.passkeys.filter((x) => x.id !== id);
+			return {};
+		}
+		if (p.includes("/auth/passkeys/register/options")) {
+			return { publicKey: { challenge: "AQID", user: { id: "AQID" } } };
+		}
+		if (p.includes("/auth/passkeys/register")) {
+			const raw = p.split("name=")[1] || "";
+			const name = decodeURIComponent(raw);
+			state.passkeys = [...state.passkeys, { id: "pk-" + (state.passkeys.length + 1), name, type: "passkey" }];
+			return {};
+		}
+		if (p.includes("/auth/passkeys")) {
+			if (gate) await gate;
+			if (state.failPasskeys) throw Object.assign(new Error("boom"), { status: 500 });
+			return { passkeys: state.passkeys };
+		}
+		if (p.includes("/auth/sessions")) return { sessions: [] };
+		if (p.includes("/auth/recovery/status")) return state.recovery;
+		if (p.includes("/auth/")) {
+			if (state.failPwd) throw Object.assign(new Error("boom"), { status: 500 });
+			return state.pwd;
+		}
+		return {};
+	};
+	const source = readFileSync(path.join(ROOT, "web-src/pages/security.html"), "utf8");
+	vm.runInContext(source.match(/<script>([\s\S]*?)<\/script>/)[1], ctx, {
+		filename: "web-src/pages/security.html",
+	});
+	const settle = async () => { for (let i = 0; i < 8; i++) await new Promise(setImmediate); };
+	await settle();
+	return {
+		dom, A, ctx, sandbox, state, settle, source,
+		refresh: async () => { await refresh(); await settle(); },
+		releasePasskeys: async () => { if (releaseGate) releaseGate(); await settle(); },
+		removeBtn: () => dom.byId.get("password-remove-btn"),
+		removeHint: () => dom.byId.get("password-remove-hint"),
+	};
+}
+
+test("#1270 security 页：恢复码规则默认不展示，Passkey 行不再挂恒为 passkey 的徽章", async () => {
+	const page = await bootSecurityPage1270({
+		passkeys: [{ id: "pk-a", name: "Key A", type: "passkey", devices: "Chrome · Linux" }],
+	});
+	const hint = page.dom.byId.get("recovery-stepup-hint");
+	assert.equal(hint.classList.contains("hidden"), true, "正常账号的恢复码区块不常驻规则说明");
+	assert.equal((hint.textContent || "").trim(), "");
+	assert.match(page.source.split("<script>")[0], /id="recovery-stepup-hint" class="field-hint hidden"><\/p>/, "静态标记默认隐藏且不带规则文案");
+	const rows = page.dom.byId.get("passkey-list").children;
+	assert.equal(rows.length, 1);
+	const badges = b2Find(rows[0], (n) => /(?:^|\s)badge(?:\s|$)/.test(String(n.getAttribute?.("class") || n.className || "")));
+	assert.deepEqual(badges, [], "每行不再渲染服务端恒为 passkey 的英文徽章");
+	assert.doesNotMatch(b2Text(rows[0]), /passkey/i, "type:passkey 不得再漏到行文本");
+	assert.equal(page.removeBtn().disabled, false, "账号有 Passkey 时移除密码可用");
+	assert.equal(page.removeHint().classList.contains("hidden"), true);
+});
+
+test("#1270 security 页：锁定态只用平实文案，状态读取失败保持锁定禁用与说明", async () => {
+	const page = await bootSecurityPage1270({
+		passkeys: [],
+		pwd: { hasPassword: true, updatedAt: 1700000000, bootstrapOnly: true },
+	});
+	const hint = page.dom.byId.get("recovery-stepup-hint");
+	assert.equal(hint.classList.contains("hidden"), false);
+	assert.match(hint.textContent, /不能重新生成恢复码/);
+	assert.doesNotMatch(hint.textContent, /重签|自举|运维|bootstrap_only/);
+	for (const id of ["passkey-add-btn", "enroll-entry-btn", "recovery-regen-btn"]) {
+		assert.equal(page.dom.byId.get(id).disabled, true, id + " 在锁定态被禁用");
+	}
+	const emptyAdd = () => b2Find(page.dom.byId.get("passkey-list"), (n) => n.getAttribute && n.getAttribute("id") === "passkey-add-empty")[0];
+	await page.refresh();
+	assert.ok(emptyAdd(), "空态添加按钮已渲染");
+	assert.equal(emptyAdd().hasAttribute("disabled"), true, "passkey-add-empty 在锁定态被禁用");
+	page.state.failPwd = true;
+	await page.refresh();
+	assert.equal(hint.classList.contains("hidden"), false, "状态读取失败后保留上一轮锁定说明");
+	assert.match(hint.textContent, /不能重新生成恢复码/);
+	for (const id of ["passkey-add-btn", "enroll-entry-btn", "recovery-regen-btn"]) {
+		assert.equal(page.dom.byId.get(id).disabled, true, id + " 在状态读取失败后保持禁用");
+	}
+	assert.equal(emptyAdd().hasAttribute("disabled"), true, "状态读取失败后 passkey-add-empty 保持禁用");
+	page.state.failPwd = false;
+	await page.refresh();
+	assert.equal(hint.classList.contains("hidden"), false, "恢复成功后重新显示锁定提示");
+	assert.equal(page.dom.byId.get("recovery-regen-btn").disabled, true);
+});
+
+test("#1270 security 页：bootstrapOnly 纯密码账号不显示矛盾的「先添加 Passkey」移除指引", async () => {
+	const page = await bootSecurityPage1270({
+		passkeys: [],
+		pwd: { hasPassword: true, updatedAt: 1700000000, bootstrapOnly: true },
+	});
+	const hint = page.dom.byId.get("recovery-stepup-hint");
+	assert.match(hint.textContent, /不能重新生成恢复码/);
+	assert.equal(page.dom.byId.get("passkey-add-btn").disabled, true);
+	assert.equal(page.removeBtn().classList.contains("hidden"), true, "bootstrapOnly 无 Passkey 时隐藏移除密码入口");
+	assert.equal(page.removeBtn().disabled, true);
+	assert.equal(page.removeHint().classList.contains("hidden"), true);
+	assert.doesNotMatch(page.removeHint().textContent || "", /先添加 Passkey/);
+});
+
+test("#1270 security 页：Passkey 首轮结果落地前不显示「先添加 Passkey」判定", async () => {
+	const page = await bootSecurityPage1270({ passkeys: [], deferPasskeys: true });
+	assert.equal(page.removeBtn().classList.contains("hidden"), true, "Passkey 尚未返回时不展示移除入口");
+	assert.equal(page.removeHint().classList.contains("hidden"), true);
+	assert.doesNotMatch(page.removeHint().textContent || "", /先添加 Passkey/);
+	await page.releasePasskeys();
+	assert.equal(page.removeBtn().classList.contains("hidden"), false);
+	assert.equal(page.removeBtn().disabled, true);
+	assert.match(page.removeHint().textContent, /先添加 Passkey 才能移除密码/);
+});
+
+test("#1270 security 页：Passkey 加载失败禁用移除密码并提示离线，恢复后重算", async () => {
+	const page = await bootSecurityPage1270({
+		passkeys: [{ id: "pk-a", name: "Key A", type: "passkey" }],
+		failPasskeys: true,
+	});
+	assert.equal(page.removeBtn().classList.contains("hidden"), false);
+	assert.equal(page.removeBtn().disabled, true, "Passkey 加载失败时禁用移除密码");
+	assert.equal(page.removeHint().classList.contains("hidden"), false);
+	assert.match(page.removeHint().textContent, /连不上服务端/);
+	assert.equal(page.removeBtn().title, page.removeHint().textContent);
+	page.state.failPasskeys = false;
+	await page.refresh();
+	assert.equal(page.removeBtn().disabled, false, "Passkey 恢复后重新计算为可移除");
+	assert.equal(page.removeHint().classList.contains("hidden"), true);
+});
+
+test("#1270 security 页：新增 Passkey 后移除密码从禁用恢复可用", async () => {
+	const page = await bootSecurityPage1270({ passkeys: [] });
+	assert.equal(page.removeBtn().disabled, true);
+	assert.match(page.removeHint().textContent, /先添加 Passkey 才能移除密码/);
+	page.sandbox.atob = (s) => Buffer.from(s, "base64").toString("binary");
+	page.sandbox.btoa = (s) => Buffer.from(s, "binary").toString("base64");
+	page.sandbox.PublicKeyCredential = function () {};
+	page.sandbox.navigator.credentials = {
+		create: async () => ({
+			id: "cred-new",
+			rawId: new Uint8Array([1, 2, 3]).buffer,
+			type: "public-key",
+			response: {
+				clientDataJSON: new Uint8Array([1, 2, 3]).buffer,
+				attestationObject: new Uint8Array([1, 2, 3]).buffer,
+			},
+		}),
+	};
+	const answers = ["New Key", "Password123"];
+	page.A.promptInput = async () => answers.shift();
+	await vm.runInContext("addPasskey()", page.ctx);
+	await page.settle();
+	assert.equal(page.state.passkeys.length, 1, "注册请求把新 Passkey 写入服务端状态");
+	assert.equal(page.removeBtn().disabled, false, "新增 Passkey 后移除密码恢复可用");
+	assert.equal(page.removeHint().classList.contains("hidden"), true);
+});
+
+test("#1270 security 页：无 Passkey 时移除密码从入口就禁用并给行内说明，删光 Passkey 后同步", async () => {
+	const empty = await bootSecurityPage1270({ passkeys: [] });
+	assert.equal(empty.removeBtn().classList.contains("hidden"), false, "有密码时展示移除密码入口");
+	assert.equal(empty.removeBtn().disabled, true, "0 Passkey 时移除密码从入口即禁用");
+	assert.equal(empty.removeHint().classList.contains("hidden"), false);
+	assert.match(empty.removeHint().textContent, /先添加 Passkey 才能移除密码/);
+	assert.equal(empty.removeBtn().title, empty.removeHint().textContent);
+	let opened = 0;
+	empty.A.openModal = () => { opened += 1; };
+	await empty.removeBtn().fire("click");
+	assert.equal(opened, 0, "被禁用的移除密码按钮点不开弹层");
+
+	const one = await bootSecurityPage1270({
+		passkeys: [{ id: "pk-only", name: "Only", type: "passkey" }],
+	});
+	assert.equal(one.removeBtn().disabled, false, "有 Passkey 时可移除密码");
+	const del = b2Find(one.dom.byId.get("passkey-list").children[0], (n) => n.getAttribute && n.getAttribute("data-act") === "delete")[0];
+	assert.ok(del, "行内有删除按钮");
+	await del.fire("click");
+	await one.settle();
+	assert.equal(b2Find(one.dom.byId.get("passkey-list"), (n) => n.getAttribute && n.getAttribute("data-uid")).length, 0);
+	assert.equal(one.removeBtn().disabled, true, "删掉最后一个 Passkey 后移除密码同步禁用");
+	assert.equal(one.removeHint().classList.contains("hidden"), false);
+	assert.match(one.removeHint().textContent, /先添加 Passkey 才能移除密码/);
+});
+
+test("#1270 四语言安全页文案去掉内部术语，恢复码规则文案已删除", () => {
+	const banned = /重签|自举|运维|users\.bootstrap_only|bootstrap flag|autoarranque|自己ブートストラップ|運用担当|operator/i;
+	for (const lang of LANGS) {
+		const file = path.join(ROOT, "web-src/locales", lang + ".yaml");
+		const { entries } = parseLocale(readFileSync(file, "utf8"), file);
+		assert.equal(entries.has("security.recovery.stepup_requirement"), false, lang + ": 常驻规则文案已删除");
+		assert.equal(entries.has("security.recovery.stepup_requirement_have"), false, lang + ": 常驻规则文案已删除");
+		assert.equal(entries.has("security.credential"), false, lang + ": 恒为 passkey 徽章的文案已删除");
+		const need = entries.get("security.password.remove_needs_passkey");
+		assert.ok(need && need.value.trim(), lang + ": 移除密码需要 Passkey 的行内说明必须存在");
+		const confirm = entries.get("security.password.confirm.remove");
+		assert.ok(confirm && !/恢复码|recovery code|リカバリーコード|código de recuperación/i.test(confirm.value), lang + ": 移除密码确认不再承诺恢复码可用");
+		for (const [key, entry] of entries) {
+			if (!key.startsWith("security.recovery.") && !key.startsWith("security.password.")) continue;
+			assert.doesNotMatch(entry.value, banned, lang + " " + key + ": " + entry.value);
+		}
+	}
 });
 
 test("#1059 trace 的「N 次尝试」弹层走共享 modal：打开暂停自动刷新、关闭恢复、刷新不留旧数据", async () => {

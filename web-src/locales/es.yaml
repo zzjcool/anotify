@@ -692,6 +692,7 @@ security:
     set_button: Configurar contraseña
     change_button: Cambiar contraseña
     remove_button: Eliminar contraseña
+    remove_needs_passkey: Añade un Passkey antes de eliminar la contraseña
     modal:
       set_title: Configurar una contraseña
       change_title: Cambiar la contraseña
@@ -712,7 +713,7 @@ security:
       removed: Contraseña eliminada
       failed: 'Error: {msg}'
     confirm:
-      remove: Si la eliminas solo podrás entrar con Passkey o con un código de recuperación. ¿Continuar?
+      remove: Si la eliminas solo podrás entrar con Passkey. ¿Continuar?
   session:
     title: Sesiones de acceso
     count: ' sesiones activas'
@@ -729,15 +730,13 @@ security:
     hint_plaintext: Copia y guarda ahora · al salir o actualizar solo verás la cantidad restante
     confirm_regen: Regenerar anula de inmediato todos los códigos antiguos. ¿Continuar?
     stepup_password_title: 'Confirma que eres tú'
-    stepup_password_body: 'Regenerar invalida todos los códigos anteriores. Introduce tu contraseña actual para continuar.'
+    stepup_password_body: 'Regenerar requiere verificar tu identidad primero. Introduce tu contraseña actual; todos los códigos anteriores dejarán de funcionar.'
     stepup_continue: 'Continuar'
     stepup_no_passkey: 'Este navegador no admite Passkey, así que no se puede verificar tu identidad otra vez. Configura antes una contraseña.'
     stepup_no_passkey_setting: 'Este navegador no admite Passkey y la cuenta ya tiene una Passkey, así que no se puede verificar tu identidad para configurar la contraseña. Usa un navegador compatible con Passkey o el dispositivo donde está registrada.'
     stepup_failed: 'No se pudo verificar tu identidad: {msg}'
-    stepup_requirement: 'Regenerar pide verificar de nuevo (contraseña actual o Passkey), y esa credencial debe ser anterior a este inicio de sesión: una contraseña puesta o una Passkey añadida en esta sesión no cuenta, así que cierra sesión y vuelve a entrar. Una cuenta sin ninguna de las dos no puede regenerar: poner ahora una contraseña solo te deja entrar más adelante, no restaura la regeneración (ese autoarranque marca la cuenta). Guarda ya tus códigos actuales en un lugar seguro: si se agotan, no podrás volver a entrar.'
-    stepup_requirement_have: 'Regenerar pide verificar de nuevo tu identidad (contraseña actual o Passkey). Esa credencial debe ser anterior a este inicio de sesión, así que si la pusiste o añadiste en esta sesión, cierra sesión y vuelve a entrar.'
-    stepup_requirement_bootstrapped: 'La credencial de acceso de esta cuenta se creó solo a partir de la sesión (antes no tenía contraseña ni Passkey): no se pueden regenerar los códigos de recuperación, y añadir una Passkey o aprobar un dispositivo nuevo también se rechaza; volver a iniciar sesión no lo cambia. Guarda los códigos que tengas: para recuperar estas acciones, un operador debe borrar la marca de autoarranque de la cuenta (users.bootstrap_only).'
-    stepup_no_credential: 'Esta cuenta no tiene contraseña ni Passkey, así que los códigos no se pueden regenerar. Inicia sesión con un código de recuperación y configura una contraseña para poder entrar cuando los códigos se agoten; esto no restaura la regeneración: un operador debe borrar la marca de autoarranque.'
+    stepup_requirement_bootstrapped: 'Esta cuenta no puede regenerar códigos de recuperación, añadir un Passkey ni aprobar un dispositivo nuevo en este momento. Guarda tus códigos actuales en un lugar seguro.'
+    stepup_no_credential: 'Esta cuenta no tiene contraseña ni Passkey, así que no se pueden regenerar los códigos de recuperación. Inicia sesión con un código existente y configura una contraseña para poder entrar cuando se agoten.'
     toast_regen: Nuevos códigos generados — guárdalos ahora
     toast_regen_failed: No se pudo generar. Inténtalo de nuevo.
     toast_status_failed: No se pudo cargar el estado de los códigos
@@ -752,7 +751,6 @@ security:
     nudge_dismiss: Entendido
   unnamed_passkey: Passkey sin nombre
   unknown_device: Dispositivo desconocido
-  credential: Credencial
   current_session: Sesión actual
   revoke_others: Cerrar sesión en otros dispositivos
   revoking_others: Cerrando sesión…
@@ -2862,6 +2860,12 @@ namespaces:
     col_deployments: "Despliegues"
     col_created: "Creado"
     create: "Nuevo espacio de nombres"
+    rename: "Cambiar nombre"
+    rename_title: "Cambiar el nombre del espacio de nombres {name}"
+    rename_label: "Nombre visible"
+    rename_empty: "El nombre visible no puede estar vacío."
+    rename_save: "Guardar"
+    renamed: "Nombre visible actualizado: {name}"
     delete: "Eliminar"
     delete_title: "¿Eliminar el espacio de nombres {name}?"
     delete_body: "No se puede deshacer; lo que hay dentro del espacio desaparece con él."
@@ -2883,6 +2887,13 @@ namespace:
   v4:
     title: "Espacio de nombres"
     back: "Volver a espacios de nombres"
+    rename: "Cambiar nombre"
+    display_name: "Nombre visible"
+    rename_title: "Cambiar el nombre del espacio de nombres {name}"
+    rename_label: "Nombre visible"
+    rename_empty: "El nombre visible no puede estar vacío."
+    rename_save: "Guardar"
+    renamed: "Nombre visible actualizado: {name}"
     scope_label: "Espacio de nombres"
     count_capabilities: "Capacidades"
     count_nodes: "Nodos"
@@ -2911,6 +2922,8 @@ namespace:
     context_namespace: "Contexto del espacio"
     pick_node: "Elija un nodo para ver sus vars efectivas en este espacio."
     no_nodes: "Todavía no hay nodos."
+    no_serving_nodes: "Todavía no hay nodos que sirvan este espacio de nombres."
+    no_serving_nodes_link: "Configurar la autorización en la página de Nodos"
     no_param: "Falta el parámetro name: entre desde la lista de espacios."
     not_found: "El espacio de nombres no existe (o fue eliminado)."
 release:

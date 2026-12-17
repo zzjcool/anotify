@@ -692,6 +692,7 @@ security:
     set_button: パスワードを設定
     change_button: パスワードを変更
     remove_button: パスワードを削除
+    remove_needs_passkey: パスワードを削除する前に Passkey を追加してください
     modal:
       set_title: パスワードを設定
       change_title: パスワードを変更
@@ -712,7 +713,7 @@ security:
       removed: パスワードを削除しました
       failed: 操作に失敗：{msg}
     confirm:
-      remove: 削除すると Passkey かリカバリーコードでしかログインできなくなります。続行しますか？
+      remove: 削除すると Passkey でしかログインできなくなります。続行しますか？
   session:
     title: ログインセッション
     count: 件のアクティブなセッション
@@ -729,15 +730,13 @@ security:
     hint_plaintext: 今すぐコピーして保存 · 離れるか再読み込みすると残数のみ表示されます
     confirm_regen: 再生成すると古いリカバリーコードはすべて直ちに無効になります。続行しますか？
     stepup_password_title: '本人確認'
-    stepup_password_body: '再生成すると古いコードはすべて無効になります。現在のパスワードを入力してください。'
+    stepup_password_body: '再生成の前に本人確認が必要です。現在のパスワードを入力してください。古いコードはすべて無効になります。'
     stepup_continue: '続行'
     stepup_no_passkey: 'このブラウザは Passkey に対応していないため、本人確認をやり直せません。先にパスワードを設定してください。'
     stepup_no_passkey_setting: 'このブラウザは Passkey に対応しておらず、アカウントにはすでに Passkey があります。本人確認ができないためパスワードを設定できません。Passkey に対応したブラウザ、または Passkey を登録した端末で操作してください。'
     stepup_failed: '本人確認に失敗しました：{msg}'
-    stepup_requirement: '再生成には本人確認（現在のパスワードまたは Passkey）が必要で、その資格情報は今回のログインより前に存在する必要があります。今回のログイン後に設定したパスワードや追加した Passkey は使えないため、一度ログアウトして再ログインしてください。どちらも無いアカウントは再生成できません — いまパスワードを設定しても「以後ログインできる」だけで、再生成は回復しません（この自己ブートストラップがアカウントに印を付けます）。今のコードを安全な場所に保管してください。使い切ると二度とログインできません。'
-    stepup_requirement_have: '再生成の前に本人確認（現在のパスワードまたは Passkey）が必要です。資格情報は今回のログインより前に存在する必要があるため、今回のログイン後に設定・追加した場合は一度ログアウトして再ログインしてください。'
-    stepup_requirement_bootstrapped: 'このアカウントのログイン資格情報はセッションだけから自己ブートストラップされたものです（それ以前はパスワードも Passkey もありませんでした）。そのためリカバリーコードの再生成はできず、Passkey の追加と新しい端末の承認も拒否されます。再ログインしても解除されません。現在のコードは保管してください。これらを復旧するには、運用担当者がこのアカウントの自己ブートストラップ印（users.bootstrap_only）を解除する必要があります。'
-    stepup_no_credential: 'このアカウントにはパスワードも Passkey も無いため、リカバリーコードを再生成できません。既存のコードでログインしてパスワードを設定してください（コードを使い切ってもログインできるようにするため）。再生成は回復しません — 運用担当者が自己ブートストラップ印を解除する必要があります。'
+    stepup_requirement_bootstrapped: 'このアカウントでは現在、リカバリーコードの再生成、Passkey の追加、新しい端末の承認ができません。既存のコードを安全に保管してください。'
+    stepup_no_credential: 'このアカウントにはパスワードも Passkey もないため、リカバリーコードを再生成できません。既存のコードでログインしてパスワードを設定し、コードを使い切ってもログインできるようにしてください。'
     toast_regen: 新しいリカバリーコードを生成しました。今すぐ保存してください
     toast_regen_failed: 生成に失敗しました。もう一度お試しください
     toast_status_failed: リカバリーコードの状態を読み込めません
@@ -752,7 +751,6 @@ security:
     nudge_dismiss: 了解
   unnamed_passkey: 名前なし Passkey
   unknown_device: 不明なデバイス
-  credential: 資格情報
   current_session: 現在のセッション
   revoke_others: 他のすべてのデバイスからサインアウト
   revoking_others: サインアウト中…
@@ -2862,6 +2860,12 @@ namespaces:
     col_deployments: "デプロイ"
     col_created: "作成日時"
     create: "ネームスペースを作成"
+    rename: "名前を変更"
+    rename_title: "ネームスペース {name} の名前を変更"
+    rename_label: "表示名"
+    rename_empty: "表示名は空にできません。"
+    rename_save: "保存"
+    renamed: "表示名を更新しました：{name}"
     delete: "削除"
     delete_title: "ネームスペース {name} を削除しますか？"
     delete_body: "元に戻せません。ネームスペース内のものも一緒に消えます。"
@@ -2883,6 +2887,13 @@ namespace:
   v4:
     title: "ネームスペース"
     back: "ネームスペース一覧へ"
+    rename: "名前を変更"
+    display_name: "表示名"
+    rename_title: "ネームスペース {name} の名前を変更"
+    rename_label: "表示名"
+    rename_empty: "表示名は空にできません。"
+    rename_save: "保存"
+    renamed: "表示名を更新しました：{name}"
     scope_label: "ネームスペース"
     count_capabilities: "能力"
     count_nodes: "ノード"
@@ -2911,6 +2922,8 @@ namespace:
     context_namespace: "ネームスペースのコンテキスト"
     pick_node: "ノードを選ぶと、このネームスペースでの有効変数が表示されます。"
     no_nodes: "ノードがまだありません。"
+    no_serving_nodes: "このネームスペースにサービスするノードはまだありません。"
+    no_serving_nodes_link: "ノードページで承認を設定"
     no_param: "name パラメータがありません：ネームスペース一覧から入ってください。"
     not_found: "ネームスペースが存在しません（または削除済み）。"
 release:
