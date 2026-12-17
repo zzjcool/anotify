@@ -406,6 +406,17 @@ task:
     pending_unknown: "現在このバージョンを実行できるノードがありません。"
     pending_next: "能力の詳細を開いてデプロイ"
     pending_hint: "このバージョンがデプロイされると、次の配信ラウンドでこのタスクが実行されます。"
+    pending_waiting_title: "待機中 · 待っています"
+    pending_next_nodes: "オンラインノードを見る"
+    pending_next_logs: "前回の実行ログを見る"
+    pending_waiting_hint: "条件が満たされると自動で配信されます。手動で再試行する必要はありません。"
+    waiting_reason_label: "待機理由"
+    next_attempt_label: "次回試行"
+    lease_expires_label: "リース期限"
+    node_label: "ノード"
+    parent_task_label: "親タスク"
+    tail_lines_label: "末尾ログ行数"
+    since_seconds_label: "直近の秒数"
     waiting_reason:
       waiting_for_slot: 利用可能なノードに空きスロットがない
       retry_backoff: 前回の失敗後にバックオフ中
@@ -1592,6 +1603,37 @@ code:
     ok: 正常
     blocked: ブロック
     disabled: 無効
+  reclaim_reason:
+    result: タスクが結果を返却
+    cancel_ack: キャンセル確認でプロセス回収済み
+    node_instance_idle: ノードインスタンスが空き
+    node_report: ノードが回収済みを報告
+    lease_abandon: リース期限切れで回収
+    sweep_converge: 巡回収束で回収
+    node_lost_execution: ノードがこの実行を保持していない
+    node_slot_accept: スロットが新しい実行に引き渡された
+    superseded_result: 新しい試行の結果に置き換え
+    manual_reclaim: 運用者が手動で回収
+  task_reason:
+    timeout: 実行がタイムアウト
+    no_progress: 長時間進捗なし
+    script_failed: スクリプト実行失敗
+    files_escape: ファイルが作業ディレクトリ外へ逸脱
+    workdir_unavailable: 作業ディレクトリ利用不可
+    home_unavailable: ホームディレクトリ利用不可
+    missing_requirement: 実行条件が不足
+    artifact_export_invalid: 成果物の出力先が不正
+    max_attempts_exceeded: 再試行回数の上限に到達
+    lease_expired: リース期限切れ
+    infra_transient: 基盤の一時障害
+    downstream_missing: 下流能力が存在しない
+    cancelled_by_user: ユーザーが取消
+    abandoned_by_user: ユーザーが放棄
+    stale_config: ノード設定が古い
+    slot_unavailable: ノードのスロットが利用不可
+    dispatch_unreachable: ノードへ配信できない
+    resume_precheck_failed: 再開前チェックに失敗
+    artifact_upload_failed: 成果物のアップロード失敗
 prune:
   no_target: 'ソースにターゲットがない'
   event_schema: 'イベントのペイロードがソースの宣言した契約に適合していません'
