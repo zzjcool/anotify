@@ -3024,7 +3024,7 @@ release:
   loading: 正在读取…
   release_word: 安装
   params_full: 参数摘要
-  copy_digest: 复制完整摘要
+  copy_digest: 复制参数摘要
   copy_install_id: 复制安装 ID
   installed_at: 最近安装
   current_badge: "当前"
@@ -3037,25 +3037,28 @@ release:
   no_objects: 这一份安装还没有装出任何对象。
   receipt: 最近一次安装的回执
   no_receipt: 没有可读的安装回执。
+  receipt_summary: "本次安装：新建 {created} 个对象 · 复用 {reused} 个 · 升级 {upgraded} 个"
+  receipt_details: "详情（原始数据）"
   dependencies: 外部依赖
   no_dependencies: 没有外部依赖。
-  group_current: '第 {n} 组参数'
-  attempts: '装了 {n} 次'
+  group_current: '第 {n} 套参数'
+  attempts: '安装 {n} 次'
   yaml_title: 安装 YAML
   yaml_empty: 这一份安装没有对象可导出。
   yaml_failed: 导出失败
   as_current: 当前生效
   as_installed: 安装时
-  as_no_snapshot: 这一份安装没有留下快照，只能看当前生效的版本。
+  as_no_snapshot: 这一份安装没有留下安装记录，只能看当前生效的版本。
   as_current_gone: "安装已卸载，没有「当前生效」的版本可看。"
   uninstall: 卸载这次安装
-  uninstall_confirm: '卸载安装「{release}」：删掉它装出的能力与源，回执保留。'
+  uninstall_confirm: '卸载安装「{release}」：删掉它装出的能力与源，安装回执保留。'
   uninstalled_done: '已卸载「{release}」'
-  undo_restored: '已按快照恢复「{release}」'
+  uninstalled_no_record: '已卸载「{release}」；没有可恢复的安装记录。'
+  undo_restored: '已从安装记录恢复「{release}」'
   undo_restore_failed: '恢复失败：{msg}'
   uninstalled: 已卸载
-  uninstalled_notice: "这份安装已于 {at} 卸载，对象已删除；下面是安装时的快照。"
-  objects_gone: "对象已删除（安装已于 {at} 卸载）。YAML 的「安装时」可以导出当时的快照。"
+  uninstalled_notice: "这份安装已于 {at} 卸载，对象已删除；下面是安装记录。"
+  objects_gone: "对象已删除（安装已于 {at} 卸载）。YAML 的「安装时」可以导出当时的安装记录。"
   gone_title: 这份安装不存在
   gone_hint: '它从未装过，或所属的预案已被删除。'
   gone_back: 返回预案详情
@@ -3064,19 +3067,18 @@ release:
   missing_back: 返回预案列表
   missing_target: 链接里缺少预案名或安装名。
   invalid_detail: 服务端没有返回有效的安装详情。
-  restore: 按快照重装
-  restore_confirm_title: 按快照重装这次安装
-  restore_confirm_body: "将按快照重建这些能力：{caps}。涉及的源 {sources} 个。"
-  restore_confirm_note: "源也会重建：按快照里的包版本和这次安装的值重新渲染，重建不出来时才会被拒绝（409）。"
-  restore_confirm_ok: 按快照重装
+  restore: 从安装记录恢复
+  restore_confirm_title: 从安装记录恢复这次安装
+  restore_confirm_body: "将从安装记录恢复这些能力：{caps}。涉及的源 {sources} 个。"
+  restore_confirm_note: "源也会恢复：按安装记录里的包版本和这次安装的值重新渲染，恢复不了时才会被拒绝（409）。"
+  restore_confirm_ok: 从安装记录恢复
   restore_list_sep: 、
   restore_more: "…等 {n} 个"
-  restore_no_snapshot: 这次安装没有留下快照，无法按快照重装。
-  restore_already_installed: 这个安装还在生效中，不需要重装。
-  restore_pinned_gone: 快照里的能力版本已被删除，无法重装。
-  restore_pin_missing_source: 这个源无法按快照里的包版本重建，请先建好这个源再重装。
-  restore_conflict: 同名同版本的能力已存在，内容却与快照不同，无法重装。
-
+  restore_no_snapshot: 这次安装没有留下安装记录，无法恢复。
+  restore_already_installed: 这个安装还在生效中，不需要恢复。
+  restore_pinned_gone: 安装记录里的能力版本已被删除，无法恢复。
+  restore_pin_missing_source: 这个源无法按安装记录里的包版本重建，请先建好这个源再恢复。
+  restore_conflict: 同名同版本的能力已存在，内容却与安装记录不同，无法恢复。
 site:
   notfound:
     title: 这个页面不存在
