@@ -11,6 +11,7 @@ common:
   server_error: 'error del servidor HTTP {code}'
   request_rejected: 'solicitud rechazada HTTP {code}'
   request_failed: 'la solicitud falló'
+  invalid_json: 'No es JSON válido: {msg}'
   truncated: Solo se muestran las primeras {n}; el total es mayor
   aux_failed: 'No se pudo cargar ({reason})'
   save_failed_fields: 'No se pudo guardar: hay que corregir {n} campos'
@@ -31,6 +32,7 @@ common:
       server: Error del servidor
       offline: No se puede contactar al servidor
       failed: La solicitud falló
+      local: Entrada no válida
     hint:
       unauthorized: La sesión terminó. Inicia sesión de nuevo y volverás a esta página.
       forbidden: Es un tema de permisos, no un fallo. Pide al propietario del espacio de nombres para recursos dentro de él, o al administrador para ajustes del hub.
@@ -43,6 +45,7 @@ common:
       server: No es por lo que hiciste. Reintenta en unos segundos; si sigue fallando, envía los detalles al administrador.
       offline: Revisa la red o si el proceso del servidor está en marcha, y reintenta.
       failed: Inténtalo más tarde; si sigue fallando, envía los detalles al administrador.
+      local: Revisa los datos introducidos e inténtalo de nuevo.
     go_login: Iniciar sesión
     back_to_list: Volver a la lista
     reload: Recargar
@@ -2626,6 +2629,12 @@ pb:
     yaml_empty: "Esta instalación no tiene objetos que mostrar"
     yaml_load_failed: "No se pudo cargar el YAML"
     raw_missing: 'Faltan los archivos originales del playbook (se requiere playbook.yaml); no se puede guardar el resumen como plantilla.'
+    file_map_invalid: "El conjunto de archivos debe ser un objeto JSON que asigne rutas a texto original."
+    file_map_values: "Cada valor del conjunto de archivos debe ser una cadena de texto."
+    playbook_yaml_required: "Falta playbook.yaml en el conjunto de archivos."
+    playbook_yaml_empty: "playbook.yaml no puede estar vacío."
+    import_file_missing: "Elija un archivo JSON del conjunto completo de archivos para importar."
+    import_file_read_failed: "No se pudo leer el archivo seleccionado; vuelva a elegirlo e inténtelo de nuevo."
     missing_id: "Falta el nombre del playbook."
     invalid_path: "Ruta inválida o duplicada; use una ruta relativa."
     entry_required: "playbook.yaml es la entrada obligatoria y no se puede quitar."

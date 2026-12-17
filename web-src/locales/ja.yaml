@@ -11,6 +11,7 @@ common:
   server_error: 'サーバーエラー HTTP {code}'
   request_rejected: 'リクエスト拒否 HTTP {code}'
   request_failed: 'リクエスト失敗'
+  invalid_json: '正しい JSON ではありません：{msg}'
   truncated: 先頭 {n} 件のみ表示しています（実際の件数はもっと多い）
   aux_failed: '取得できませんでした（{reason}）'
   save_failed_fields: '保存できませんでした：{n} か所の修正が必要です'
@@ -31,6 +32,7 @@ common:
       server: サーバーエラー
       offline: サーバーに接続できません
       failed: リクエストに失敗しました
+      local: 入力に誤りがあります
     hint:
       unauthorized: セッションが切れました。再度ログインするとこのページに戻ります。
       forbidden: 権限の問題で、故障ではありません。名前空間内のリソースは名前空間の所有者へ、このハブの設定は管理者へお問い合わせください。
@@ -43,6 +45,7 @@ common:
       server: 操作の問題ではありません。数秒後に再試行し、直らない場合は詳細を管理者へ送ってください。
       offline: ネットワークかサーバープロセスを確認してから再試行してください。
       failed: 後でもう一度お試しください。直らない場合は詳細を管理者へ送ってください。
+      local: 入力内容を確認してからやり直してください。
     go_login: ログインへ
     back_to_list: 一覧へ戻る
     reload: 再読み込み
@@ -2626,6 +2629,12 @@ pb:
     yaml_empty: "このインストールに表示できるオブジェクトはありません"
     yaml_load_failed: "YAML の読み込みに失敗しました"
     raw_missing: '元のプレイブックファイル（playbook.yaml を含む）がありません。要約をテンプレートとして保存できません。'
+    file_map_invalid: "完全なファイルセットはパスから原文への JSON オブジェクトである必要があります。"
+    file_map_values: "ファイルセット内の各ファイル内容は文字列である必要があります。"
+    playbook_yaml_required: "ファイルセットに playbook.yaml がありません。"
+    playbook_yaml_empty: "playbook.yaml は空にできません。"
+    import_file_missing: "インポートする完全なファイルセットの JSON ファイルを選択してください。"
+    import_file_read_failed: "選択したファイルを読み込めませんでした。もう一度選択してください。"
     missing_id: "プレイブック slug がありません。"
     invalid_path: "無効または重複したパス。プレイブック内の相対パスを使用してください。"
     entry_required: "playbook.yaml は必須入口で削除できません。"
