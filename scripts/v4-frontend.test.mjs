@@ -15566,6 +15566,163 @@ test("#1279 capability YAML modal ships an insertable minimal example and a hint
   assert.equal(unloadWarns(run), false, "创建成功后刷新不拦");
 });
 
+test("#1289 docs and playbook import UX ship a minimal playbook.yaml guide, real labels, slug hints and an insertable starter", async () => {
+  const docs = readFileSync(path.join(ROOT, "web-src/pages/docs.html"), "utf8");
+  assert.match(docs, /<section id="playbooks" class="doc-anchor doc-sec reveal visible">/);
+  assert.equal((docs.match(/href="#playbooks"/g) || []).length, 2, "桌面与窄屏目录都要有编写预案入口");
+  assert.match(docs, /\{\{tHTML "docs\.playbooks\.fields\.name"\}\}/, "字段说明带内联标记，必须走 tHTML");
+  const docsSampleMatch = /<pre class="code-body">([\s\S]*?)<\/pre>/.exec(docs.slice(docs.indexOf('id="playbooks"'), docs.indexOf('id="design-notes"')));
+  assert.ok(docsSampleMatch, "文档必须包含 playbook.yaml 最小示例");
+  const docsSample = docsSampleMatch[1];
+  assert.match(docsSample, /^apiVersion: anotify\/v1$/m);
+  assert.match(docsSample, /^kind: Playbook$/m);
+  assert.match(docsSample, /^metadata:\n  name: hello-playbook$/m);
+  assert.match(docsSample, /^spec:\n  values:/m);
+  assert.match(docsSample, /^  capabilities: \[\]$/m);
+  assert.match(docsSample, /^  sources: \[\]$/m);
+
+  const listHtml = readFileSync(path.join(ROOT, "web-src/pages/playbooks.html"), "utf8");
+  assert.match(listHtml, /<label id="pb-upload-files-label" for="pb-upload-files" class="field-label">/);
+  assert.match(listHtml, /<label id="pb-upload-directory-label" for="pb-upload-directory" class="field-label">/);
+  assert.doesNotMatch(listHtml, /<span id="pb-upload-(?:files|directory)-label"/);
+  assert.match(listHtml, /id="pb-input-name"[^>]*placeholder="my-playbook"/);
+  assert.match(listHtml, /<p id="pb-input-name-hint" class="field-hint">\{\{t "pb\.v4\.slug_hint"\}\}<\/p>/);
+  assert.match(listHtml, /id="pb-import-sample"[\s\S]*?id="pb-import-sample-body"[\s\S]*?id="pb-import-sample-fill"/);
+  assert.match(listHtml, /id="pb-import-docs" href="docs\.html#playbooks"/);
+  const listSampleMatch = /<pre id="pb-import-sample-body"[^>]*>([\s\S]*?)<\/pre>/.exec(listHtml);
+  assert.ok(listSampleMatch, "导入弹层必须带 starter 示例正文");
+  const listSample = listSampleMatch[1].trim();
+  assert.match(listSample, /^apiVersion: anotify\/v1$/m);
+  assert.match(listSample, /^kind: Playbook$/m);
+  assert.match(listSample, /^  capabilities: \[\]$/m);
+  assert.match(listSample, /^  sources: \[\]$/m);
+  assert.equal(docsSample.trim(), listSample, "docs.html 与 playbooks.html 的最小示例必须逐字一致");
+  assert.match(listHtml, /<details class="pb-sample" id="pb-import-advanced">/);
+  assert.match(listHtml, /id="pb-input-files"[^>]*placeholder="\{\}"/);
+  assert.doesNotMatch(listHtml, /<textarea id="pb-input-files"[^>]*>\{\}<\/textarea>/, "文件集 JSON 不默认预填 {}");
+
+  const releaseHtml = readFileSync(path.join(ROOT, "web-src/pages/release.html"), "utf8");
+  assert.match(releaseHtml, /id="rd-docs" href="docs\.html#playbooks"/);
+
+  const detailHtml = readFileSync(path.join(ROOT, "web-src/pages/playbook.html"), "utf8");
+  assert.match(detailHtml, /id="pb-docs-link" href="docs\.html#playbooks"/);
+  assert.match(detailHtml, /id="pb-template-docs" href="docs\.html#playbooks"/);
+  assert.match(detailHtml, /<label id="pb-import-map-label" for="pb-import-map" class="field-label">/);
+  assert.doesNotMatch(detailHtml, /<span id="pb-import-map-label"/);
+
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), "utf8"), lang).entries;
+    for (const key of [
+      "docs.toc.playbooks", "docs.playbooks.title", "docs.playbooks.intro",
+      "docs.playbooks.minimal.title", "docs.playbooks.fields.title",
+      "docs.playbooks.fields.name", "docs.playbooks.fields.values",
+      "docs.playbooks.fields.capabilities", "docs.playbooks.fields.sources",
+      "docs.playbooks.fields.requires", "docs.playbooks.fields.files",
+      "docs.playbooks.open", "pb.v4.slug_hint", "pb.v4.docs_link",
+      "pb.v4.sample_title", "pb.v4.sample_fill", "pb.v4.file_map",
+      "pb.v4.file_map_summary", "pb.v4.invalid_json",
+    ]) {
+      const entry = entries.get(key);
+      assert.ok(entry && entry.value.trim().length > 0, `${lang} 缺 ${key}`);
+    }
+    assert.match(entries.get("pb.empty").value, /playbook|プレイブック|预案/i);
+    assert.doesNotMatch(entries.get("pb.v4.raw_missing").value, /<code|<\/code>/, `${lang} 的 raw_missing 不得带 HTML 标签`);
+    assert.doesNotMatch(entries.get("pb.v4.file_map").value, /未渲染|unrendered|sin renderizar|未展開/i, `${lang} 的 file_map 术语不得偏开发向`);
+    assert.match(entries.get("docs.playbooks.fields.capabilities").value, /\.yml/, `${lang} 的能力引用规则要包含 .yml`);
+    assert.match(entries.get("docs.playbooks.fields.capabilities").value, /playbook\.yaml/, `${lang} 的能力引用规则要点名豁免 playbook.yaml`);
+    assert.match(entries.get("docs.playbooks.fields.files").value, /\.yml/, `${lang} 的文件引用规则要包含 .yml`);
+    const docsPath = lang === "zh-CN" ? "web/docs.html" : `web/${lang}/docs.html`;
+    const rendered = readFileSync(path.join(ROOT, docsPath), "utf8");
+    assert.ok(rendered.includes('id="playbooks"'), `${lang} 生成页缺少编写预案章节`);
+    assert.ok(rendered.includes('<code class="doc-code">metadata.name</code>'), `${lang} 生成页必须把字段说明渲染成标记`);
+    assert.ok(!rendered.includes("&lt;code"), `${lang} 生成页不得把字段说明的 code 转义成裸标签`);
+    const listPath = lang === "zh-CN" ? "web/playbooks.html" : `web/${lang}/playbooks.html`;
+    const listRendered = readFileSync(path.join(ROOT, listPath), "utf8");
+    assert.ok(listRendered.includes('id="pb-import-sample"') && listRendered.includes('placeholder="my-playbook"'), `${lang} 生成页缺少导入示例或 slug 占位`);
+    assert.ok(listRendered.includes('id="pb-import-advanced"'), `${lang} 生成页缺少进阶文件集 JSON 折叠区`);
+  }
+
+  const zhDict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries].map(([k, v]) => [k, v.value]),
+  );
+  const list = await b2Page("playbooks", "?namespace=default", ({ sandbox }) => { sandbox.AnotifyI18n = zhDict; });
+  assert.equal(list.get("pb-empty").classList.contains("hidden"), false, "空库必须渲染空态");
+  const emptyText = b2Text(list.get("pb-empty"));
+  assert.ok(emptyText.includes(zhDict["pb.subtitle"]), "空态要解释预案是什么");
+  assert.ok(emptyText.includes(zhDict["pb.empty"]) && emptyText.includes("最小示例"), "空态要给出下一步");
+  const emptyCta = b2Find(list.get("pb-empty"), n => n.id === "pb-empty-cta")[0];
+  const emptyDocs = b2Find(list.get("pb-empty"), n => n.id === "pb-empty-docs")[0];
+  assert.ok(emptyCta, "空态保留导入入口");
+  assert.ok(emptyDocs, "空态要有编写文档链接");
+  assert.equal(emptyDocs.href, "docs.html#playbooks");
+  await emptyCta.fire("click");
+  assert.equal(list.get("pb-import-modal").classList.contains("hidden"), false, "空态主按钮打开导入弹层");
+
+  list.get("pb-import-sample-body").textContent = listSample;
+  await list.get("pb-import-sample-fill").fire("click");
+  const filled = JSON.parse(list.get("pb-input-files").value);
+  assert.deepEqual(Object.keys(filled), ["playbook.yaml"], "填入示例只写根清单");
+  assert.equal(filled["playbook.yaml"], listSample + "\n", "填入示例逐字使用 starter 正文");
+  assert.equal(list.get("pb-input-name").value, "hello-playbook", "填入示例同步预案名");
+  list.get("pb-input-kind").value = "files";
+  await list.get("pb-import-form").fire("submit");
+  await list.settle();
+  const created = list.calls.filter(c => c.opts && c.opts.method === "POST" && c.url.endsWith("/playbooks")).at(-1);
+  assert.ok(created, "填入的 starter 必须能提交保存");
+  assert.equal(created.url, "/v1/namespaces/default/playbooks");
+  assert.ok(list.Mock.state.playbooks.some(p => p.ns === "default" && p.name === "hello-playbook"), "starter 示例要真的创建预案");
+});
+
+test("#1289 local playbook parse and validation errors render field hints instead of server failure UI", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries].map(([k, v]) => [k, v.value]),
+  );
+  const assertHint = (host, pattern, label) => {
+    assert.equal(host.children.length, 1, `${label} 只留一条提示`);
+    assert.equal(host.children[0].className, "field-hint", `${label} 走普通 field-hint`);
+    const text = b2Text(host.children[0]);
+    assert.match(text, pattern, label);
+    assert.doesNotMatch(text, /载入失败|请求失败|请求 ID|管理员|<code>/, `${label} 不得复用服务端故障 UI 或显示 HTML 标签`);
+    assert.equal(
+      b2Find(host, n => n && n.getAttribute && (n.getAttribute("data-err-action") || n.getAttribute("data-request-id"))).length,
+      0,
+      `${label} 不带重试或请求 ID`,
+    );
+  };
+
+  const list = await b2Page("playbooks", "?namespace=default", ({ sandbox }) => { sandbox.AnotifyI18n = zh; });
+  list.get("pb-upload-files").files = [{ name: "broken.json", text: async () => "{" }];
+  await list.get("pb-upload-files").fire("change");
+  await list.settle();
+  assertHint(list.get("pb-import-result"), /不是合法的 JSON/, "读取损坏 JSON 文件");
+  list.get("pb-input-kind").value = "files";
+  list.get("pb-input-files").value = "{";
+  await list.get("pb-import-form").fire("submit");
+  await list.settle();
+  assertHint(list.get("pb-import-result"), /不是合法的 JSON/, "提交时解析文件集 JSON");
+  assert.equal(list.get("pb-create").disabled, false, "本地解析失败后保存按钮恢复可用");
+
+  const detail = await b2Page("playbook", "?namespace=default&id=project-chain", async run => {
+    run.sandbox.AnotifyI18n = zh;
+    await pbCreate(run.req, playbookFiles());
+  });
+  const importMap = detail.get("pb-import-map");
+  importMap.files = [{ text: async () => "{" }];
+  await importMap.fire("change", { target: importMap });
+  await detail.settle();
+  assertHint(detail.get("pb-template-state"), /不是合法的 JSON/, "导入损坏的模板 JSON");
+  importMap.files = [{ text: async () => JSON.stringify({ "other.yaml": "x" }) }];
+  await importMap.fire("change", { target: importMap });
+  await detail.settle();
+  assertHint(detail.get("pb-template-state"), /缺少原始.*playbook\.yaml/, "导入 map 缺少 playbook.yaml");
+  detail.get("pb-values-json").value = "{";
+  await detail.get("pb-use-json").fire("click");
+  assertHint(detail.get("pb-schema-state"), /不是合法的 JSON/, "采用损坏的 values JSON");
+  detail.get("pb-values-json").value = "[]";
+  await detail.get("pb-use-json").fire("click");
+  assertHint(detail.get("pb-schema-state"), /values 必须是 JSON 对象/, "采用非对象 values JSON");
+});
+
 const SUBTITLE_ALLOW = {
   "caps.form.files_hint": "校验规则：入口文件首行必须是 shebang",
   "caps.form.env_hint": "校验规则：vars.* 必须同时写进 requires.values",
@@ -16241,6 +16398,103 @@ test("#1223 行线不再当分组手段：列表行与卡片内 hairline 删除�
   assert.match(cssPropOf(cssRuleOf("web-src/pages/sources.html", ".src-yaml-sample .code-body"), "border-top"), /^1px solid/);
 });
 
+function docsCodeBlockSlices(src) {
+  const starts = [...src.matchAll(/<div class="code-block(?:\s[^"]*)?">/g)].map((m) => m.index);
+  return starts.map((start, i) => src.slice(start, i + 1 < starts.length ? starts[i + 1] : src.length));
+}
+
+function docsCodeBodyText(block) {
+  const m = /<(?:pre|div) class="code-body(?:\s[^"]*)?"[^>]*>([\s\S]*?)<\/(?:pre|div)>/.exec(block);
+  assert.ok(m, "代码块必须包含 .code-body 正文");
+  return m[1]
+    .replace(/<span[^>]*data-docs-(?:origin|namespace)[^>]*>([\s\S]*?)<\/span>/g, "$1")
+    .replace(/<[^>]+>/g, "")
+    .replace(/\{\{t "docs\.your_domain"\}\}/g, "hub.example.com")
+    .replace(/\{namespace\}/g, "default")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+}
+
+test("#1288 接入文档两条 curl 示例复制出来可直接执行", () => {
+  const src = readFileSync(path.join(ROOT, "web-src/pages/docs.html"), "utf8");
+  const blocks = docsCodeBlockSlices(src);
+  const curlBlocks = blocks.filter((block) => /curl -X POST/.test(docsCodeBodyText(block)));
+  assert.equal(curlBlocks.length, 2, "docs 页必须保留两条 curl 示例");
+  for (const block of curlBlocks) {
+    const copied = docsCodeBodyText(block);
+    assert.doesNotMatch(copied, /\\[ \t]/, "续行反斜杠后不得跟空格（\\ -H / \\ -d）");
+    const out = execFileSync("sh", ["-c", 'curl() { printf "%s\\n" "$@"; }\n' + copied], {
+      encoding: "utf8",
+      timeout: 5000,
+    });
+    const args = out.trimEnd().split("\n");
+    assert.deepEqual(args.slice(0, 4), ["-X", "POST", "https://hub.example.com/v1/namespaces/default/events", "-H"]);
+    assert.ok(args.includes("Authorization: Bearer ant_send_9f3a2c8e…"));
+    assert.ok(args.includes("Content-Type: application/json"));
+    assert.equal(args[args.length - 2], "-d");
+    const payload = JSON.parse(args[args.length - 1]);
+    assert.ok(["agent_done", "pull_request.opened"].includes(payload.type), "payload 必须仍是合法 JSON");
+  }
+});
+
+test("#1288 接入文档每个代码块都带可用的复制按钮", () => {
+  const src = readFileSync(path.join(ROOT, "web-src/pages/docs.html"), "utf8");
+  const blocks = docsCodeBlockSlices(src);
+  assert.ok(blocks.length >= 7, `docs 页代码块扫描面过小：${blocks.length}`);
+  for (const block of blocks) {
+    assert.match(block, /<button class="copy-btn" onclick="copyBlock\(this\)">/, "每个代码块都必须有复制按钮");
+    assert.match(block, /<(?:pre|div) class="code-body(?:\s[^"]*)?"/, "复制按钮必须对应一个 .code-body");
+  }
+  const anode = blocks.find((block) => /<(?:pre|div) class="code-body(?:\s[^"]*)?"[^>]*>name: node-a/.test(block));
+  const bootstrap = blocks.find((block) => /<(?:pre|div) class="code-body(?:\s[^"]*)?"[^>]*>curl -fsSL https:\/\/&lt;your-hub&gt;\/install-anode\.sh/.test(block));
+  assert.ok(anode, "必须找到 anode.yaml 代码块");
+  assert.ok(bootstrap, "必须找到 install-anode.sh 代码块");
+  assert.match(anode, /copy-btn/);
+  assert.match(bootstrap, /copy-btn/);
+});
+
+test("#1288 docs 域名占位四语言统一为 ASCII 示例域名并保留替换说明", () => {
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), "utf8"), lang).entries;
+    const domain = entries.get("docs.your_domain")?.value;
+    assert.equal(domain, "hub.example.com", `${lang} 的域名占位必须是 ASCII 示例域名`);
+    assert.match(domain, /^[a-z0-9.-]+$/i);
+    assert.match(entries.get("docs.agent.login.note")?.value || "", /ANOTIFY_BASE_URL/, `${lang} 必须保留域名替换说明`);
+  }
+});
+
+test("ADMIN empty-state copy (#1291): users and sessions state verifiable facts, not nonexistent invite or device-connection mechanisms", () => {
+  const expected = {
+    "zh-CN": { users: "还没有用户注册", sessions: "没有活跃的登录会话" },
+    en: { users: "No users have signed up yet", sessions: "No active login sessions" },
+    ja: { users: "まだユーザーは登録されていません", sessions: "アクティブなログインセッションはありません" },
+    es: { users: "Aún no hay usuarios registrados", sessions: "No hay sesiones de acceso activas" },
+  };
+  const forbidden = /邀请|invit|long-lived|live device|device connections?|长连接|保持长连接|常時接続|conexiones activas de dispositivos/i;
+  for (const lang of LANGS) {
+    const file = path.join(ROOT, `web-src/locales/${lang}.yaml`);
+    const { entries } = parseLocale(readFileSync(file, "utf8"), lang);
+    const users = entries.get("admin.usersEmptySub");
+    const sessions = entries.get("admin.sessionsEmptySub");
+    assert.ok(users && sessions, `${lang}: admin.usersEmptySub / admin.sessionsEmptySub must exist`);
+    assert.equal(users.value, expected[lang].users, `${lang}: 用户空态必须说明还没有用户注册`);
+    assert.equal(sessions.value, expected[lang].sessions, `${lang}: 会话空态必须说明没有活跃的登录会话`);
+    assert.doesNotMatch(users.value, forbidden, `${lang}: 用户空态不得描述邀请机制`);
+    assert.doesNotMatch(sessions.value, forbidden, `${lang}: 会话空态不得描述设备长连接机制`);
+  }
+  const page = readFileSync(path.join(ROOT, "web-src/pages/admin.html"), "utf8");
+  for (const [id, key] of [["users-empty", "admin.usersEmptySub"], ["sessions-empty", "admin.sessionsEmptySub"]]) {
+    const start = page.indexOf(`id="${id}"`);
+    assert.notEqual(start, -1, `admin.html 缺少 #${id}`);
+    const end = page.indexOf("</section>", start);
+    assert.notEqual(end, -1, `admin.html 的 #${id} 缺少结束锚点`);
+    const block = page.slice(start, end);
+    assert.ok(block.includes(`{{t "${key}"}}`), `#${id} 必须渲染 ${key}`);
+    assert.doesNotMatch(block, forbidden, `#${id} 不得硬编码不存在的机制描述`);
+  }
+});
+
 test('#1286 playbook: 实例行显示安装时版本，已卸载同名 release 走重新安装，升级只看生效中', async () => {
   const zh = () => Object.fromEntries(
     [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
@@ -16538,4 +16792,129 @@ test('#1290 active nav group auto-expands while remembered folds persist and tog
       assert.match(run.store.get('anotify-nav-groups'), new RegExp('(?:^|,)' + expanded + '(?:,|$)'), 'collapse persists folded key');
     } finally { for (const id of timers) clearInterval(id); }
   }
+});
+
+test('#1291 release: 多参数组按钮显示可读名并用 aria-pressed 标出选中态', async () => {
+  const zh = () => Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const group = (digest, attempts, installedAt, name) => ({
+    valuesDigest: digest,
+    values: {},
+    attempts,
+    installedAt,
+    lastInstallId: 'ins_' + name,
+    objects: { capabilities: [{ name: name + '-cap', version: 1, digest: 'sha256:' + name }], sources: [] },
+    dependencies: [],
+  });
+  const detail = {
+    playbook: { name: 'project-chain', version: 2 },
+    release: 'multi',
+    valuesDigest: 'sha256:1111111111111111',
+    installedAt: '2026-01-02T00:00:00Z',
+    lastInstallId: 'ins_second',
+    params: { digest: 'sha256:1111111111111111', groups: 2 },
+    objects: { capabilities: [], sources: [] },
+    dependencies: [],
+    groups: [
+      group('sha256:1111111111111111', 2, '2026-01-01T00:00:00Z', 'first'),
+      group('sha256:2222222222222222', 1, '2026-01-02T00:00:00Z', 'second'),
+    ],
+  };
+  const receipt = {
+    playbook: { name: 'project-chain', version: 2 },
+    created: { capabilities: [], sources: [] },
+    skipped: { capabilities: [], sources: [] },
+    upgraded: [],
+    dependencies: [],
+  };
+  const page = await b2Page('release', '?namespace=default&id=project-chain&release=multi', ({ A, sandbox }) => {
+    sandbox.AnotifyI18n = zh();
+    const original = A.api;
+    A.api = async (url, opts) => {
+      const target = String(url);
+      if (target.includes('/releases/multi?include=uninstalled')) return JSON.parse(JSON.stringify(detail));
+      if (target.includes('/installs/')) return JSON.parse(JSON.stringify(receipt));
+      return original(url, opts);
+    };
+  });
+  const host = page.get('rd-groups');
+  assert.equal(host.hidden, false, '多参数组选择器必须显示');
+  const buttons = b2Find(host, n => n.tagName === 'BUTTON');
+  assert.equal(buttons.length, 2, '两组参数各一个按钮');
+  assert.match(b2Text(buttons[0]), /第 1 组参数/, '组按钮可见文字给可读组名，不再只有摘要');
+  assert.match(b2Text(buttons[0]), /装了 2 次/, '组按钮可见文字包含安装次数');
+  assert.match(b2Text(buttons[1]), /第 2 组参数/);
+  assert.match(b2Text(buttons[1]), /装了 1 次/);
+  assert.match(b2Text(buttons[0]), /\d{4}-\d{2}-\d{2}/, '组按钮可见文字包含安装时间');
+  assert.equal(buttons[0].getAttribute('aria-pressed'), 'true', '当前组 aria-pressed=true');
+  assert.equal(buttons[1].getAttribute('aria-pressed'), 'false', '非当前组 aria-pressed=false');
+  assert.match(b2Text(page.get('rd-summary')), /111111111111/, '初始摘要指向第一组');
+  await buttons[1].fire('click');
+  await page.settle();
+  const after = b2Find(page.get('rd-groups'), n => n.tagName === 'BUTTON');
+  assert.equal(after[0].getAttribute('aria-pressed'), 'false', '切换后旧组 aria-pressed=false');
+  assert.equal(after[1].getAttribute('aria-pressed'), 'true', '切换后新组 aria-pressed=true');
+  assert.match(b2Text(page.get('rd-summary')), /222222222222/, '切换后摘要跟随所选组');
+});
+
+test('#1291 playbooks: 条件 chip 的可见文字写出状态，不只靠颜色和圆点', async () => {
+  const zh = () => Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const dict = zh();
+  const row = {
+    apiVersion: 'anotify/v1',
+    kind: 'Playbook',
+    metadata: { name: 'ui-chip-probe', namespace: 'default', resourceVersion: '1', creationTimestamp: '2026-01-01T00:00:00Z' },
+    spec: {},
+    status: {
+      ready: false,
+      unapplied: [],
+      total: 0,
+      conditions: [
+        { type: 'Implemented', status: 'True', reason: 'Valid', members: [] },
+        { type: 'Deployed', status: 'False', reason: 'NotDeployed', members: [] },
+      ],
+      items: [],
+      sources: {},
+      lastInstallId: null,
+    },
+  };
+  const page = await b2Page('playbooks', '?namespace=default', ({ A, sandbox }) => {
+    sandbox.AnotifyI18n = dict;
+    A.api = async () => ({ apiVersion: 'anotify/v1', kind: 'PlaybookList', items: [row] });
+  });
+  const card = b2Find(page.get('pb-grid'), n => n.tagName === 'ARTICLE')[0];
+  assert.ok(card, '预案卡片必须渲染');
+  const chips = b2Find(card, n => n && n.dataset && n.dataset.cond);
+  assert.equal(chips.length, 2, '两条条件各一个 chip');
+  const byCond = Object.fromEntries(chips.map(chip => [chip.dataset.cond, chip]));
+  const okText = b2Text(byCond.Implemented);
+  assert.ok(okText.includes(dict['caps.cond.Implemented']), 'chip 保留条件名: ' + okText);
+  assert.ok(okText.includes(dict['code.cond_status.True']), 'True 状态有可见文字: ' + okText);
+  const badText = b2Text(byCond.Deployed);
+  assert.ok(badText.includes(dict['caps.cond.Deployed']), 'chip 保留条件名: ' + badText);
+  assert.ok(badText.includes(dict['code.cond_status.False']), 'False 状态有可见文字: ' + badText);
+  assert.notEqual(dict['code.cond_status.True'], dict['code.cond_status.False']);
+  assert.ok(byCond.Deployed.getAttribute('title').includes(dict['code.cond_reason.NotDeployed']), '原因仍保留在 title');
+  assert.ok(byCond.Deployed.getAttribute('aria-label').includes(dict['code.cond_reason.NotDeployed']), '原因仍保留在 aria-label');
+});
+
+test('#1291 抽屉面板保留顶部/底部安全区，窄屏模态遮罩也保留顶部安全区', () => {
+  const playbookCss = pageStyleCss('web-src/pages/playbook.html');
+  const pbPanel = cssRuleBodies(playbookCss, '.pb-drawer-panel')[0] || '';
+  assert.match(pbPanel, /padding-top\s*:\s*env\(safe-area-inset-top\)/, '安装抽屉面板顶部让位状态栏');
+  assert.match(pbPanel, /padding-bottom\s*:\s*env\(safe-area-inset-bottom\)/, '安装抽屉面板底部让位手势区');
+  assert.match(pbPanel, /box-sizing\s*:\s*border-box/, '面板高度含安全区内距，不溢出视口');
+  const releaseCss = pageStyleCss('web-src/pages/release.html');
+  const rdPanel = cssRuleBodies(releaseCss, '.rd-drawer-panel')[0] || '';
+  assert.match(rdPanel, /padding-top\s*:\s*env\(safe-area-inset-top\)/, 'YAML 抽屉面板顶部让位状态栏');
+  assert.match(rdPanel, /padding-bottom\s*:\s*env\(safe-area-inset-bottom\)/, 'YAML 抽屉面板底部让位手势区');
+  const uiCss = readFileSync(path.join(ROOT, 'web/ui.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const mobileBackdrop = cssRuleBodies(uiCss, '.modal-backdrop')
+    .some(body => /padding-top\s*:\s*max\(8px,\s*env\(safe-area-inset-top\)\)/.test(body));
+  assert.equal(mobileBackdrop, true, '窄屏 .modal-backdrop 顶部安全区不被 8px 覆盖');
 });

@@ -838,6 +838,7 @@ docs:
     stream: Recepción WebSocket
     events: POST /v1/namespaces/{namespace}/events
     node: "anode: ejecución y configuración local"
+    playbooks: Escribir playbooks
     endpoints: Todos los endpoints
     design: "Comportamiento y límites"
   design:
@@ -846,6 +847,20 @@ docs:
     sources: 'Las fuentes producen eventos y las capacidades destino reciben parámetros. El grafo de destinos de una fuente refleja referencias: no demuestra una ejecución correcta. Para saber si se recibió, mira la lista de eventos; para saber si se ejecutó, el detalle de la tarea. El deliveryId se deduplica 30 días por defecto y el mismo id solo significa «ya recibido».'
     playbooks: "playbook.yaml es el único manifiesto raíz y todos los archivos de capacidades y fuentes a los que hace referencia deben estar dentro del playbook. La página de playbooks solo guarda el playbook: instalar es un POST …/install aparte y desplegar es un POST …/deploy de la capacidad."
     nodes: 'La configuración de cada nodo se edita por separado. El API por lotes es atómico por nodo y permite éxito parcial. La retención va en segundos y 0 significa para siempre; los valores iniciales son 604800 s para registros/artefactos y 2592000 s para eventos y tareas terminales, las tareas activas y la protección de referencias siguen vigentes y el workDir del usuario nunca se elimina. La versión de configuración y la versión aplicada muestran los valores actuales del servidor; si no se pueden leer muestran desconocido y no suponen un valor por defecto.'
+  playbooks:
+    title: 'Escribir un playbook (playbook.yaml)'
+    intro: 'Un playbook es un directorio: su única entrada playbook.yaml enumera los archivos de capacidades y orígenes del paquete, y al instalar se rellenan los parámetros con values. Abajo está el ejemplo mínimo que se puede guardar; todo archivo referenciado debe estar en el mismo playbook.'
+    minimal:
+      title: 'Ejemplo mínimo · playbook.yaml'
+    fields:
+      title: Referencia de campos
+      name: '<code class="doc-code">metadata.name</code>: nombre del playbook (slug), solo letras minúsculas, dígitos y guiones simples, hasta 64 caracteres.'
+      values: '<code class="doc-code">spec.values</code>: definición opcional de parámetros de instalación (tipo objeto con propiedades) usada para validar, dar valores por defecto y generar el formulario.'
+      capabilities: '<code class="doc-code">spec.capabilities</code>: rutas relativas de los archivos de capacidad del paquete (hasta 32); cada archivo referenciado debe existir y todo archivo <code class="doc-code">.yaml</code> / <code class="doc-code">.yml</code> del paquete salvo <code class="doc-code">playbook.yaml</code> debe estar referenciado.'
+      sources: '<code class="doc-code">spec.sources</code>: rutas relativas de los archivos de origen del paquete (hasta 32); cada archivo referenciado debe existir y declarar <code class="doc-code">spec.kind</code>.'
+      requires: '<code class="doc-code">spec.requires</code>: opcional, capacidades que deben existir ya en el espacio de nombres antes de instalar.'
+      files: 'No escriba <code class="doc-code">metadata.namespace</code>: el espacio de nombres lo decide dónde se instala; todo archivo <code class="doc-code">.yaml</code> / <code class="doc-code">.yml</code> del paquete salvo <code class="doc-code">playbook.yaml</code> debe estar referenciado por <code class="doc-code">spec.capabilities</code> o <code class="doc-code">spec.sources</code>.'
+    open: 'Guarde la plantilla y luego abra la página de playbooks para importar un conjunto de archivos o un directorio; la vista previa, la simulación y la instalación se hacen después.'
   endpoints:
     title: Todos los endpoints
   openapi:
@@ -903,7 +918,7 @@ docs:
       comment: '# welcome, assign, cancel, error'
     note: El hub solo dice QUÉ hacer (capacidad + params), nunca CÓMO — sin argv, sin shell, sin línea de comandos.
   copy: Copiar
-  your_domain: su-dominio
+  your_domain: hub.example.com
   agent:
     title: Conectar Agent
     intro: 'El escenario principal de Anotify: <b class="doc-em">cuando un Agent termina una tarea, esa finalización entra en el flujo de eventos</b> y se despacha a las capacidades según la tabla descendente de la fuente. La integración son dos pasos: cree una fuente y una Key de reporte, y luego envíe un POST cuando termine la tarea.'
@@ -1173,9 +1188,9 @@ admin:
     load_sessions: Error al cargar sesiones
     network: Error de red
   scopeChip: 'Todo el despliegue'
-  usersEmptySub: 'Los usuarios aparecerán aquí cuando se registren'
+  usersEmptySub: 'Aún no hay usuarios registrados'
   messagesEmptySub: 'Los eventos de tus fuentes aparecen aquí, del más reciente al más antiguo'
-  sessionsEmptySub: 'Las conexiones activas de dispositivos aparecen aquí'
+  sessionsEmptySub: 'No hay sesiones de acceso activas'
 events:
   load_failed_hint: 'Error al cargar: no se puede conectar al servidor, reintenta.'
   load_failed: 'Error al cargar: no se puede conectar al servidor, reintenta'
@@ -2424,7 +2439,7 @@ pb:
   install_failed: 'No se pudo completar: '
   installed_n: Se completaron {n} elemento(s)
   installed_none: No queda nada que completar automáticamente
-  empty: Todavía no hay playbooks en este espacio de nombres.
+  empty: 'Todavía no hay playbooks en este espacio de nombres. Importa archivos de playbook existentes o empieza con el ejemplo mínimo y añade capacidades y orígenes.'
   empty_title: Aún no hay playbooks
   load_failed: No se pudo cargar. Actualiza la página.
   meta: '{c} capacidades · {e} destinos · {tr} orígenes'
@@ -2495,10 +2510,16 @@ pb:
     files: "Archivos originales"
     oci: "Origen OCI"
     slug: "Nombre del playbook (slug)"
+    slug_hint: "Solo letras minúsculas, dígitos y un guion simple; no puede empezar ni terminar con guion; hasta 64 caracteres, p. ej. my-playbook."
+    docs_link: "Documentación"
+    sample_title: "Ejemplo mínimo (playbook.yaml)"
+    sample_fill: "Rellenar ejemplo"
     upload_files: "Elegir archivos / mapa JSON exportado"
     upload_directory: "Elegir directorio autocontenido"
-    upload_hint: "Use un directorio para conservar rutas relativas, o pegue el mapa JSON completo."
-    file_map: "Mapa JSON completo (ruta → texto sin renderizar)"
+    upload_hint: "Use un directorio para conservar las rutas relativas de capabilities/ y sources/, o edite el JSON completo del conjunto de archivos en «Avanzado» abajo."
+    file_map: "JSON completo del conjunto de archivos"
+    file_map_summary: "Avanzado: editar directamente el JSON del conjunto de archivos"
+    invalid_json: "No es JSON válido: {msg}"
     oci_hint: 'El servidor descarga una vez y guarda la huella de contenido. OCI o archivos; credenciales privadas solo en el servidor.'
     store: "Guardar playbook"
     saving: "Guardando…"
@@ -2604,7 +2625,7 @@ pb:
     yaml_title: "YAML de la instalación"
     yaml_empty: "Esta instalación no tiene objetos que mostrar"
     yaml_load_failed: "No se pudo cargar el YAML"
-    raw_missing: 'Falta <code>spec.files</code> / <code>playbook.yaml</code> original; no se puede guardar el resumen como plantilla.'
+    raw_missing: 'Faltan los archivos originales del playbook (se requiere playbook.yaml); no se puede guardar el resumen como plantilla.'
     missing_id: "Falta el nombre del playbook."
     invalid_path: "Ruta inválida o duplicada; use una ruta relativa."
     entry_required: "playbook.yaml es la entrada obligatoria y no se puede quitar."
