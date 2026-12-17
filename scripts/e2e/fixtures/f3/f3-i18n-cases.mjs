@@ -240,7 +240,7 @@ async function resourceStates(d,lang) {
   await d.page.locator('#btn-rescan').click();
   await hasText(d,'#pb-unapplied','pb.v4.unapplied');
   const unappliedRoot=d.page.locator('#pb-unapplied');
-  const unappliedDetails=unappliedRoot.locator('details').first();
+  const unappliedDetails=unappliedRoot.locator('details.pb-section').first();
   assert.ok(await unappliedDetails.count(),'Unapplied declared/actual details present');
   assert.equal(await unappliedDetails.evaluate(el=>el.open),false,'Unapplied declared/actual details collapsed by default');
   assert.ok((await unappliedRoot.textContent()).includes('f3-locale-missing'),'Unapplied next is genuine resource graph, not static heading');
