@@ -838,6 +838,7 @@ docs:
     stream: WebSocket receiving
     events: POST /v1/namespaces/{namespace}/events
     node: Node protocol
+    playbooks: Write playbooks
     endpoints: All endpoints
     design: "Behavior and limits"
   design:
@@ -846,6 +847,20 @@ docs:
     sources: 'Sources produce events; target capabilities receive params. The downstream graph on a source page mirrors references — it is not proof of execution success: check the event stream for ingestion and the task detail for execution. A deliveryId is de-duplicated for 30 days by default; the same id only means "already received".'
     playbooks: "playbook.yaml is the only root manifest, and every capability/source file it references must be inside the playbook. The playbooks page only stores that playbook: installing is a separate POST …/install and deploying is a capability POST …/deploy."
     nodes: 'Node configuration is edited per node. The batch API is atomic per node and permits partial success. Retention is in seconds and 0 means forever; defaults are 604800 s for logs/artifacts and 2592000 s for events and terminal tasks, active tasks and reference protection still apply, and a user workDir is never deleted. Config revision and the revision in effect on the node show the server''s current values; when unreadable they show unknown rather than an assumed default.'
+  playbooks:
+    title: Writing a playbook (playbook.yaml)
+    intro: 'A playbook is one directory: its single entry playbook.yaml lists the capability and source files inside the package, and install-time values fill the parameters. Below is the smallest saveable example; every referenced file must live in the same playbook.'
+    minimal:
+      title: 'Minimal example · playbook.yaml'
+    fields:
+      title: Field reference
+      name: '<code class="doc-code">metadata.name</code>: playbook name (slug), lowercase letters, digits and single hyphens only, at most 64 characters.'
+      values: '<code class="doc-code">spec.values</code>: optional install parameter definition (an object type with properties) used for validation, defaults and form fields.'
+      capabilities: '<code class="doc-code">spec.capabilities</code>: relative paths of capability files in the package (up to 32); each referenced file must exist, and every <code class="doc-code">.yaml</code> / <code class="doc-code">.yml</code> file in the package except <code class="doc-code">playbook.yaml</code> must be referenced.'
+      sources: '<code class="doc-code">spec.sources</code>: relative paths of source files in the package (up to 32); each referenced file must exist and declare <code class="doc-code">spec.kind</code>.'
+      requires: '<code class="doc-code">spec.requires</code>: optional list of capabilities that must already exist in the namespace before install.'
+      files: 'Do not set <code class="doc-code">metadata.namespace</code>: the namespace comes from where the playbook is installed; every <code class="doc-code">.yaml</code> / <code class="doc-code">.yml</code> file in the package except <code class="doc-code">playbook.yaml</code> must be referenced by <code class="doc-code">spec.capabilities</code> or <code class="doc-code">spec.sources</code>.'
+    open: 'Save the template, then open the Playbooks page and import a file set or directory; preview, dry-run and install happen afterwards.'
   endpoints:
     title: All endpoints
   openapi:
@@ -1173,9 +1188,9 @@ admin:
     load_sessions: Failed to load sessions
     network: Network error
   scopeChip: 'Deployment'
-  usersEmptySub: 'Users show up here once they sign up'
+  usersEmptySub: 'No users have signed up yet'
   messagesEmptySub: 'Events from your sources appear here, newest first'
-  sessionsEmptySub: 'Live device connections appear here'
+  sessionsEmptySub: 'No active login sessions'
 events:
   load_failed_hint: 'Failed to load: cannot reach the server, please retry.'
   load_failed: 'Failed to load: cannot reach the server, please retry'
@@ -2424,7 +2439,7 @@ pb:
   install_failed: 'Complete failed: '
   installed_n: Completed {n} item(s)
   installed_none: Nothing left to complete automatically
-  empty: No playbooks in this namespace yet.
+  empty: 'No playbooks in this namespace yet. Import existing playbook files, or start from the minimal example and then add capabilities and sources.'
   empty_title: No playbooks yet
   load_failed: Failed to load. Please refresh.
   meta: '{c} capabilities · {e} downstream · {tr} sources'
@@ -2495,10 +2510,16 @@ pb:
     files: "Raw files"
     oci: "OCI source"
     slug: "Playbook name (slug)"
+    slug_hint: "Lowercase letters, digits and single hyphens only; cannot start or end with a hyphen; up to 64 characters, e.g. my-playbook."
+    docs_link: "Writing docs"
+    sample_title: "Minimal example (playbook.yaml)"
+    sample_fill: "Fill example"
     upload_files: "Choose files / exported JSON file map"
     upload_directory: "Choose self-contained playbook directory"
-    upload_hint: "Use a directory for nested capabilities/ and sources/ paths, or paste the complete file-map JSON."
-    file_map: "Complete file-map JSON (path → unrendered text)"
+    upload_hint: "Use a directory for nested capabilities/ and sources/ paths, or edit the complete file-set JSON under Advanced below."
+    file_map: "Complete file-set JSON"
+    file_map_summary: "Advanced: edit the file-set JSON directly"
+    invalid_json: "Not valid JSON: {msg}"
     oci_hint: 'The hub pulls once and stores the content fingerprint. Choose OCI OR files; private registry credentials stay on the hub.'
     store: "Store playbook"
     saving: "Saving…"
@@ -2604,7 +2625,7 @@ pb:
     yaml_title: "Installation YAML"
     yaml_empty: "This installation has no objects to show"
     yaml_load_failed: "Failed to load YAML"
-    raw_missing: 'Raw <code>spec.files</code> / <code>playbook.yaml</code> missing; a summary cannot be saved as a template.'
+    raw_missing: 'Raw playbook files missing (playbook.yaml required); a summary cannot be saved as a template.'
     missing_id: "Missing playbook slug."
     invalid_path: "Invalid or duplicate file path; use a relative playbook path."
     entry_required: "playbook.yaml is the required entry and cannot be removed."
