@@ -749,6 +749,11 @@ security:
   unknown_device: 不明なデバイス
   credential: 資格情報
   current_session: 現在のセッション
+  revoke_others: 他のすべてのデバイスからサインアウト
+  revoking_others: サインアウト中…
+  device:
+    browser: ブラウザー
+    unknown_os: 不明な OS
   empty_passkeys: Passkey を追加すると、このデバイスで指紋や Face ID を使ってサインインできます。
   empty_sessions: アクティブなセッションはありません。
   in_use: 使用中
@@ -768,6 +773,7 @@ security:
 
       この Passkey を使うデバイスはログインできなくなります（復旧コードで対応可能）。'
     revoke: 「{name}」のログインセッションを取り消しますか？そのデバイスは再ログインが必要になります。
+    revoke_others: '他のすべてのデバイスからサインアウトしますか？残り {n} 件のセッションを取り消します。これらのデバイスは再ログインが必要になります。'
   alert:
     add_requirement: 'Passkey の追加に必要な条件：
 
@@ -787,6 +793,8 @@ security:
     add_failed: 追加に失敗：{msg}
     revoked: 「{name}」のセッションを取り消しました
     revoke_failed: 取り消しに失敗：{msg}
+    revoked_others: '他の {n} 台のデバイスからサインアウトしました'
+    revoke_others_failed: '操作に失敗しました：{msg}'
 docs:
   title: 連携ドキュメント
   toc_heading: このページの目次

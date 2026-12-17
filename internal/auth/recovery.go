@@ -95,7 +95,14 @@ func (s *Service) RegenerateRecoveryCodes(ctx context.Context, userID string) ([
 }
 
 // LoginWithRecoveryCode 用 username + 恢复码登录；错误不区分「用户不存在 / 码错误」以防枚举。
-func (s *Service) LoginWithRecoveryCode(username, code, deviceName string) (sessionID string, err error) {
+func (s *Service) LoginWithRecoveryCode(username, code, deviceName string, source ...string) (sessionID string, err error) {
+	ip, userAgent := "", ""
+	if len(source) > 0 {
+		ip = source[0]
+	}
+	if len(source) > 1 {
+		userAgent = source[1]
+	}
 	if username == "" || code == "" {
 		return "", errors.New("auth: 缺少 username 或 code")
 	}
@@ -154,7 +161,7 @@ func (s *Service) LoginWithRecoveryCode(username, code, deviceName string) (sess
 	if deviceName == "" {
 		deviceName = "Recovery · Unknown"
 	}
-	sess, err := s.sess.Create(user.ID, deviceName)
+	sess, err := s.sess.CreateWithSource(user.ID, deviceName, ip, userAgent)
 	if err != nil {
 		return "", err
 	}

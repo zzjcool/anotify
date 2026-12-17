@@ -749,6 +749,11 @@ security:
   unknown_device: Dispositivo desconocido
   credential: Credencial
   current_session: Sesión actual
+  revoke_others: Cerrar sesión en otros dispositivos
+  revoking_others: Cerrando sesión…
+  device:
+    browser: Navegador
+    unknown_os: Sistema desconocido
   empty_passkeys: Añade un Passkey para iniciar sesión en este equipo con huella o Face ID, sin escribir contraseña.
   empty_sessions: No hay sesiones activas.
   in_use: En uso
@@ -768,6 +773,7 @@ security:
 
       Los dispositivos que lo usen ya no podrán iniciar sesión (códigos de recuperación como respaldo).'
     revoke: ¿Revocar la sesión de "{name}"? Ese dispositivo tendrá que iniciar sesión de nuevo.
+    revoke_others: '¿Cerrar sesión en otros dispositivos? Se revocarán las otras {n} sesiones; esos dispositivos tendrán que iniciar sesión de nuevo.'
   alert:
     add_requirement: 'Para añadir un Passkey se necesita:
 
@@ -787,6 +793,8 @@ security:
     add_failed: 'Error al añadir: {msg}'
     revoked: Sesión revocada para "{name}"
     revoke_failed: 'Error al revocar: {msg}'
+    revoked_others: 'Sesión cerrada en otros {n} dispositivos'
+    revoke_others_failed: 'Error: {msg}'
 docs:
   title: Documentación de integración
   toc_heading: En esta página

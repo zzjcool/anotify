@@ -1013,7 +1013,6 @@ CREATE INDEX idx_namespace_secret_audit_ns
     ON namespace_secret_audit(namespace_id, name, created_at);
 
 -- +migration 34 user_bootstrap_only
--- #890：零因子账户的首个凭据只能仅凭会话自举；不记住它，退出重登后「凭据早于会话」就过得了复核。
 ALTER TABLE users ADD COLUMN bootstrap_only INTEGER NOT NULL DEFAULT 0;
 
 -- +migration 35 event_created_index
@@ -1051,3 +1050,7 @@ CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
 
 -- +migration 38 task_join_scope
 ALTER TABLE task_joins ADD COLUMN scope TEXT NOT NULL DEFAULT 'direct';
+
+-- +migration 39 session_source
+ALTER TABLE sessions ADD COLUMN ip TEXT NOT NULL DEFAULT '';
+ALTER TABLE sessions ADD COLUMN user_agent TEXT NOT NULL DEFAULT '';

@@ -198,17 +198,25 @@ func pageAfterNameVersion(r *http.Request, binding string) (string, int, error) 
 	return name, int(version), nil
 }
 
-// pageAfterTimeRowID 解析 `(created_at, rowid)` 两键游标（auth sessions）。
-func pageAfterTimeRowID(r *http.Request, binding string) (int64, int64, error) {
-	at, rawRowID, err := pageAfterTimeID(r, binding)
-	if err != nil || rawRowID == "" {
-		return 0, 0, err
+// pageAfterSessionRank 解析 `(rank, created_at, rowid)` 三键游标（auth sessions）。
+func pageAfterSessionRank(r *http.Request, binding string) (int, int64, int64, error) {
+	keys, err := decodePageCursor(r.URL.Query().Get("continue"), binding, 3)
+	if err != nil || len(keys) == 0 {
+		return 0, 0, 0, err
 	}
-	rowID, err := pageCursorInt64(rawRowID)
+	rank, err := pageCursorInt64(keys[0])
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
-	return at, rowID, nil
+	at, err := pageCursorInt64(keys[1])
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	rowID, err := pageCursorInt64(keys[2])
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	return int(rank), at, rowID, nil
 }
 
 // pageCut 收口「多取一行判定还有没有下一页」+ 生成末行游标（末页 continue 为空串）。

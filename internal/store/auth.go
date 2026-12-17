@@ -56,6 +56,8 @@ type Session struct {
 	Token      string `json:"-"`
 	UserID     string `json:"userId"`
 	DeviceName string `json:"deviceName"` // 登录设备名（UA 推断）
+	IP         string `json:"ip"`
+	UserAgent  string `json:"userAgent"`
 	CreatedAt  int64  `json:"createdAt"`
 	ExpiresAt  int64  `json:"expiresAt"`
 	LastSeen   int64  `json:"lastSeen"`
@@ -415,8 +417,8 @@ func (d *DB) UpdatePasskeySignCount(id string, signCount int64, lastUsedAt int64
 // 写入的是 TokenHash（服务端只保存哈希），明文沿用 Session.Token 留在调用方手里。
 func (d *DB) CreateSession(s *Session) error {
 	_, err := d.Exec(
-		`INSERT INTO sessions (id, user_id, token_hash, device_name, created_at, expires_at, last_seen) VALUES (?,?,?,?,?,?,?)`,
-		s.ID, s.UserID, s.TokenHash, s.DeviceName, s.CreatedAt, s.ExpiresAt, s.LastSeen,
+		`INSERT INTO sessions (id, user_id, token_hash, device_name, ip, user_agent, created_at, expires_at, last_seen) VALUES (?,?,?,?,?,?,?,?,?)`,
+		s.ID, s.UserID, s.TokenHash, s.DeviceName, s.IP, s.UserAgent, s.CreatedAt, s.ExpiresAt, s.LastSeen,
 	)
 	if err != nil {
 		return fmt.Errorf("create session: %w", err)
@@ -432,8 +434,8 @@ func (d *DB) CreateSession(s *Session) error {
 func (d *DB) GetSessionByTokenHash(ctx context.Context, tokenHash string) (*Session, error) {
 	var s Session
 	err := d.cachedQueryRowContext(ctx,
-		`SELECT id, user_id, token_hash, device_name, created_at, expires_at, last_seen FROM sessions WHERE token_hash = ?`, tokenHash,
-	).Scan(&s.ID, &s.UserID, &s.TokenHash, &s.DeviceName, &s.CreatedAt, &s.ExpiresAt, &s.LastSeen)
+		`SELECT id, user_id, token_hash, device_name, ip, user_agent, created_at, expires_at, last_seen FROM sessions WHERE token_hash = ?`, tokenHash,
+	).Scan(&s.ID, &s.UserID, &s.TokenHash, &s.DeviceName, &s.IP, &s.UserAgent, &s.CreatedAt, &s.ExpiresAt, &s.LastSeen)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -453,8 +455,8 @@ func (d *DB) GetSessionByTokenHash(ctx context.Context, tokenHash string) (*Sess
 func (d *DB) GetSession(ctx context.Context, id string) (*Session, error) {
 	var s Session
 	err := d.cachedQueryRowContext(ctx,
-		`SELECT id, user_id, device_name, created_at, expires_at, last_seen FROM sessions WHERE id = ?`, id,
-	).Scan(&s.ID, &s.UserID, &s.DeviceName, &s.CreatedAt, &s.ExpiresAt, &s.LastSeen)
+		`SELECT id, user_id, device_name, ip, user_agent, created_at, expires_at, last_seen FROM sessions WHERE id = ?`, id,
+	).Scan(&s.ID, &s.UserID, &s.DeviceName, &s.IP, &s.UserAgent, &s.CreatedAt, &s.ExpiresAt, &s.LastSeen)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -526,7 +528,7 @@ func deleteExpiredSessionsCandidateSQL() string {
 // ListSessionsByUser 列出某用户的所有会话。
 func (d *DB) ListSessionsByUser(ctx context.Context, userID string) ([]*Session, error) {
 	rows, err := d.cachedQueryContext(ctx,
-		`SELECT id, user_id, token_hash, device_name, created_at, expires_at, last_seen FROM sessions WHERE user_id = ? ORDER BY created_at DESC, rowid DESC`, userID,
+		`SELECT id, user_id, token_hash, device_name, ip, user_agent, created_at, expires_at, last_seen FROM sessions WHERE user_id = ? ORDER BY created_at DESC, rowid DESC`, userID,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("list sessions: %w", err)
@@ -535,7 +537,7 @@ func (d *DB) ListSessionsByUser(ctx context.Context, userID string) ([]*Session,
 	var out []*Session
 	for rows.Next() {
 		var s Session
-		if err := rows.Scan(&s.ID, &s.UserID, &s.TokenHash, &s.DeviceName, &s.CreatedAt, &s.ExpiresAt, &s.LastSeen); err != nil {
+		if err := rows.Scan(&s.ID, &s.UserID, &s.TokenHash, &s.DeviceName, &s.IP, &s.UserAgent, &s.CreatedAt, &s.ExpiresAt, &s.LastSeen); err != nil {
 			return nil, fmt.Errorf("scan session: %w", err)
 		}
 		out = append(out, &s)
@@ -579,24 +581,38 @@ func (d *DB) ListAPIKeysByUserPage(ctx context.Context, userID string, afterAt i
 type SessionPageRow struct {
 	Session
 	RowID int64 // 只做 keyset 破平局键（#587：会话 id 是 Cookie 原文，不能进游标）
+	Rank  int
 }
 
-// ListSessionsByUserPage 是会话列表的 keyset 分页版（#377）：排序
-// (created_at DESC, rowid DESC)，**只含未过期会话**（与 admin.ListAllSessions 同一口径
+type SessionPageOptions struct {
+	CurrentTokenHash string `json:"-"`
+	AfterRank        int
+}
+
+// ListSessionsByUserPage 是会话列表的 keyset 分页版（#377）：当前会话（CurrentTokenHash 命中）置顶，
+// 其余按 (created_at DESC, rowid DESC)，**只含未过期会话**（与 admin.ListAllSessions 同一口径
 // `expires_at > now`）。
 //
 // 为什么过滤放在 SQL 而不是让前端按 expiresAt 自己判：分页之后「本页恰好全过期」
 // 会让客户端拿不到任何可用行却还有 continue，前端得写「跳过整页再拉」的循环；
-// 而且过期行本来就不该出现在「我的登录会话」里。afterRowID = 上一页末行的 rowid（0 = 首页）。
-func (d *DB) ListSessionsByUserPage(ctx context.Context, userID string, afterAt int64, afterRowID int64, limit int) ([]SessionPageRow, error) {
-	query := `SELECT rowid, id, user_id, token_hash, device_name, created_at, expires_at, last_seen
-		 FROM sessions WHERE user_id = ? AND expires_at > strftime('%s','now')`
-	args := []any{userID}
-	if afterRowID != 0 {
-		query += ` AND (created_at < ? OR (created_at = ? AND rowid < ?))`
-		args = append(args, afterAt, afterAt, afterRowID)
+// 而且过期行本来就不该出现在「我的登录会话」里。afterRowID/afterRank 来自上一页末行（0/1 = 首页）。
+func (d *DB) ListSessionsByUserPage(ctx context.Context, userID string, afterAt int64, afterRowID int64, limit int, opts ...SessionPageOptions) ([]SessionPageRow, error) {
+	currentTokenHash := ""
+	afterRank := 1
+	if len(opts) > 0 {
+		currentTokenHash = opts[0].CurrentTokenHash
+		afterRank = opts[0].AfterRank
 	}
-	query += ` ORDER BY created_at DESC, rowid DESC LIMIT ?`
+	query := `SELECT rowid, id, user_id, token_hash, device_name, ip, user_agent, created_at, expires_at, last_seen,
+		 CASE WHEN token_hash = ? AND ? <> '' THEN 0 ELSE 1 END AS session_rank
+		 FROM sessions WHERE user_id = ? AND expires_at > strftime('%s','now')`
+	args := []any{currentTokenHash, currentTokenHash, userID}
+	if afterRowID != 0 {
+		query += ` AND ((CASE WHEN token_hash = ? AND ? <> '' THEN 0 ELSE 1 END) > ?
+		 OR ((CASE WHEN token_hash = ? AND ? <> '' THEN 0 ELSE 1 END) = ? AND (created_at < ? OR (created_at = ? AND rowid < ?))))`
+		args = append(args, currentTokenHash, currentTokenHash, afterRank, currentTokenHash, currentTokenHash, afterRank, afterAt, afterAt, afterRowID)
+	}
+	query += ` ORDER BY session_rank ASC, created_at DESC, rowid DESC LIMIT ?`
 	args = append(args, normalizePageLimit(limit))
 	rows, err := d.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -606,12 +622,24 @@ func (d *DB) ListSessionsByUserPage(ctx context.Context, userID string, afterAt 
 	out := []SessionPageRow{}
 	for rows.Next() {
 		var s SessionPageRow
-		if err := rows.Scan(&s.RowID, &s.ID, &s.UserID, &s.TokenHash, &s.DeviceName, &s.CreatedAt, &s.ExpiresAt, &s.LastSeen); err != nil {
+		if err := rows.Scan(&s.RowID, &s.ID, &s.UserID, &s.TokenHash, &s.DeviceName, &s.IP, &s.UserAgent, &s.CreatedAt, &s.ExpiresAt, &s.LastSeen, &s.Rank); err != nil {
 			return nil, fmt.Errorf("scan session: %w", err)
 		}
 		out = append(out, s)
 	}
 	return out, rows.Err()
+}
+
+func (d *DB) DeleteSessionsByUserExceptTokenHash(ctx context.Context, userID, keepTokenHash string) (int64, error) {
+	res, err := d.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?`, userID, keepTokenHash)
+	if err != nil {
+		return 0, fmt.Errorf("delete other sessions: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("delete other sessions rows affected: %w", err)
+	}
+	return n, nil
 }
 
 // ListPasskeysByUserPage 是 ListPasskeysByUser 的 keyset 分页版（#377）：同一排序 (created_at ASC, id ASC)。`afterID == ""` 表示第一页。

@@ -212,7 +212,14 @@ func (s *Service) RemovePassword(ctx context.Context, userID, currentPassword st
 // **未设置密码**」一律 ErrInvalidCredentials（#618：旧实现把「未设置密码」单独回一句，
 // 而那句只有用户名正确才看得到），失败路径都跑一次 argon2id；「账户已禁用」仍是另一类
 // 错误（确实泄露存在性，但产品上必须告诉本人，靠限流兑）。
-func (s *Service) LoginWithPassword(username, password, deviceName string) (sessionID string, err error) {
+func (s *Service) LoginWithPassword(username, password, deviceName string, source ...string) (sessionID string, err error) {
+	ip, userAgent := "", ""
+	if len(source) > 0 {
+		ip = source[0]
+	}
+	if len(source) > 1 {
+		userAgent = source[1]
+	}
 	if username == "" || password == "" {
 		return "", ErrInvalidCredentials
 	}
@@ -252,7 +259,7 @@ func (s *Service) LoginWithPassword(username, password, deviceName string) (sess
 	if verr != nil || !ok {
 		return "", ErrInvalidCredentials
 	}
-	sess, err := s.sess.Create(user.ID, deviceName)
+	sess, err := s.sess.CreateWithSource(user.ID, deviceName, ip, userAgent)
 	if err != nil {
 		return "", err
 	}
@@ -273,8 +280,15 @@ func (s *Service) LoginWithPassword(username, password, deviceName string) (sess
 // （前端把服务端 error 直接贴到表单下方）；重复用户名与 Passkey 路径的
 // BeginRegister 同一句话（前端按文案分支，不能有两套说法）。
 func (s *Service) RegisterWithPassword(
-	ctx context.Context, username, displayName, password, deviceName string,
+	ctx context.Context, username, displayName, password, deviceName string, source ...string,
 ) (sessionID string, recoveryCodes []string, err error) {
+	ip, userAgent := "", ""
+	if len(source) > 0 {
+		ip = source[0]
+	}
+	if len(source) > 1 {
+		userAgent = source[1]
+	}
 	// 1) 规则校验：原样返回，不做包装（文案就是给用户看的）。
 	if verr := ValidateUsername(username); verr != nil {
 		return "", nil, verr
@@ -340,7 +354,7 @@ func (s *Service) RegisterWithPassword(
 		return "", nil, fmt.Errorf("auth: 签发恢复码失败: %w", cerr)
 	}
 	// 7) 建会话（设备名语义同 Passkey 注册：调用方传 DeviceNameFromUA）。
-	sess, serr := s.sess.Create(u.ID, deviceName)
+	sess, serr := s.sess.CreateWithSource(u.ID, deviceName, ip, userAgent)
 	if serr != nil {
 		return "", nil, serr
 	}

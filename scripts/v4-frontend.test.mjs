@@ -13353,6 +13353,131 @@ test("#1106 security 页：删除 Passkey / 吊销会话后焦点落在相邻行
 	);
 });
 
+test("#1271 security 页：当前会话置顶并本地化未知系统，来源与原设备可分辨", async () => {
+	const dom = securityPageDom();
+	const { A, ctx, sandbox } = loadAnotify({ document: dom.doc });
+	sandbox.URLSearchParams = URLSearchParams;
+	sandbox.URL = URL;
+	A.mountLayout = () => {};
+	A.mountPullRefresh = () => {};
+	const confirms = [];
+	const toasts = [];
+	const writes = [];
+	A.confirmDanger = async (opts) => {
+		confirms.push(opts);
+		return true;
+	};
+	A.toast = (...args) => toasts.push(args);
+	const sessions = [
+		{ id: "ss-old", deviceName: "Browser · Unknown OS", userAgent: "", ip: "", createdAt: 200, lastSeen: 200, current: false },
+		{
+			id: "ss-mac",
+			deviceName: "Browser · Unknown OS",
+			userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+			ip: "198.51.100.8",
+			createdAt: 300,
+			lastSeen: 300,
+			current: false,
+		},
+		{ id: "ss-cur", deviceName: "Browser · Unknown OS", userAgent: "", ip: "203.0.113.9", createdAt: 100, lastSeen: 100, current: true },
+	];
+	A.api = async (path, opts = {}) => {
+		if (path === "/v1/auth/passkeys?limit=500") return { passkeys: [] };
+		if (path === "/v1/auth/sessions?limit=500") return { sessions };
+		if (path === "/v1/auth/password") return { hasPassword: false, updatedAt: 0 };
+		if (path === "/v1/auth/recovery/status") return { unusedCount: 0, hasCodes: false };
+		if (opts.method) {
+			writes.push(opts.method + " " + path);
+			return { ok: true };
+		}
+		return {};
+	};
+	const source = readFileSync(path.join(ROOT, "web-src/pages/security.html"), "utf8");
+	vm.runInContext(source.match(/<script>([\s\S]*?)<\/script>/)[1], ctx, {
+		filename: "web-src/pages/security.html",
+	});
+	for (let i = 0; i < 8; i++) await new Promise(setImmediate);
+
+	const rows = () => dom.byId.get("session-list").children;
+	assert.deepEqual(
+		rows().map((r) => r.getAttribute("data-uid")),
+		["ss-cur", "ss-mac", "ss-old"],
+		"当前会话必须置顶，其余保持 createdAt 倒序",
+	);
+	assert.match(rows()[0].getAttribute("class"), /is-current/);
+	assert.equal(rows()[0].getAttribute("aria-current"), "true");
+	assert.match(b2Text(rows()[0]), /当前会话/);
+	assert.match(b2Text(rows()[0]), /浏览器 · 未知系统/);
+	assert.match(b2Text(rows()[0]), /IP 203\.0\.113\.9/);
+	assert.match(b2Text(rows()[1]), /Chrome · macOS/);
+	assert.match(b2Text(rows()[1]), /IP 198\.51\.100\.8/);
+	assert.match(b2Text(rows()[2]), /浏览器 · 未知系统/);
+	assert.doesNotMatch(b2Text(rows()[2]), /Unknown OS/);
+
+	const btn = dom.byId.get("session-revoke-others");
+	assert.equal(btn.disabled, false, "有其他会话时批量退出按钮可用");
+	await btn.fire("click");
+	for (let i = 0; i < 8; i++) await new Promise(setImmediate);
+	assert.equal(confirms.length, 1, "批量退出必须先二次确认");
+	assert.match(confirms[0].body, /2/);
+	assert.deepEqual(writes, ["DELETE /v1/auth/sessions"]);
+	assert.deepEqual(rows().map((r) => r.getAttribute("data-uid")), ["ss-cur"]);
+	assert.equal(dom.byId.get("session-revoke-others").disabled, true);
+	assert.match(String(toasts.at(-1)[0]), /已退出其他 2 台设备/);
+});
+
+test("#1271 security 页：批量退出失败保留列表、恢复按钮与文案，不卡在退出中", async () => {
+	const dom = securityPageDom();
+	const { A, ctx, sandbox } = loadAnotify({ document: dom.doc });
+	sandbox.URLSearchParams = URLSearchParams;
+	sandbox.URL = URL;
+	A.mountLayout = () => {};
+	A.mountPullRefresh = () => {};
+	const toasts = [];
+	const writes = [];
+	let allow = false;
+	A.confirmDanger = async () => allow;
+	A.toast = (...args) => toasts.push(args);
+	const sessions = [
+		{ id: "ss-a", deviceName: "Browser · Unknown OS", current: true },
+		{ id: "ss-b", deviceName: "Chrome · Linux", current: false },
+	];
+	A.api = async (path, opts = {}) => {
+		if (path === "/v1/auth/passkeys?limit=500") return { passkeys: [] };
+		if (path === "/v1/auth/sessions?limit=500") return { sessions };
+		if (path === "/v1/auth/password") return { hasPassword: false, updatedAt: 0 };
+		if (path === "/v1/auth/recovery/status") return { unusedCount: 0, hasCodes: false };
+		if (path === "/v1/auth/sessions" && opts.method === "DELETE") {
+			writes.push("DELETE " + path);
+			throw Object.assign(new Error("boom"), { status: 500, message: "boom" });
+		}
+		return {};
+	};
+	const source = readFileSync(path.join(ROOT, "web-src/pages/security.html"), "utf8");
+	vm.runInContext(source.match(/<script>([\s\S]*?)<\/script>/)[1], ctx, {
+		filename: "web-src/pages/security.html",
+	});
+	for (let i = 0; i < 8; i++) await new Promise(setImmediate);
+	const rows = () => dom.byId.get("session-list").children;
+	const btn = dom.byId.get("session-revoke-others");
+	assert.equal(btn.disabled, false);
+
+	await btn.fire("click");
+	for (let i = 0; i < 4; i++) await new Promise(setImmediate);
+	assert.deepEqual(writes, [], "取消二次确认不得发请求");
+	assert.equal(rows().length, 2);
+
+	allow = true;
+	await btn.fire("click");
+	for (let i = 0; i < 8; i++) await new Promise(setImmediate);
+	assert.deepEqual(writes, ["DELETE /v1/auth/sessions"]);
+	assert.equal(rows().length, 2, "失败不得删掉本地列表");
+	assert.equal(btn.disabled, false, "失败后按钮必须恢复可用");
+	assert.match(b2Text(btn), /退出其他全部设备/);
+	assert.doesNotMatch(b2Text(btn), /退出中/);
+	assert.match(String(toasts.at(-1)[0]), /操作失败/);
+});
+
 test("security 深链：异步列表落地后重新对齐 #recovery-regen-btn，不是解析期只滚一次", async () => {
 	const dom = securityPageDom();
 	const btn = dom.doc.getElementById("recovery-regen-btn");
