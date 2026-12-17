@@ -5060,6 +5060,129 @@ test("#931 keys controller: 翻页失败落在 #keys-more-error 内联卡，刷�
   assert.equal(box.children.length, 0, '成功后错误卡自己消失');
 });
 
+test("#1272 keys controller: 退役 notify:receive 显示本地化释义与已下线状态，并保留吊销入口", async () => {
+  const run = await b2Page('keys', '', ({ sandbox, Mock }) => {
+    sandbox.AnotifyI18n = {
+      'keys.scope.send': '上报',
+      'keys.scope.receive_retired': '节点接收（已下线）',
+      'keys.scope.retired_hint': '此权限已下线，Key 无法再调用；请吊销后改用含 notify:send 的新 Key。',
+      'keys.status.enabled': '启用',
+      'keys.status.retired': '已下线',
+    };
+    Mock.state.keys = [
+      { id: 'k_active', name: 'active-key', scopes: ['notify:send'], prefix: 'ant_send_x', createdAt: 1, lastUsedAt: null, enabled: true },
+      { id: 'k_retired', name: 'retired-key', scopes: ['notify:receive'], prefix: 'ant_recv_x', createdAt: 1, lastUsedAt: null, enabled: true },
+    ];
+  });
+  const rows = () => b2Find(run.get('keys-body'), n => n.tagName === 'TR' && n.getAttribute && n.getAttribute('data-uid'));
+  const retired = rows().find(r => r.getAttribute('data-uid') === 'k_retired');
+  const active = rows().find(r => r.getAttribute('data-uid') === 'k_active');
+  assert.ok(retired && active, '两条 Key 都应渲染');
+  const scopeCell = retired.children.find(n => n.getAttribute && n.getAttribute('data-label') === '权限');
+  const statusCell = retired.children.find(n => n.getAttribute && n.getAttribute('data-label') === '状态');
+  const scopeText = b2Text(scopeCell);
+  assert.match(scopeText, /节点接收（已下线）/, '退役 scope 显示中文释义');
+  assert.match(scopeText, /此权限已下线/, '行内给出下线提示');
+  assert.doesNotMatch(scopeText, /notify:receive/, '不再裸露原始 token');
+  assert.equal(b2Text(statusCell).trim(), '已下线', '全退役 scope 的 Key 不再显示启用');
+  assert.equal(retired.children.find(n => n.getAttribute && n.getAttribute('data-label') === '状态').children[0].className, 'status-badge status-warn');
+  const revoke = b2Find(retired, n => n.tagName === 'BUTTON' && n.getAttribute && n.getAttribute('data-act') === 'revoke')[0];
+  assert.ok(revoke && revoke.getAttribute('disabled') == null, '退役 Key 仍保留可点的吊销按钮');
+  assert.match(b2Text(active), /上报/);
+  assert.equal(b2Text(active.children.find(n => n.getAttribute && n.getAttribute('data-label') === '状态')).trim(), '启用');
+  assert.equal(run.get('keys-summary').textContent, '2 个 Key · 1 启用', '全退役 scope 的 Key 不计入启用数');
+});
+
+test("#1272 keys controller: 混合 scope 的 Key 仍启用且提示只说明该权限已下线", async () => {
+  const run = await b2Page('keys', '', ({ sandbox, Mock }) => {
+    sandbox.AnotifyI18n = {
+      'keys.scope.send': '上报',
+      'keys.scope.receive_retired': '节点接收（已下线）',
+      'keys.scope.retired_mixed_hint': '此权限已下线，Key 仍可通过其他权限调用。',
+      'keys.status.enabled': '启用',
+    };
+    Mock.state.keys = [
+      { id: 'k_mixed', name: 'mixed-key', scopes: ['notify:send', 'notify:receive'], prefix: 'ant_mix_x', createdAt: 1, lastUsedAt: null, enabled: true },
+    ];
+  });
+  const row = b2Find(run.get('keys-body'), n => n.tagName === 'TR' && n.getAttribute && n.getAttribute('data-uid') === 'k_mixed')[0];
+  assert.ok(row, '混合 scope 的 Key 应渲染');
+  const scopeCell = row.children.find(n => n.getAttribute && n.getAttribute('data-label') === '权限');
+  const statusCell = row.children.find(n => n.getAttribute && n.getAttribute('data-label') === '状态');
+  const scopeText = b2Text(scopeCell);
+  assert.match(scopeText, /上报/, '有效 scope 仍有释义');
+  assert.match(scopeText, /此权限已下线，Key 仍可通过其他权限调用/, '混合 scope 只说明该权限已下线');
+  assert.doesNotMatch(scopeText, /无法再调用|吊销/, '不诱导吊销仍可用的 Key');
+  assert.equal(b2Text(statusCell).trim(), '启用');
+  assert.equal(statusCell.children[0].className, 'status-badge status-on');
+  assert.equal(run.get('keys-summary').textContent, '1 个 Key · 1 启用', '混合 scope 的 Key 仍计入启用数');
+});
+
+test("#1272 keys controller: 单合法 scope 不再复选，创建直接提交 notify:send", async () => {
+  const src = readFileSync(path.join(ROOT, 'web-src/pages/keys.html'), 'utf8');
+  assert.doesNotMatch(src, /name="key-scope"/, '单一合法 scope 不再渲染 checkbox');
+  assert.match(src, /class="kx-scope kx-scope-readonly"/, '改为一行的只读说明');
+  assert.match(src, /keys\.create\.scope_fixed/, '只读说明有文案');
+  const run = await b2Page('keys', '', ({ Mock }) => {
+    Mock.state.keys = [];
+  });
+  await run.get('btn-create').fire('click', { currentTarget: run.get('btn-create') });
+  run.get('new-key-name').value = 'fixed-scope-key';
+  await run.get('create-submit').fire('click');
+  await run.settle();
+  const post = run.calls.find(c => c.url === '/v1/keys' && c.opts && c.opts.method === 'POST');
+  assert.ok(post, '没有复选框也应直接发出创建请求');
+  assert.deepEqual(JSON.parse(post.opts.body).scopes, ['notify:send'], '创建请求固定携带唯一合法 scope');
+  assert.equal(run.get('create-error').textContent, '');
+});
+
+test("#1272 keys controller: 搜索摘要保持已加载全量口径并注明筛选范围", async () => {
+  const run = await b2Page('keys', '', ({ Mock }) => {
+    Mock.state.keys = Array.from({ length: 20 }, (_, i) => ({
+      id: 'key_page_' + i,
+      name: 'loaded-' + String(i).padStart(2, '0'),
+      scopes: ['notify:send'],
+      prefix: 'ant_' + i,
+      createdAt: 1,
+      lastUsedAt: null,
+      enabled: i !== 0,
+    }));
+  });
+  const summary = run.get('keys-summary');
+  assert.equal(summary.textContent, '20 个 Key · 19 启用');
+  const search = run.get('keys-search');
+  search.value = 'loaded-01';
+  await search.fire('input', { target: search });
+  await run.settle();
+  assert.equal(b2Find(run.get('keys-body'), n => n.tagName === 'TR').length, 1, '搜索仍按当前已加载行过滤');
+  assert.match(summary.textContent, /^20 个 Key · 19 启用/, '摘要总数不随过滤结果变小');
+  assert.match(summary.textContent, /在已加载的 20 条中筛选，匹配 1 条/);
+  search.value = 'no-such-key';
+  await search.fire('input', { target: search });
+  await run.settle();
+  assert.match(summary.textContent, /^20 个 Key · 19 启用/, '零匹配时总数仍保持全量口径');
+  assert.match(summary.textContent, /在已加载的 20 条中筛选，匹配 0 条/);
+  assert.match(b2Text(run.get('keys-body')), /没有符合筛选条件的条目/);
+});
+
+test("#1272 keys controller: 上报接口跟随当前命名空间并支持复制", async () => {
+  const copied = [];
+  const run = await b2Page('keys', '', ({ sandbox, A }) => {
+    A.saveScope({ namespace: 'prod' });
+    sandbox.navigator.clipboard = { writeText: async (text) => { copied.push(text); } };
+  });
+  const endpoint = run.get('keys-endpoint');
+  assert.equal(endpoint.textContent, 'POST /v1/namespaces/prod/events', '接口地址替换为当前命名空间');
+  const btn = run.get('keys-endpoint-copy');
+  await btn.fire('click', { currentTarget: btn });
+  await run.settle();
+  assert.deepEqual(copied, ['POST /v1/namespaces/prod/events'], '复制按钮写入当前接口地址');
+  const bootstrap = await b2Page('keys', '', ({ Mock }) => {
+    Mock.state.namespaces = Mock.state.namespaces.filter(n => n.name !== 'default');
+  });
+  assert.equal(bootstrap.get('keys-endpoint').textContent, 'POST /v1/namespaces/prod/events', '未存 scope 时按引导结果刷新为默认命名空间 prod');
+});
+
 test("#938 admin controller: 提权走危险确认，禁用/启用直接执行 + 撤销条（同一处理器四分支）", async () => {
   const toasts = [];
   const run = await b2Page('admin', '', page => {
