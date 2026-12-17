@@ -16,7 +16,7 @@ POST /v1/hooks/<token>  {"payload":{"issue":649}}
         ▼
    review ──通过──► record(approved) ──emit──► merge（同链，配额 1）
         │ 有问题                                  │ 门禁绿 → squash 合并 ← 结束
-        ▼                                          │ 门禁红/冲突 → fix；轮数用尽 → record(escalate)
+        ▼                                          │ 门禁红/冲突 → fix；轮数用尽/等门禁超时 → record(merge_escalate)
      fix ──做不成──► record(stuck)                 │
         │ 改完推送                                  ▼
         ▼                                     fix ⇄ review
@@ -146,7 +146,6 @@ fix        {"ok": true|false, "reason": "..."}
 | `pi`（或你填进 `agentCmd` 的任何 agent） | 干活的是它；`values.agentArgs` 默认 `-p --no-extensions --mode json`：非交互 + **不加载用户装的全局扩展**（`pi-async` 续跑会换会话，`anotify` 扩展的旧 ctx 随即 stale 抛错，整跳变 `script_failed`；要留就写 `-e <path>` 白名单）+ **逐行流式输出**（否则日志攒到退出才写，`no_progress` 会把在干活的任务判成挂死） |
 | `git` + 已登录的 `gh` | 建分支、开 PR、`gh issue close/comment` |
 | `jq` | 解析 `gh --json` 与裁决文件，并把 emit 的 payload 编码成严格 JSON（手拼字符串会被引号/换行打爆） |
-| `awk` | 只有 `merge` 声明要求（`record` 已用 `jq -n` 生成严格 JSON；POSIX 自带） |
 | 节点变量 `REPO_DIR` 指到的检出（见下节） | agent 在里面改；脚本 `cd` 进去，不自己 clone |
 | 模型凭据（pi 自己的配置） | 否则 agent 起不来，`agent.log` 里会有真原因 |
 | `anode path` 里有 `git`/`gh`/`jq`/`pi` 所在目录 | `requires.commands` 探测与任务 PATH 都取**节点启动快照**（`/etc/anode/install.json`），不从服务用户的 shell 继承。装了 go 却 `command not found` 就是这里漏了：`anode path add <dir>` |
@@ -238,9 +237,11 @@ concurrency:
   merge 排队，前一个合完下一个自动被派发；
 * `merge` 入口先读 `gh pr view`：已 `MERGED` / `CLOSED` 幂等退出 0；`OPEN` 时先同步基线
   （`gh pr update-branch` → 失败走本地 `git merge` → 冲突交 agent 解），再等门禁绿
-  （`gh pr checks`）→ `gh pr merge --squash --delete-branch`；
+  （`gh pr checks` 非空且状态全绿、`mergeStateStatus=CLEAN`；查询失败/空列表/非数组都按未就绪继续等，不当绿）
+  → `gh pr merge --squash --delete-branch`；轮询预算跟随 `values.mergeTimeoutSec`（留 2min 余量升级 record）；
 * 门禁红 / 冲突解不了 → 带 findings emit `fix`（`round` 与 `roundLimit` 语义沿用 record），
-  轮数用尽或非冲突同步失败 → emit `record(escalate)` 交回人；`merge` 自身失败/超时经
+  轮数用尽、非冲突同步失败或等门禁超时 → emit `record(merge_escalate)` 交回人
+  （PR 打 `anotify:merge-blocked`，不再给已通过 review 的 PR 写 `review-rejected`）；`merge` 自身失败/超时经
   `onFailure` 落 `record(interrupted)`，仍不脱链。
 
 防重复投递只有一条防线，在 `issue-fix-hook` 源的 target 上，**不要删**：

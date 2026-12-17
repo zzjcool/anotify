@@ -375,10 +375,16 @@ func TestIssueFixRecordHandsOffToMergeAndMergeSyncsBaseBeforeMerging(t *testing.
 	for _, cmd := range merge.Spec.Requires.Commands {
 		declared[cmd] = true
 	}
-	for _, cmd := range []string{"gh", "git", "jq", "pi", "awk"} {
+	for _, cmd := range []string{"gh", "git", "jq", "pi"} {
 		if !declared[cmd] {
 			t.Fatalf("merge 的脚本用了 %s，但 requires.commands = %v 没声明", cmd, merge.Spec.Requires.Commands)
 		}
+	}
+	if declared["awk"] {
+		t.Fatalf("merge 不再用 awk，requires.commands = %v 不该声明它（白拒绝无 awk 节点）", merge.Spec.Requires.Commands)
+	}
+	if body := merge.Spec.Run.Files[merge.Spec.Run.Entrypoint]; !strings.Contains(body, "MERGE_TIMEOUT_SEC:-7200") {
+		t.Fatalf("merge 脚本的轮询预算默认值没跟随 values.mergeTimeoutSec 默认 7200：\n%s", body)
 	}
 	needsVar := false
 	for _, v := range merge.Spec.Requires.Values {

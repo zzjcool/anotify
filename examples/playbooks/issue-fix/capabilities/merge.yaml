@@ -28,7 +28,7 @@ spec:
     - '{{values.project}}-fix'
     - '{{values.project}}-record'
   requires:
-    commands: [gh, git, jq, pi, awk]
+    commands: [gh, git, jq, pi]
     values: [vars.REPO_DIR]
   lifecycle:
     idempotent: true
@@ -105,15 +105,15 @@ spec:
           _findings="$1"; _id="$2"
           if emit_event "$_id" '{{values.project}}-record' \
             --arg repo "$repo" --argjson issue "$issue" --argjson round "$round" \
-            --arg outcome escalate --arg pr "$pr" --arg area "$area" --arg areas "$areas" \
+            --arg outcome merge_escalate --arg pr "$pr" --arg area "$area" --arg areas "$areas" \
             --arg scope "$scope" --arg findings "$_findings" --argjson touchesShared "$touches_shared" \
             '{repo: $repo, issue: $issue, round: $round, outcome: $outcome, pr: $pr, area: $area, areas: $areas, scope: $scope, findings: $findings, touchesShared: $touchesShared}'; then
             return 0
           fi
-          _line="$_findings；升级 record 派发失败，需要人接手"
+          _line="review 已通过，但合并受阻：$_findings；升级 record 派发失败，需要人接手"
           echo "merge 升级 record 派发失败：$_line" >&2
           gh issue comment "$issue" --repo "$repo" --body "$_line" || true
-          gh pr comment "$pr_num" --repo "$repo" --body "<!-- anotify:review-rejected --> $_line" || true
+          gh pr comment "$pr_num" --repo "$repo" --body "<!-- anotify:merge-blocked --> $_line" || true
           return 1
         }
 
@@ -357,17 +357,32 @@ spec:
         fi
 
         poll_sec=${WATCH_POLL_SEC:-30}
-        max_polls=${WATCH_MAX_POLLS:-40}
         case "$poll_sec" in ''|*[!0-9]*) poll_sec=30 ;; esac
-        case "$max_polls" in ''|0|*[!0-9]*) max_polls=40 ;; esac
+        merge_timeout=${MERGE_TIMEOUT_SEC:-{{values.mergeTimeoutSec}}}
+        case "$merge_timeout" in ''|0|*[!0-9]*) merge_timeout=7200 ;; esac
+        if [ -n "${WATCH_MAX_POLLS:-}" ]; then
+          max_polls=$WATCH_MAX_POLLS
+          case "$max_polls" in ''|0|*[!0-9]*) max_polls=40 ;; esac
+        else
+          reserve=120
+          if [ "$merge_timeout" -le "$reserve" ]; then reserve=$((merge_timeout / 2)); fi
+          budget=$((merge_timeout - reserve))
+          calc_poll=$poll_sec
+          [ "$calc_poll" -gt 0 ] || calc_poll=1
+          if [ "$budget" -lt "$calc_poll" ]; then budget=$calc_poll; fi
+          max_polls=$((budget / calc_poll))
+          if [ "$max_polls" -lt 1 ]; then max_polls=1; fi
+        fi
         i=0
         last_state=""
         last_merge=""
+        last_gate=""
         while [ "$i" -lt "$max_polls" ]; do
           i=$((i + 1))
           state=$(gh pr view "$pr_num" --repo "$repo" --json state -q .state 2>/dev/null || echo "")
           if [ -z "$state" ]; then
             echo "merge: 第 $i 次读不到 PR $pr 的状态（gh 失败），继续轮询" >&2
+            last_gate="PR 状态读不到（gh pr view 失败）"
           elif [ "$state" = "MERGED" ]; then
             echo "merge: PR $pr 已合并"
             exit 0
@@ -378,10 +393,39 @@ spec:
             last_state=$state
             merge_state=$(gh pr view "$pr_num" --repo "$repo" --json mergeStateStatus -q .mergeStateStatus 2>/dev/null || echo "")
             if [ -n "$merge_state" ]; then last_merge=$merge_state; fi
-            checks=$(gh pr checks "$pr_num" --repo "$repo" --json name,state 2>/dev/null || true)
-            red_checks=$(printf '%s' "$checks" | jq -r 'if type == "array" then [.[] | select(.state == "FAILURE" or .state == "ERROR" or .state == "CANCELLED" or .state == "TIMED_OUT" or .state == "STARTUP_FAILURE") | (.name // "未命名检查")] | join("；") else "" end' 2>/dev/null || true)
-            pending_checks=$(printf '%s' "$checks" | jq -r 'if type == "array" then [.[] | select(.state == "PENDING" or .state == "IN_PROGRESS" or .state == "QUEUED" or .state == "EXPECTED")] | length else 0 end' 2>/dev/null || echo 0)
+            checks_rc=0
+            checks=$(gh pr checks "$pr_num" --repo "$repo" --json name,state 2>/dev/null) || checks_rc=$?
+            checks_kind=$(printf '%s' "$checks" | jq -r 'type' 2>/dev/null || echo "")
+            checks_total=0
+            red_checks=""
+            pending_checks=0
+            green_checks=0
+            if [ "$checks_kind" = "array" ]; then
+              checks_total=$(printf '%s' "$checks" | jq -r 'length' 2>/dev/null || echo 0)
+              red_checks=$(printf '%s' "$checks" | jq -r 'if type == "array" then [.[] | select(.state == "FAILURE" or .state == "ERROR" or .state == "CANCELLED" or .state == "TIMED_OUT" or .state == "STARTUP_FAILURE" or .state == "ACTION_REQUIRED") | (.name // "未命名检查")] | join("；") else "" end' 2>/dev/null || true)
+              pending_checks=$(printf '%s' "$checks" | jq -r 'if type == "array" then [.[] | select(.state == "PENDING" or .state == "IN_PROGRESS" or .state == "QUEUED" or .state == "EXPECTED")] | length else 0 end' 2>/dev/null || echo 0)
+              green_checks=$(printf '%s' "$checks" | jq -r 'if type == "array" then [.[] | select(.state == "SUCCESS" or .state == "SKIPPED" or .state == "NEUTRAL")] | length else 0 end' 2>/dev/null || echo 0)
+            fi
+            case "$checks_total" in ''|*[!0-9]*) checks_total=0 ;; esac
             case "$pending_checks" in ''|*[!0-9]*) pending_checks=0 ;; esac
+            case "$green_checks" in ''|*[!0-9]*) green_checks=0 ;; esac
+            gate_note=""
+            if [ "$checks_kind" != "array" ]; then
+              gate_note="门禁状态查询失败（gh pr checks exit=$checks_rc）"
+            elif [ "$checks_total" = 0 ]; then
+              gate_note="门禁检查尚未注册（gh pr checks 返回空列表）"
+            elif [ "$green_checks" != "$checks_total" ] && [ -z "$red_checks" ] && [ "$pending_checks" = 0 ]; then
+              gate_note="门禁检查状态未全部通过（green=$green_checks total=$checks_total）"
+            elif [ -n "$red_checks" ]; then
+              gate_note="门禁检查红：$red_checks"
+            elif [ "$pending_checks" != 0 ]; then
+              gate_note="门禁检查仍 pending（$pending_checks 项）"
+            elif [ "$merge_state" != "CLEAN" ]; then
+              gate_note="mergeStateStatus=${merge_state:-未知} 不是 CLEAN"
+            else
+              gate_note="门禁已绿"
+            fi
+            last_gate=$gate_note
             red_reason=""
             if [ -n "$red_checks" ]; then
               red_reason="$red_checks"
@@ -390,7 +434,7 @@ spec:
             elif [ "$merge_state" = "UNSTABLE" ] && [ "$pending_checks" = 0 ]; then
               red_reason="mergeStateStatus=UNSTABLE（检查未通过）"
             fi
-            echo "merge: PR $pr 第 $i 次轮询 state=$state mergeStateStatus=${merge_state:-未知} red=${red_reason:-无}"
+            echo "merge: PR $pr 第 $i 次轮询 state=$state mergeStateStatus=${merge_state:-未知} checks=${checks_total} pending=$pending_checks red=${red_reason:-无} gate=${gate_note}"
             if [ -n "$red_reason" ]; then
               red_findings="合并门禁红了（mergeStateStatus=${merge_state:-未知}）：$red_reason"
               if [ -z "$branch" ]; then
@@ -424,10 +468,10 @@ spec:
               if ! escalate "$red_escalate" "merge-escalate-$round"; then
                 exit 1
               fi
-              echo "merge: 已升级 record(escalate)：$red_escalate"
+              echo "merge: 已升级 record(merge_escalate)：$red_escalate"
               exit 0
             fi
-            if [ "$pending_checks" = 0 ]; then
+            if [ "$gate_note" = "门禁已绿" ] && [ "$merge_state" = "CLEAN" ]; then
               if gh pr merge "$pr_num" --repo "$repo" --squash --delete-branch > "$art_dir/merge.log" 2>&1; then
                 echo "merge: 门禁已绿，已合并 PR $pr"
                 exit 0
@@ -438,8 +482,11 @@ spec:
           fi
           if [ "$i" -lt "$max_polls" ]; then sleep "$poll_sec"; fi
         done
-        gh pr comment "$pr_num" --repo "$repo" --body "<!-- anotify:review-approved --> 等待门禁超时（state=${last_state:-未知} mergeStateStatus=${last_merge:-未知}）：未合并，请重投 issue #$issue 或人工处理" || true
-        echo "merge: 轮询 $max_polls 次仍未合并（state=${last_state:-未知} mergeStateStatus=${last_merge:-未知}），已在 PR 留重投提示" >&2
+        timeout_findings="等门禁超时（$max_polls 次 × ${poll_sec}s，MERGE_TIMEOUT_SEC=$merge_timeout；state=${last_state:-未知} mergeStateStatus=${last_merge:-未知}；最后门禁：${last_gate:-未知}）：PR $pr 仍未合并，请重投 issue #$issue 或人工处理"
+        if ! escalate "$timeout_findings" "merge-timeout-$round"; then
+          exit 1
+        fi
+        echo "merge: 轮询 $max_polls 次仍未合并（state=${last_state:-未知} mergeStateStatus=${last_merge:-未知}），已升级 record(merge_escalate)" >&2
         exit 0
     env:
       ROUND_LIMIT: '{{values.roundLimit}}'

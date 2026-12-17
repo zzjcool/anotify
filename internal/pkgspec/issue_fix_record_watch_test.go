@@ -24,7 +24,11 @@ case "$1 $2" in
     exit "${GH_MERGE_EXIT:-0}"
     ;;
   'pr checks')
-    printf '%s\n' "${GH_PR_CHECKS:-[]}"
+    printf '%s\n' "${GH_PR_CHECKS-[]}"
+    [ "${GH_CHECKS_EXIT:-0}" -eq 0 ] || exit "${GH_CHECKS_EXIT}"
+    ;;
+  'pr update-branch')
+    exit "${GH_UPDATE_BRANCH_EXIT:-1}"
     ;;
   'pr view')
     case "$*" in
@@ -390,17 +394,17 @@ func TestIssueFixMergeRedAtRoundLimitEscalatesToRecord(t *testing.T) {
 		"WATCH_MAX_POLLS": "1",
 	})
 	if run.exit != 0 {
-		t.Fatalf("轮数用尽应升级 record(escalate) 并成功退出 merge，实际 %d\n%s", run.exit, run.output)
+		t.Fatalf("轮数用尽应升级 record(merge_escalate) 并成功退出 merge，实际 %d\n%s", run.exit, run.output)
 	}
 	if len(run.emits) != 1 {
-		t.Fatalf("轮数用尽应 emit 1 条 record(escalate)，实际 %+v\n%s", run.emits, run.output)
+		t.Fatalf("轮数用尽应 emit 1 条 record(merge_escalate)，实际 %+v\n%s", run.emits, run.output)
 	}
 	emit := run.emits[0]
 	if emit.target != "anotify-record" || emit.id != "merge-escalate-3" {
 		t.Fatalf("emit = %q（id=%q），期望 anotify-record（id=merge-escalate-3）", emit.target, emit.id)
 	}
-	if outcome, _ := emit.data["outcome"].(string); outcome != "escalate" {
-		t.Fatalf("outcome=%q，期望 escalate", outcome)
+	if outcome, _ := emit.data["outcome"].(string); outcome != "merge_escalate" {
+		t.Fatalf("outcome=%q，期望 merge_escalate", outcome)
 	}
 	if got, _ := emit.data["round"].(float64); got != 3 {
 		t.Fatalf("escalate round=%v，期望 3", emit.data["round"])
@@ -413,13 +417,18 @@ func TestIssueFixMergeRedAtRoundLimitEscalatesToRecord(t *testing.T) {
 	}
 	recordRun := f.run("anotify-record", emitParams(emit), map[string]string{"GH_HEAD": "feature-branch"})
 	if recordRun.exit != 1 {
-		t.Fatalf("record(escalate) 应退出 1，实际 %d\n%s", recordRun.exit, recordRun.output)
+		t.Fatalf("record(merge_escalate) 应退出 1，实际 %d\n%s", recordRun.exit, recordRun.output)
 	}
 	raw, _ := os.ReadFile(f.ghLog)
 	calls := string(raw)
-	for _, want := range []string{"issue comment 1228", "需要人接手", "重投 issue #1228", "anotify:review-rejected"} {
+	for _, want := range []string{"issue comment 1228", "review 已通过", "合并未能完成", "需要人接手", "重投 issue #1228", "anotify:merge-blocked"} {
 		if !strings.Contains(calls, want) {
-			t.Fatalf("escalate 收尾缺 %q：\n%s", want, calls)
+			t.Fatalf("merge_escalate 收尾缺 %q：\n%s", want, calls)
+		}
+	}
+	for _, bad := range []string{"第 3 轮 review 仍未通过", "anotify:review-rejected"} {
+		if strings.Contains(calls, bad) {
+			t.Fatalf("review 已通过的 merge_escalate 不该写 %q：\n%s", bad, calls)
 		}
 	}
 	if strings.Contains(calls, "pr merge 1231") {
@@ -441,19 +450,40 @@ func TestIssueFixMergePendingLeavesResubmitHint(t *testing.T) {
 	if run.exit != 0 {
 		t.Fatalf("门禁仍 pending 超时应退出 0，实际 %d\n%s", run.exit, run.output)
 	}
-	if len(run.emits) != 0 {
-		t.Fatalf("pending 不该回 fix，实际 %+v\n%s", run.emits, run.output)
+	if len(run.emits) != 1 || run.emits[0].target != "anotify-record" || run.emits[0].id != "merge-timeout-1" {
+		t.Fatalf("门禁 pending 超时必须升级 record(merge_escalate)，实际 %+v\n%s", run.emits, run.output)
+	}
+	emit := run.emits[0]
+	if outcome, _ := emit.data["outcome"].(string); outcome != "merge_escalate" {
+		t.Fatalf("timeout outcome=%q，期望 merge_escalate", outcome)
+	}
+	findings, _ := emit.data["findings"].(string)
+	for _, want := range []string{"等门禁超时", "MERGE_TIMEOUT_SEC=", "重投 issue #1228", "门禁检查仍 pending"} {
+		if !strings.Contains(findings, want) {
+			t.Fatalf("timeout findings=%q 缺 %q", findings, want)
+		}
 	}
 	raw, _ := os.ReadFile(f.ghLog)
 	calls := string(raw)
-	if !strings.Contains(calls, "pr comment 1231") || !strings.Contains(calls, "重投 issue #1228") {
-		t.Fatalf("轮询超时必须在 PR 留重投提示：\n%s", calls)
-	}
-	if !strings.Contains(run.output, "已在 PR 留重投提示") {
-		t.Fatalf("任务日志没说明留了重投提示：\n%s", run.output)
-	}
 	if strings.Contains(calls, "pr merge") {
 		t.Fatalf("门禁 pending 时不该尝试合并：\n%s", calls)
+	}
+	if strings.Contains(calls, "pr comment") {
+		t.Fatalf("timeout 交给 record(merge_escalate) 评论，merge 自己不该写 PR marker：\n%s", calls)
+	}
+	recordRun := f.run("anotify-record", emitParams(emit), map[string]string{"GH_HEAD": "feature-branch"})
+	if recordRun.exit != 1 {
+		t.Fatalf("record(merge_escalate) 应退出 1，实际 %d\n%s", recordRun.exit, recordRun.output)
+	}
+	raw, _ = os.ReadFile(f.ghLog)
+	calls = string(raw)
+	for _, want := range []string{"issue comment 1228", "review 已通过", "等门禁超时", "重投 issue #1228", "pr comment 1231", "anotify:merge-blocked"} {
+		if !strings.Contains(calls, want) {
+			t.Fatalf("timeout 交回收尾缺 %q：\n%s", want, calls)
+		}
+	}
+	if strings.Contains(calls, "anotify:review-rejected") {
+		t.Fatalf("timeout 交回不该给已通过 review 的 PR 写 review-rejected：\n%s", calls)
 	}
 }
 
