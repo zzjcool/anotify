@@ -479,23 +479,29 @@ export async function nodeRetained(d,mode){
     await shot('missing-instances-unknown'); check('A3 slot0 presence; missing busy/instances are unknown, explicit false idle, terminal Task and pending reservation still occupied; real unavailable/checksum failure, drain without confirm does not reap and undo undrains');
   }
   if (mode === 'retained') {
+    let bootstrapOnly = false;
     if (!d.mock) {
-      // devseed 的账号**本来没有密码**：移除密码的按钮在「未设置密码」时是禁用的
-      // （security.html 按 GET /v1/auth/password 的 hasPassword 决定）。先走真实的
-      // POST /v1/auth/password 设一个密码，再断言按钮可用 —— 不是把"按钮不存在"当通过。
       const before = await d.api('/v1/auth/password');
       assert.equal(before.status, 200);
       if (!before.body.hasPassword) {
         const set = await d.api('/v1/auth/password', { method: 'POST', body: JSON.stringify({ newPassword: '{{SECRET_tnvqj0zz}}' }) });
         assert.equal(set.status, 200);
       }
-      assert.equal((await d.api('/v1/auth/password')).body.hasPassword, true);
+      const after = await d.api('/v1/auth/password');
+      assert.equal(after.body.hasPassword, true);
+      bootstrapOnly = after.body.bootstrapOnly === true;
     }
     await goto('security'); await page.locator('#password-edit-btn:not([disabled])').waitFor();
     assert.ok((await page.locator('#passkey-list').innerText()).includes('No Passkeys'));
     assert.equal(await page.locator('#password-remove-btn').isDisabled(), true, '0 Passkeys disables remove password');
-    const removeHintText = ((await page.locator('#password-remove-hint').textContent()) || '').trim();
-    assert.match(removeHintText, /先添加 Passkey|Add a Passkey|Passkey を追加|Añade un Passkey/i, 'inline reason: ' + removeHintText);
+    if (bootstrapOnly) {
+      assert.equal(await page.locator('#password-remove-btn').isVisible(), false, 'bootstrapOnly hides remove password');
+      const hintState = await page.locator('#password-remove-hint').evaluate(el => ({ text: (el.textContent || '').trim(), hidden: el.classList.contains('hidden') }));
+      assert.deepEqual(hintState, { text: '', hidden: true }, 'bootstrapOnly clears remove hint');
+    } else {
+      const removeHintText = ((await page.locator('#password-remove-hint').textContent()) || '').trim();
+      assert.match(removeHintText, /先添加 Passkey|Add a Passkey|Passkey を追加|Añade un Passkey/i, 'inline reason: ' + removeHintText);
+    }
     await page.locator('#password-edit-btn').click(); await page.locator('#pwd-current').fill('wrong-current'); await page.locator('#pwd-new').fill('ValidPass!123'); await page.locator('#pwd-confirm').fill('ValidPass!123'); await page.locator('#password-modal-submit').click();
     if (d.mock) {
       await page.waitForFunction(() => document.getElementById('password-modal').textContent.includes('Current password is incorrect'));
