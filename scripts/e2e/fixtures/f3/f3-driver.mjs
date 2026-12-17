@@ -574,7 +574,7 @@ SCENARIOS.set('node-config', async (server, fixtures) => {
       metadata: current.body.metadata,
       vars: { SOURCE_ROOT: '/node-default', NODE_ONLY: 'node-visible' },
       limits: { total: 8, perCapability: { '*': 3, fixer: 2 } },
-      namespaces: [DEFAULT_NS],
+      namespaces: [DEFAULT_NS, PROD],
     }),
   });
   assert.equal(saved.status, 200, 'T1 seam: PUT node config must be 200, got ' + saved.status + ' ' + JSON.stringify(saved.body));
@@ -586,7 +586,7 @@ SCENARIOS.set('node-config', async (server, fixtures) => {
     base: server.base,
     session: s,
     name: MOCK_FIXTURES.node,
-    namespaces: [DEFAULT_NS],
+    namespaces: [DEFAULT_NS, PROD],
     vars: { SOURCE_ROOT: '/node-default', NODE_ONLY: 'node-visible' },
     limits: { total: 8, perCapability: { '*': 3, fixer: 2 } },
     localVars: { SOURCE_ROOT: '/local-src' },
@@ -600,6 +600,13 @@ SCENARIOS.set('node-config', async (server, fixtures) => {
     nodeLocalVars: { SOURCE_ROOT: '/local-src' },
     nodeLocalLimits: { total: 4, fixer: 1 },
   };
+});
+
+SCENARIOS.set('namespace-detail', async (server, fixtures) => {
+  const s = fixtures.adminSession;
+  const first = await bringUpFixtureNode({ base: server.base, session: s, name: MOCK_FIXTURES.node, namespaces: [DEFAULT_NS] });
+  const second = await bringUpFixtureNode({ base: server.base, session: s, name: 'anode-2', namespaces: [DEFAULT_NS] });
+  return { __holdNodes: [first, second] };
 });
 
 // nodeDeploymentsScenario：节点页「已部署能力的实际状态」要**真有一条部署行**才验得到
