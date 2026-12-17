@@ -6914,6 +6914,138 @@ test('#1232 capability: 条件行不再同值两次——正常态只出现一�
   assert.equal(b2Text(badBody).includes('不满足 不满足'), false, '异常态也不得同值两次');
 });
 
+test("#1299 capability: requires.values 自动派生 env/workDir/locks 引用，额外要求仍可手填", async () => {
+  const locks = [{ name: "repo:$(vars.REPO_DIR)", mode: "exclusive" }];
+  const seed = ({ Mock }) => {
+    const cap = Mock.state.capabilities.find((c) => c.ns === "default" && c.name === "fixer");
+    cap.spec.run.env = {
+      ROOT: { valueFrom: { fieldRef: { fieldPath: "vars.SOURCE_ROOT" } } },
+      LITERAL: "plain",
+    };
+    cap.spec.run.workDir = "$(vars.ROOT)/$(vars.DIRECT_ROOT)";
+    cap.spec.concurrency = { maxPerNode: 1, locks: plain(locks) };
+    cap.spec.requires = { commands: ["git"], values: ["vars.MANUAL_EXTRA"] };
+  };
+  const run = await b2Page("capability", "?namespace=default&name=fixer", seed);
+  const edit = b2Find(run.get("cap-actions"), (n) => n.getAttribute && n.getAttribute("data-act") === "edit")[0];
+  assert.ok(edit, "详情页必须有编辑按钮");
+  await edit.fire("click");
+  await run.settle();
+  assert.equal(run.get("cap-requires-values").value, "vars.MANUAL_EXTRA", "已自动派生的值不再回填到额外要求框，手填的额外要求保留");
+  const derivedText = run.get("cap-derived-values").textContent;
+  for (const ref of ["vars.SOURCE_ROOT", "vars.DIRECT_ROOT", "vars.REPO_DIR"]) {
+    assert.ok(derivedText.includes(ref), "派生提示必须列出 " + ref + "：" + derivedText);
+  }
+  run.get("cap-workdir").value = "$(vars.ROOT)/$(vars.DIRECT_ROOT)/$(vars.EXTRA_WD)";
+  await run.get("cap-modal").fire("input");
+  assert.ok(run.get("cap-derived-values").textContent.includes("vars.EXTRA_WD"), "改 workDir 后派生提示随输入更新");
+  run.get("cap-requires-values").value = "vars.MANUAL_EXTRA\nvars.SECOND_EXTRA";
+  await run.get("cap-submit").fire("click");
+  await run.settle();
+  const created = run.calls.filter((c) => c.opts && c.opts.method === "POST").at(-1);
+  assert.ok(created, "改内容必须 POST 新版本");
+  const spec = JSON.parse(created.opts.body).spec;
+  assert.deepEqual(
+    plain(spec.requires.values).slice().sort(),
+    ["vars.DIRECT_ROOT", "vars.EXTRA_WD", "vars.MANUAL_EXTRA", "vars.REPO_DIR", "vars.SECOND_EXTRA", "vars.SOURCE_ROOT"].sort(),
+    "requires.values 必须合并自动派生与额外要求，且 env 字面量不产生虚假引用",
+  );
+  assert.deepEqual(plain(spec.run.env).LITERAL, "plain");
+  assert.deepEqual(plain(spec.concurrency.locks), plain(locks));
+});
+
+test("#1299 capability: env/requires_values 提示统一为三层且都保存在中枢", () => {
+  const langs = ["zh-CN", "en", "ja", "es"];
+  const dicts = new Map(langs.map((lang) => [lang, Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales", lang + ".yaml"), "utf8"), lang).entries]
+      .map(([k, v]) => [k, v.value]),
+  )]));
+  const keys = [
+    "caps.form.env_hint",
+    "caps.form.requires_values",
+    "caps.form.requires_values_hint",
+    "caps.form.derived_values",
+    "caps.form.derived_values_none",
+    "caps.vars_missing.title",
+    "caps.vars_missing.body",
+    "caps.vars_missing.namespace_link",
+    "caps.vars_missing.node_link",
+    "caps.vars_missing.local_link",
+  ];
+  for (const lang of langs) {
+    for (const key of keys) assert.ok(String(dicts.get(lang)[key] || "").trim(), lang + " 缺少 " + key);
+  }
+  const zh = dicts.get("zh-CN");
+  for (const term of ["本机值", "节点默认", "命名空间默认", "中枢"]) {
+    assert.ok(zh["caps.form.env_hint"].includes(term), "env_hint 缺 " + term);
+    assert.ok(zh["caps.form.requires_values_hint"].includes(term), "requires_values_hint 缺 " + term);
+  }
+  assert.ok(!/中枢不保存|does not store|保存しません|no los guarda/.test(langs.map((l) => dicts.get(l)["caps.form.env_hint"] + " " + dicts.get(l)["caps.form.requires_values_hint"]).join(" ")), "提示不得再说值只在本机或中枢不保存");
+});
+
+test("#1299 capability: 保存后三层都缺 requires.values 给非阻塞警告与去填值深链", async () => {
+  const seed = ({ Mock }) => {
+    const cap = Mock.state.capabilities.find((c) => c.ns === "default" && c.name === "fixer");
+    cap.spec.run.env = { ROOT: { valueFrom: { fieldRef: { fieldPath: "vars.MISSING_XYZ" } } } };
+    cap.spec.requires = { commands: ["git"], values: [] };
+  };
+  const run = await b2Page("capability", "?namespace=default&name=fixer", seed);
+  const edit = b2Find(run.get("cap-actions"), (n) => n.getAttribute && n.getAttribute("data-act") === "edit")[0];
+  await edit.fire("click");
+  await run.settle();
+  await run.get("cap-submit").fire("click");
+  await run.settle();
+  const capModal = run.get("cap-modal");
+  assert.ok(capModal.classList.contains("hidden") || capModal.classList.contains("is-closing"), "缺值警告不阻塞保存：编辑器照常关闭");
+  assert.ok(run.Mock.state.capabilities.some((c) => c.ns === "default" && c.name === "fixer" && c.version === 2), "保存后新版本已落库");
+  const warn = run.get("cap-vars-warn");
+  assert.equal(warn.classList.contains("hidden"), false, "三层都没有值时保存后必须显示警告");
+  assert.match(run.get("cap-vars-warn-title").textContent + " " + run.get("cap-vars-warn-text").textContent, /vars\.MISSING_XYZ/, "警告必须点名缺的变量");
+  const links = b2Find(run.get("cap-vars-warn-actions"), (n) => n.tagName === "A").map((a) => a.getAttribute("href"));
+  assert.ok(links.includes("namespace.html?name=default#namespace-vars-card"), "必须有本命名空间默认值深链：" + JSON.stringify(links));
+  assert.ok(links.some((href) => href === "node.html?node=anode-1&namespace=default#node-vars-card"), "必须有节点默认深链：" + JSON.stringify(links));
+  assert.ok(links.includes("docs.html#node"), "必须有本机值说明深链：" + JSON.stringify(links));
+});
+
+test("#1299 capability: 三层任一层有值时不报缺值警告，PATCH 保存后同样检查", async () => {
+  const saveFixer = async (seed) => {
+    const run = await b2Page("capability", "?namespace=default&name=fixer", seed);
+    const edit = b2Find(run.get("cap-actions"), (n) => n.getAttribute && n.getAttribute("data-act") === "edit")[0];
+    await edit.fire("click");
+    await run.settle();
+    await run.get("cap-submit").fire("click");
+    await run.settle();
+    return run;
+  };
+  const missingSeed = ({ Mock }) => {
+    const cap = Mock.state.capabilities.find((c) => c.ns === "default" && c.name === "fixer");
+    cap.spec.run.env = { ROOT: { valueFrom: { fieldRef: { fieldPath: "vars.MISSING_XYZ" } } } };
+    cap.spec.requires = { commands: ["git"], values: [] };
+  };
+  const withLayer = {
+    namespace: ({ Mock }) => { missingSeed({ Mock }); Mock.state.nsVars.default.MISSING_XYZ = "ns"; },
+    node: ({ Mock }) => { missingSeed({ Mock }); Mock.state.nodes.find((n) => n.name === "anode-1").spec.vars.MISSING_XYZ = "node"; },
+    local: ({ Mock }) => { missingSeed({ Mock }); Mock.state.nodes.find((n) => n.name === "anode-1").facts.localVars.MISSING_XYZ = "local"; },
+  };
+  for (const [layer, seed] of Object.entries(withLayer)) {
+    const run = await saveFixer(seed);
+    assert.equal(run.get("cap-vars-warn").classList.contains("hidden"), true, layer + " 层有值时不应报缺值警告");
+  }
+  const patched = await b2Page("capability", "?namespace=default&name=deploy-preview");
+  const edit = b2Find(patched.get("cap-actions"), (n) => n.getAttribute && n.getAttribute("data-act") === "edit")[0];
+  await edit.fire("click");
+  await patched.settle();
+  patched.get("cap-display-name").value = "预览部署（改名）";
+  await patched.get("cap-submit").fire("click");
+  await patched.settle();
+  const writes = patched.calls.filter((c) => c.opts && c.opts.method && c.opts.method !== "GET");
+  assert.equal(writes.length, 1, "只改显示名走一次 PATCH");
+  assert.equal(writes[0].opts.method, "PATCH");
+  const warn = patched.get("cap-vars-warn");
+  assert.equal(warn.classList.contains("hidden"), false, "PATCH 保存后也要检查缺值");
+  assert.match(patched.get("cap-vars-warn-title").textContent + " " + patched.get("cap-vars-warn-text").textContent, /vars\.SLACK_WEBHOOK/);
+});
+
 test('#1233 playbooks: 条目按能力/源分组只写一次标题，行内只留 name@rev，正常态不渲染状态词', async () => {
   const has = (node, cls) => String(node?.className || '').split(/\s+/).includes(cls);
   const zh = () => Object.fromEntries(
@@ -14579,6 +14711,7 @@ test('R2 A1 capability editor: 只改 displayName 不走新版本、也不丢 co
 	const locks = [{ name: 'repo:$(vars.REPO_DIR)', mode: 'exclusive' }];
 	const seed = ({ Mock }) => {
 		const cap = Mock.state.capabilities.find((c) => c.ns === 'default' && c.name === 'fixer');
+		cap.spec.requires = { commands: ['git'], values: ['vars.REPO_DIR'] };
 		cap.spec.concurrency = { maxPerNode: 2, locks: plain(locks) };
 	};
 	const openEditorOf = async (run) => {
