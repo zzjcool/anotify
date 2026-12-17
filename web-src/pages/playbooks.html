@@ -401,12 +401,47 @@
 {{define "script"}}
 <script>
   (() => {
-    const { api, apiList, ready, nsPath, readScope: getScope, model, el: dom, loadErrorNode, t } = Anotify;
+    const { api, apiList, ready, nsPath, readScope: getScope, model, el: dom, loadErrorNode, localError, errorFacts, t } = Anotify;
     const $ = id => document.getElementById(id);
     const el = (tag, cls, text) => dom(tag, { class: cls }, text);
     const link = name => "playbook.html?namespace=" + encodeURIComponent(getScope().namespace) + "&id=" + encodeURIComponent(name);
     Anotify.mountLayout({ active: "playbooks", title: t("pb.title") });
     let loading = false;
+
+    function fieldErrorNode(message) {
+      const node = el("p", "field-error", message == null ? "" : String(message));
+      node.setAttribute("role", "alert");
+      return node;
+    }
+    function errorMessage(error) {
+      return error && typeof error === "object" && typeof error.message === "string" && error.message
+        ? error.message
+        : String(error == null ? "" : error);
+    }
+    function clearImportMarks() {
+      for (const id of ["pb-upload-files", "pb-upload-directory", "pb-input-files", "pb-input-source", "pb-input-name"]) {
+        const node = $(id);
+        if (!node) continue;
+        node.classList.remove("is-invalid");
+        node.removeAttribute("aria-invalid");
+      }
+    }
+    function clearImportResult() {
+      $("pb-import-result").replaceChildren();
+      clearImportMarks();
+    }
+    function showImportLocalError(error, field) {
+      $("pb-import-result").replaceChildren(fieldErrorNode(errorMessage(error)));
+      clearImportMarks();
+      if (field) {
+        field.classList.add("is-invalid");
+        field.setAttribute("aria-invalid", "true");
+      }
+    }
+    function parseLocalJson(text) {
+      try { return JSON.parse(text); }
+      catch (e) { throw localError(t("common.invalid_json", { msg: e.message }, "不是合法 JSON：{msg}")); }
+    }
 
     /* condition 的本地化短名：type 是封闭集合（playbook.plan 的四条派生条件），
      * 未知 type 原样显示，绝不吞掉服务端给的 key。 */
@@ -572,7 +607,11 @@
         const qs = new URLSearchParams({ limit: String(PB_PAGE) });
         if (cursor) qs.set("continue", cursor);
         const res = await api(nsPath("playbooks") + "?" + qs.toString());
-        if (!res || !Array.isArray(res.items)) throw new Error(t("common.request_failed"));
+        if (!res || !Array.isArray(res.items)) {
+          const err = new Error(t("common.request_failed"));
+          err.reason = "invalid_response";
+          throw err;
+        }
         return { items: res.items, cursor: res.metadata && typeof res.metadata.continue === "string" ? res.metadata.continue : "" };
       },
       keyOf: (row) => row.metadata.name,
@@ -626,24 +665,34 @@
     $("pb-load-more").addEventListener("click", () => paged.loadMore());
     async function upload(input, directory) {
       reflectFiles(input);
+      clearImportResult();
+      const field = directory ? $("pb-upload-directory") : $("pb-upload-files");
       try {
         const entries = [];
         for (const file of input.files) {
           let path = directory ? file.webkitRelativePath.split("/").slice(1).join("/") : file.name;
           // A whole exported map is also a self-contained import, not a second manifest.
           if (!directory && input.files.length === 1 && file.name.endsWith(".json")) {
-            $("pb-input-files").value = JSON.stringify(JSON.parse(await file.text()), null, 2);
-            const files = JSON.parse($("pb-input-files").value);
-            $("pb-input-name").value = model.playbook.parseDocument(files["playbook.yaml"]).metadata.name;
+            const parsed = parseLocalJson(await file.text());
+            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || Object.values(parsed).some(v => typeof v !== "string") || !parsed["playbook.yaml"]) throw localError(t("pb.v4.raw_missing"));
+            $("pb-input-files").value = JSON.stringify(parsed, null, 2);
+            $("pb-input-name").value = model.playbook.parseDocument(parsed["playbook.yaml"]).metadata.name;
             return;
           }
           entries.push([path, await file.text()]);
         }
-        if (new Set(entries.map(([p]) => p)).size !== entries.length) throw new Error(t("pb.v4.duplicate_files"));
+        if (new Set(entries.map(([p]) => p)).size !== entries.length) throw localError(t("pb.v4.duplicate_files"));
         const files = Object.fromEntries(entries);
         $("pb-input-files").value = JSON.stringify(files, null, 2);
         if (files["playbook.yaml"]) $("pb-input-name").value = model.playbook.parseDocument(files["playbook.yaml"]).metadata.name;
-      } catch (error) { $("pb-import-result").replaceChildren(loadErrorNode(error)); }
+      } catch (error) {
+        showImportLocalError(error, field);
+        if (!directory && input.files && input.files.length === 1 && input.files[0].name.endsWith(".json")) {
+          const ta = $("pb-input-files");
+          ta.classList.add("is-invalid");
+          ta.setAttribute("aria-invalid", "true");
+        }
+      }
     }
     $("pb-upload-files").addEventListener("change", () => upload($("pb-upload-files"), false));
     $("pb-upload-directory").addEventListener("change", () => upload($("pb-upload-directory"), true));
@@ -653,21 +702,33 @@
     });
     $("pb-import-form").addEventListener("submit", async event => {
       event.preventDefault(); $("pb-create").disabled = true;
+      clearImportMarks();
       $("pb-import-result").textContent = t("pb.v4.saving");
       try {
         await ready();
         const name = $("pb-input-name").value.trim();
-        const spec = $("pb-input-kind").value === "files" ? { files: JSON.parse($("pb-input-files").value) } : { source: $("pb-input-source").value.trim() };
+        let spec;
+        if ($("pb-input-kind").value === "files") {
+          const files = parseLocalJson($("pb-input-files").value);
+          if (!files || typeof files !== "object" || Array.isArray(files) || Object.values(files).some(v => typeof v !== "string") || !files["playbook.yaml"]) throw localError(t("pb.v4.raw_missing"));
+          spec = { files };
+        } else {
+          spec = { source: $("pb-input-source").value.trim() };
+        }
         const response = await api(nsPath("playbooks"), { method: "POST", body: JSON.stringify({ apiVersion: "anotify/v1", kind: "Playbook", metadata: { name, namespace: getScope().namespace }, spec }) });
         const open = el("a", "btn btn-sm", t("pb.v4.open")); open.href = link(response.metadata.name);
         $("pb-import-result").replaceChildren(el("p", "field-hint", t("pb.v4.stored")), open);
         await load();
       } catch (error) {
-        $("pb-import-result").replaceChildren(loadErrorNode(error));
-        if (error.status === 409 && error.reason === "slug_taken") {
-          const guidance = el("a", "btn btn-ghost btn-sm", t("pb.v4.slug_taken"));
-          guidance.href = link($("pb-input-name").value.trim());
-          $("pb-import-result").append(guidance);
+        if (errorFacts(error).kind === "local") {
+          showImportLocalError(error, $("pb-input-kind").value === "files" ? $("pb-input-files") : $("pb-input-source"));
+        } else {
+          $("pb-import-result").replaceChildren(loadErrorNode(error));
+          if (error.status === 409 && error.reason === "slug_taken") {
+            const guidance = el("a", "btn btn-ghost btn-sm", t("pb.v4.slug_taken"));
+            guidance.href = link($("pb-input-name").value.trim());
+            $("pb-import-result").append(guidance);
+          }
         }
       } finally { $("pb-create").disabled = false; }
     });
