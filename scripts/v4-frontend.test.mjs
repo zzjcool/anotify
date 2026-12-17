@@ -15085,6 +15085,77 @@ test("#1059 trace 的「N 次尝试」弹层走共享 modal：打开暂停自动
 	);
 });
 
+test("#1284 trace 自动刷新保留已展开的原始 JSON，收起/展开状态跟随后续渲染", async () => {
+	const run = traceStartup({ graphs: true, readyState: "loading" });
+	run.loadGraphs();
+	await run.fireDomReady();
+	await run.settle();
+	const clock = fakeClock(run);
+	run.sandbox.document.visibilityState = "visible";
+	const details = () => b2Find(run.get("trace-events"), (n) => n.tagName === "DETAILS");
+	const initial = details();
+	assert.ok(initial.length >= 2, "事件流有多个可展开的原始 JSON 块");
+	const firstKey = initial[0].getAttribute("data-details-key");
+	const secondKey = initial[1].getAttribute("data-details-key");
+	assert.ok(firstKey && secondKey && firstKey !== secondKey, "每个原始 JSON 块按事件 uid 标识");
+	initial[0].setAttribute("open", "");
+	initial[0].open = true;
+	initial[1].setAttribute("open", "");
+	await initial[1].fire("toggle");
+	initial[1].removeAttribute("open");
+	initial[1].open = false;
+	await initial[1].fire("toggle");
+	await run.get("trace-refresh").fire("click");
+	await run.settle();
+	const byKey = (root) => (key) => b2Find(root, (n) => n.tagName === "DETAILS" && n.getAttribute("data-details-key") === key)[0];
+	const manual = byKey(run.get("trace-events"));
+	assert.equal(manual(firstKey)?.getAttribute("open"), "", "手动刷新重建后，原来展开的原始 JSON 仍然展开");
+	assert.equal(manual(firstKey)?.open, true, "展开态同步到 details.open");
+	assert.equal(manual(secondKey)?.hasAttribute("open"), false, "刷新前已收起的原始 JSON 不重新展开");
+	assert.deepEqual(clock.scheduled().slice(-1), [5000], "活跃链路按 5 秒排下一次自动刷新");
+	const opened = manual(firstKey);
+	opened.removeAttribute("open");
+	opened.open = false;
+	await opened.fire("toggle");
+	const closed = manual(secondKey);
+	closed.setAttribute("open", "");
+	closed.open = true;
+	await closed.fire("toggle");
+	clock.next();
+	await run.settle();
+	const auto = byKey(run.get("trace-events"));
+	assert.equal(auto(firstKey)?.hasAttribute("open"), false, "自动刷新后，用户收起的原始 JSON 保持收起");
+	assert.equal(auto(secondKey)?.getAttribute("open"), "", "自动刷新后，用户展开的原始 JSON 保持展开");
+});
+
+test("#1284 trace 刷新不关闭已打开的尝试弹层，且弹层数据跟着新结果更新", async () => {
+	const run = traceStartup({ graphs: true, readyState: "loading" });
+	await run.fireDomReady();
+	await run.settle();
+	fakeClock(run);
+	run.sandbox.document.visibilityState = "visible";
+	const host = run.get("trace-graph");
+	host._graph._debug.attemptRows = () => [
+		{ index: 1, taskId: "tsk_mock_1", phase: "failed", node: "anode-1", dur: "1.2s" },
+		{ index: 2, taskId: "tsk_mock_2", phase: "succeeded", node: "anode-1", dur: "0.8s" },
+	];
+	host._mountSpec.onToggleAttempts("deploy@1");
+	const backdrop = run.sandbox.document.body.children.find((n) => n && n.getAttribute("id") === "trace-attempts");
+	assert.ok(backdrop && run.A.topOpenModal() === backdrop, "尝试弹层已经打开");
+	assert.equal(run.get("trace-auto").hidden, true, "弹层打开时自动刷新暂停");
+	await run.get("trace-refresh").fire("click");
+	await run.settle();
+	assert.equal(run.A.topOpenModal(), backdrop, "刷新不关闭已打开的尝试弹层");
+	assert.equal(backdrop.classList.contains("hidden"), false, "弹层仍在屏幕上");
+	assert.equal(run.nodes.get("trace-attempts-title").textContent, "deploy@1", "弹层标题保留");
+	assert.ok(run.nodes.get("trace-attempts-list").children.length >= 2, "弹层列表用刷新后的数据重画");
+	assert.equal(run.get("trace-auto").hidden, true, "弹层仍开着时刷新后不重新排自动刷新");
+	const close = b2Find(backdrop, (n) => n.className === "modal-close")[0];
+	await close.fire("click");
+	assert.equal(run.A.topOpenModal(), null, "关闭后弹层栈清空");
+	assert.equal(run.get("trace-auto").hidden, false, "关闭后自动刷新恢复");
+});
+
 test("#1101 playbook detail: the template draft blocks reload exactly while it differs from the server baseline", async () => {
   const page = await b2Page('playbook', '?namespace=default&id=project-chain', async run => {
     await pbCreate(run.req);

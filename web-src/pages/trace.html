@@ -381,7 +381,7 @@
       backdrop.addEventListener("click", (event) => { if (event.target === backdrop) closeAttempts(); });
       backdrop.addEventListener("modal:dismiss", (event) => { event.preventDefault(); closeAttempts(); });
       document.body.append(backdrop);
-      attemptsModal = { backdrop, title, sub, list };
+      attemptsModal = { backdrop, title, sub, list, cap: "" };
       return attemptsModal;
     }
     function closeAttempts() {
@@ -400,15 +400,51 @@
         el("span", { class: "badge " + (ok ? "badge-success" : "badge-error"), text: t("task.v4.phase." + r.phase, r.phase) }),
       );
     }
-    function showAttempts(cap, rows) {
-      const modal = attemptsShell();
-      modal.title.textContent = cap;
+    function paintAttempts(modal, rows) {
       modal.sub.textContent = t("trace.attempts_n", { n: String(rows.length) }, "{n} 次尝试");
       modal.list.replaceChildren(...rows.map(attemptRow));
+    }
+    function showAttempts(cap, rows) {
+      const modal = attemptsShell();
+      modal.cap = cap;
+      modal.title.textContent = cap;
+      paintAttempts(modal, rows);
       stopAutoRefresh();
       A.openModal(modal.backdrop);
     }
+    const openDetails = new Set();
+    function detailsOpen(node) {
+      return node.open === true || (typeof node.hasAttribute === "function" && node.hasAttribute("open"));
+    }
+    function captureOpenDetails() {
+      const stack = [content];
+      while (stack.length) {
+        const node = stack.pop();
+        if (!node) continue;
+        if (node.tagName === "DETAILS") {
+          const key = node.getAttribute("data-details-key");
+          if (key) {
+            if (detailsOpen(node)) openDetails.add(key);
+            else openDetails.delete(key);
+          }
+        }
+        if (node.children) for (let i = 0; i < node.children.length; i++) stack.push(node.children[i]);
+      }
+    }
+    function rawDetails(key, ...children) {
+      const node = el("details", { class: "devf", "data-details-key": key }, ...children);
+      if (openDetails.has(key)) {
+        node.setAttribute("open", "");
+        node.open = true;
+      }
+      node.addEventListener("toggle", () => {
+        if (detailsOpen(node)) openDetails.add(key);
+        else openDetails.delete(key);
+      });
+      return node;
+    }
     function render(doc, graphs, baseGraph) {
+      captureOpenDetails();
       const carry = graphs.captureView(document.getElementById("trace-graph"));
       if (graph?.destroy) graph.destroy();
       graph = null;
@@ -434,9 +470,10 @@
       // 事件原始的 JSON 事实放后面并默认收起。
       content.append(flow, ...(relatedCard ? [relatedCard] : []), tasks.card, pruned.card, events.card);
 
+      let result = null;
       if (doc.tasks.length) {
         const triggeredBy = sourceEventOf(doc);
-        const result = graphs.taskChain(flow, {
+        result = graphs.taskChain(flow, {
           tasks: doc.tasks,
           deletedCapabilities: doc.deletedCapabilities,
           // 底图 = 源页的静态拓扑：没有它就没有触发器节点、也没有"被剪枝的分支"，
@@ -474,6 +511,10 @@
         tasks.body.append(el("p", { class: "tr-meta", text: t("trace.v4.empty") }));
         autoWanted = false;
       }
+      if (attemptsModal && attemptsModal.cap && result?.graph?._debug?.attemptRows) {
+        const rows = result.graph._debug.attemptRows(attemptsModal.cap) || [];
+        if (rows.length) paintAttempts(attemptsModal, rows);
+      }
       for (const resource of doc.events) {
         const event = model.event(resource);
         const row = el("div", { class: "tr-fact", "data-uid": event.uid });
@@ -500,7 +541,7 @@
           else line.append(el("span", { "data-raw-content": "", text: ": " + (prune.detail || "") }));
           facts.append(line);
         }
-        row.append(facts, el("details", { class: "devf" },
+        row.append(facts, rawDetails(event.uid || "",
           el("summary", {},
             el("span", { text: t("dev.raw") }),
             el("span", { class: "devf-hint", text: event.uid || "—" })),
@@ -546,7 +587,6 @@
     async function load() {
       const button = document.getElementById("trace-refresh");
       button.disabled = true;
-      if (attemptsModal && A.topOpenModal() === attemptsModal.backdrop) closeAttempts();
       errorBox.replaceChildren();
       content.setAttribute("aria-busy", "true");
       try {
@@ -566,6 +606,7 @@
       } catch (error) {
         if (graph?.destroy) graph.destroy();
         stopAutoRefresh();
+        captureOpenDetails();
         content.replaceChildren();
         /* 缺参用 #582 那句指向 `?traceUID=evt_…` 的说明（四语文案与用例都钉住了）；
            404 走 #576 的共享「找不到」组件。 */
@@ -606,7 +647,7 @@
       autoTimer = null;
       // 严格比较 "visible"：拿不到 Page Visibility 就不猜，宁可不刷。
       // 停的时候必须走 stopAutoRefresh：只清定时器会留下「自动刷新中」标签（#810 review）。
-      if (!autoWanted || document.visibilityState !== "visible") {
+      if (!autoWanted || document.visibilityState !== "visible" || A.topOpenModal()) {
         stopAutoRefresh();
         return;
       }
