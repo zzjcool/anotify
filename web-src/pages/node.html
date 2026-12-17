@@ -100,8 +100,8 @@
              折叠（与 slot 说明同处，原文一字不删），完整取舍写进 docs.html
              「设计取舍说明」；配置版本行（configRevision/appliedRevision）
              本来就在开发者信息里，首屏不再重复一遍。
-             IA（#436）：节点是**节点维度**——这里没有 namespace 选择器，也没有
-             某个 ns 的有效值；唯一与命名空间有关的是「授权列表」（spec.namespaces）。 -->
+             IA（#436）：节点资源只有授权列表（spec.namespaces）是节点级事实；变量总览、
+             已部署能力与最近任务都按当前命名空间（侧栏范围）读取，卡片标题写明该命名空间。 -->
         <div class="card-title">{{t "nodes.v4.config"}}</div>
         <div id="node-config-summary" class="c2-stack"></div>
         <!-- ② YAML：唯一的编辑面与写入口。上面 `pre` 里是服务端按当前事实重建的
@@ -128,7 +128,7 @@
       </section>
     </div>
     <section class="card card-pad" id="node-vars-card">
-      <div class="card-title">{{t "nodes.v4.vars_table_title"}}</div>
+      <div class="card-title" id="node-vars-title">{{t "nodes.v4.vars_table_title"}}</div>
       <p id="node-vars-paused" class="vars-paused" role="status" hidden>{{t "nodes.v4.vars_refresh_paused"}}</p>
       <p id="node-vars-truncated" class="field-hint" hidden></p>
       <div id="node-vars-table"></div>
@@ -169,8 +169,8 @@
   const A = Anotify, $ = id => document.getElementById(id), t = (key, vars, fallback) => A.t('nodes.v4.' + key, vars, fallback);
   const x = (key, vars, fallback) => A.t('res.node.' + key, vars, fallback);
   const name = new URLSearchParams(location.search).get('id') || '', path = '/v1/nodes/' + encodeURIComponent(name);
-  // IA（#436）：节点是**节点维度**。旧的 `?namespace=` 参数被忽略（书签继续可用），
-  // 页面不再请求任何带 ns 上下文的读面。
+  // 节点资源本身没有命名空间维度；变量总览、已部署能力与最近任务跟随当前
+  // 命名空间（URL ?namespace= 与侧栏范围同一口径），各卡片标题写明该命名空间。
   let n, nodeId = '', config;
   A.mountLayout({ active: 'nodes', title: t('config') });
   $('node-back').href = A.listBackHref('nodes.html', 'nodes.html');
@@ -225,6 +225,7 @@
     if (!force && varsDraft()) return varsPaused(true);
     varsPaused(false);
     const seq = ++varsSeq, ns = varsNs();
+    $('node-vars-title').textContent = ns ? t('vars_ns', { ns }) : t('vars_table_title');
     const query = ns ? '?namespace=' + encodeURIComponent(ns) : '';
     try {
       const [resource, capDoc] = await Promise.all([
@@ -593,7 +594,7 @@
     renderDev();
   }
   /* 节点不存在 / 链接不完整：走共享的「找不到」组件（#576）。
-     节点是 cluster 级资源，没有命名空间维度，所以传 namespace:'' 不显示 #ns 行。 */
+     节点是全局资源，没有命名空间维度，所以传 namespace:'' 不显示 #ns 行。 */
   function nodeNotFound() {
     return A.notFoundState({
       kind: A.t('common.notfound.kind.node', '节点'),
@@ -613,7 +614,7 @@
     });
   }
   async function loadFacts() {
-    // 节点是 cluster 级资源：路径上没有 namespace，读的也不是「某 ns 的有效值」。
+    // 节点资源本身没有命名空间维度：路径上没有 namespace，读的也不是「某 ns 的有效值」。
     const resource = await A.api(path);
     if (resource.kind !== 'Node') throw new Error('Invalid Node resource');
     nodeId = resource.metadata?.uid;
@@ -621,8 +622,8 @@
     n = A.model.node(resource); renderFacts(); renderConfigSummary();
   }
   /* 这台节点的「已部署能力」与「最近任务」：**节点事实**，不是节点配置。
-     IA（#436）：本页不再读 URL 的 ?namespace=（旧链接里的参数被忽略），这两块跟着
-     侧栏作用域走 —— 和 console 其它列表同一个口径；命名空间配置在 namespace.html。
+     两块按当前命名空间（URL ?namespace= 与侧栏范围同一口径）读取，标题写明该
+     命名空间；命名空间配置在 namespace.html。
      #437（main 已合入的语义，必须原样保留）：部署投影**不是** `*List` 信封
      （resource.yaml · DeploymentList 是裸 `{deployments:[…]}`，没有 apiVersion/kind/items），
      用严格列表 A.apiList 会把整块渲染成 malformed_list；读数走 A.api + A.deploymentsOf，
