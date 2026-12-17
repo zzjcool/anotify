@@ -4501,7 +4501,8 @@ html.theme-switching *::after {
 		padding: 8px;
 		/* rev-401 阻塞项：上面这行会把默认态里 max(16px, env(...)) 的安全区**覆盖掉**，
 		 * 于是 390 + inset-bottom 34 实测仍然是 8px（注释宣称的让位没发生）。
-		 * 窄档必须自己再让一次位。左右同理（横屏刘海）。 */
+		 * 窄档必须自己再让一次位。上下左右同理（横屏刘海 / 状态栏）。 */
+		padding-top: max(8px, env(safe-area-inset-top));
 		padding-bottom: max(8px, env(safe-area-inset-bottom));
 		padding-left: max(8px, env(safe-area-inset-left));
 		padding-right: max(8px, env(safe-area-inset-right));

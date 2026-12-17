@@ -29,6 +29,9 @@
     max-width: min(520px, 100%);
     height: 100dvh;
     max-height: 100dvh;
+    box-sizing: border-box;
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
     border-radius: 0;
     border-block: 0;
     border-right: 0;
@@ -220,15 +223,17 @@
       host.hidden = (detail.groups || []).length < 2;
       if (host.hidden) return;
       for (const [index, group] of detail.groups.entries()) {
-        const button = el("button", "btn btn-ghost btn-sm", shortDigest(group.valuesDigest));
-        button.type = "button";
-        button.dataset.groupDigest = group.valuesDigest;
-        button.title = [
+        const readable = [
           t("release.group_current", { n: String(index + 1) }),
           t("release.attempts", { n: String(group.attempts) }),
           fmtText(group.installedAt),
-        ].join(" · ");
-        if (group.valuesDigest === current().valuesDigest) button.className = "btn btn-sm";
+        ].filter(Boolean).join(" · ");
+        const active = group.valuesDigest === current().valuesDigest;
+        const button = el("button", active ? "btn btn-sm" : "btn btn-ghost btn-sm", readable);
+        button.type = "button";
+        button.dataset.groupDigest = group.valuesDigest;
+        button.title = readable + " · " + group.valuesDigest;
+        button.setAttribute("aria-pressed", active ? "true" : "false");
         button.addEventListener("click", () => select(group.valuesDigest));
         host.append(button);
       }

@@ -49,8 +49,8 @@
 
   /* ---------- condition chips（PB-3）----------
      4 行的 `Implemented · False · NotInstalled`（英文 key + 重复信息）换成一行
-     chip：彩点表示 True/False，文字是本地化短名，原始 `type · status · reason`
-     完整保留在 title / aria-label 里（读屏与悬停都拿得到原始 key）。 */
+     chip：彩点表示 True/False，状态另给可见文字；完整 `type · status · reason`
+     保留在 title / aria-label 里（读屏与悬停都拿得到原始 key）。 */
   .pb-conds {
     display: flex;
     flex-wrap: wrap;
@@ -80,6 +80,9 @@
     border-color: color-mix(in srgb, var(--warn) 32%, transparent);
     background: var(--warn-soft);
     color: var(--pill-warn-fg);
+  }
+  .pb-cond-status {
+    font-weight: 600;
   }
   .pb-dot {
     width: 6px;
@@ -424,12 +427,15 @@
       for (const condition of pb.status.conditions) {
         const ok = condition.status === "True";
         // 界面上只给人话；wire 上的 type 留在 data-cond（稳定锚点），title 也只放人话。
-        const human = [condLabel(condition.type), Anotify.codeLabel("condStatus", condition.status), Anotify.codeLabel("condReason", condition.reason)]
+        const name = condLabel(condition.type);
+        const statusLabel = Anotify.codeLabel("condStatus", condition.status);
+        const human = [name, statusLabel, Anotify.codeLabel("condReason", condition.reason)]
           .filter(Boolean).join(" · ");
         const chip = el("span", "pb-cond " + (ok ? "pb-cond-ok" : "pb-cond-bad"));
         chip.append(
           el("span", "pb-dot " + (ok ? "pb-dot-ok" : "pb-dot-bad")),
-          el("span", null, condLabel(condition.type)),
+          el("span", null, name),
+          el("span", "pb-cond-status", statusLabel),
         );
         chip.dataset.cond = condition.type;
         chip.setAttribute("title", human);
