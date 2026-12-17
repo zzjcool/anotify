@@ -1936,7 +1936,7 @@
 			if (bellBtn.dataset.failed != null && Number.isFinite(total)) {
 				writeNotifySeen(notifySeenKey(), total);
 			}
-			location.href = scopeAllMode ? "orphans.html?namespace=*" : "orphans.html";
+			location.href = scopeAllMode ? "orphans.html?view=failed&namespace=*" : "orphans.html?view=failed";
 		}
 
 		/* D3 / #1113：抽屉态放大到桌面 = 关抽屉，角色与 body 滚动锁必须一并收口。 */
@@ -1960,8 +1960,7 @@
 			onclick: () => window.Anotify.theme.cycle(),
 		});
 
-		/* #601：红点是数据：没有失败任务就不画，点击落到阻塞任务页 `orphans.html`
-		 * （#1063：那里有「怎么修」的下一步，而首页事件流是全量口径、与失败无关）。 */
+		/* #601：红点是数据：没有失败任务就不画，点击落到阻塞任务页的失败任务视图（#1280）。 */
 		const bellDot = el("span", { class: "notify-count", hidden: "", "aria-hidden": "true" });
 		const bellBtn = el(
 			"button",
