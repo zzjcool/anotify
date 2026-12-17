@@ -838,6 +838,7 @@ docs:
     stream: Recepción WebSocket
     events: POST /v1/namespaces/{namespace}/events
     node: Protocolo de nodo
+    playbooks: Escribir playbooks
     endpoints: Todos los endpoints
     design: "Comportamiento y límites"
   design:
@@ -846,6 +847,20 @@ docs:
     sources: 'Las fuentes producen eventos y las capacidades destino reciben parámetros. El grafo de destinos de una fuente refleja referencias: no demuestra una ejecución correcta. Para saber si se recibió, mira la lista de eventos; para saber si se ejecutó, el detalle de la tarea. El deliveryId se deduplica 30 días por defecto y el mismo id solo significa «ya recibido».'
     playbooks: "playbook.yaml es el único manifiesto raíz y todos los archivos de capacidades y fuentes a los que hace referencia deben estar dentro del playbook. La página de playbooks solo guarda el playbook: instalar es un POST …/install aparte y desplegar es un POST …/deploy de la capacidad."
     nodes: 'La configuración de cada nodo se edita por separado. El API por lotes es atómico por nodo y permite éxito parcial. La retención va en segundos y 0 significa para siempre; los valores iniciales son 604800 s para registros/artefactos y 2592000 s para eventos y tareas terminales, las tareas activas y la protección de referencias siguen vigentes y el workDir del usuario nunca se elimina. La versión de configuración y la versión aplicada muestran los valores actuales del servidor; si no se pueden leer muestran desconocido y no suponen un valor por defecto.'
+  playbooks:
+    title: 'Escribir un playbook (playbook.yaml)'
+    intro: 'Un playbook es un directorio: su única entrada playbook.yaml enumera los archivos de capacidades y orígenes del paquete, y al instalar se rellenan los parámetros con values. Abajo está el ejemplo mínimo que se puede guardar; todo archivo referenciado debe estar en el mismo playbook.'
+    minimal:
+      title: 'Ejemplo mínimo · playbook.yaml'
+    fields:
+      title: Referencia de campos
+      name: '<code class="doc-code">metadata.name</code>: nombre del playbook (slug), solo letras minúsculas, dígitos y guiones simples, hasta 64 caracteres.'
+      values: '<code class="doc-code">spec.values</code>: definición opcional de parámetros de instalación (tipo objeto con propiedades) usada para validar, dar valores por defecto y generar el formulario.'
+      capabilities: '<code class="doc-code">spec.capabilities</code>: rutas relativas de los archivos de capacidad del paquete (hasta 32); cada archivo referenciado debe existir y todo <code class="doc-code">.yaml</code> del paquete debe estar referenciado.'
+      sources: '<code class="doc-code">spec.sources</code>: rutas relativas de los archivos de origen del paquete (hasta 32); cada archivo referenciado debe existir y declarar <code class="doc-code">spec.kind</code>.'
+      requires: '<code class="doc-code">spec.requires</code>: opcional, capacidades que deben existir ya en el espacio de nombres antes de instalar.'
+      files: 'No escriba <code class="doc-code">metadata.namespace</code>: el espacio de nombres lo decide dónde se instala; todo <code class="doc-code">.yaml</code> debe estar referenciado por <code class="doc-code">spec.capabilities</code> o <code class="doc-code">spec.sources</code>.'
+    open: 'Guarde la plantilla y luego abra la página de playbooks para importar un conjunto de archivos o un directorio; la vista previa, la simulación y la instalación se hacen después.'
   endpoints:
     title: Todos los endpoints
   openapi:
@@ -2424,7 +2439,7 @@ pb:
   install_failed: 'No se pudo completar: '
   installed_n: Se completaron {n} elemento(s)
   installed_none: No queda nada que completar automáticamente
-  empty: Todavía no hay playbooks en este espacio de nombres.
+  empty: 'Todavía no hay playbooks en este espacio de nombres. Importa archivos de playbook existentes o empieza con el ejemplo mínimo y añade capacidades y orígenes.'
   empty_title: Aún no hay playbooks
   load_failed: No se pudo cargar. Actualiza la página.
   meta: '{c} capacidades · {e} destinos · {tr} orígenes'
@@ -2495,6 +2510,10 @@ pb:
     files: "Archivos originales"
     oci: "Origen OCI"
     slug: "Nombre del playbook (slug)"
+    slug_hint: "Solo letras minúsculas, dígitos y un guion simple; no puede empezar ni terminar con guion; hasta 64 caracteres, p. ej. my-playbook."
+    docs_link: "Documentación"
+    sample_title: "Ejemplo mínimo (playbook.yaml)"
+    sample_fill: "Rellenar ejemplo"
     upload_files: "Elegir archivos / mapa JSON exportado"
     upload_directory: "Elegir directorio autocontenido"
     upload_hint: "Use un directorio para conservar rutas relativas, o pegue el mapa JSON completo."

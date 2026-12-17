@@ -15527,6 +15527,99 @@ test("#1279 capability YAML modal ships an insertable minimal example and a hint
   assert.equal(unloadWarns(run), false, "创建成功后刷新不拦");
 });
 
+test("#1289 docs and playbook import UX ship a minimal playbook.yaml guide, real labels, slug hints and an insertable starter", async () => {
+  const docs = readFileSync(path.join(ROOT, "web-src/pages/docs.html"), "utf8");
+  assert.match(docs, /<section id="playbooks" class="doc-anchor doc-sec reveal visible">/);
+  assert.equal((docs.match(/href="#playbooks"/g) || []).length, 2, "桌面与窄屏目录都要有编写预案入口");
+  assert.match(docs, /\{\{tHTML "docs\.playbooks\.fields\.name"\}\}/, "字段说明带内联标记，必须走 tHTML");
+  const docsSampleMatch = /<pre class="code-body">([\s\S]*?)<\/pre>/.exec(docs.slice(docs.indexOf('id="playbooks"'), docs.indexOf('id="design-notes"')));
+  assert.ok(docsSampleMatch, "文档必须包含 playbook.yaml 最小示例");
+  const docsSample = docsSampleMatch[1];
+  assert.match(docsSample, /^apiVersion: anotify\/v1$/m);
+  assert.match(docsSample, /^kind: Playbook$/m);
+  assert.match(docsSample, /^metadata:\n  name: hello-playbook$/m);
+  assert.match(docsSample, /^spec:\n  values:/m);
+  assert.match(docsSample, /^  capabilities: \[\]$/m);
+  assert.match(docsSample, /^  sources: \[\]$/m);
+
+  const listHtml = readFileSync(path.join(ROOT, "web-src/pages/playbooks.html"), "utf8");
+  assert.match(listHtml, /<label id="pb-upload-files-label" for="pb-upload-files" class="field-label">/);
+  assert.match(listHtml, /<label id="pb-upload-directory-label" for="pb-upload-directory" class="field-label">/);
+  assert.doesNotMatch(listHtml, /<span id="pb-upload-(?:files|directory)-label"/);
+  assert.match(listHtml, /id="pb-input-name"[^>]*placeholder="my-playbook"/);
+  assert.match(listHtml, /<p id="pb-input-name-hint" class="field-hint">\{\{t "pb\.v4\.slug_hint"\}\}<\/p>/);
+  assert.match(listHtml, /id="pb-import-sample"[\s\S]*?id="pb-import-sample-body"[\s\S]*?id="pb-import-sample-fill"/);
+  assert.match(listHtml, /id="pb-import-docs" href="docs\.html#playbooks"/);
+  const listSampleMatch = /<pre id="pb-import-sample-body"[^>]*>([\s\S]*?)<\/pre>/.exec(listHtml);
+  assert.ok(listSampleMatch, "导入弹层必须带 starter 示例正文");
+  const listSample = listSampleMatch[1].trim();
+  assert.match(listSample, /^apiVersion: anotify\/v1$/m);
+  assert.match(listSample, /^kind: Playbook$/m);
+  assert.match(listSample, /^  capabilities: \[\]$/m);
+  assert.match(listSample, /^  sources: \[\]$/m);
+
+  const detailHtml = readFileSync(path.join(ROOT, "web-src/pages/playbook.html"), "utf8");
+  assert.match(detailHtml, /id="pb-docs-link" href="docs\.html#playbooks"/);
+  assert.match(detailHtml, /id="pb-template-docs" href="docs\.html#playbooks"/);
+  assert.match(detailHtml, /<label id="pb-import-map-label" for="pb-import-map" class="field-label">/);
+  assert.doesNotMatch(detailHtml, /<span id="pb-import-map-label"/);
+
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), "utf8"), lang).entries;
+    for (const key of [
+      "docs.toc.playbooks", "docs.playbooks.title", "docs.playbooks.intro",
+      "docs.playbooks.minimal.title", "docs.playbooks.fields.title",
+      "docs.playbooks.fields.name", "docs.playbooks.fields.values",
+      "docs.playbooks.fields.capabilities", "docs.playbooks.fields.sources",
+      "docs.playbooks.fields.requires", "docs.playbooks.fields.files",
+      "docs.playbooks.open", "pb.v4.slug_hint", "pb.v4.docs_link",
+      "pb.v4.sample_title", "pb.v4.sample_fill",
+    ]) {
+      const entry = entries.get(key);
+      assert.ok(entry && entry.value.trim().length > 0, `${lang} 缺 ${key}`);
+    }
+    assert.match(entries.get("pb.empty").value, /playbook|プレイブック|预案/i);
+    const docsPath = lang === "zh-CN" ? "web/docs.html" : `web/${lang}/docs.html`;
+    const rendered = readFileSync(path.join(ROOT, docsPath), "utf8");
+    assert.ok(rendered.includes('id="playbooks"'), `${lang} 生成页缺少编写预案章节`);
+    assert.ok(rendered.includes('<code class="doc-code">metadata.name</code>'), `${lang} 生成页必须把字段说明渲染成标记`);
+    assert.ok(!rendered.includes("&lt;code"), `${lang} 生成页不得把字段说明的 code 转义成裸标签`);
+    const listPath = lang === "zh-CN" ? "web/playbooks.html" : `web/${lang}/playbooks.html`;
+    const listRendered = readFileSync(path.join(ROOT, listPath), "utf8");
+    assert.ok(listRendered.includes('id="pb-import-sample"') && listRendered.includes('placeholder="my-playbook"'), `${lang} 生成页缺少导入示例或 slug 占位`);
+  }
+
+  const zhDict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries].map(([k, v]) => [k, v.value]),
+  );
+  const list = await b2Page("playbooks", "?namespace=default", ({ sandbox }) => { sandbox.AnotifyI18n = zhDict; });
+  assert.equal(list.get("pb-empty").classList.contains("hidden"), false, "空库必须渲染空态");
+  const emptyText = b2Text(list.get("pb-empty"));
+  assert.ok(emptyText.includes(zhDict["pb.subtitle"]), "空态要解释预案是什么");
+  assert.ok(emptyText.includes(zhDict["pb.empty"]) && emptyText.includes("最小示例"), "空态要给出下一步");
+  const emptyCta = b2Find(list.get("pb-empty"), n => n.id === "pb-empty-cta")[0];
+  const emptyDocs = b2Find(list.get("pb-empty"), n => n.id === "pb-empty-docs")[0];
+  assert.ok(emptyCta, "空态保留导入入口");
+  assert.ok(emptyDocs, "空态要有编写文档链接");
+  assert.equal(emptyDocs.href, "docs.html#playbooks");
+  await emptyCta.fire("click");
+  assert.equal(list.get("pb-import-modal").classList.contains("hidden"), false, "空态主按钮打开导入弹层");
+
+  list.get("pb-import-sample-body").textContent = listSample;
+  await list.get("pb-import-sample-fill").fire("click");
+  const filled = JSON.parse(list.get("pb-input-files").value);
+  assert.deepEqual(Object.keys(filled), ["playbook.yaml"], "填入示例只写根清单");
+  assert.equal(filled["playbook.yaml"], listSample + "\n", "填入示例逐字使用 starter 正文");
+  assert.equal(list.get("pb-input-name").value, "hello-playbook", "填入示例同步预案名");
+  list.get("pb-input-kind").value = "files";
+  await list.get("pb-import-form").fire("submit");
+  await list.settle();
+  const created = list.calls.filter(c => c.opts && c.opts.method === "POST" && c.url.endsWith("/playbooks")).at(-1);
+  assert.ok(created, "填入的 starter 必须能提交保存");
+  assert.equal(created.url, "/v1/namespaces/default/playbooks");
+  assert.ok(list.Mock.state.playbooks.some(p => p.ns === "default" && p.name === "hello-playbook"), "starter 示例要真的创建预案");
+});
+
 const SUBTITLE_ALLOW = {
   "caps.form.files_hint": "校验规则：入口文件首行必须是 shebang",
   "caps.form.env_hint": "校验规则：vars.* 必须同时写进 requires.values",
