@@ -1294,7 +1294,7 @@ caps:
     disable: 'Deshabilitar'
     test: 'Ejecución de prueba'
     disable_title: 'Deshabilitar la capacidad {name}'
-    disable_body: 'Tras deshabilitar «{name}», los eventos de origen y los emit de aguas arriba ya no crean tareas (se registra un hecho de poda capability_disabled). Las tareas en cola o en ejecución no se ven afectadas; el despliegue, las nuevas versiones y las ejecuciones de prueba siguen funcionando.'
+    disable_body: 'Tras deshabilitar «{name}», los eventos de origen y los emit de aguas arriba ya no crean tareas (se registra un hecho de poda capability_disabled). Las tareas en cola o en ejecución no se ven afectadas; desplegar nuevas versiones, crear versiones y las ejecuciones de prueba siguen funcionando.'
   audit:
     title: 'Acciones recientes'
     loading: 'Cargando acciones recientes…'
@@ -1306,14 +1306,14 @@ caps:
     reason_label: 'Motivo: '
     version: 'Versión v{version}'
   cond:
-    Deployed: 'Desplegado'
+    Deployed: 'Versión actual desplegada'
     DownstreamResolved: 'Destinos resueltos'
     Implemented: 'Implementado'
     NodesAvailable: 'Nodos disponibles'
     none: 'El servidor no devolvió condiciones'
     title: '¿Puede ejecutarse?'
     hint:
-      Deployed: 'Al menos un nodo tiene la versión actual (otros pueden estar atrasados)'
+      Deployed: 'Al menos un nodo tiene desplegada la versión actual (otros nodos pueden seguir con una versión anterior)'
       DownstreamResolved: 'Todas las capacidades destino a las que emite se resuelven'
       Implemented: 'Script subido y punto de entrada declarado'
       NodesAvailable: 'Al menos un nodo declara poder ejecutarla'
@@ -1339,19 +1339,23 @@ caps:
     deploy_none: 'No se desplegó nada (0 nodos): confirma que un nodo esté autorizado para este espacio y en línea.'
     pushed: 'Desplegado'
     result_title: 'Resultado del despliegue'
-    submit: 'Confirmar despliegue'
+    submit: 'Desplegar nueva versión'
     submitting: 'Desplegando…'
-    title: 'Despliegue manual de {name}'
-    version: 'Versión objetivo'
+    title: 'Desplegar nueva versión de {name}'
+    version: 'Versión a desplegar'
+    version_hint: 'Despliega la nueva versión v{v}: las tareas nuevas de los nodos seleccionados usarán v{v}; las tareas existentes no se ven afectadas.'
+    rollback_option: 'v{v} · Reversión'
+    rollback_hint: 'Revertir a v{v}: los nodos seleccionados pasarán a ejecutar la versión anterior v{v}; la página de capacidad sigue tomando la última versión v{current} como referencia, así que esos nodos seguirán mostrando «Ejecuta una versión anterior».'
+    submit_rollback: 'Revertir a v{v}'
     banner_title: 'v{v} aún no está desplegada en ningún nodo'
-    banner_body: 'Las fuentes y capacidades anteriores que la referencian por nombre simple siempre resuelven a la última versión: sus tareas nuevas esperarán hasta que se despliegue esta versión.'
-    banner_deploy: 'Desplegar v{v}'
+    banner_body: 'Las fuentes y capacidades anteriores que la referencian por nombre simple siempre resuelven a la última versión: sus tareas nuevas esperarán hasta que la nueva versión se despliegue en un nodo.'
+    banner_deploy: 'Desplegar nueva versión v{v}'
     pick_nodes: 'Elegir nodos…'
-    stale_body: 'La versión actual ya está activa en al menos un nodo en línea; los nodos atrasados siguen con la versión anterior. Actualizarlos no afecta a los nodos ya actualizados.'
-    update_failed_body: 'Los nodos atrasados aún no tienen la versión actual. Inténtalo de nuevo.'
+    stale_body: 'La versión actual ya está desplegada en al menos un nodo en línea; los nodos atrasados siguen ejecutando una versión anterior. Desplegar la nueva versión no afecta a los nodos que ya tienen la actual.'
+    update_failed_body: 'Los nodos atrasados aún no tienen desplegada la versión actual. Inténtalo de nuevo.'
   save:
-    and_deploy: 'Guardar y desplegar en {n} nodo(s)'
-    only: 'Solo guardar (sin desplegar)'
+    and_deploy: 'Guardar y desplegar la nueva versión en {n} nodo(s)'
+    only: 'Solo guardar la nueva versión (sin desplegar)'
     warn_title: 'Guardar crea una versión nueva: los nodos siguen con la anterior'
     warn_text: '{nodes} ejecuta v{old}. Las fuentes y capacidades anteriores que la referencian por nombre simple siempre despachan la última versión: sus tareas nuevas esperan a que se despliegue.'
     warn_no_online: 'Ahora no hay ningún candidato de despliegue en línea: tras guardar, las tareas que la referencian también esperarán.'
@@ -1360,7 +1364,7 @@ caps:
     back: 'Volver a capacidades'
     btn: 'Detalles'
     delete: 'Eliminar'
-    deploy: 'Desplegar'
+    deploy: 'Desplegar nueva versión'
     edit: 'Editar'
     gone: 'Esta capacidad fue eliminada'
     gone_hint: 'Usa la barra de deshacer de abajo para restaurarla, o vuelve a la lista para ver las demás.'
@@ -1488,7 +1492,7 @@ caps:
     nodes: 'Nodos {total}'
   next:
     title: 'Siguiente paso'
-    deploy: 'Despliégalo en un nodo para que el script se ejecute allí'
+    deploy: 'Despliega la nueva versión en un nodo para que el script se ejecute de verdad en local'
     edit: 'Completa el script y su punto de entrada'
     nodes: 'Haz que un nodo en línea declare esta capacidad'
     capabilities: 'Crea antes las capacidades destino a las que entrega trabajo'
@@ -1498,14 +1502,14 @@ caps:
     nodes_btn: 'Abrir nodos'
     caps_btn: 'Abrir capacidades'
   nodes:
-    deployed: 'Sincronizado'
-    held_empty: 'Ningún nodo tiene esta capacidad todavía (pulsa Desplegar)'
-    missing: 'sin desplegar'
-    stale: 'Versión atrasada'
-    title: 'Estado en los nodos'
-    rollout: '{updated}/{total} nodos en línea actualizados'
-    rollout_behind: ', {n} atrasados'
-    update_stale: 'Actualizar nodos atrasados'
+    deployed: 'Versión actual desplegada'
+    held_empty: 'Ningún nodo tiene todavía esta capacidad (pulsa «Desplegar nueva versión» para empezar)'
+    missing: 'Versión actual sin desplegar'
+    stale: 'Ejecuta una versión anterior'
+    title: 'Estado de despliegue en los nodos'
+    rollout: '{updated}/{total} nodos en línea con la versión actual v{v}'
+    rollout_behind: ', {n} sin la versión actual'
+    update_stale: 'Desplegar la nueva versión en nodos atrasados'
   observed:
     emits: 'Registro de envíos'
     empty: 'No hay historial conservado (tras la limpieza observed queda vacío; no se inventan fechas)'
@@ -1588,11 +1592,12 @@ caps:
     test_sent: 'Ejecución de prueba enviada'
     created: 'Capacidad {name} creada'
     deleted: 'Capacidad {name} eliminada'
-    deployed: 'Desplegado ({n} nodos)'
+    deployed: 'Nueva versión desplegada ({n} nodos)'
+    rolled_back: 'Revertido a v{v} ({n} nodos)'
     saved: 'Capacidad {name} guardada'
   verdict:
     ready: 'Puede ejecutarse: se cumplen las cuatro condiciones'
-    ready_behind: 'Puede ejecutarse: {updated}/{total} nodos en línea actualizados, {n} atrasados'
+    ready_behind: 'Puede ejecutarse: {updated}/{total} nodos en línea con la versión actual v{v}, {n} sin ella'
     blocked: 'Aún no puede ejecutarse: {cond} sin cumplir ({reason})'
     disabled: 'Las condiciones se cumplen, pero está desactivada: no se crearán tareas'
     unknown: 'El servidor no devolvió condiciones, así que aún no se puede decidir'
@@ -1759,8 +1764,8 @@ nodes:
     name: 'Nombre del nodo'
     name_ph: 'p. ej. my-mbp'
     name_hint: 'Minúsculas, dígitos, punto (.), guion bajo (_) o guion (-): de 1 a 63 caracteres, empezando por letra o dígito'
-    instances: "Instalaciones (release)"
-    instances_hint: "Una fila por instalación: la lista agrupa por release (un release instalado con varios valores muestra «N grupos»); al abrirla se ven objetos, recibo, YAML y desinstalación."
+    instances: "Instalaciones"
+    instances_hint: "Una fila por instalación: si una instalación se hizo con varios conjuntos de valores se muestra en una sola fila indicando cuántos conjuntos tiene; ábrala para ver objetos, recibo, YAML y desinstalación."
     submit: 'Registrar'
     cancel: 'Cancelar'
     submitting: 'Registrando…'
@@ -2031,14 +2036,17 @@ sources:
     display: "Nombre visible (opcional)"
     kind: 'Tipo de fuente'
     immutable: "El nombre y tipo no se pueden cambiar; elimina y vuelve a crear."
-    kept_config: 'También hay {keys}. Se gestionan en YAML y se conservan tal cual al guardar.'
-    kept_target: 'Esta fila también tiene {keys}. Se gestionan en YAML y se conservan tal cual al guardar.'
+    kept_config: 'También hay {keys}. No se editan en este formulario y se conservan tal cual al guardar.'
+    kept_target: 'Esta fila también tiene {keys}. No se editan en este formulario y se conservan tal cual al guardar.'
     expr: "Expresión cron (cinco campos)"
     tz: "Zona IANA (por defecto Local)"
     token: "Nuevo token (solo escritura)"
     secret: "Nuevo secret HMAC (solo escritura)"
     sample: 'Ejemplo de referencia (no se despacha)'
     blank_credentials: 'Si dejas token/secret en blanco al editar no se cambia nada y las credenciales se conservan; la página solo muestra la URL del hook y si hay firma.'
+    new_credentials_github: 'Origen nuevo: si dejas token vacío se genera solo; un webhook de GitHub exige un secreto (el mismo que pongas en GitHub).'
+    new_credentials_custom: 'Origen nuevo: si dejas token vacío se genera solo; el secreto es opcional (si se define, se verifica la cabecera de firma).'
+    token_new_hint: 'Déjalo vacío para generarlo; después solo se muestra la URL del hook y el token no se vuelve a mostrar.'
     hmac: "El POST externo usa {type?, id?, payload?}. Con secret, firma los bytes originales con HMAC-SHA256 y X-Anotify-Signature: sha256=<hex>. Firma ausente o inválida: 401 sin eventos."
     payload: 'Payload estático (objeto JSON)'
     schema: 'Contrato del payload (opcional)'
@@ -2073,7 +2081,7 @@ sources:
     more: "Más acciones"
     saved_dry_hint: "Solo vista previa, sin evento; «Ejecutar ahora» crea el evento y despacha"
     yaml: "YAML original"
-    yaml_hint: 'Reconstruido desde la definición guardada; las credenciales son de solo escritura; incluye el config saneado'
+    yaml_hint: 'Solo lectura: reconstruido desde la definición guardada; las credenciales son de solo escritura; incluye el config saneado'
     yaml_loading: "Generando YAML…"
     yaml_error: "No se pudo cargar el YAML original"
     yaml_create:
@@ -2113,10 +2121,13 @@ sources:
     draft_dry: "Vista previa de borrador (sin guardar)"
     sender: "Remitente"
     sender_hint: "Cómo envía el sistema externo y cómo lo lee este lado"
-    sender_github: "GitHub"
-    sender_envelope: "Sobre de Anotify (scripts, curl)"
-    sender_custom: "Otro (avanzado: conservar el sobre actual)"
-    sender_custom_hint: "Conserva el envelope / signature existente de este origen; para cambiarlo usa el YAML original."
+    sender_github: "Webhook de GitHub"
+    sender_envelope: "Solicitud HTTP personalizada (scripts, curl)"
+    sender_custom_hint: "Acepta solicitudes JSON con el sobre de Anotify; firma HMAC opcional."
+    advanced_title: "Avanzado: sobre y firma (JSON)"
+    advanced_hint: "Este origen ya tiene un sobre / firma personalizados. Puedes editarlos aquí; si los guardas vacíos vuelve al sobre predeterminado de Anotify."
+    advanced_envelope: "envelope (objeto JSON)"
+    advanced_signature: "signature (objeto JSON)"
     gh_events: "Procesar solo estos eventos"
     gh_events_hint: "Se escribe en match.types de cada destino; los demás eventos se guardan pero no se despachan."
     gh_ev_opened: "PR abierta (opened)"
@@ -2569,33 +2580,34 @@ pb:
     search_scope: "La búsqueda solo recorre los {n} elementos cargados"
     duplicate_files: "Rutas duplicadas; elija un directorio que conserve las rutas relativas."
     checkup: "Chequeo: conditions / items"
-    values: "Valores de instalación"
-    release: "Nombre de la instalación (release)"
-    release_hint: "Un playbook se puede instalar varias veces; cada nombre conserva sus propios valores. Si se deja vacío, se usa el nombre del playbook."
-    values_json: "Entrada completa de values JSON"
-    values_json_hint: "Envía el mismo objeto values del formulario; solo se usa después de Aplicar."
+    values: "Parámetros de instalación"
+    release: "Nombre de la instalación"
+    release_hint: "Un playbook se puede instalar varias veces; cada nombre conserva sus propios parámetros. Si se deja vacío, se usa el nombre del playbook."
+    values_json: "Entrada completa de parámetros JSON"
+    values_json_hint: "Envía el mismo objeto de parámetros que el formulario; solo se usa después de Aplicar."
     use_json: "Aplicar valores JSON"
     render: "Renderizar (vista pura)"
     dry_run: "Simular (comprobar conflictos, cero escrituras)"
     install: "Instalar (solo añadir)"
     install_new: "Instalar (solo añadir)"
-    install_upgrade: "Actualizar a v{n}"
-    install_upgrade_hint: "Este nombre de instalación ya existe: se reemplaza con los valores de esta versión"
+    install_upgrade: "Actualizar instalación a v{n}"
+    install_upgrade_hint: "Este nombre de instalación ya está activo: volver a instalar es una instalación de actualización, no una reversión. Añade otro recibo; si cambia el contenido se crean nuevas versiones de los recursos, y si cambian los valores se registra otro conjunto de parámetros; los conjuntos y recibos anteriores se conservan."
     install_reinstall: "Reinstalar"
-    install_reinstall_hint: "Este nombre de instalación se usó antes y ahora está desinstalado: al instalar de nuevo se recrea con los valores de esta versión"
+    install_reinstall_hint: "Este nombre de instalación se usó antes y ahora está desinstalado: al instalar de nuevo se recrea con esta versión."
     release_installed_version: "Versión instalada v{n}"
     actions_hint: "El renderizado no lee conflictos. La simulación no guarda recibo. Cada instalación normal crea uno nuevo. Ninguna despliega automáticamente."
-    open_install: "Instalar / actualizar"
+    open_install: "Instalar / actualizar instalación"
     drawer_title: "Instalar este playbook"
     version_pick: "Versión a instalar"
+    version_pick_hint: "Instalar una versión anterior no es una reversión: las capacidades con el mismo contenido reutilizan la versión existente y el contenido distinto recibe un número de versión nuevo."
     checkup_ok: "Comprobación superada"
     checkup_incomplete: "Aún faltan elementos por encajar"
     checkup_attention: "{n} elemento(s) requieren atención"
     status_version: "Versión v{n}"
-    status_instances: "{n} instalación(es)"
+    status_instances: "{n} instalaciones activas"
     versions_brief: "{n} versión(es)"
-    instances: "Instalaciones (release)"
-    instances_hint: "Una fila por instalación: la lista agrupa por release (un release instalado con varios valores muestra «N grupos»); al abrirla se ven objetos, recibo, YAML y desinstalación."
+    instances: "Instalaciones"
+    instances_hint: "Una fila por instalación: si una instalación se hizo con varios conjuntos de valores se muestra en una sola fila indicando cuántos conjuntos tiene; ábrala para ver objetos, recibo, YAML y desinstalación."
     attempts_n: "{n} intentos"
     template: "Editar / exportar playbook original"
     file_path: "Ruta relativa del playbook"
@@ -2611,25 +2623,41 @@ pb:
     delete_section: 'Eliminar este playbook'
     delete_hint: 'No es desinstalar: capacidades, orígenes y recibos permanecen. Requiere el token de versión actual y confirmación.'
     unapplied: "Diferencias sin aplicar — NO listo"
-    unapplied_hint: "Se reutilizan definiciones sin modificar next / targets.params. Compare lo declarado y actual, luego edite manualmente."
+    unapplied_hint: "Se reutilizan definiciones sin modificar su enrutamiento ni sus parámetros. Compare lo declarado y lo actual, luego edite manualmente."
     declared: "Declarado por el playbook"
     actual: "Valor actual almacenado"
     omitted: 'Omitido (valor predeterminado)'
     schema_loaded: 'Definición de valores cargada del manifiesto raíz original.'
-    dry_receipt: "Recibo de simulación (no persistido)"
+    dry_receipt: "Recibo de simulación (no guardado)"
     receipt: "Recibo de una instalación"
     created: "Creado"
-    skipped: "Reutilizado (skipped)"
+    skipped: "Reutilizado"
     none: "Ninguno"
     upgraded: "Actualizaciones e impacto"
     external: "Referencias externas existentes"
     pending: "Referencias pendientes"
-    notes: "Notas (códigos estables)"
+    notes: "Notas"
     manual_deploy_hint: "Instalar no despliega. Elija versiones/nodos en capacidades y despliegue manualmente."
     manual_deploy: "Abrir capacidades para despliegue manual"
+    deploy_hint: "Instalar no despliega automáticamente; Desplegar todo envía cada capacidad a todos los nodos candidatos en secuencia."
+    deploy_all: "Desplegar las {n} capacidades"
+    deploying: "Desplegando…"
+    deploy_retry: "Reintentar {n} capacidades fallidas"
+    deploy_state_pending: "Pendiente de desplegar"
+    deploy_state_running: "Desplegando…"
+    deploy_state_ok: "Desplegada ({n} nodos)"
+    deploy_state_failed: "Despliegue fallido"
+    deploy_no_nodes: "No hay nodos disponibles para desplegar (0 nodos). Comprueba que los nodos estén autorizados para este espacio de nombres y en línea."
+    deploy_refresh_failed: "El despliegue terminó, pero falló la actualización de detalles: {msg}"
+    next_title: "Siguiente paso"
+    next_deploy_hint: "Las capacidades ya están instaladas, pero aún no se han desplegado en nodos. Despliégalas antes de probar o esperar eventos."
+    next_deployed_hint: "Todas las capacidades están desplegadas. Puedes probar, crear un origen de disparo o ver trazas."
+    next_test: "Probar"
+    next_source: "Crear origen de disparo"
+    next_trace: "Ver trazas"
     rendered: "Playbook renderizado (no simulación)"
-    rendered_hint: "Solo playbook y values; sin comprobaciones de conflictos, escrituras ni recibo."
-    dry_hint: "Simulación terminada: cero escrituras persistentes, sin registro guardado."
+    rendered_hint: "Solo lee el playbook y los parámetros; sin comprobación de conflictos, escrituras ni recibo."
+    dry_hint: "Simulación completada: no se escribió ningún estado ni se guardó un registro de instalación."
     dry_conclusion: "Simulación: {a} objetos nuevos, {r} reutilizados, sin escrituras"
     installed_hint: "Recursos añadidos/reutilizados y nuevo recibo guardado; sin despliegue automático. Revise diferencias y pendientes."
     atomic_conflict: "Conflicto atómico: cero escrituras de recursos o recibos."
@@ -2637,8 +2665,8 @@ pb:
     release_conflict_owner: "Pertenece a {release} (recibo de instalación {id})"
     dependency_missing: "Dependencias no satisfechas: instala primero estas capacidades en este espacio de nombres."
     invalid_installs: "El servidor no devolvió una vista agrupada válida."
-    group_count: "{n} grupos de instalación"
-    release_group: "{release} · {n} grupos"
+    group_count: "{n} conjuntos de parámetros"
+    release_group: "{release} · {n} conjuntos de parámetros"
     single_receipt: "Leer recibo individual completo"
     no_installs: "Todavía no hay instalaciones. La primera instalación crea una."
     no_active_installs: "Ahora mismo no hay nada activo; el historial está debajo."
@@ -2649,8 +2677,8 @@ pb:
     release_uninstalled: "Desinstalada"
     release_uninstalled_at: "Desinstalada {at}"
     release_objects: "{c} capacidades / {s} fuentes"
-    release_last_install: "instalada {at}"
-    restore_highlight: "Instalación nueva creada al restaurar desde una instantánea"
+    release_last_install: "Última instalación {at}"
+    restore_highlight: "Instalación nueva creada al restaurar desde su registro de instalación"
     yaml_title: "YAML de la instalación"
     yaml_empty: "Esta instalación no tiene objetos que mostrar"
     yaml_load_failed: "No se pudo cargar el YAML"
@@ -2670,8 +2698,8 @@ pb:
     draft_kept: "400 / 409: borrador conservado. Revise el error o recargue explícitamente; sin reintento automático de sobrescritura."
     reload_confirm: "Recargar descarta archivos y valores sin guardar. ¿Continuar?"
     reloaded: 'Playbook original y token de versión actuales cargados.'
-    values_object: "values debe ser un objeto JSON."
-    json_selected: "La próxima acción usa este JSON values completo."
+    values_object: "Los parámetros deben ser un objeto JSON."
+    json_selected: "La próxima acción usa este JSON completo de parámetros."
     delete_confirm: "¿Eliminar solo el manifiesto? Capacidades, orígenes, recibos y procedencia permanecen. No es desinstalar."
     deleted: "Manifiesto eliminado; contenido conservado a continuación."
     delete_stale: 'La versión está desactualizada. Actualiza para obtener la actual; volver a eliminar requiere otra confirmación.'
@@ -2683,7 +2711,7 @@ pb:
     uninstall_already: "Esta instalación ya estaba desinstalada; ahora no hubo cambios."
     uninstall_reason: "Motivos en el detalle: creado a mano, pertenece a otra instalación o todavía lo reutiliza otra instalación."
     versions: "Historial de versiones"
-    versions_hint: "Cada guardado que cambia el playbook conserva una versión; guardar el mismo contenido no añade nada. Puedes instalar cualquiera."
+    versions_hint: "Cada guardado que cambia el playbook conserva una versión; guardar el mismo contenido no añade nada. Puedes instalar cualquiera, pero instalar una versión anterior no es una reversión: las capacidades con el mismo contenido reutilizan la versión existente, el contenido distinto recibe un número de versión nuevo y las versiones existentes se conservan intactas."
     current_version: "Versión actual {n}"
     version_n: "Versión {n}"
     version_current_badge: "Actual"
@@ -2694,6 +2722,19 @@ pb:
     version_empty: "Aún no hay versiones (la primera se crea al guardar)."
     version_load_failed: "No se pudo cargar el historial de versiones"
     version_unknown: "Esa versión no existe o ya no es la actual. Actualiza e inténtalo de nuevo."
+    receipt_summary: "Nuevos {a} · Reutilizados {b} · Actualizados {c}"
+    developer_details: "Detalles (datos sin procesar)"
+    unapplied_routing: "El enrutamiento declarado no está aplicado"
+    unapplied_targets: "Los destinos y parámetros declarados no están aplicados"
+    uninstalled_done: "Se desinstaló «{release}»"
+    uninstalled_no_undo: "Se desinstaló «{release}»; esta instalación no dejó ningún registro restaurable"
+    undo_restored: "Se restauró «{release}» desde su registro de instalación"
+    undo_restore_failed: "No se pudo restaurar: {msg}"
+    restore_already_installed: "Esta instalación sigue activa; no hace falta restaurar"
+    restore_no_snapshot: "Esta instalación no guardó un registro restaurable"
+    restore_pinned_gone: "Se eliminó una versión de capacidad del registro de instalación; no se puede restaurar"
+    restore_pin_missing_source: "No se puede reconstruir un origen del registro; créalo primero y vuelve a restaurar"
+    restore_conflict: "Ya existe una capacidad con el mismo nombre y versión pero contenido distinto; no se puede restaurar"
 
 node:
   artifacts:
@@ -3045,14 +3086,14 @@ release:
   back: Volver al playbook
   loading: Cargando…
   release_word: instalación
-  params_full: Resumen de parámetros
-  copy_digest: Copiar resumen de parámetros
+  params_full: Huella del contenido
+  copy_digest: Copiar huella del contenido
   copy_install_id: Copiar ID de instalación
   installed_at: Última instalación
   current_badge: "Actual"
   installed_version: "Versión instalada v{n}"
   receipt_playbook: "Versión instalada"
-  upgrade: "Actualizar esta instalación"
+  upgrade: "Actualizar instalación"
   objects: Objetos instalados
   capabilities: Capacidades
   sources: Fuentes

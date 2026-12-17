@@ -77,11 +77,13 @@
   }
   .pb-values { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 14px; }
   .pb-receipt-grid { display: grid; gap: 12px; }
+  .pb-deploy { display: grid; gap: 10px; }
+  .pb-deploy-results { display: grid; gap: 8px; }
   .pb-template { display: grid; gap: 14px; margin-top: 14px; }
   .pb-template textarea { min-height: 280px; }
   .pb-group { border-top: 1px solid var(--line); padding: 14px 0; }
   .pb-section { margin-top: 16px; }
-  /* #521：顶部状态行 —— 一行事实（版本 · 实例数 · 体检摘要），不占卡片。 */
+  /* #521：顶部状态行 —— 一行事实（版本 · 生效安装数 · 体检摘要），不占卡片。 */
   .pb-status { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; min-height: 24px; margin-top: 14px; }
   .pb-status-fact { font-size: 12.5px; line-height: 1.6; color: var(--muted); }
   .pb-status-fact + .pb-status-fact::before { content: "·"; margin-right: 10px; color: var(--faint); }
@@ -134,10 +136,11 @@
       </div>
     </div>
     <div id="pb-load-state" aria-live="polite"></div>
-    {{/* 状态行：checkup() 把「版本 / 实例数 / 体检」三件事写进这里的 data-status 节点。
+    {{/* 状态行：checkup() 把「版本 / 生效安装数 / 体检」三件事写进这里的 data-status 节点。
          失败路径仍然清空 + hidden（#380 的契约：不留空圆角容器）。 */}}
     <section id="pb-summary" class="pb-status" aria-busy="true"></section>
     <div id="pb-content" hidden>
+      <div id="pb-next" class="pb-section" hidden></div>
       <section id="pb-instances-card" class="card card-pad">
         <div class="card-head">
           {{/* C-5：这里曾经还有一个「重新体检」，与页头那个重复；安装记录跟着页头的
@@ -145,11 +148,11 @@
           <h3 class="card-title" title="{{t "pb.v4.instances_hint"}}">{{t "pb.v4.instances"}}</h3>
         </div>
         {{/* #548 的两级 IA：这一页只回答「有几份实例」，每行一个 release —— 名字 · 状态 ·
-             参数摘要（短号，hover 全文）· 对象数 · 最近安装时间。对象 / 回执 / YAML / 卸载都进
+             参数组数（全文在 hover）· 对象数 · 最近安装时间。对象 / 回执 / YAML / 卸载都进
              release 详情页：一旦在这里重新展开对象，「包」和「一份实例」两层就又糊在一起了。
              折叠键是 (release, valuesDigest)：同一 release 用两套参数装过是两组，但列表按
              **release** 聚合，组数进行内（「N 组」）。已卸载的（#565）不藏在开关后面，一次取全后成组。 */}}
-        {{/* #561：从实例详情页「按快照重装」成功后回包页带 &restored=<release>，这里把
+        {{/* #561：从安装详情页「从安装记录恢复」成功后回包页带 &restored=<release>，这里把
              那一行滚到视口中间、加 .pb-restored 高亮，然后用 replaceState 抹掉参数（刷新不再滚）。 */}}
         <div id="pb-installs" aria-live="polite"></div>
         {{/* 动作结果（试装/安装/单次回执）是状态展示，不是第二个主操作：动作发生后
@@ -166,6 +169,7 @@
           <span class="card-title">{{t "pb.v4.versions"}}</span>
           <span id="pb-versions-brief" class="field-hint"></span>
         </summary>
+        <p class="field-hint">{{t "pb.v4.versions_hint"}}</p>
         <p id="pb-current-version" class="mono field-hint"></p>
         <div id="pb-versions" aria-live="polite"></div>
         <div id="pb-version-state" class="pb-section" aria-live="polite"></div>
@@ -258,6 +262,7 @@
       <div class="field pb-section">
         <label class="field-label" for="pb-version-select">{{t "pb.v4.version_pick"}}</label>
         <select id="pb-version-select" class="select mono"></select>
+        <p class="field-hint">{{t "pb.v4.version_pick_hint"}}</p>
       </div>
       <details class="pb-section pb-details">
         <summary><span class="field-label">{{t "pb.v4.values_json"}}</span></summary>
@@ -295,7 +300,7 @@
 <script>
   (() => {
     const { api, ready, nsPath, readScope: getScope, model, el: dom, loadErrorNode, localError, errorFacts, copyText,
-      confirmDanger, requestUninstall, undoBar, errorBar, openModal, closeModal, loginHref, guardUnload, t } = Anotify;
+      confirmDanger, requestUninstall, undoBar, errorBar, openModal, closeModal, loginHref, guardUnload, t, toast } = Anotify;
     const $ = id => document.getElementById(id);
     const el = (tag, cls, text) => dom(tag, { class: cls }, text);
     function localHintNode(message) {
@@ -413,6 +418,178 @@
       a.href = kind === "source" ? scoped("source-detail", "name", identifier) : scoped("capabilities", "name", identifier);
       return a;
     }
+    const unappliedLabels = { routing_unapplied: "pb.v4.unapplied_routing", targets_unapplied: "pb.v4.unapplied_targets" };
+    function unfoldedDetails(label, ...children) {
+      const details = el("details", "pb-section");
+      details.append(el("summary", "field-hint", label), ...children);
+      return details;
+    }
+    function capabilityRefName(ref) {
+      const s = String(ref == null ? "" : ref).trim();
+      const at = s.lastIndexOf("@");
+      const cap = at > 0 ? s.slice(0, at) : s;
+      return !cap || cap === "***" ? "" : cap;
+    }
+    function uniqueCapabilityNames(refs) {
+      const names = [];
+      for (const ref of refs || []) {
+        const cap = capabilityRefName(ref);
+        if (cap && !names.includes(cap)) names.push(cap);
+      }
+      return names;
+    }
+    const deployRefresh = new Map();
+    let deployRun = { busy: false, statuses: new Map(), refreshError: "" };
+    function refreshDeployPanels() {
+      for (const paint of [...deployRefresh.values()]) paint();
+    }
+    function deployStateLabel(entry) {
+      if (!entry) return "";
+      if (entry.state === "ok") return t("pb.v4.deploy_state_ok", { n: String(entry.count || 0) }, "已部署（{n} 台）");
+      if (entry.state === "failed") return t("pb.v4.deploy_state_failed", null, "部署失败");
+      if (entry.state === "running") return t("pb.v4.deploy_state_running", null, "部署中…");
+      return t("pb.v4.deploy_state_pending", null, "等待部署");
+    }
+    async function deployCapability(name) {
+      await ready();
+      const out = await api(nsPath("capabilities", name) + "/deploy", { method: "POST", body: "{}" });
+      const rows = Array.isArray(out && out.deployed) ? out.deployed : out && Array.isArray(out.items) ? out.items : [];
+      if (!rows.length) throw localError(t("pb.v4.deploy_no_nodes", null, "没有可部署的节点（0 台）：先确认节点已授权到这个命名空间并在线。"));
+      return rows.length;
+    }
+    async function runDeploy(names, retryOnly) {
+      if (deployRun.busy) return;
+      const all = uniqueCapabilityNames(names);
+      if (!all.length) return;
+      deployRun.refreshError = "";
+      let targets;
+      if (retryOnly) {
+        targets = all.filter(name => (deployRun.statuses.get(name) || {}).state === "failed");
+      } else {
+        deployRun.statuses = new Map(all.map(name => [name, { state: "pending" }]));
+        targets = all.slice();
+      }
+      if (!targets.length) return;
+      deployRun.busy = true;
+      for (const name of targets) deployRun.statuses.set(name, { state: "pending" });
+      refreshDeployPanels();
+      try {
+        for (const name of targets) {
+          deployRun.statuses.set(name, { state: "running" });
+          refreshDeployPanels();
+          try {
+            const count = await deployCapability(name);
+            deployRun.statuses.set(name, { state: "ok", count });
+          } catch (error) {
+            deployRun.statuses.set(name, { state: "failed", message: errorMessage(error) });
+          }
+          refreshDeployPanels();
+        }
+        if (resource) {
+          try { await refreshSummary(); deployRun.refreshError = ""; }
+          catch (error) { deployRun.refreshError = t("pb.v4.deploy_refresh_failed", { msg: errorMessage(error) }, "部署结果已返回，但刷新详情失败：{msg}"); }
+        }
+      } finally {
+        deployRun.busy = false;
+        refreshDeployPanels();
+      }
+    }
+    function buildDeployPanel(host, names, opts) {
+      const panel = el("div", "pb-check pb-deploy");
+      panel.dataset.pbDeploy = "1";
+      const row = el("div", "pb-row");
+      const button = el("button", "btn btn-sm" + (opts && opts.primary ? " btn-primary" : ""), "");
+      button.type = "button";
+      button.dataset.pbDeployAll = "";
+      row.append(button);
+      const results = el("div", "pb-deploy-results");
+      results.setAttribute("aria-live", "polite");
+      const errorNode = el("p", "field-error", "");
+      errorNode.hidden = true;
+      panel.append(row);
+      if (opts && opts.hint) panel.append(el("p", "field-hint", t("pb.v4.deploy_hint", null, "安装不会自动部署；点「部署全部」会依次部署到全部候选节点。")));
+      panel.append(errorNode, results);
+      const paint = () => {
+        const busy = deployRun.busy;
+        button.disabled = busy;
+        button.textContent = busy
+          ? t("pb.v4.deploying", null, "正在部署…")
+          : t("pb.v4.deploy_all", { n: String(names.length) }, "部署全部 {n} 个能力");
+        if (deployRun.refreshError) {
+          errorNode.textContent = deployRun.refreshError;
+          errorNode.hidden = false;
+        } else {
+          errorNode.textContent = "";
+          errorNode.hidden = true;
+        }
+        results.replaceChildren();
+        for (const name of names) {
+          const entry = deployRun.statuses.get(name);
+          const item = el("div", "pb-check");
+          item.dataset.deployCap = name;
+          if (entry) item.dataset.deployState = entry.state;
+          item.append(el("span", "field-label mono", name));
+          if (entry) {
+            const tone = entry.state === "ok" ? "badge-success" : entry.state === "failed" ? "badge-error" : "badge-neutral";
+            item.append(el("span", "badge " + tone, deployStateLabel(entry)));
+            if (entry.message) item.append(el("p", "field-hint", entry.message));
+          }
+          results.append(item);
+        }
+        const failed = names.filter(name => (deployRun.statuses.get(name) || {}).state === "failed");
+        if (failed.length && !busy) {
+          const retry = el("button", "btn btn-ghost btn-sm", t("pb.v4.deploy_retry", { n: String(failed.length) }, "重试失败的 {n} 个能力"));
+          retry.type = "button";
+          retry.dataset.pbDeployRetry = "";
+          retry.addEventListener("click", () => runDeploy(names, true));
+          results.append(retry);
+        }
+      };
+      button.addEventListener("click", () => runDeploy(names, false));
+      deployRefresh.set(host, paint);
+      paint();
+      return panel;
+    }
+    function renderNextActions(state, caps) {
+      const host = $("pb-next");
+      deployRefresh.delete(host);
+      host.replaceChildren();
+      const deployedCond = state.conditions.find(c => c && c.type === "Deployed");
+      const deployed = !caps.length || !!(deployedCond && deployedCond.status === "True");
+      if (!caps.length && !state.ready) { host.hidden = true; return; }
+      host.hidden = false;
+      const ready = state.ready;
+      const pendingDeploy = caps.length > 0 && !deployed;
+      if (ready || pendingDeploy) {
+        const info = el("div", "pb-check");
+        info.dataset.pbNext = ready && deployed ? "deployed" : "deploy";
+        info.append(el("h4", "field-label", t("pb.v4.next_title", null, "下一步")));
+        if (ready && deployed) {
+          info.append(el("p", "field-hint", t("pb.v4.next_deployed_hint", null, "全部能力已部署，可以试跑、创建触发源或查看链路。")));
+          const actions = el("div", "pb-row");
+          const firstCap = caps[0] || "";
+          if (firstCap) {
+            const test = el("a", "btn btn-primary btn-sm", t("pb.v4.next_test", null, "试跑"));
+            test.href = scoped("capability", "name", firstCap);
+            test.dataset.pbNextAction = "test";
+            actions.append(test);
+          }
+          const source = el("a", "btn btn-ghost btn-sm", t("pb.v4.next_source", null, "创建触发源"));
+          source.href = scoped("sources");
+          source.dataset.pbNextAction = "source";
+          const trace = el("a", "btn btn-ghost btn-sm", t("pb.v4.next_trace", null, "查看链路"));
+          trace.href = scoped("events");
+          trace.dataset.pbNextAction = "trace";
+          actions.append(source, trace);
+          info.append(actions);
+        } else {
+          info.append(el("p", "field-hint", t("pb.v4.next_deploy_hint", null, "能力已安装，尚未部署到节点；完成后才能试跑或等待事件触发。")));
+        }
+        host.append(info);
+      }
+      if (caps.length) host.append(buildDeployPanel(host, caps, { primary: !deployed, hint: !ready || deployed }));
+      else deployRefresh.delete(host);
+    }
     function showUnapplied(host, rows) {
       host.replaceChildren();
       if (!rows.length) return;
@@ -421,14 +598,19 @@
       for (const row of rows) {
         const item = el("div", "pb-check");
         item.dataset.unapplied = row.reason;
-        item.append(el("p", "mono", row.kind + " · " + row.ref + " · " + row.reason), el("p", "field-label", t("pb.v4.declared")), code(row.declared), el("p", "field-label", t("pb.v4.actual")), code(row.actual), resourceLink(row.kind, row.ref));
+        const kind = row.kind === "source" ? t("work.pb_kind_source") : row.kind === "capability" ? t("work.pb_kind_capability") : String(row.kind || "");
+        const reasonKey = unappliedLabels[row.reason];
+        const details = unfoldedDetails(t("pb.v4.declared") + " / " + t("pb.v4.actual"),
+          el("p", "field-label", t("pb.v4.declared")), code(row.declared),
+          el("p", "field-label", t("pb.v4.actual")), code(row.actual));
+        item.append(el("p", "field-label", kind + " · " + row.ref), el("p", "field-hint", reasonKey ? t(reasonKey) : String(row.reason || "")), details, resourceLink(row.kind, row.ref));
         box.append(item);
       }
       host.append(box);
     }
     /* 状态行：三件事分别由 checkup()/versions()/installs() 写入；整行每次重建（#380 靠这个清空）。 */
     const status = { version: "", instances: "", checkup: "" };
-    let lastReceiptId = "", sourceHint = "";
+    let lastReceiptId = "", lastInstallAt = "", sourceHint = "";
     function renderStatus() {
       const host = $("pb-summary");
       host.replaceChildren();
@@ -439,9 +621,13 @@
         host.append(fact);
       }
       if (lastReceiptId) {
-        const button = el("button", "btn btn-ghost btn-sm", t("pb.v4.last_install") + ": " + lastReceiptId);
+        const button = lastInstallAt
+          ? stampHint("button", "btn btn-ghost btn-sm", "pb.v4.release_last_install", lastInstallAt)
+          : el("button", "btn btn-ghost btn-sm", t("pb.v4.last_install"));
         button.type = "button";
         button.id = "pb-last-install";
+        button.title = t("pb.v4.last_install_open");
+        button.setAttribute("aria-label", t("pb.v4.last_install_open"));
         button.addEventListener("click", () => singleReceipt(lastReceiptId));
         host.append(button);
       }
@@ -471,12 +657,13 @@
       for (const row of state.items) {
         const item = el("div", "pb-check"); item.dataset.kind = row.kind; item.dataset.state = row.state;
         item.append(resourceLink(row.kind, row.name + (row.version ? "@" + row.version : "")), dom("span", { class: "badge " + (row.state === "ok" ? "badge-neutral" : "badge-warn"), text: Anotify.codeLabel("itemState", row.state), title: Anotify.codeTitle("itemState", row.state) }));
-        if (row.targets) item.append(code(row.targets));
+        if (row.targets) item.append(unfoldedDetails(t("pb.v4.developer_details"), code(row.targets)));
         $("pb-items").append(item);
       }
       if (!state.items.length) $("pb-items").append(el("p", "field-hint", t("pb.v4.not_installed")));
-      $("pb-items").append(code(state.sources));
+      if (Object.keys(state.sources).length) $("pb-items").append(unfoldedDetails(t("pb.v4.developer_details"), code(state.sources)));
       showUnapplied($("pb-unapplied"), state.unapplied);
+      renderNextActions(state, uniqueCapabilityNames(state.items.filter(row => row.kind === "capability").map(row => row.name)));
       const brief = checkupBrief(state.unapplied.length, state.ready);
       status.checkup = brief;
       $("pb-checkup-brief").textContent = brief;
@@ -550,6 +737,11 @@
       if (typeof value === "string") for (const secret of secrets) if (secret && value.includes(secret)) return "***";
       return value;
     }
+    function receiptSummary(r) {
+      const added = r.created.capabilities.length + r.created.sources.length;
+      const reused = r.skipped.capabilities.length + r.skipped.sources.length;
+      return t("pb.v4.receipt_summary", { a: String(added), b: String(reused), c: String(r.upgraded.length) });
+    }
     function paintReceipt(hosts, r) {
       const grid = el("div", "pb-receipt-grid");
       for (const axis of ["created", "skipped"]) {
@@ -563,11 +755,23 @@
         grid.append(section);
       }
       for (const axis of ["upgraded", "external", "pending", "notes"]) {
-        const section = el("div", "pb-check"); section.dataset.receiptAxis = axis;
-        section.append(el("h4", "field-label", t("pb.v4." + axis)), code(r[axis])); grid.append(section);
+        if (!r[axis].length) continue;
+        const section = unfoldedDetails(t("pb.v4." + axis) + " · " + String(r[axis].length), code(r[axis]));
+        section.dataset.receiptAxis = axis;
+        grid.append(section);
       }
+      const summary = el("p", "field-hint", receiptSummary(r));
+      summary.dataset.receiptSummary = "";
+      const details = unfoldedDetails(t("pb.v4.developer_details"),
+        code({ playbook: r.playbook, source: r.source, namespace: r.namespace, install: r.install, values: r.values, valuesDigest: r.valuesDigest }, t("work.code_receipt")));
+      details.dataset.receiptDeveloper = "";
       const manual = el("a", "btn btn-ghost", t("pb.v4.manual_deploy")); manual.href = scoped("capabilities");
-      hosts.receipt.replaceChildren(el("h4", "card-title", t(r.install.dryRun ? "pb.v4.dry_receipt" : "pb.v4.receipt")), code({ playbook: r.playbook, source: r.source, namespace: r.namespace, install: r.install, values: r.values, valuesDigest: r.valuesDigest }, t("work.code_receipt")), grid, el("p", "field-hint", t("pb.v4.manual_deploy_hint")), manual);
+      const caps = r.install.dryRun ? [] : uniqueCapabilityNames((r.created.capabilities || []).concat(r.skipped.capabilities || []));
+      deployRefresh.delete(hosts.receipt);
+      hosts.receipt.replaceChildren(el("h4", "card-title", t(r.install.dryRun ? "pb.v4.dry_receipt" : "pb.v4.receipt")), summary, grid, details);
+      if (!caps.length) hosts.receipt.append(el("p", "field-hint", t("pb.v4.manual_deploy_hint")));
+      if (caps.length) hosts.receipt.append(buildDeployPanel(hosts.receipt, caps, { primary: true, hint: true }));
+      hosts.receipt.append(manual);
       showUnapplied(hosts.preview, r.unapplied);
     }
     function receiptView(receipt, mirrorDrawer) {
@@ -607,6 +811,7 @@
       }
       for (const id of ["pb-action-state", "pb-preview", "pb-receipt", "pb-drawer-action-state", "pb-drawer-preview", "pb-drawer-receipt"]) {
         const node = $(id);
+        deployRefresh.delete(node);
         node.replaceChildren();
         node.textContent = "";
       }
@@ -619,6 +824,7 @@
       }
       for (const id of ["pb-drawer-action-state", "pb-drawer-preview", "pb-drawer-receipt"]) {
         const node = $(id);
+        deployRefresh.delete(node);
         node.replaceChildren();
         node.textContent = "";
       }
@@ -728,7 +934,9 @@
       head.append(el("span", "field-label mono", t("pb.v4.version_n", { n: String(entry.version) })));
       if (entry.current) head.append(el("span", "badge badge-neutral", t("pb.v4.version_current_badge")));
       row.append(head);
-      row.append(el("p", "field-hint mono", t("pb.v4.version_digest") + ": " + shortDigest(entry.filesDigest)));
+      const digestLine = el("p", "field-hint", t("pb.v4.version_digest"));
+      digestLine.title = entry.filesDigest || "";
+      row.append(digestLine);
       if (entry.createdAt) row.append(el("p", "field-hint", entry.createdAt));
       return row;
     }
@@ -762,10 +970,6 @@
         if (!data.versions.length) host.append(el("p", "field-hint", t("pb.v4.version_empty")));
       } catch (error) { host.replaceChildren(loadErrorNode(error, versions)); }
     }
-    function shortDigest(digest) {
-      const text = String(digest || "");
-      return (text.startsWith("sha256:") ? text.slice("sha256:".length) : text).slice(0, 12);
-    }
     function releaseHref(release) {
       return "release.html?namespace=" + encodeURIComponent(getScope().namespace) +
         "&id=" + encodeURIComponent(name) + "&release=" + encodeURIComponent(release);
@@ -782,7 +986,7 @@
       version.dataset.releaseVersion = "";
       version.hidden = true;
       paintReleaseVersion(version, row.lastInstallId);
-      const digest = el("span", "mono field-hint", shortDigest(row.digest));
+      const digest = el("span", "field-hint", t("pb.v4.group_count", { n: String(row.groups) }));
       digest.title = row.digest;
       digest.dataset.digest = row.digest;
       head.append(link,
@@ -795,7 +999,6 @@
         row.uninstalled
           ? stampHint("span", "field-hint", "pb.v4.release_uninstalled_at", row.uninstalledAt)
           : stampHint("span", "field-hint", "pb.v4.release_last_install", row.lastAt));
-      if (row.groups > 1) head.append(el("span", "field-hint", t("pb.v4.group_count", { n: String(row.groups) })));
       const yaml = el("a", "btn btn-ghost btn-sm", t("pb.v4.view_yaml"));
       yaml.dataset.releaseYaml = "";
       yaml.href = releaseHref(row.release) + "&yaml=" + (row.uninstalled ? "installed" : "current");
@@ -892,18 +1095,58 @@
       }
       return [...byRelease.values()].sort((a, b) => (a.release < b.release ? -1 : a.release > b.release ? 1 : 0));
     }
+    const restoreReasons = {
+      already_installed: "pb.v4.restore_already_installed",
+      no_snapshot: "pb.v4.restore_no_snapshot",
+      pinned_gone: "pb.v4.restore_pinned_gone",
+      pin_missing_source: "pb.v4.restore_pin_missing_source",
+      restore_conflict: "pb.v4.restore_conflict",
+    };
+    async function releaseUndoDigest(release) {
+      const detail = await api(path("/releases/" + encodeURIComponent(release) + "?include=uninstalled"));
+      const pinned = Array.isArray(detail && detail.pinned) ? detail.pinned : [];
+      return pinned.length && typeof detail.valuesDigest === "string" ? detail.valuesDigest : "";
+    }
+    async function undoUninstall(release, valuesDigest) {
+      try {
+        await api(path("/releases/" + encodeURIComponent(release) + "/restore"),
+          { method: "POST", body: JSON.stringify({ valuesDigest }) });
+        toast(t("pb.v4.undo_restored", { release }));
+      } catch (error) {
+        const key = restoreReasons[error && error.reason];
+        toast(t("pb.v4.undo_restore_failed", { msg: key ? t(key) : errorMessage(error) }), "error");
+      }
+      await installs();
+    }
     async function uninstallRelease(release, button) {
-      if (!(await confirmDanger({ body: t("pb.v4.uninstall_confirm", { release }) }))) return;
+      if (button && button.disabled) return;
       if (button) button.disabled = true;
       try {
+        let digest;
+        try {
+          digest = await releaseUndoDigest(release);
+        } catch (error) {
+          errorBar(error);
+          return;
+        }
+        if (!digest && !(await confirmDanger({ body: t("pb.v4.uninstall_confirm", { release }) }))) return;
         const done = await requestUninstall(force => api(
           path("/releases/" + encodeURIComponent(release) + (force ? "?force=true" : "")),
           { method: "DELETE" }));
-        if (done) await installs();
-        else if (button) button.disabled = false;
+        if (!done) return;
+        await installs();
+        if (!digest) {
+          toast(t("pb.v4.uninstalled_no_undo", { release }));
+          return;
+        }
+        undoBar({
+          message: t("pb.v4.uninstalled_done", { release }),
+          onUndo: () => undoUninstall(release, digest),
+        });
       } catch (error) {
-        if (button) button.disabled = false;
         errorBar(error);
+      } finally {
+        if (button) button.disabled = false;
       }
     }
     let restoredPending = restoredRelease !== "";
@@ -924,6 +1167,7 @@
       $("pb-installs").textContent = t("pb.v4.loading");
       installedReleases.clear();
       uninstalledReleases.clear();
+      lastInstallAt = "";
       paintInstallButton();
       try {
         const data = await api(path("/installs?include=uninstalled"));
@@ -941,6 +1185,7 @@
         for (const release of installedReleases) uninstalledReleases.delete(release);
         const active = rows.filter(row => !row.uninstalled);
         const history = rows.filter(row => row.uninstalled);
+        lastInstallAt = active.reduce((latest, row) => (row.lastAt > latest ? row.lastAt : latest), "");
         status.instances = t("pb.v4.status_instances", { n: String(active.length) });
         renderStatus();
         paintInstallButton();
@@ -1006,7 +1251,7 @@
       $("pb-summary").hidden = true;
     }
     /* #576：404 / 缺参 → 共享的「找不到」组件。同时把页级写操作入口全部禁用：
-       对不存在的预案，主按钮「安装 / 升级」（#pb-install-open，抽屉里的 #btn-install）
+       对不存在的预案，主按钮「安装 / 升级安装」（#pb-install-open，抽屉里的 #btn-install）
        以及渲染/试装都不应该有可点的入口 —— 那是错误操作的入口。 */
     function missingState(node) {
       for (const id of ["btn-render", "btn-dry-run", "btn-install", "pb-install-open", "pb-save-template"]) {

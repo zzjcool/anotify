@@ -17,6 +17,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { RULE, scanPageHtml } from "./check-raw-fetch.mjs";
 import { LANGS, parseLocale } from "./check-i18n-keys.mjs";
+import { bannedTermHit } from "./check-ui-copy.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -2800,11 +2801,11 @@ test("#1109 capabilities 列表：首屏载入后回滚一次，?name= 置顶时
 	const pinned = await boot("?namespace=default&name=fixer", 640);
 	await new Promise((r) => setTimeout(r, 10));
 	assert.equal(
-		b2Find(pinned.get("caps-list"), (n) => n.getAttribute && n.getAttribute("data-target") === "1").length,
-		1,
-		"置顶行仍在（跳过回滚不等于跳过置顶）",
+		pinned.sandbox.location.href,
+		"capability.html?namespace=default&name=fixer",
+		"#1294：?name= 直接打开能力详情，不再停在列表置顶",
 	);
-	assert.deepEqual(plain(pinned.moves), [], "#1109：带 ?name= 时置顶定位优先，不和恢复滚动冲突");
+	assert.deepEqual(plain(pinned.moves), [], "#1294：深链跳详情不触发列表滚动恢复");
 });
 
 test("#1058 listBackHref：记忆条目带 scrollY 也照旧取 url（hash 由调用侧拼）", () => {
@@ -4942,6 +4943,11 @@ function unloadWarns(run) {
 function b2Text(node) {
   return [node?.textContent || '', ...(node?.children || []).map(b2Text)].join(' ');
 }
+function b2FullText(node) {
+  if (typeof node === 'string') return node;
+  if (node == null) return '';
+  return [node.textContent || '', ...(node.children || []).map(b2FullText)].join(' ');
+}
 function b2Find(node, predicate, out = []) {
   if (predicate(node)) out.push(node);
   for (const child of node?.children || []) b2Find(child, predicate, out);
@@ -6647,32 +6653,21 @@ test('#1293 首条事件：首页、接入文档与复制 prompt 统一为五步
   }
 });
 
-test('#1063 capabilities: 空态带命名空间名、?name= 置顶高亮并预填搜索', async () => {
+test('#1063 capabilities: 空态带命名空间名、?name= 直接打开能力详情', async () => {
   const caps = await b2Page('capabilities', '?namespace=default&name=fixer');
-  assert.equal(caps.get('caps-search').value, 'fixer', '?name= 必须预填搜索框');
-  const target = () => b2Find(caps.get('caps-list'), n => n.getAttribute && n.getAttribute('data-cap') === 'fixer')[0];
-  assert.ok(target(), '命中的能力必须在列表里');
-  assert.equal(target().getAttribute('data-target'), '1', '命中行必须被标记（高亮）');
-  assert.match(String(target().className), /is-target/);
-  const shown = b2Find(caps.get('caps-list'), n => n.getAttribute && n.getAttribute('data-cap')).map(n => n.getAttribute('data-cap'));
-  assert.equal(shown[0], 'fixer', '命中行必须置顶（不是只靠搜索过滤）');
+  assert.equal(caps.sandbox.location.href, 'capability.html?namespace=default&name=fixer', '?name= 必须按同一跳转契约打开能力详情');
+  const scoped = await b2Page('capabilities', '?name=fixer', ({ sandbox }) => {
+    sandbox.localStorage.setItem('anotify.scope', JSON.stringify({ namespace: 'default' }));
+  });
+  assert.equal(scoped.sandbox.location.href, 'capability.html?namespace=default&name=fixer', '缺 namespace 时带回持久化范围，深链不丢命名空间');
+  const missing = await b2Page('capabilities', '?namespace=default&name=no-such-cap-zz');
+  assert.equal(missing.sandbox.location.href, 'capability.html?namespace=default&name=no-such-cap-zz', '不存在的能力也走详情页的找不到态');
 
   const emptied = await b2Page('capabilities', '?namespace=default', ({ Mock }) => {
     Mock.state.capabilities = Mock.state.capabilities.filter(c => c.ns !== 'default');
   });
   assert.match(b2Text(emptied.get('caps-empty-text')), /default/, '空态必须写出是哪个命名空间');
   assert.equal(b2Text(emptied.get('caps-empty-text')).includes('这个命名空间'), false, '空态不得只说「这个命名空间」');
-
-  const missing = await b2Page('capabilities', '?namespace=default&name=no-such-cap-zz', run => {
-    const get = run.sandbox.document.getElementById;
-    run.sandbox.document.getElementById = id => {
-      const node = get(id);
-      if (id === 'cap-no-match-tpl' && !node.content) node.content = { cloneNode: () => fakeNode('span') };
-      return node;
-    };
-  });
-  assert.match(b2Text(missing.get('caps-list')), /no-such-cap-zz/, '链到不存在的能力要说出是哪个名字');
-  assert.match(b2Text(missing.get('caps-list')), /default/, '…以及是哪个命名空间');
 });
 
 test('#1143 capabilities: 截断时计数带 +，即使同名多版本被归并成更少的行', async () => {
@@ -9807,6 +9802,198 @@ test("#1285 playbook drawer shows render/dry results and errors inside the drawe
   assert.equal(page.get('btn-render').disabled, false, 'render button is re-enabled after failure');
 });
 
+test("#1294 playbook receipt/deploy-all: 回执与详情都给部署全部按钮，顺序部署逐能力反馈、失败可重试", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const deployCalls = [];
+  let failFixer = true;
+  const page = await b2Page("playbook", "?namespace=default&id=project-chain", async run => {
+    await pbCreate(run.req);
+    run.sandbox.AnotifyI18n = zh;
+    const inner = run.A.api;
+    run.A.api = async (url, opts) => {
+      const u = String(url);
+      const m = /\/capabilities\/([^/]+)\/deploy$/.exec(u);
+      if (m) {
+        const name = decodeURIComponent(m[1]);
+        deployCalls.push({ name, body: opts && opts.body ? JSON.parse(opts.body) : null });
+        if (name === "a-fixer" && failFixer) {
+          failFixer = false;
+          throw new Error("boom-fixer");
+        }
+      }
+      return inner(url, opts);
+    };
+  });
+  page.get("pb-values-json").value = JSON.stringify({ project: "a" });
+  await page.get("pb-use-json").fire("click");
+  await page.get("btn-install").fire("click");
+  await page.settle();
+  assert.equal(deployCalls.length, 0, "安装不自动部署");
+  const detailBtn = b2Find(page.get("pb-next"), n => n.getAttribute && n.getAttribute("data-pb-deploy-all") != null)[0];
+  assert.ok(detailBtn, "详情必须提供部署全部按钮");
+  assert.match(b2Text(detailBtn), /部署全部 2 个能力/);
+
+  const receipt = page.get("pb-receipt");
+  const receiptBtn = b2Find(receipt, n => n.getAttribute && n.getAttribute("data-pb-deploy-all") != null)[0];
+  assert.ok(receiptBtn, "安装回执必须提供部署全部按钮");
+  assert.match(b2Text(receiptBtn), /部署全部 2 个能力/);
+  const hrefOf = n => String(n.href || n.getAttribute("href") || "");
+  const capLinks = b2Find(receipt, n => n.tagName === "A" && /^capabilities\.html\?namespace=default&name=a-/.test(hrefOf(n)));
+  assert.equal(capLinks.length, 2, "回执里的能力链接必须带 ?name= 直达能力");
+  const receiptAnchors = b2Find(receipt, n => n.tagName === "A");
+  assert.equal(hrefOf(receiptAnchors.at(-1)), "capabilities.html?namespace=default", "回执保留人工部署入口（e2e 契约）");
+
+  await receiptBtn.fire("click");
+  await page.settle();
+  await page.settle();
+  assert.deepEqual(deployCalls.map(c => c.name), ["a-review", "a-fixer"], "按顺序逐个部署能力");
+  assert.ok(deployCalls.every(c => c.body && Object.keys(c.body).length === 0), "默认 latest + 全部候选：不传 version/nodes");
+  let rows = b2Find(receipt, n => n.dataset && n.dataset.deployCap);
+  assert.equal(rows.length, 2, "逐能力展示部署反馈");
+  assert.equal(rows.find(r => r.dataset.deployCap === "a-review").dataset.deployState, "ok");
+  assert.equal(rows.find(r => r.dataset.deployCap === "a-fixer").dataset.deployState, "failed");
+  const retry = b2Find(receipt, n => n.getAttribute && n.getAttribute("data-pb-deploy-retry") != null)[0];
+  assert.ok(retry, "失败后必须提供重试入口");
+  assert.equal(receiptBtn.disabled, false, "失败路径必须收掉 busy，按钮可再点");
+  assert.match(b2Text(receiptBtn), /部署全部 2 个能力/);
+
+  await retry.fire("click");
+  await page.settle();
+  await page.settle();
+  assert.deepEqual(deployCalls.map(c => c.name), ["a-review", "a-fixer", "a-fixer"], "重试只重跑失败的能力");
+  rows = b2Find(receipt, n => n.dataset && n.dataset.deployCap);
+  assert.ok(rows.every(r => r.dataset.deployState === "ok"), "重试成功后逐能力状态都收敛");
+  assert.equal(b2Find(receipt, n => n.getAttribute && n.getAttribute("data-pb-deploy-retry") != null).length, 0, "全部成功后重试入口消失");
+  assert.ok(page.Mock.state.deployments.some(d => d.ns === "default" && d.capability === "a-review"), "部署事实落到节点");
+  assert.ok(page.Mock.state.deployments.some(d => d.ns === "default" && d.capability === "a-fixer"));
+  const nextBox = b2Find(page.get("pb-next"), n => n.dataset && n.dataset.pbNext === "deployed")[0];
+  assert.ok(nextBox, "部署完成后详情的下一步切到已部署动作");
+  assert.equal(b2Find(page.get("pb-next"), n => n.dataset && n.dataset.pbNext === "deploy").length, 0, "部署完成后未部署分支消失");
+  const actions = b2Find(nextBox, n => n.tagName === "A").map(n => b2Text(n).trim());
+  assert.ok(actions.includes("试跑") && actions.includes("创建触发源") && actions.includes("查看链路"), "已部署后给试跑 / 创建触发源 / 查看链路");
+});
+
+test("#1294 playbook detail deploy-all: 详情按钮直接顺序部署全部能力并解锁下一步", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const deployCalls = [];
+  const page = await b2Page("playbook", "?namespace=default&id=project-chain", async run => {
+    await pbCreate(run.req);
+    assert.equal((await pbAction(run.req, "install")).status, 200);
+    run.sandbox.AnotifyI18n = zh;
+    const inner = run.A.api;
+    run.A.api = async (url, opts) => {
+      const m = /\/capabilities\/([^/]+)\/deploy$/.exec(String(url));
+      if (m) deployCalls.push(decodeURIComponent(m[1]));
+      return inner(url, opts);
+    };
+  });
+  const btn = b2Find(page.get("pb-next"), n => n.getAttribute && n.getAttribute("data-pb-deploy-all") != null)[0];
+  assert.ok(btn, "详情必须给部署全部按钮");
+  await btn.fire("click");
+  await page.settle();
+  await page.settle();
+  assert.deepEqual(deployCalls, ["a-review", "a-fixer"], "详情按钮按顺序部署全部能力");
+  const currentBtn = b2Find(page.get("pb-next"), n => n.getAttribute && n.getAttribute("data-pb-deploy-all") != null)[0];
+  assert.ok(currentBtn);
+  assert.equal(currentBtn.disabled, false, "成功路径同样收掉 busy");
+  assert.equal(b2Find(page.get("pb-next"), n => n.dataset && n.dataset.pbNext === "deployed").length, 1, "部署成功后下一步动作出现");
+});
+
+test("#1294 playbook deploy-all: 未部署下一步、0 节点失败、刷新失败与重试清错", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const deployCalls = [];
+  let emptyReview = true;
+  let failFixer = true;
+  let failRefresh = false;
+  const page = await b2Page("playbook", "?namespace=default&id=project-chain", async run => {
+    await pbCreate(run.req);
+    assert.equal((await pbAction(run.req, "install")).status, 200);
+    run.sandbox.AnotifyI18n = zh;
+    const inner = run.A.api;
+    run.A.api = async (url, opts) => {
+      const u = String(url);
+      if (failRefresh && /\/playbooks\/project-chain$/.test(u) && (!opts || !opts.method || opts.method === "GET")) {
+        throw new Error("refresh-boom");
+      }
+      const m = /\/capabilities\/([^/]+)\/deploy$/.exec(u);
+      if (m) {
+        const name = decodeURIComponent(m[1]);
+        deployCalls.push(name);
+        if (name === "a-review" && emptyReview) {
+          emptyReview = false;
+          return { deployed: [], version: 1 };
+        }
+        if (name === "a-fixer" && failFixer) {
+          failFixer = false;
+          throw new Error("boom-fixer");
+        }
+      }
+      return inner(url, opts);
+    };
+  });
+  const deployBranch = () => b2Find(page.get("pb-next"), n => n.dataset && n.dataset.pbNext === "deploy")[0];
+  assert.ok(deployBranch(), "未部署时下一步给出 deploy 分支");
+  assert.match(b2Text(deployBranch()), /尚未部署/);
+  assert.equal(b2Find(page.get("pb-next"), n => n.dataset && n.dataset.pbNext === "deployed").length, 0, "未部署时不得提前给已部署动作");
+  failRefresh = true;
+  const btn = b2Find(page.get("pb-next"), n => n.getAttribute && n.getAttribute("data-pb-deploy-all") != null)[0];
+  await btn.fire("click");
+  await page.settle();
+  await page.settle();
+  assert.deepEqual(deployCalls, ["a-review", "a-fixer"], "0 节点失败后仍继续顺序部署下一个能力");
+  let rows = b2Find(page.get("pb-next"), n => n.dataset && n.dataset.deployCap);
+  const reviewRow = rows.find(r => r.dataset.deployCap === "a-review");
+  assert.equal(reviewRow.dataset.deployState, "failed", "空 deployed 响应判失败");
+  assert.match(b2Text(reviewRow), /没有可部署的节点（0 台）/);
+  assert.equal(rows.find(r => r.dataset.deployCap === "a-fixer").dataset.deployState, "failed", "部署异常判失败");
+  assert.match(b2Text(page.get("pb-next")), /部署结果已返回，但刷新详情失败：refresh-boom/);
+  const retry = b2Find(page.get("pb-next"), n => n.getAttribute && n.getAttribute("data-pb-deploy-retry") != null)[0];
+  assert.ok(retry, "存在失败项时给重试入口");
+  failRefresh = false;
+  await retry.fire("click");
+  await page.settle();
+  await page.settle();
+  assert.deepEqual(deployCalls, ["a-review", "a-fixer", "a-review", "a-fixer"], "重试重跑全部失败项");
+  rows = b2Find(page.get("pb-next"), n => n.dataset && n.dataset.deployCap);
+  assert.ok(rows.every(r => r.dataset.deployState === "ok"), "重试成功逐能力收敛");
+  assert.equal(b2Text(page.get("pb-next")).includes("刷新详情失败"), false, "重试成功后上次刷新失败提示不得残留");
+  assert.equal(b2Find(page.get("pb-next"), n => n.getAttribute && n.getAttribute("data-pb-deploy-retry") != null).length, 0);
+  assert.equal(b2Find(page.get("pb-next"), n => n.dataset && n.dataset.pbNext === "deployed").length, 1, "部署成功后切到已部署下一步");
+  assert.equal(deployBranch(), undefined, "部署后未部署分支消失");
+});
+
+test("#1294 playbook dry-run receipt: 只给人工部署入口，不出现部署全部按钮或文案", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const page = await b2Page("playbook", "?namespace=default&id=project-chain", async run => {
+    await pbCreate(run.req);
+    run.sandbox.AnotifyI18n = zh;
+  });
+  page.get("pb-values-json").value = JSON.stringify({ project: "a" });
+  await page.get("pb-use-json").fire("click");
+  await page.get("btn-dry-run").fire("click");
+  await page.settle();
+  await page.settle();
+  const receipt = page.get("pb-receipt");
+  assert.equal(b2Find(receipt, n => n.getAttribute && n.getAttribute("data-pb-deploy-all") != null).length, 0, "试装回执没有部署全部按钮");
+  assert.match(b2Text(receipt), /请到能力页选版本与节点，人工部署/);
+  assert.equal(b2Text(receipt).includes("部署全部"), false, "试装回执的提示不得指向不存在的部署全部按钮");
+  const anchors = b2Find(receipt, n => n.tagName === "A");
+  const last = anchors.at(-1);
+  assert.equal(String(last.href || last.getAttribute("href") || ""), "capabilities.html?namespace=default", "试装回执保留人工部署入口");
+});
+
 test("#1289 local errors use a dedicated kind with no request id, retry or admin routing", () => {
   const { A } = loadAnotify();
   for (const err of [
@@ -9941,7 +10128,7 @@ test("#1289 playbook values JSON and nested field parse failures are field-level
   } });
   const page = await b2Page("playbook", "?namespace=default&id=project-chain", async ({ sandbox, req }) => {
     sandbox.AnotifyI18n = {
-      "pb.v4.values_object": "values 必须是 JSON 对象。",
+      "pb.v4.values_object": "安装参数必须是 JSON 对象。",
     };
     await pbCreate(req, files);
   });
@@ -10717,26 +10904,26 @@ test('#1294 capability detail: 在线节点更新汇总、逐节点状态与按 
   const summary = () => b2Find(nodesSec(), (n) => n.getAttribute && n.getAttribute('data-rollout') === 'summary')[0];
   assert.ok(nodesSec(), '节点区块必须渲染');
   assert.ok(summary(), '节点区块必须给出在线节点更新汇总');
-  assert.match(b2Text(summary()), /1\/3 台在线节点已更新/, '按在线候选节点计算已更新数');
-  assert.match(b2Text(summary()), /2 台落后/, '未部署与版本落后的在线节点都算落后');
+  assert.match(b2Text(summary()), /1\/3 台在线节点已部署当前版本 v2/, '按在线候选节点计算已部署当前版本的数量');
+  assert.match(b2Text(summary()), /2 台未部署当前版本/, '未部署与运行较早版本的在线节点都算未部署当前版本');
   const nodesText = b2Text(nodesSec());
   for (const name of ['anode-1', 'anode-2', 'anode-laptop']) {
     assert.ok(nodesText.includes(name), '逐节点状态必须列出在线节点 ' + name);
   }
-  assert.ok(nodesText.includes('未部署'), '从未部署的在线候选节点显示未部署');
-  assert.ok(nodesText.includes('版本落后'), '旧版本节点显示版本落后');
+  assert.ok(nodesText.includes('当前版本未部署'), '从未部署的在线候选节点显示当前版本未部署');
+  assert.ok(nodesText.includes('运行较早版本'), '运行较早版本的节点显示运行较早版本');
   const banner = run.get('cap-deploy-banner');
   assert.equal(banner.classList.contains('hidden'), false, '有落后节点时顶部横幅必须可见');
-  assert.match(b2Text(run.get('cap-deploy-banner-title')), /1\/3 台在线节点已更新/);
+  assert.match(b2Text(run.get('cap-deploy-banner-title')), /1\/3 台在线节点已部署当前版本 v2/);
   const btn = b2Find(run.get('cap-deploy-banner-actions'), (n) => n && n.dataset && n.dataset.act === 'update-stale')[0];
   assert.ok(btn, '横幅必须提供更新落后节点动作');
-  assert.equal(b2Text(btn).trim(), '更新落后节点');
+  assert.equal(b2Text(btn).trim(), '部署新版本到落后节点');
   await btn.fire('click');
   await run.settle();
   const deployCall = run.calls.filter((c) => c.opts && c.opts.method === 'POST' && /\/capabilities\/analyze-pr\/deploy$/.test(c.url)).at(-1);
   assert.ok(deployCall, '点击更新落后节点必须 POST /deploy');
   assert.deepEqual(JSON.parse(deployCall.opts.body), { version: 2, nodes: ['anode-2', 'anode-laptop'] }, '只更新未更新/落后的在线节点');
-  assert.match(b2Text(summary()), /3\/3 台在线节点已更新/, '更新成功后汇总刷新为全部在线节点已更新');
+  assert.match(b2Text(summary()), /3\/3 台在线节点已部署当前版本 v2/, '部署成功后汇总刷新为全部在线节点已部署当前版本');
   assert.equal(b2Find(summary(), (n) => n && n.dataset && n.dataset.act === 'update-stale').length, 0, '全部更新后不再显示落后动作');
   assert.equal(banner.classList.contains('hidden'), true, '全部更新后顶部横幅隐藏');
 });
@@ -10768,10 +10955,10 @@ test('#1294 capability detail: Deployed 为真仍显示 N/M 在线节点与落�
   const banner = run.get('cap-deploy-banner');
   assert.equal(banner.classList.contains('hidden'), false, 'Deployed 为真但仍有落后节点时横幅不能消失');
   const bannerText = b2Text(run.get('cap-deploy-banner-title')) + ' ' + b2Text(run.get('cap-deploy-banner-text'));
-  assert.match(bannerText, /2\/3 台在线节点已更新/);
-  assert.match(bannerText, /1 台落后/);
+  assert.match(bannerText, /2\/3 台在线节点已部署当前版本 v1/);
+  assert.match(bannerText, /1 台未部署当前版本/);
   const body = run.get('cap-body');
-  assert.match(b2Text(body), /可以跑：2\/3 台在线节点已更新，1 台落后/, '就绪结论也说明并非全部在线节点已更新');
+  assert.match(b2Text(body), /可以跑：2\/3 台在线节点已部署当前版本 v1，1 台未部署当前版本/, '就绪结论也说明并非全部在线节点已部署当前版本');
   const btn = b2Find(run.get('cap-deploy-banner-actions'), (n) => n && n.dataset && n.dataset.act === 'update-stale')[0];
   assert.ok(btn, 'Deployed 为真时仍必须能更新落后节点');
   await btn.fire('click');
@@ -10807,11 +10994,11 @@ test('#1294 capability detail: 状态里缺失的在线候选节点补显为未�
   });
   const nodesSec = b2Find(run.get('cap-body'), (n) => n.getAttribute && n.getAttribute('data-sec') === 'nodes')[0];
   const summary = b2Find(nodesSec, (n) => n.getAttribute && n.getAttribute('data-rollout') === 'summary')[0];
-  assert.match(b2Text(summary), /1\/3 台在线节点已更新/);
-  assert.match(b2Text(summary), /2 台落后/);
+  assert.match(b2Text(summary), /1\/3 台在线节点已部署当前版本 v2/);
+  assert.match(b2Text(summary), /2 台未部署当前版本/);
   const missingRow = b2Find(nodesSec, (n) => String(n.className || '').split(/\s+/).includes('cap-line') && b2Text(n).includes('anode-2'))[0];
   assert.ok(missingRow, 'status.nodes 没列出的在线候选也必须逐节点显示');
-  assert.match(b2Text(missingRow), /未部署/);
+  assert.match(b2Text(missingRow), /当前版本未部署/);
   const btn = b2Find(summary, (n) => n && n.dataset && n.dataset.act === 'update-stale')[0];
   assert.ok(btn, '节点区块汇总必须提供更新落后节点动作');
   await btn.fire('click');
@@ -10866,8 +11053,243 @@ test('#1294 capability detail: 更新落后节点失败后横幅可重试且不�
   assert.equal(deployCalls.length, 2, '失败后 BUSY 必须清零，重点可重试成功');
   assert.deepEqual(JSON.parse(deployCalls[1].opts.body), { version: 1, nodes: ['anode-laptop'] });
   const nodesSec = b2Find(run.get('cap-body'), (n) => n.getAttribute && n.getAttribute('data-sec') === 'nodes')[0];
-  assert.match(b2Text(nodesSec), /3\/3 台在线节点已更新/, '重试成功后汇总更新为全部在线节点已更新');
+  assert.match(b2Text(nodesSec), /3\/3 台在线节点已部署当前版本 v1/, '重试成功后汇总更新为全部在线节点已部署当前版本');
   assert.equal(banner.classList.contains('hidden'), true, '重试成功后横幅隐藏');
+});
+
+test("#1296 capability: 部署措辞统一为部署新版本且四语言一致", async () => {
+  const read = (lang) => Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales", lang + ".yaml"), "utf8"), lang).entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const zh = read("zh-CN");
+  for (const key of ["caps.detail.deploy", "caps.deploy.submit", "caps.deploy.title", "caps.deploy.banner_deploy", "caps.save.and_deploy"]) {
+    assert.match(zh[key], /部署新版本/, "zh " + key + " 统一说部署新版本");
+  }
+  assert.equal(zh["caps.detail.deploy"], "部署新版本");
+  assert.equal(zh["caps.deploy.submit"], "部署新版本");
+  assert.match(zh["caps.deploy.title"], /\{name\}/);
+  assert.match(zh["caps.next.deploy"], /部署新版本/);
+  assert.match(zh["caps.nodes.update_stale"], /部署新版本/);
+  assert.match(zh["caps.nodes.rollout"], /\{v\}/);
+  const expected = {
+    en: { deploy: /deploy (the )?new version/i, rollback: /roll back|rollback/i },
+    ja: { deploy: /新バージョン.*デプロイ/, rollback: /ロールバック/ },
+    es: { deploy: /desplegar (la )?nueva versión/i, rollback: /revert|reversi/i },
+  };
+  for (const [lang, rule] of Object.entries(expected)) {
+    const dict = read(lang);
+    for (const key of ["caps.detail.deploy", "caps.deploy.submit", "caps.deploy.banner_deploy"]) {
+      assert.match(dict[key], rule.deploy, lang + " " + key + " 说部署新版本");
+    }
+    assert.match(dict["caps.deploy.submit_rollback"], rule.rollback, lang + " 回滚动作");
+    assert.match(dict["caps.deploy.rollback_option"], rule.rollback, lang + " 回滚选项");
+    assert.equal(/manual deploy|人工部署|手動デプロイ|despliegue manual/i.test(dict["caps.deploy.title"]), false, lang + " 不再叫人工部署");
+  }
+  const run = await b2Page("capability", "?namespace=default&name=analyze-pr", ({ sandbox }) => {
+    sandbox.AnotifyI18n = zh;
+  });
+  const btn = b2Find(run.get("cap-actions"), (n) => n.dataset && n.dataset.act === "deploy")[0];
+  assert.ok(btn, "动作条有部署入口");
+  assert.equal(b2Text(btn).trim(), "部署新版本");
+  await btn.fire("click");
+  await run.settle();
+  await run.settle();
+  assert.equal(b2Text(run.get("deploy-title")).trim(), "为 analyze-pr 部署新版本");
+  assert.equal(b2Text(run.get("deploy-submit")).trim(), "部署新版本");
+});
+
+test("#1296 capability deploy modal: 旧版本标回滚、提交与提示随选择切换并按节点实际状态显示", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const toasts = [];
+  const run = await b2Page("capability", "?namespace=default&name=analyze-pr", ({ sandbox, A }) => {
+    sandbox.AnotifyI18n = zh;
+    A.toast = (text) => toasts.push(String(text));
+  });
+  const openDeploy = () => b2Find(run.get("cap-actions"), (n) => n.dataset && n.dataset.act === "deploy")[0];
+  await openDeploy().fire("click");
+  await run.settle();
+  await run.settle();
+  const sel = run.get("deploy-version");
+  const opts = b2Find(sel, (n) => n.tagName === "OPTION");
+  const byValue = Object.fromEntries(opts.map((o) => [o.getAttribute("value") || o.value, b2Text(o).trim()]));
+  assert.ok(byValue["2"] && byValue["1"], "版本历史里的当前版和旧版都可选");
+  assert.match(byValue["2"], /当前/, "当前版本有当前标记");
+  assert.equal(byValue["1"], "v1 · 回滚", "旧版本选项精确文案为 v1 · 回滚");
+  assert.equal(byValue["1"].includes("v1 · v1"), false, "旧版本选项不重复版本前缀");
+  assert.equal(byValue["1"].includes("当前"), false, "旧版本不标当前");
+  const submit = () => b2Text(run.get("deploy-submit")).trim();
+  const hint = () => b2Text(run.get("deploy-version-hint")).trim();
+  assert.equal(submit(), "部署新版本");
+  assert.match(hint(), /部署新版本 v2/);
+  assert.equal(hint().includes("回滚"), false);
+  const nodeBox = run.get("deploy-nodes");
+  const nodeText = b2Text(nodeBox);
+  assert.match(nodeText, /anode-1 · 在线 · 已部署当前版本/);
+  assert.match(nodeText, /anode-laptop · 在线 · 运行较早版本/);
+  assert.match(nodeText, /anode-2 · 在线 · 当前版本未部署/);
+  sel.value = "1";
+  await sel.fire("change", { target: sel });
+  assert.equal(submit(), "回滚到 v1");
+  assert.match(hint(), /回滚到 v1/);
+  assert.match(hint(), /最新版本 v2/);
+  assert.match(hint(), /运行较早版本/);
+  sel.value = "2";
+  await sel.fire("change", { target: sel });
+  assert.equal(submit(), "部署新版本");
+  assert.match(hint(), /部署新版本 v2/);
+  assert.equal(hint().includes("回滚"), false);
+  sel.value = "1";
+  await sel.fire("change", { target: sel });
+  const cb = b2Find(nodeBox, (n) => n.tagName === "INPUT" && n.getAttribute("value") === "anode-2")[0];
+  assert.ok(cb, "可勾选未部署节点");
+  cb.checked = true;
+  await cb.fire("change");
+  await run.get("deploy-submit").fire("click");
+  await run.settle();
+  await run.settle();
+  const deployCall = run.calls.filter((c) => c.opts && c.opts.method === "POST" && /\/capabilities\/analyze-pr\/deploy$/.test(c.url)).at(-1);
+  assert.ok(deployCall, "回滚提交必须 POST /deploy");
+  assert.deepEqual(JSON.parse(deployCall.opts.body), { version: 1, nodes: ["anode-2"] }, "回滚提交所选旧版本与节点");
+  assert.match(toasts.at(-1), /已回滚到 v1（1 台）/, "回滚成功提示明确回滚版本");
+  const deployModal = run.get("deploy-modal");
+  assert.ok(deployModal.classList.contains("hidden") || deployModal.classList.contains("is-closing"), "成功后关闭弹层");
+  const nodesSec = b2Find(run.get("cap-body"), (n) => n.getAttribute && n.getAttribute("data-sec") === "nodes")[0];
+  const row = b2Find(nodesSec, (n) => String(n.className || "").split(/\s+/).includes("cap-line") && b2Text(n).includes("anode-2"))[0];
+  assert.ok(row, "回滚后节点行仍在");
+  assert.match(b2Text(row), /运行较早版本/, "回滚后按节点实际部署状态显示运行较早版本");
+  await openDeploy().fire("click");
+  await run.settle();
+  await run.settle();
+  assert.equal(run.get("deploy-version").value, "2", "重新打开默认回到当前版本");
+  assert.equal(submit(), "部署新版本", "重新打开提交按钮回到部署新版本");
+});
+
+test("#1296 capability deploy modal: /versions 懒加载失败仍可部署当前版本并同步默认提示", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const run = await b2Page("capability", "?namespace=default&name=analyze-pr", ({ sandbox }) => {
+    sandbox.AnotifyI18n = zh;
+    const raw = sandbox.fetch;
+    sandbox.fetch = async (p, init) => {
+      if (/\/capabilities\/analyze-pr\/versions$/.test(String(p))) {
+        return jsonResponse({ reason: "internal", message: "boom" }, 500);
+      }
+      return raw(p, init);
+    };
+  });
+  const openBtn = b2Find(run.get("cap-actions"), (n) => n.dataset && n.dataset.act === "deploy")[0];
+  await openBtn.fire("click");
+  await run.settle();
+  await run.settle();
+  const sel = run.get("deploy-version");
+  const opts = b2Find(sel, (n) => n.tagName === "OPTION");
+  assert.equal(opts.length, 1, "版本历史读不到时仍只有当前版本可选");
+  assert.equal(opts[0].getAttribute("value") || opts[0].value, "2");
+  assert.equal(b2Text(opts[0]).trim(), "v2");
+  assert.equal(sel.value, "2");
+  assert.equal(b2Text(run.get("deploy-version-hint")).trim(), "部署新版本 v2：所选节点之后的新任务会使用 v2；已有任务不受影响。");
+  assert.equal(b2Text(run.get("deploy-submit")).trim(), "部署新版本");
+  assert.equal(run.get("deploy-modal").classList.contains("hidden"), false, "版本列表失败不影响部署弹层打开");
+});
+
+test("#1296 capability deploy modal: 提交中禁用版本选择且保留部署中文案", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const toasts = [];
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const run = await b2Page("capability", "?namespace=default&name=analyze-pr", ({ sandbox, A }) => {
+    sandbox.AnotifyI18n = zh;
+    A.toast = (text) => toasts.push(String(text));
+    const raw = sandbox.fetch;
+    sandbox.fetch = async (p, init) => {
+      if (String(p) === "/v1/namespaces/default/capabilities/analyze-pr/deploy" && init && init.method === "POST") await gate;
+      return raw(p, init);
+    };
+  });
+  const openBtn = b2Find(run.get("cap-actions"), (n) => n.dataset && n.dataset.act === "deploy")[0];
+  await openBtn.fire("click");
+  await run.settle();
+  await run.settle();
+  const sel = run.get("deploy-version");
+  const btn = run.get("deploy-submit");
+  sel.value = "1";
+  await sel.fire("change", { target: sel });
+  const cb = b2Find(run.get("deploy-nodes"), (n) => n.tagName === "INPUT" && n.getAttribute("value") === "anode-2")[0];
+  cb.checked = true;
+  await cb.fire("change");
+  const pending = btn.fire("click");
+  await run.settle();
+  assert.equal(sel.disabled, true, "提交中禁用版本选择");
+  assert.equal(btn.disabled, true, "提交中禁用提交按钮");
+  assert.equal(b2Text(btn).trim(), "部署中…");
+  sel.value = "2";
+  await sel.fire("change", { target: sel });
+  assert.equal(b2Text(btn).trim(), "部署中…", "提交中改选不能把按钮覆盖回提交标签");
+  release();
+  await pending;
+  await run.settle();
+  await run.settle();
+  const deployCalls = run.calls.filter((c) => c.opts && c.opts.method === "POST" && /\/capabilities\/analyze-pr\/deploy$/.test(c.url));
+  assert.equal(deployCalls.length, 1);
+  assert.deepEqual(JSON.parse(deployCalls[0].opts.body), { version: 1, nodes: ["anode-2"] }, "提交版本与提交时选择一致");
+  assert.match(toasts.at(-1), /已回滚到 v1（1 台）/);
+  assert.equal(sel.disabled, false, "提交结束后恢复版本选择可用");
+});
+
+test("#1296 capability deploy modal: 回滚失败保留选择并恢复可重试，成功后关闭并清理 busy", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  let failures = 1;
+  const run = await b2Page("capability", "?namespace=default&name=analyze-pr", ({ sandbox }) => {
+    sandbox.AnotifyI18n = zh;
+    const raw = sandbox.fetch;
+    sandbox.fetch = async (p, init) => {
+      if (String(p) === "/v1/namespaces/default/capabilities/analyze-pr/deploy" && init && init.method === "POST" && failures > 0) {
+        failures -= 1;
+        return jsonResponse({ reason: "internal", message: "boom" }, 500);
+      }
+      return raw(p, init);
+    };
+  });
+  const openBtn = b2Find(run.get("cap-actions"), (n) => n.dataset && n.dataset.act === "deploy")[0];
+  await openBtn.fire("click");
+  await run.settle();
+  await run.settle();
+  const sel = run.get("deploy-version");
+  sel.value = "1";
+  await sel.fire("change", { target: sel });
+  const cb = b2Find(run.get("deploy-nodes"), (n) => n.tagName === "INPUT" && n.getAttribute("value") === "anode-2")[0];
+  cb.checked = true;
+  await cb.fire("change");
+  await run.get("deploy-submit").fire("click");
+  await run.settle();
+  assert.equal(run.get("deploy-modal").classList.contains("hidden"), false, "失败不关闭弹层");
+  assert.equal(run.get("deploy-msg").classList.contains("hidden"), false, "失败信息留在弹层");
+  assert.ok(b2Text(run.get("deploy-msg")).trim().length > 0, "失败信息非空");
+  const btn = run.get("deploy-submit");
+  assert.equal(btn.disabled, false, "失败后按钮可重试");
+  assert.equal(b2Text(btn).trim(), "回滚到 v1", "失败后提交文案保持所选回滚版本");
+  assert.equal(sel.value, "1", "失败后版本选择保留");
+  await btn.fire("click");
+  await run.settle();
+  await run.settle();
+  const deployCalls = run.calls.filter((c) => c.opts && c.opts.method === "POST" && /\/capabilities\/analyze-pr\/deploy$/.test(c.url));
+  assert.equal(deployCalls.length, 2, "失败后 BUSY 清零，重试成功");
+  assert.deepEqual(JSON.parse(deployCalls[1].opts.body), { version: 1, nodes: ["anode-2"] }, "重试仍提交原版本与节点");
+  const retryModal = run.get("deploy-modal");
+  assert.ok(retryModal.classList.contains("hidden") || retryModal.classList.contains("is-closing"), "重试成功后关闭弹层");
+  assert.equal(btn.disabled, false, "成功后按钮不残留 disabled");
 });
 
 test('R1 A2c source detail: 原始 YAML 折叠块默认收起、展开才取，且不含 secret 明文', async () => {
@@ -16478,7 +16900,7 @@ test("#1289 local playbook parse and validation errors render field hints instea
   assertHint(detail.get("pb-schema-state"), /不是合法.*JSON/, "采用损坏的 values JSON");
   detail.get("pb-values-json").value = "[]";
   await detail.get("pb-use-json").fire("click");
-  assertHint(detail.get("pb-schema-state"), /values 必须是 JSON 对象/, "采用非对象 values JSON");
+  assertHint(detail.get("pb-schema-state"), /安装参数必须是 JSON 对象/, "采用非对象 values JSON");
 });
 
 const SUBTITLE_ALLOW = {
@@ -17294,7 +17716,8 @@ test('#1286 playbook: 实例行显示安装时版本，已卸载同名 release �
   const button = page.get('btn-install');
   releaseInput.value = 'blue';
   await releaseInput.fire('input');
-  assert.equal(button.textContent, '升级到 v2', '生效中同名 release 仍判升级');
+  assert.equal(button.textContent, '升级安装到 v2', '生效中同名 release 判升级安装');
+  assert.equal(button.title, zh()['pb.v4.install_upgrade_hint'], '升级安装提示说明不是回滚');
   releaseInput.value = 'old';
   await releaseInput.fire('input');
   assert.equal(button.textContent, '重新安装', '已卸载同名 release 不再判「升级到 vN」');
@@ -17303,6 +17726,68 @@ test('#1286 playbook: 实例行显示安装时版本，已卸载同名 release �
   await releaseInput.fire('input');
   assert.equal(button.textContent, '安装（只新增）', '全新 release 仍是普通安装');
   assert.equal(button.title, zh()['pb.v4.install'], '全新 release 沿用安装提示');
+});
+
+test('#1296 playbook: 安装入口统一「安装 / 升级安装」且版本说明写明较早版本安装不是回滚', () => {
+  const expected = {
+    'zh-CN': {
+      open_install: '安装 / 升级安装',
+      install_upgrade: '升级安装到 v{n}',
+      upgrade: '升级安装',
+      notRollback: /不是回滚/,
+      reuse: /复用现有版本/,
+      mint: /新长出版本号/,
+    },
+    en: {
+      open_install: 'Install / upgrade installation',
+      install_upgrade: 'Upgrade installation to v{n}',
+      upgrade: 'Upgrade installation',
+      notRollback: /not a rollback/i,
+      reuse: /reuse the existing version/i,
+      mint: /new version number/i,
+    },
+    ja: {
+      open_install: 'インストール / アップグレードインストール',
+      install_upgrade: 'v{n} にアップグレードインストール',
+      upgrade: 'アップグレードインストール',
+      notRollback: /ロールバックではありません/,
+      reuse: /既存の版を再利用/,
+      mint: /新しい版番号/,
+    },
+    es: {
+      open_install: 'Instalar / actualizar instalación',
+      install_upgrade: 'Actualizar instalación a v{n}',
+      upgrade: 'Actualizar instalación',
+      notRollback: /no (?:es )?una reversión/i,
+      reuse: /reutilizan la versión existente/i,
+      mint: /número de versión nuevo/i,
+    },
+  };
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+    const val = key => entries.get(key)?.value ?? '';
+    const want = expected[lang];
+    assert.equal(val('pb.v4.open_install'), want.open_install, lang + ': 预案安装入口统一叫「安装 / 升级安装」');
+    assert.equal(val('pb.v4.install_upgrade'), want.install_upgrade, lang + ': 已有安装名再装叫「升级安装到 vN」');
+    assert.equal(val('release.upgrade'), want.upgrade, lang + ': 安装详情页的升级入口同样叫「升级安装」');
+    assert.match(val('pb.v4.install_upgrade_hint'), want.notRollback, lang + ': 升级安装提示写明不是回滚');
+    assert.match(val('pb.v4.versions_hint'), want.notRollback, lang + ': 版本历史说明写明较早版本安装不是回滚');
+    assert.match(val('pb.v4.versions_hint'), want.reuse, lang + ': 版本历史说明写清内容相同会复用现有版本');
+    assert.match(val('pb.v4.versions_hint'), want.mint, lang + ': 版本历史说明写清内容不同会新长出版本号');
+    assert.match(val('pb.v4.version_pick_hint'), want.notRollback, lang + ': 安装抽屉版本选择说明写明不是回滚');
+    assert.match(val('pb.v4.version_pick_hint'), want.mint, lang + ': 安装抽屉版本选择说明写清新长出版本号');
+    for (const key of ['pb.v4.open_install', 'pb.v4.install_upgrade', 'pb.v4.versions_hint', 'pb.v4.version_pick_hint', 'release.upgrade']) {
+      assert.equal(bannedTermHit(lang, key, val(key)), null, lang + ' ' + key + ': 不得回退到旧措辞');
+    }
+  }
+  const page = readFileSync(path.join(ROOT, 'web-src/pages/playbook.html'), 'utf8');
+  assert.ok(page.includes('<p class="field-hint">{{t "pb.v4.versions_hint"}}</p>'), '版本历史里可见的较早版本安装说明');
+  assert.ok(page.includes('<p class="field-hint">{{t "pb.v4.version_pick_hint"}}</p>'), '安装抽屉版本选择下可见的较早版本安装说明');
+  assert.equal(bannedTermHit('zh-CN', 'pb.v4.open_install', '安装 / 升级')?.hit, '安装 / 升级', '守卫捕获旧的安装入口措辞');
+  assert.equal(bannedTermHit('zh-CN', 'pb.v4.install_upgrade', '升级到 v{n}')?.hit, '升级到 v{n}', '守卫捕获旧的升级措辞');
+  assert.equal(bannedTermHit('en', 'pb.v4.open_install', 'Install / upgrade')?.hit, 'Install / upgrade', '守卫捕获旧的英文安装入口措辞');
+  assert.equal(bannedTermHit('ja', 'pb.v4.open_install', 'インストール / アップグレード')?.hit, 'インストール / アップグレード', '守卫捕获旧的日文安装入口措辞');
+  assert.equal(bannedTermHit('es', 'pb.v4.open_install', 'Instalar / actualizar')?.hit, 'Instalar / actualizar', '守卫捕获旧的西文安装入口措辞');
 });
 
 test('#1286 playbook: 升级深链预填 release 并只开一次安装抽屉', async () => {
@@ -17671,7 +18156,8 @@ test('#1295 release: 安装详情隐藏裸摘要与内部安装 ID，参数组/�
   });
   const summaryText = b2Text(page.get('rd-summary'));
   assert.equal(/sha256:|111111111111|ins_/.test(summaryText), false, '摘要不露裸摘要或内部安装 ID: ' + summaryText);
-  assert.match(summaryText, /参数摘要/);
+  assert.match(summaryText, /内容指纹/);
+  assert.equal(summaryText.includes('参数摘要'), false, '安装详情不再使用参数摘要: ' + summaryText);
   assert.equal(b2Find(page.get('rd-summary'), n => n.id === 'rd-copy-digest')[0].title, 'sha256:1111111111111111', '完整摘要收进复制按钮提示');
   assert.equal(b2Find(page.get('rd-summary'), n => n.id === 'rd-copy-install')[0].title, 'ins_first_0123456789', '内部安装 ID 收进复制按钮提示');
   assert.equal(b2Text(page.get('rd-objects')).includes('sha256:'), false, '对象行不露裸摘要');
@@ -17992,3 +18478,308 @@ test('#1292 deep link scope: sidebar load keeps page-local scope, unknown URL na
     assert.equal(deploy.run.store.get('anotify.scope'), persisted);
   } finally { for (const id of deploy.timers) clearInterval(id); }
 });
+
+test('#1295 四语言预案页文案：去掉 release/values/组安装参数/快照，修正升级与次数文案', () => {
+  const read = lang => parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+  const val = (entries, key) => entries.get(key)?.value ?? '';
+  const keys = [
+    'pb.v4.release', 'pb.v4.instances', 'pb.v4.release_hint', 'pb.v4.instances_hint', 'pb.v4.status_instances',
+    'pb.v4.values', 'pb.v4.values_json', 'pb.v4.values_json_hint', 'pb.v4.values_object', 'pb.v4.json_selected',
+    'pb.v4.install_upgrade_hint', 'pb.v4.install_reinstall_hint', 'pb.v4.group_count', 'pb.v4.release_group',
+    'pb.v4.declared', 'pb.v4.actual', 'pb.v4.created', 'pb.v4.skipped', 'pb.v4.notes', 'pb.v4.restore_highlight',
+    'pb.v4.unapplied_hint', 'pb.v4.restore_no_snapshot',
+  ];
+  const oldWords = /（release）|\(release\)|（values）|（declared）|（actual）|（created）|（skipped）|\(skipped\)|组安装参数|参数摘要|快照/;
+  for (const lang of LANGS) {
+    const entries = read(lang);
+    for (const key of keys) {
+      const text = val(entries, key);
+      assert.ok(text, lang + ': ' + key + ' 必须有译文');
+      assert.doesNotMatch(text, oldWords, lang + ' ' + key + ' 残留旧术语: ' + text);
+      assert.doesNotMatch(text.replace(/\{[^}]*\}/g, ''), /\b(?:release|values)\b/i, lang + ' ' + key + ' 不该残留 wire 词: ' + text);
+    }
+  }
+  const zh = read('zh-CN'), en = read('en'), ja = read('ja'), es = read('es');
+  assert.equal(val(zh, 'pb.v4.instances'), '安装');
+  assert.equal(val(zh, 'pb.v4.status_instances'), '{n} 份生效安装');
+  assert.equal(val(zh, 'pb.v4.values'), '安装参数');
+  assert.equal(val(zh, 'pb.v4.group_count'), '{n} 组参数');
+  assert.equal(val(zh, 'pb.v4.declared'), '预案中声明');
+  assert.equal(val(zh, 'pb.v4.actual'), '库中实际值');
+  assert.match(val(zh, 'pb.v4.install_upgrade_hint'), /保留/);
+  assert.doesNotMatch(val(zh, 'pb.v4.install_upgrade_hint'), /换成这一版/);
+  assert.match(val(en, 'pb.v4.install_upgrade_hint'), /stay active|remain|kept/i);
+  assert.doesNotMatch(val(en, 'pb.v4.install_upgrade_hint'), /replaces its values/i);
+  assert.equal(val(ja, 'pb.v4.version_digest'), '内容フィンガープリント');
+  assert.match(val(ja, 'pb.v4.install_upgrade_hint'), /残ります/);
+  assert.match(val(es, 'pb.v4.install_upgrade_hint'), /se conservan/);
+  assert.doesNotMatch(val(es, 'pb.v4.install_upgrade_hint'), /se reemplaza/);
+});
+
+test('#1295 playbook: 状态行显示最近安装时间不发内部 ID，实例行不裸露 hex 且次数文案准确', async () => {
+  const dict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const page = await b2Page('playbook', '?namespace=default&id=project-chain', async run => {
+    run.sandbox.AnotifyI18n = dict;
+    await pbCreate(run.req);
+    assert.equal((await pbAction(run.req, 'install', { project: 'a' })).status, 200);
+    assert.equal((await pbAction(run.req, 'install', { project: 'b' })).status, 200);
+  });
+  const summary = page.get('pb-summary');
+  const instancesFact = b2Find(summary, n => n && n.dataset && n.dataset.status === 'instances')[0];
+  assert.ok(instancesFact, '状态行应有生效安装计数');
+  assert.equal(b2Text(instancesFact).trim(), '1 份生效安装', '同一安装装两次只算一份生效安装');
+  const last = b2Find(summary, n => n && n.id === 'pb-last-install')[0];
+  assert.ok(last, '状态行应有最近安装入口');
+  assert.doesNotMatch(b2FullText(last), /ins_/, '按钮文字不再显示内部安装 ID');
+  assert.match(b2FullText(last), /最近安装/, '按钮文字给出最近安装时间');
+  assert.equal(last.title, dict['pb.v4.last_install_open']);
+  const list = page.get('pb-installs');
+  const row = b2Find(list, n => n && n.getAttribute && n.getAttribute('data-release') === 'project-chain')[0];
+  assert.ok(row, '生效安装行必须渲染');
+  assert.doesNotMatch(b2Text(list), /ins_mock|sha256:[0-9a-f]{8,}|\b[0-9a-f]{12}\b/, '实例列表不显示内部 ID、完整或截短哈希');
+  assert.match(b2Text(row), /2 组参数/, '同一安装多套参数合并一行并显示参数组数');
+  const dig = b2Find(row, n => n && n.dataset && n.dataset.digest)[0];
+  assert.ok(dig, '保留 data-digest 钩子');
+  assert.match(dig.title, /^sha256:[0-9a-f]{64}$/, '完整摘要放在 hover title');
+  assert.match(b2Text(dig), /组参数/, '可见文字是可读组数，不是摘要短号');
+  page.get('pb-receipt').scrollIntoView = () => {};
+  await last.fire('click'); await page.settle();
+  assert.ok(page.calls.some(c => /\/installs\/ins_mock_\d+$/.test(String(c.url))), '点击最近安装入口仍读取对应回执');
+  const receipt = page.get('pb-receipt');
+  assert.equal(b2Find(receipt, n => n && n.dataset && n.dataset.receiptSummary !== undefined).length, 1, '回执首屏有一句结论');
+  const versions = page.get('pb-versions');
+  assert.doesNotMatch(b2Text(versions), /\b[0-9a-f]{12}\b/, '版本历史也不裸露短 hex');
+  const digestLine = b2Find(versions, n => n && n.title && /^sha256:/.test(n.title))[0];
+  assert.ok(digestLine, '版本历史把完整指纹放在 hover title');
+  assert.equal(b2Text(digestLine).trim(), dict['pb.v4.version_digest'], '版本历史可见文字只留内容指纹标签');
+});
+
+test('#1295 playbook: 最近安装时间只取生效安装，已卸载历史更晚也不顶替状态行', async () => {
+  const dict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const activeAt = '2026-01-01T00:00:00Z';
+  const goneAt = '2026-02-01T00:00:00Z';
+  let activeId = '';
+  const page = await b2Page('playbook', '?namespace=default&id=project-chain', async run => {
+    run.sandbox.AnotifyI18n = dict;
+    await pbCreate(run.req);
+    const installed = await pbAction(run.req, 'install', { project: 'a' });
+    assert.equal(installed.status, 200);
+    activeId = installed.body.install.id;
+    const original = run.A.api;
+    run.A.api = async (url, opts) => {
+      const result = await original(url, opts);
+      if (String(url).includes('/installs?include=uninstalled')) {
+        result.total = 2;
+        result.installs = [
+          { release: 'project-chain', valuesDigest: 'sha256:active', firstAt: activeAt, lastAt: activeAt, attempts: 1, lastInstallId: activeId, capabilities: [], sources: [] },
+          { release: 'project-chain-gone', valuesDigest: 'sha256:gone', firstAt: goneAt, lastAt: goneAt, attempts: 1, lastInstallId: 'ins_mock_gone', capabilities: [], sources: [], uninstalledAt: goneAt },
+        ];
+      }
+      return result;
+    };
+  });
+  const activeRow = b2Find(page.get('pb-installs'), n => n && n.getAttribute && n.getAttribute('data-release') === 'project-chain')[0];
+  assert.ok(activeRow, '生效安装行必须渲染');
+  const last = b2Find(page.get('pb-summary'), n => n && n.id === 'pb-last-install')[0];
+  assert.ok(last, '状态行最近安装入口存在');
+  const lastTime = b2Find(last, n => n && n.tagName === 'TIME')[0];
+  const rowTime = b2Find(activeRow, n => n && n.tagName === 'TIME')[0];
+  assert.ok(lastTime && rowTime, '状态行与生效行都渲染时间');
+  assert.equal(lastTime.getAttribute('datetime'), activeAt, '状态行取生效安装的最近安装时间');
+  assert.equal(rowTime.getAttribute('datetime'), activeAt, '生效行显示同一个时间');
+  assert.notEqual(lastTime.getAttribute('datetime'), goneAt, '已卸载历史的时间不顶替状态行');
+  page.get('pb-receipt').scrollIntoView = () => {};
+  await last.fire('click'); await page.settle();
+  assert.ok(page.calls.some(c => String(c.url).endsWith('/installs/' + activeId)), '点击状态行仍打开生效安装的回执');
+});
+
+test('#1295 playbook: 回执与未生效差异首屏给人话结论，原始 JSON 默认折叠', async () => {
+  const dict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const page = await b2Page('playbook', '?namespace=default&id=project-chain', async run => {
+    run.sandbox.AnotifyI18n = dict;
+    const pb = await pbCreate(run.req);
+    assert.equal((await pbAction(run.req, 'install', { project: 'a' })).status, 200);
+    const edit = pbRawEdit(playbookFiles(), d => {
+      d['capabilities/review.yaml'].spec.next = ['notify'];
+      d['sources/on-push.yaml'].spec.targets[0].params.env = 'different';
+    });
+    assert.equal((await pbReplace(run.req, pb, edit)).status, 200);
+    const second = await pbAction(run.req, 'install', { project: 'a' });
+    assert.deepEqual(second.body.unapplied.map(u => u.reason), ['routing_unapplied', 'targets_unapplied']);
+    const original = run.A.api;
+    run.A.api = async (url, opts) => {
+      const result = await original(url, opts);
+      if (/\/installs\/ins_mock_\d+$/.test(String(url))) {
+        result.upgraded = [{ capability: 'a-review', from: 1, to: 2, affects: { edges: 1, sources: 1 } }];
+        result.external = [{ kind: 'capability', name: 'outside' }];
+        result.pending = [{ kind: 'source', ref: 'next-source' }];
+        result.notes = result.notes.concat([{ code: 'demo_note', message: 'note' }]);
+      }
+      return result;
+    };
+  });
+  const unapplied = page.get('pb-unapplied');
+  const items = b2Find(unapplied, n => n && n.dataset && n.dataset.unapplied);
+  assert.equal(items.length, 2, '两条未生效差异各渲染一行');
+  const details = b2Find(unapplied, n => n && n.tagName === 'DETAILS');
+  assert.equal(details.length, 2, '每条差异的声明/实际 JSON 各有一个折叠详情');
+  assert.ok(details.every(d => !d.open), '未生效差异的原始 JSON 默认折叠');
+  for (const d of details) {
+    const sum = b2Find(d, n => n && n.tagName === 'SUMMARY')[0];
+    assert.ok(sum, '折叠块有摘要行');
+    assert.match(b2Text(sum), /预案中声明 \/ 库中实际值/, '折叠标题显示声明/实际两个标签');
+    assert.equal(b2Find(d, n => n && n.tagName === 'PRE').length, 2, '展开后有声明与实际两块 JSON');
+  }
+  const unappliedText = b2FullText(unapplied);
+  assert.match(unappliedText, /未生效的差异 — 未就绪/, '首屏仍有未就绪结论');
+  assert.match(unappliedText, /声明的新下游未生效/, '路由差异给人话说明');
+  assert.match(unappliedText, /声明的目标与参数未生效/, '目标差异给人话说明');
+  assert.equal(unappliedText.includes('routing_unapplied'), false, '首屏不露出 wire 原因码');
+  assert.equal(b2Find(unapplied, n => n && n.tagName === 'A' && /source-detail\.html/.test(String(n.href || ''))).length, 1, '源链接仍可见');
+  const pbItems = page.get('pb-items');
+  const itemDetails = b2Find(pbItems, n => n && n.tagName === 'DETAILS');
+  assert.ok(itemDetails.length >= 2, 'items targets 与整体 sources 都收进折叠详情');
+  assert.ok(itemDetails.every(d => !d.open), 'items targets 与 sources 默认折叠');
+  assert.ok(itemDetails.every(d => {
+    const summary = b2Find(d, n => n && n.tagName === 'SUMMARY')[0];
+    return summary && b2Text(summary).trim() === dict['pb.v4.developer_details'];
+  }), '折叠标题统一是详情（原始数据）');
+  const sourceItem = b2Find(pbItems, n => n && n.dataset && n.dataset.kind === 'source')[0];
+  const targetsDetail = b2Find(sourceItem, n => n && n.tagName === 'DETAILS')[0];
+  assert.ok(targetsDetail && !targetsDetail.open, '源项 targets 默认折叠');
+  assert.match(b2FullText(targetsDetail), /"a-review"/, '源项折叠里保留 targets');
+  assert.ok(itemDetails.some(d => /"total"/.test(b2FullText(d))), '整体 sources 摘要保留在折叠里');
+
+  const last = b2Find(page.get('pb-summary'), n => n && n.id === 'pb-last-install')[0];
+  page.get('pb-receipt').scrollIntoView = () => {};
+  await last.fire('click'); await page.settle();
+  const receipt = page.get('pb-receipt');
+  const summaryLine = b2Find(receipt, n => n && n.dataset && n.dataset.receiptSummary !== undefined)[0];
+  assert.ok(summaryLine, '回执首屏有结论行');
+  assert.equal(b2Text(summaryLine).trim(), '新增 0 · 复用 3 · 升级 1', '结论行给出新增/复用/升级计数');
+  const dev = b2Find(receipt, n => n && n.dataset && n.dataset.receiptDeveloper !== undefined)[0];
+  assert.ok(dev && dev.tagName === 'DETAILS' && !dev.open, '身份与 values 原始回执收进默认折叠的详情');
+  assert.ok(b2Find(dev, n => n && n.tagName === 'PRE').some(pre => b2FullText(pre).includes('sha256:')), '折叠里仍保留完整原始回执');
+  for (const axis of ['upgraded', 'external', 'pending', 'notes']) {
+    const sec = b2Find(receipt, n => n && n.dataset && n.dataset.receiptAxis === axis)[0];
+    assert.ok(sec && sec.tagName === 'DETAILS' && !sec.open, axis + ' 原始 JSON 默认折叠');
+    const sum = b2Find(sec, n => n && n.tagName === 'SUMMARY')[0];
+    assert.match(b2Text(sum), /· \d+/, axis + ' 折叠标题标出条数');
+  }
+  for (const axis of ['created', 'skipped']) {
+    const sec = b2Find(receipt, n => n && n.dataset && n.dataset.receiptAxis === axis)[0];
+    assert.equal(sec.tagName, 'DIV', axis + ' 对象清单仍直接可见');
+  }
+  const links = b2Find(receipt, n => n && n.tagName === 'A' && n.href);
+  assert.match(String(links.at(-1).href), /capabilities\.html/, '人工部署入口仍是回执里最后一个链接');
+});
+
+test('#1295 playbook: 整行卸载与详情页一致，有安装记录给撤销条、没有就明说', async () => {
+  const dict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const make = async (detail, restoreFailure, options = {}) => {
+    const log = { undo: [], toast: [], restores: [], deletes: 0, errorBars: [] };
+    const page = await b2Page('playbook', '?namespace=default&id=project-chain', async run => {
+      run.sandbox.AnotifyI18n = dict;
+      await pbCreate(run.req);
+      assert.equal((await pbAction(run.req, 'install', { project: 'a' })).status, 200);
+      const original = run.A.api;
+      let deleted = false;
+      run.A.api = async (url, opts) => {
+        const target = String(url);
+        if (target.includes('/releases/project-chain?include=uninstalled')) {
+          if (options.detailFailure) throw Object.assign(new Error('release detail unavailable'), { status: 503, reason: 'unavailable' });
+          return JSON.parse(JSON.stringify(detail));
+        }
+        if (target.includes('/releases/project-chain/restore')) {
+          log.restores.push(JSON.parse(opts.body));
+          if (restoreFailure) throw Object.assign(new Error('no snapshot'), { status: 409, reason: restoreFailure });
+          return { kind: 'InstallReceipt' };
+        }
+        if (target.includes('/releases/project-chain') && opts && opts.method === 'DELETE') {
+          log.deletes += 1;
+          if (options.deleteGate) await options.deleteGate;
+          deleted = true;
+          return { release: 'project-chain', removed: { capabilities: [], sources: [] }, kept: [] };
+        }
+        const result = await original(url, opts);
+        if (deleted && target.includes('/installs?include=uninstalled')) {
+          result.installs = result.installs.map(group => Object.assign({}, group, { uninstalledAt: '2026-01-02T00:00:00Z' }));
+        }
+        return result;
+      };
+      run.A.toast = (msg, kind) => log.toast.push({ msg, kind: kind || 'ok' });
+      run.A.undoBar = opts => { log.undo.push(opts); return { close() {}, undo() {} }; };
+      run.A.errorBar = value => { log.errorBars.push(value); };
+    });
+    return { page, log };
+  };
+  const rowButton = page => {
+    const row = b2Find(page.get('pb-installs'), n => n && n.getAttribute && n.getAttribute('data-release') === 'project-chain')[0];
+    return b2Find(row, n => n && n.getAttribute && n.getAttribute('data-release-uninstall') === 'project-chain')[0];
+  };
+
+  const withPins = await make({ valuesDigest: 'sha256:abc', pinned: [{ kind: 'capability', name: 'a-review', version: 1 }] });
+  const button = rowButton(withPins.page);
+  assert.ok(button, '生效安装行有卸载按钮');
+  await button.fire('click'); await withPins.page.settle();
+  assert.equal(withPins.page.confirmCalls.length, 0, '有安装记录时点卸载直接进入撤销条');
+  assert.equal(withPins.log.deletes, 1, '发出卸载请求');
+  assert.equal(withPins.log.undo.length, 1, '有安装记录时出现撤销条');
+  assert.equal(withPins.log.undo[0].message, '已卸载「project-chain」');
+  await withPins.log.undo[0].onUndo(); await withPins.page.settle();
+  assert.deepEqual(withPins.log.restores, [{ valuesDigest: 'sha256:abc' }], '撤销按主参数组恢复安装');
+  assert.ok(withPins.log.toast.some(t => t.msg === '已从安装记录恢复「project-chain」'), '恢复成功给出提示');
+
+  const noPins = await make({ valuesDigest: 'sha256:abc', pinned: [] });
+  const nb = rowButton(noPins.page);
+  await nb.fire('click'); await noPins.page.settle();
+  assert.equal(noPins.page.confirmCalls.length, 1, '没有安装记录时仍先确认');
+  assert.equal(noPins.log.undo.length, 0, '没有安装记录不出撤销条');
+  assert.ok(noPins.log.toast.some(t => t.msg.includes('没有留下可恢复的安装记录')), '没有安装记录时明说无记录');
+  assert.equal(nb.disabled, false, '卸载后的按钮状态恢复');
+
+  const failed = await make({ valuesDigest: 'sha256:abc', pinned: [{ kind: 'capability', name: 'a-review', version: 1 }] }, 'no_snapshot');
+  const fb = rowButton(failed.page);
+  await fb.fire('click'); await failed.page.settle();
+  await failed.log.undo[0].onUndo(); await failed.page.settle();
+  assert.ok(failed.log.toast.some(t => t.kind === 'error' && t.msg.includes('这次安装没有留下可恢复的安装记录')), '恢复失败的稳定原因翻成可读文案');
+
+  const detailDown = await make(null, null, { detailFailure: true });
+  const db = rowButton(detailDown.page);
+  await db.fire('click'); await detailDown.page.settle();
+  assert.equal(detailDown.page.confirmCalls.length, 0, '详情读取失败不假装无记录进入确认');
+  assert.equal(detailDown.log.deletes, 0, '详情读取失败不发卸载请求');
+  assert.equal(detailDown.log.undo.length, 0, '详情读取失败不出撤销条');
+  assert.equal(detailDown.log.toast.some(t => t.msg.includes('没有留下可恢复的安装记录')), false, '详情读取失败不能误报没有安装记录');
+  assert.equal(detailDown.log.errorBars.length, 1, '详情读取失败给出错误条');
+  assert.equal(db.disabled, false, '详情读取失败后按钮状态恢复');
+
+  let releaseDelete;
+  const deleteGate = new Promise(resolve => { releaseDelete = resolve; });
+  const rapid = await make({ valuesDigest: 'sha256:abc', pinned: [{ kind: 'capability', name: 'a-review', version: 1 }] }, null, { deleteGate });
+  const rapidButton = rowButton(rapid.page);
+  const firstClick = rapidButton.fire('click');
+  const secondClick = rapidButton.fire('click');
+  assert.equal(rapidButton.disabled, true, '进入卸载即禁用按钮');
+  await rapid.page.settle();
+  assert.equal(rapid.log.deletes, 1, '快速双击只发一次卸载请求');
+  releaseDelete();
+  await Promise.all([firstClick, secondClick]);
+  await rapid.page.settle();
+  assert.equal(rapid.log.deletes, 1, '快速双击不重复 DELETE');
+  assert.equal(rapid.log.undo.length, 1, '快速双击只叠一条撤销条');
+  assert.equal(rapidButton.disabled, false, '卸载完成后按钮状态恢复');
+});
+

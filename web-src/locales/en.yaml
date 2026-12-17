@@ -1294,7 +1294,7 @@ caps:
     disable: 'Disable'
     test: 'Test run'
     disable_title: 'Disable capability {name}'
-    disable_body: 'After disabling "{name}", source events and upstream emits no longer create tasks for it (a capability_disabled prune fact is recorded). Queued and running tasks are unaffected; deploy, new versions and test runs keep working.'
+    disable_body: 'After disabling "{name}", source events and upstream emits no longer create tasks for it (a capability_disabled prune fact is recorded). Queued and running tasks are unaffected; deploying new versions, creating versions and test runs keep working.'
   audit:
     title: 'Recent actions'
     loading: 'Loading recent actions…'
@@ -1306,14 +1306,14 @@ caps:
     reason_label: 'Reason: '
     version: 'Version v{version}'
   cond:
-    Deployed: 'Deployed'
+    Deployed: 'Current version deployed'
     DownstreamResolved: 'Downstream resolved'
     Implemented: 'Implemented'
     NodesAvailable: 'Nodes available'
     none: 'The server returned no conditions'
     title: 'Can it run'
     hint:
-      Deployed: 'At least one node holds the current version (other nodes may be behind)'
+      Deployed: 'At least one node has the current version deployed (other nodes may still run an older version)'
       DownstreamResolved: 'Every downstream capability it sends to resolves'
       Implemented: 'Script uploaded and an entrypoint is declared'
       NodesAvailable: 'At least one node declares it'
@@ -1339,19 +1339,23 @@ caps:
     deploy_none: 'Nothing deployed (0 nodes): make sure a node is authorized for this namespace and online.'
     pushed: 'Deployed'
     result_title: 'Deployment result'
-    submit: 'Confirm deploy'
+    submit: 'Deploy new version'
     submitting: 'Deploying…'
-    title: 'Manual deploy of {name}'
-    version: 'Target version'
+    title: 'Deploy new version of {name}'
+    version: 'Version to deploy'
+    version_hint: 'Deploys new version v{v}: new tasks on the selected nodes will use v{v}; existing tasks are unaffected.'
+    rollback_option: 'v{v} · Rollback'
+    rollback_hint: 'Rollback to v{v}: selected nodes switch to the older version v{v}; the capability page stays based on the latest version v{current}, so these nodes keep showing "Running an older version".'
+    submit_rollback: 'Roll back to v{v}'
     banner_title: "v{v} isn't deployed to any node yet"
-    banner_body: 'Sources and upstream capabilities that reference it by bare name always resolve to the newest version: their new tasks keep waiting until this version is deployed.'
-    banner_deploy: 'Deploy v{v}'
+    banner_body: 'Sources and upstream capabilities that reference it by bare name always resolve to the newest version: their new tasks keep waiting until the new version is deployed to a node.'
+    banner_deploy: 'Deploy new version v{v}'
     pick_nodes: 'Pick nodes…'
-    stale_body: 'The current version is live on at least one online node; nodes behind still run the old version. Updating them leaves up-to-date nodes untouched.'
-    update_failed_body: 'The nodes behind have not been updated to the current version yet. Try again.'
+    stale_body: 'The current version is deployed on at least one online node; nodes behind still run an older version. Deploying the new version leaves nodes already on the current version untouched.'
+    update_failed_body: 'The nodes behind have not received the current version yet. Try again.'
   save:
-    and_deploy: 'Save and deploy to {n} node(s)'
-    only: "Save only (don't deploy)"
+    and_deploy: 'Save and deploy the new version to {n} node(s)'
+    only: "Save new version only (don't deploy)"
     warn_title: 'Saving creates a new version: nodes still run the old one'
     warn_text: '{nodes} run v{old}. Sources and upstream capabilities that reference it by bare name always dispatch the newest version: their new tasks wait until it is deployed.'
     warn_no_online: 'No deploy candidate is online right now: after saving, referencing tasks will wait too.'
@@ -1360,7 +1364,7 @@ caps:
     back: 'Back to capabilities'
     btn: 'Details'
     delete: 'Delete'
-    deploy: 'Deploy'
+    deploy: 'Deploy new version'
     edit: 'Edit'
     gone: 'This capability was deleted'
     gone_hint: 'Use the undo bar at the bottom to restore it, or go back to the list to look at the others.'
@@ -1488,7 +1492,7 @@ caps:
     nodes: 'Nodes {total}'
   next:
     title: 'Next step'
-    deploy: 'Deploy to a node so the script actually runs locally'
+    deploy: 'Deploy the new version to a node so the script actually runs locally'
     edit: 'Fill in the script and its entrypoint'
     nodes: 'Have an online node declare this capability'
     capabilities: 'Create the downstream capabilities it hands work to'
@@ -1498,14 +1502,14 @@ caps:
     nodes_btn: 'Open nodes'
     caps_btn: 'Open capabilities'
   nodes:
-    deployed: 'Synced'
-    held_empty: 'No node holds this capability yet (click Deploy)'
-    missing: 'not deployed'
-    stale: 'Out of date'
-    title: 'State on nodes'
-    rollout: '{updated}/{total} online nodes updated'
-    rollout_behind: ', {n} behind'
-    update_stale: 'Update outdated nodes'
+    deployed: 'Current version deployed'
+    held_empty: 'No node holds this capability yet (click "Deploy new version" to start)'
+    missing: 'Current version not deployed'
+    stale: 'Running an older version'
+    title: 'Deployment state on nodes'
+    rollout: '{updated}/{total} online nodes on the current version v{v}'
+    rollout_behind: ', {n} not on the current version'
+    update_stale: 'Deploy new version to outdated nodes'
   observed:
     emits: 'Emits'
     empty: 'No retained history (observed is empty after cleanup; no timestamps are invented)'
@@ -1588,11 +1592,12 @@ caps:
     test_sent: 'Test run submitted'
     created: 'Created capability {name}'
     deleted: 'Deleted capability {name}'
-    deployed: 'Deployed ({n} nodes)'
+    deployed: 'New version deployed ({n} nodes)'
+    rolled_back: 'Rolled back to v{v} ({n} nodes)'
     saved: 'Saved capability {name}'
   verdict:
     ready: 'Can run: all four conditions are met'
-    ready_behind: 'Can run: {updated}/{total} online nodes updated, {n} behind'
+    ready_behind: 'Can run: {updated}/{total} online nodes on the current version v{v}, {n} not on it'
     blocked: "Can't run yet: {cond} is not met ({reason})"
     disabled: 'Conditions are met, but it is disabled: no tasks will be created'
     unknown: 'The server returned no conditions, so it cannot be judged yet'
@@ -1759,8 +1764,8 @@ nodes:
     name: 'Node name'
     name_ph: 'e.g. my-mbp'
     name_hint: 'Lowercase letters, digits, dot (.), underscore (_) or hyphen (-) — 1–63 characters, starting with a letter or digit'
-    instances: "Installations (release)"
-    instances_hint: "One row per installation: the list aggregates by release (a release installed with several value sets shows \"N groups\"), and opening a row shows its objects, receipt, YAML and uninstall."
+    instances: "Installations"
+    instances_hint: "One row per installation: an installation installed with several value sets is merged into one row showing how many parameter sets it has; open it for objects, receipt, YAML and uninstall."
     submit: 'Register'
     cancel: 'Cancel'
     submitting: 'Registering…'
@@ -2031,14 +2036,17 @@ sources:
     display: "Display name (optional)"
     kind: 'Source kind'
     immutable: "Name and kind are immutable after creation; delete and recreate to change them."
-    kept_config: 'Also set: {keys}. These are managed in YAML and kept as they are when you save.'
-    kept_target: 'This row also has {keys}. Managed in YAML, kept as they are when you save.'
+    kept_config: 'Also set: {keys}. They are not editable in this form and are kept as they are when you save.'
+    kept_target: 'This row also has {keys}. They are not editable in this form and are kept as they are when you save.'
     expr: "Cron expression (five fields)"
     tz: "IANA timezone (default Local)"
     token: "New token (write-only)"
     secret: "New HMAC secret (write-only)"
     sample: 'Hint sample (not dispatched)'
     blank_credentials: 'Leaving token/secret blank on edit changes nothing and keeps the existing credentials; the page only ever shows the hook URL and whether a signature is set.'
+    new_credentials_github: 'New source: leaving token blank generates one; a GitHub webhook requires a secret (put the same one into GitHub).'
+    new_credentials_custom: 'New source: leaving token blank generates one; the secret is optional (when set, the signature header is verified).'
+    token_new_hint: 'Leave blank to generate one; afterwards only the hook URL is shown and the token is not echoed.'
     hmac: "External POST uses {type?, id?, payload?}. With a secret, sign the raw body bytes using HMAC-SHA256 and X-Anotify-Signature: sha256=<hex>. Missing/invalid signatures return 401 without events."
     payload: 'Static payload (JSON object)'
     schema: 'Payload contract (optional)'
@@ -2073,7 +2081,7 @@ sources:
     more: "More actions"
     saved_dry_hint: "Preview only — no event written; “Run now” writes an event and dispatches"
     yaml: "Raw YAML"
-    yaml_hint: 'Rebuilt from the stored definition; credentials are write-only; includes the sanitized config'
+    yaml_hint: 'Read-only: rebuilt from the stored definition; credentials are write-only; includes the sanitized config'
     yaml_loading: "Generating YAML…"
     yaml_error: "Could not load the raw YAML"
     yaml_create:
@@ -2113,10 +2121,13 @@ sources:
     draft_dry: "Draft preview (no save needed)"
     sender: "Sender"
     sender_hint: "How the external system sends and how this side reads it"
-    sender_github: "GitHub"
-    sender_envelope: "Anotify envelope (scripts, curl)"
-    sender_custom: "Other (advanced: keep the current envelope)"
-    sender_custom_hint: "Keeps this source's existing envelope / signature untouched; edit them in the raw YAML instead."
+    sender_github: "GitHub webhook"
+    sender_envelope: "Custom HTTP request (scripts, curl)"
+    sender_custom_hint: "Accepts JSON requests using the Anotify envelope; optional HMAC signature."
+    advanced_title: "Advanced: envelope and signature (JSON)"
+    advanced_hint: "This source already has a custom envelope / signature. Edit them here; saving them empty falls back to the default Anotify envelope."
+    advanced_envelope: "envelope (JSON object)"
+    advanced_signature: "signature (JSON object)"
     gh_events: "Only handle these events"
     gh_events_hint: "Written to each target's match.types; other events are still recorded but not dispatched."
     gh_ev_opened: "PR opened"
@@ -2569,33 +2580,34 @@ pb:
     search_scope: "Search only matches the {n} loaded items"
     duplicate_files: "Duplicate paths; choose a directory that preserves relative paths."
     checkup: "Checkup: conditions / items"
-    values: "Install values"
-    release: "Installation name (release)"
-    release_hint: "One playbook can be installed several times; each name keeps its own values. Leave empty to use the playbook name."
-    values_json: "Complete values JSON input"
-    values_json_hint: "Sends the same values object as the form (not a second protocol); used only after selecting Apply."
+    values: "Install parameters"
+    release: "Installation name"
+    release_hint: "One playbook can be installed several times; each name keeps its own parameters. Leave empty to use the playbook name."
+    values_json: "Complete parameters JSON input"
+    values_json_hint: "Sends the same parameters object as the form; used only after selecting Apply."
     use_json: "Apply JSON values"
     render: "Render (pure preview)"
     dry_run: "Dry-run (conflict check, zero writes)"
     install: "Install (add only)"
     install_new: "Install (add only)"
-    install_upgrade: "Upgrade to v{n}"
-    install_upgrade_hint: "This release name is already installed: installing again replaces its values with this version"
+    install_upgrade: "Upgrade installation to v{n}"
+    install_upgrade_hint: "This installation name is already active: installing again is an upgrade installation, not a rollback. It adds another receipt; changed content creates new resource versions, changed parameters add another parameter set, and earlier sets and receipts stay active."
     install_reinstall: "Reinstall"
-    install_reinstall_hint: "This release name was used before and is currently uninstalled: installing again recreates it with this version's values"
+    install_reinstall_hint: "This installation name was used before and is currently uninstalled: installing again recreates it from this version."
     release_installed_version: "Installed version v{n}"
     actions_hint: "Render does not read conflict state. Dry-run stores no receipt. Every normal install creates a new receipt. None auto-deploys."
-    open_install: "Install / upgrade"
+    open_install: "Install / upgrade installation"
     drawer_title: "Install this playbook"
     version_pick: "Version to install"
+    version_pick_hint: "Installing an older version is not a rollback: capabilities with identical content reuse the existing version, and different content gets a new version number."
     checkup_ok: "Checkup passed"
     checkup_incomplete: "Not everything is in place yet"
     checkup_attention: "{n} item(s) need attention"
     status_version: "Version v{n}"
-    status_instances: "{n} installation(s)"
+    status_instances: "{n} active installation(s)"
     versions_brief: "{n} version(s)"
-    instances: "Installations (release)"
-    instances_hint: "One row per installation: the list aggregates by release (a release installed with several value sets shows \"N groups\"), and opening a row shows its objects, receipt, YAML and uninstall."
+    instances: "Installations"
+    instances_hint: "One row per installation: an installation installed with several value sets is merged into one row showing how many parameter sets it has; open it for objects, receipt, YAML and uninstall."
     attempts_n: "{n} attempts"
     template: "Edit / export the original playbook"
     file_path: "Relative playbook path"
@@ -2611,25 +2623,41 @@ pb:
     delete_section: 'Delete this playbook'
     delete_hint: 'Not an uninstall: capabilities, sources and receipts remain. Deletion requires the current version token and confirmation.'
     unapplied: "Unapplied differences — NOT ready"
-    unapplied_hint: "Existing definitions are reused, not edited. Compare declared vs actual next / targets.params, then edit manually."
+    unapplied_hint: "Existing definitions are reused without changing their routing or parameters. Compare declared and actual settings, then edit manually."
     declared: "Declared by playbook"
     actual: "Actual stored value"
     omitted: 'Omitted (default)'
     schema_loaded: 'Values definition loaded from the raw root manifest.'
-    dry_receipt: "Dry-run receipt (not persisted)"
+    dry_receipt: "Dry-run receipt (not saved)"
     receipt: "Single install receipt"
     created: "Created"
-    skipped: "Reused (skipped)"
+    skipped: "Reused"
     none: "None"
     upgraded: "Content upgrades and impact"
     external: "Existing external references"
     pending: "Pending references"
-    notes: "Notes (stable codes)"
+    notes: "Notes"
     manual_deploy_hint: "Install does not deploy. Choose versions/nodes on the capabilities page and deploy manually."
     manual_deploy: "Open capabilities for manual deployment"
+    deploy_hint: "Install does not deploy automatically; Deploy all sends each capability to all candidate nodes in sequence."
+    deploy_all: "Deploy all {n} capabilities"
+    deploying: "Deploying…"
+    deploy_retry: "Retry {n} failed capabilities"
+    deploy_state_pending: "Waiting to deploy"
+    deploy_state_running: "Deploying…"
+    deploy_state_ok: "Deployed ({n} nodes)"
+    deploy_state_failed: "Deployment failed"
+    deploy_no_nodes: "No nodes available to deploy (0 nodes). Make sure nodes are authorized for this namespace and online."
+    deploy_refresh_failed: "Deployment finished, but refreshing details failed: {msg}"
+    next_title: "Next step"
+    next_deploy_hint: "Capabilities are installed but not deployed to nodes yet. Deploy them before testing or waiting for events."
+    next_deployed_hint: "All capabilities are deployed. You can run a test, create a source, or view traces."
+    next_test: "Run a test"
+    next_source: "Create a source"
+    next_trace: "View traces"
     rendered: "Rendered playbook (not dry-run)"
-    rendered_hint: "Playbook + values only; no conflict checks, resource writes or receipt."
-    dry_hint: "Dry-run complete: zero persistent writes, no stored install record."
+    rendered_hint: "Playbook + parameters only; no conflict checks, resource writes or receipt."
+    dry_hint: "Dry run complete: no state was written and no install record was saved."
     dry_conclusion: "Dry run: {a} objects added, {r} reused, nothing written"
     installed_hint: "Resources added/reused and a new receipt stored; not auto-deployed. Review unapplied and pending details."
     atomic_conflict: "Atomic playbook conflict: zero resource or receipt writes."
@@ -2637,8 +2665,8 @@ pb:
     release_conflict_owner: "Owned by {release} (install receipt {id})"
     dependency_missing: "Dependencies not satisfied: install these capabilities in this namespace first."
     invalid_installs: "Server did not return a valid grouped installs view."
-    group_count: "{n} install groups"
-    release_group: "{release} · {n} groups"
+    group_count: "{n} param sets"
+    release_group: "{release} · {n} param sets"
     single_receipt: "Read full single receipt"
     no_installs: "No installations yet. The first install creates one."
     no_active_installs: "Nothing is active right now; the history is below."
@@ -2649,8 +2677,8 @@ pb:
     release_uninstalled: "Uninstalled"
     release_uninstalled_at: "Uninstalled {at}"
     release_objects: "{c} capabilities / {s} sources"
-    release_last_install: "installed {at}"
-    restore_highlight: "New installation created by restoring from a snapshot"
+    release_last_install: "Last installed {at}"
+    restore_highlight: "New installation created by restoring from its install record"
     yaml_title: "Installation YAML"
     yaml_empty: "This installation has no objects to show"
     yaml_load_failed: "Failed to load YAML"
@@ -2668,10 +2696,10 @@ pb:
     replace_draft: "Replace the unsaved draft with the imported whole file map?"
     template_saved: "Whole template saved; existing resources unchanged and no install triggered."
     draft_kept: "400 / 409: draft retained exactly. Inspect the error or explicitly reload; no automatic overwrite retry."
-    reload_confirm: "Reloading discards unsaved files and values input. Continue?"
+    reload_confirm: "Reload the whole playbook and discard unsaved files and parameter input?"
     reloaded: 'Latest raw playbook and version token loaded.'
-    values_object: "values must be a JSON object."
-    json_selected: "The next action uses this complete values JSON."
+    values_object: "Parameters must be a JSON object."
+    json_selected: "The next action uses this complete parameters JSON."
     delete_confirm: "Delete only the manifest? Capabilities, sources, receipts and provenance remain. This is not an uninstall."
     deleted: "Manifest deleted; retained contents below."
     delete_stale: 'Version is stale. Refresh to get the current version; a second delete still requires confirmation.'
@@ -2683,7 +2711,7 @@ pb:
     uninstall_already: "This installation was already uninstalled; nothing changed now."
     uninstall_reason: "Reasons in the details: created by hand, owned by another installation, or still reused by another installation."
     versions: "Version history"
-    versions_hint: "Every save that changes the playbook keeps a version; saving identical content adds nothing. You can install any of them."
+    versions_hint: "Every save that changes the playbook keeps a version; saving identical content adds nothing. You can install any version, but installing an older version is not a rollback: capabilities with identical content reuse the existing version, different content gets a new version number, and existing versions stay as they are."
     current_version: "Current version {n}"
     version_n: "Version {n}"
     version_current_badge: "Current"
@@ -2694,6 +2722,19 @@ pb:
     version_empty: "No versions yet (the first save creates one)."
     version_load_failed: "Version history failed to load"
     version_unknown: "That version does not exist or is no longer current. Refresh and try again."
+    receipt_summary: "Added {a} · Reused {b} · Upgraded {c}"
+    developer_details: "Details (raw data)"
+    unapplied_routing: "Declared routing is not in effect"
+    unapplied_targets: "Declared targets and params are not in effect"
+    uninstalled_done: "Uninstalled \"{release}\""
+    uninstalled_no_undo: "Uninstalled \"{release}\"; this installation kept no restorable record"
+    undo_restored: "Restored \"{release}\" from its install record"
+    undo_restore_failed: "Restore failed: {msg}"
+    restore_already_installed: "This installation is already active; nothing to restore"
+    restore_no_snapshot: "This installation kept no restorable install record"
+    restore_pinned_gone: "A capability version in the install record was deleted; cannot restore"
+    restore_pin_missing_source: "A source in the install record cannot be rebuilt; create it first, then restore"
+    restore_conflict: "A capability with the same name and version exists with different content; cannot restore"
 
 node:
   artifacts:
@@ -3045,14 +3086,14 @@ release:
   back: Back to playbook
   loading: Loading…
   release_word: installation
-  params_full: Parameter summary
-  copy_digest: Copy parameter summary
+  params_full: Content fingerprint
+  copy_digest: Copy content fingerprint
   copy_install_id: Copy installation ID
   installed_at: Last installed
   current_badge: "Current"
   installed_version: "Installed version v{n}"
   receipt_playbook: "Installed version"
-  upgrade: "Upgrade this installation"
+  upgrade: "Upgrade installation"
   objects: Installed objects
   capabilities: Capabilities
   sources: Sources

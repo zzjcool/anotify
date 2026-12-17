@@ -1295,7 +1295,7 @@ caps:
     disable: '停用'
     test: '试跑'
     disable_title: '停用能力 {name}'
-    disable_body: '停用「{name}」后，源事件与上游能力的产出都不再为它建任务（只留一条「目标能力已停用」的剪枝记录）。已排队与进行中的任务不受影响；部署、建版本与试跑照旧可用。'
+    disable_body: '停用「{name}」后，源事件与上游能力的产出都不再为它建任务（只留一条「目标能力已停用」的剪枝记录）。已排队与进行中的任务不受影响；部署新版本、建版本与试跑照旧可用。'
   audit:
     title: '最近操作'
     loading: '正在读取最近操作…'
@@ -1307,14 +1307,14 @@ caps:
     reason_label: '理由：'
     version: '版本 v{version}'
   cond:
-    Deployed: '已部署'
+    Deployed: '当前版本已部署'
     DownstreamResolved: '下游可解析'
     Implemented: '已实现'
     NodesAvailable: '节点可用'
     none: '服务端没有返回条件'
     title: '能不能跑'
     hint:
-      Deployed: '至少一台节点已持有当前版本（其他节点可能落后）'
+      Deployed: '至少一台节点已部署当前版本（其他节点可能运行较早版本）'
       DownstreamResolved: '它派出的事件，下游能力都解析得到'
       Implemented: '脚本已上传，并写好了执行入口'
       NodesAvailable: '至少一个节点声明能跑它'
@@ -1340,19 +1340,23 @@ caps:
     deploy_none: '没有节点可部署（0 台）：先确认节点已授权到本命名空间并在线。'
     pushed: '已部署'
     result_title: '部署结果'
-    submit: '确认部署'
+    submit: '部署新版本'
     submitting: '部署中…'
-    title: '人工部署 {name}'
-    version: '目标版本'
+    title: '为 {name} 部署新版本'
+    version: '要部署的版本'
+    version_hint: '部署新版本 v{v}：所选节点之后的新任务会使用 v{v}；已有任务不受影响。'
+    rollback_option: 'v{v} · 回滚'
+    rollback_hint: '回滚到 v{v}：所选节点会改跑较早版本 v{v}；能力页仍以最新版本 v{current} 为基准，这些节点会继续显示「运行较早版本」。'
+    submit_rollback: '回滚到 v{v}'
     banner_title: 'v{v} 还没有部署到任何节点'
-    banner_body: '用裸名引用它的源与上游能力总是解析到最新版本：它们的新任务会一直等待，直到这个版本被部署。'
-    banner_deploy: '部署 v{v}'
+    banner_body: '用裸名引用它的源与上游能力总是解析到最新版本：它们的新任务会一直等待，直到新版本部署到节点。'
+    banner_deploy: '部署新版本 v{v}'
     pick_nodes: '选择节点…'
-    stale_body: '当前版本已在至少一台在线节点生效；落后的节点仍跑较早的版本。更新不会影响已更新的节点。'
-    update_failed_body: '落后的节点还没有更新到当前版本，请重试。'
+    stale_body: '当前版本已部署到至少一台在线节点；落后节点仍运行较早版本。部署新版本不会影响已部署当前版本的节点。'
+    update_failed_body: '落后节点还没有部署当前版本，请重试。'
   save:
-    and_deploy: '保存并部署到 {n} 台节点'
-    only: '只保存（暂不部署）'
+    and_deploy: '保存并部署新版本到 {n} 台节点'
+    only: '只保存新版本（暂不部署）'
     warn_title: '保存会生成新版本：节点上跑的仍是当前版本'
     warn_text: '{nodes} 上跑的是 v{old}。引用它的源与上游能力总是派发最新版本：它们的新任务会等新版本部署后才执行。'
     warn_no_online: '当前没有在线的部署候选节点：保存后引用方的新任务也会一直等待。'
@@ -1361,7 +1365,7 @@ caps:
     back: '返回能力列表'
     btn: '详情'
     delete: '删除'
-    deploy: '部署'
+    deploy: '部署新版本'
     edit: '编辑'
     gone: '能力已删除'
     gone_hint: '需要的话用底部的撤销条恢复；也可以回列表看看别的能力。'
@@ -1489,7 +1493,7 @@ caps:
     nodes: '节点 {total}'
   next:
     title: '下一步'
-    deploy: '部署到节点，脚本才会真的在本地跑起来'
+    deploy: '部署新版本到节点，脚本才会真的在本地跑起来'
     edit: '先补全脚本与执行入口'
     nodes: '让一台在线节点声明这个能力'
     capabilities: '先补上它要交给的下游能力'
@@ -1499,14 +1503,14 @@ caps:
     nodes_btn: '打开节点'
     caps_btn: '打开能力列表'
   nodes:
-    deployed: '已同步'
-    held_empty: '还没有节点持有这份能力（点「部署」开始）'
-    missing: '未部署'
-    stale: '版本落后'
-    title: '节点上的状态'
-    rollout: '{updated}/{total} 台在线节点已更新'
-    rollout_behind: '，{n} 台落后'
-    update_stale: '更新落后节点'
+    deployed: '已部署当前版本'
+    held_empty: '还没有节点持有这份能力（点「部署新版本」开始）'
+    missing: '当前版本未部署'
+    stale: '运行较早版本'
+    title: '节点上的部署状态'
+    rollout: '{updated}/{total} 台在线节点已部署当前版本 v{v}'
+    rollout_behind: '，{n} 台未部署当前版本'
+    update_stale: '部署新版本到落后节点'
   observed:
     emits: '派出记录'
     empty: '没有保留历史（清理后 observed 为空，不杜撰时间）'
@@ -1589,11 +1593,12 @@ caps:
     test_sent: '已提交试跑'
     created: '已创建能力 {name}'
     deleted: '已删除能力 {name}'
-    deployed: '已部署（{n} 台）'
+    deployed: '已部署新版本（{n} 台）'
+    rolled_back: '已回滚到 v{v}（{n} 台）'
     saved: '已保存能力 {name}'
   verdict:
     ready: '可以跑：四项条件都满足'
-    ready_behind: '可以跑：{updated}/{total} 台在线节点已更新，{n} 台落后'
+    ready_behind: '可以跑：{updated}/{total} 台在线节点已部署当前版本 v{v}，{n} 台未部署当前版本'
     blocked: '还不能跑：{cond} 未满足（{reason}）'
     disabled: '条件都满足，但它已停用：不会再为它建任务'
     unknown: '服务端没返回条件，暂时判断不了能不能跑'
@@ -1761,7 +1766,7 @@ nodes:
     name_ph: '例如 my-mbp'
     name_hint: '小写字母、数字、点（.）、下划线（_）、短横线（-），1–63 个字符，且以字母或数字开头'
     instances: "安装"
-    instances_hint: "一次安装一份：列表按安装聚合（同一安装用多套参数装过会显示「N 组」），点进去看对象、回执、YAML 与卸载。"
+    instances_hint: "一次安装一行：同一安装用多套参数装过时合成一行，并标出参数组数；点进去看对象、回执、YAML 与卸载。"
     submit: '注册'
     cancel: '取消'
     submitting: '注册中…'
@@ -2032,14 +2037,17 @@ sources:
     display: "显示名（可选）"
     kind: '源种类'
     immutable: "资源名和 kind 创建后不可修改；请删除后重建。"
-    kept_config: '另有 {keys} 由 YAML 管理，保存时原样保留。'
-    kept_target: '这一行还有 {keys} 由 YAML 管理，保存时原样保留。'
+    kept_config: '另有 {keys} 不在这个表单里，保存时原样保留。'
+    kept_target: '这一行还有 {keys} 不在这个表单里，保存时原样保留。'
     expr: "Cron 表达式（五段）"
     tz: "IANA 时区（默认 Local）"
     token: "新 token（写入，不回显）"
     secret: "新 HMAC secret（写入，不回显）"
     sample: '提示样例（不参与派发）'
     blank_credentials: '编辑时把令牌/密钥留空就不会改动，已有凭据保留；页面上只显示 hook 地址与「签名已设置」。'
+    new_credentials_github: '新建：token 留空会自动生成；GitHub webhook 必须填 Secret（GitHub 里也要填同一个）。'
+    new_credentials_custom: '新建：token 留空会自动生成；Secret 可选（填了就按签名头校验）。'
+    token_new_hint: '留空会自动生成；保存后只显示 hook 地址，不回显。'
     hmac: "外部 POST 使用 {type?, id?, payload?} 包装体。已设置 secret 时必须对原始 body 字节计算 HMAC-SHA256，头名 X-Anotify-Signature: sha256=<hex>；缺失/错误为401，不产生事件。"
     payload: '静态载荷（JSON 对象）'
     schema: '载荷契约（可选）'
@@ -2074,7 +2082,7 @@ sources:
     more: "更多动作"
     saved_dry_hint: "只预演目标解析，不写事件；立即运行会写事件并派发"
     yaml: "原始 YAML"
-    yaml_hint: '由存储的定义重建；凭据只写不读；含脱敏后的 config'
+    yaml_hint: '只读：由存储的定义重建；凭据只写不读；含脱敏后的 config'
     yaml_loading: "正在生成 YAML…"
     yaml_error: "原始 YAML 加载失败"
     yaml_create:
@@ -2114,10 +2122,13 @@ sources:
     draft_dry: "草稿试运行（无需保存）"
     sender: "发送方"
     sender_hint: "决定外部系统怎么发、本系统怎么读"
-    sender_github: "GitHub"
-    sender_envelope: "Anotify 包装体（自定义脚本、curl）"
-    sender_custom: "其它（高级：保留现有信封）"
-    sender_custom_hint: '沿用这个源已有的 envelope / signature，表单不覆盖；要改请用「原始 YAML」。'
+    sender_github: "GitHub webhook"
+    sender_envelope: "自定义 HTTP 请求（脚本 / curl）"
+    sender_custom_hint: "用 Anotify 包装体接收 JSON 请求；可选 HMAC 签名。"
+    advanced_title: "高级：信封与签名（JSON）"
+    advanced_hint: "这个源已有自定义 envelope / signature，可以直接改；留空保存就回到 Anotify 默认信封。"
+    advanced_envelope: "envelope（JSON 对象）"
+    advanced_signature: "signature（JSON 对象）"
     gh_events: "只处理这些事件"
     gh_events_hint: '写在每个目标的 match.types 上；其它事件照常入库、不派发任务。'
     gh_ev_opened: "PR 新建（opened）"
@@ -2570,33 +2581,34 @@ pb:
     search_scope: "搜索只在已加载的 {n} 条里匹配"
     duplicate_files: "路径重复，请使用保留相对路径的目录输入。"
     checkup: "体检：conditions / items"
-    values: "安装参数（values）"
+    values: "安装参数"
     release: "安装名"
     release_hint: "同一个预案可以装出多份：各自的名字与安装参数互不干扰；留空则用预案名。"
-    values_json: "完整 values JSON 输入"
-    values_json_hint: "与表单发送同一个 values 对象（不是另一个协议）；仅在点击采用后使用。"
-    use_json: "采用 JSON 值"
+    values_json: "完整安装参数 JSON 输入"
+    values_json_hint: "与表单发送同一份安装参数；仅在点击采用后使用。"
+    use_json: "采用 JSON 参数"
     render: "渲染（纯预览）"
     dry_run: "试装（冲突检查，零写入）"
     install: "安装（只新增）"
     install_new: "安装（只新增）"
-    install_upgrade: "升级到 v{n}"
-    install_upgrade_hint: "这个安装名已经存在：装完会换成这一版的参数"
+    install_upgrade: "升级安装到 v{n}"
+    install_upgrade_hint: "这个安装名已经生效：再装一次是升级安装，不是回滚；会新增一条回执，内容变了会新建版本的资源，参数不同会另记一组参数，原有参数组与回执仍然保留。"
     install_reinstall: "重新安装"
-    install_reinstall_hint: "这个安装名曾经装过，当前已卸载：装完会重新按这一版的参数安装"
+    install_reinstall_hint: "这个安装名此前装过、当前已卸载：装完会按这一版重新安装。"
     release_installed_version: "安装时版本 v{n}"
     actions_hint: "渲染不读冲突库；试装不保存回执；每次普通安装都产生新回执。以上操作均不会自动部署。"
-    open_install: "安装 / 升级"
+    open_install: "安装 / 升级安装"
     drawer_title: "安装这份预案"
     version_pick: "装哪个版本"
+    version_pick_hint: "按较早版本安装不是回滚：内容相同的能力会复用现有版本，内容不同的会新长出版本号。"
     checkup_ok: "体检通过"
     checkup_incomplete: "还有未就绪项"
     checkup_attention: "{n} 项未生效"
     status_version: "版本 v{n}"
-    status_instances: "{n} 次安装"
+    status_instances: "{n} 份生效安装"
     versions_brief: "{n} 个版本"
     instances: "安装"
-    instances_hint: "一次安装一份：列表按安装聚合（同一安装用多套参数装过会显示「N 组」），点进去看对象、回执、YAML 与卸载。"
+    instances_hint: "一次安装一行：同一安装用多套参数装过时合成一行，并标出参数组数；点进去看对象、回执、YAML 与卸载。"
     attempts_n: "尝试 {n} 次"
     template: "编辑 / 导出原始预案"
     file_path: "预案内相对路径"
@@ -2612,25 +2624,41 @@ pb:
     delete_section: '删除这个预案'
     delete_hint: '不是卸载：能力、源、安装回执都会保留。删除需要当前版本令牌和确认。'
     unapplied: "未生效的差异 — 未就绪"
-    unapplied_hint: "已有定义只复用，不会改 next / targets.params。请比较声明与实际值，再人工编辑。"
-    declared: "预案中声明（declared）"
-    actual: "库中实际（actual）"
+    unapplied_hint: "已有定义只复用，不会改它现有的下游或参数。请比较声明与实际值，再人工编辑。"
+    declared: "预案中声明"
+    actual: "库中实际值"
     omitted: '省略（使用默认值）'
     schema_loaded: '已从原始预案读取取值定义。'
-    dry_receipt: "试装回执（未持久化）"
+    dry_receipt: "试装回执（未保存）"
     receipt: "单次安装回执"
-    created: "新建（created）"
-    skipped: "复用（skipped）"
+    created: "新建"
+    skipped: "复用"
     none: "无"
     upgraded: "内容升级与影响面"
     external: "预案外已有引用"
     pending: "尚未解析的引用"
-    notes: "提示（稳定代码）"
+    notes: "提示"
     manual_deploy_hint: "安装不部署；请到能力页选版本与节点，人工部署。"
     manual_deploy: "前往能力页人工部署"
+    deploy_hint: "安装不会自动部署；点「部署全部」会依次部署到全部候选节点。"
+    deploy_all: "部署全部 {n} 个能力"
+    deploying: "正在部署…"
+    deploy_retry: "重试失败的 {n} 个能力"
+    deploy_state_pending: "等待部署"
+    deploy_state_running: "部署中…"
+    deploy_state_ok: "已部署（{n} 台）"
+    deploy_state_failed: "部署失败"
+    deploy_no_nodes: "没有可部署的节点（0 台）：先确认节点已授权到这个命名空间并在线。"
+    deploy_refresh_failed: "部署结果已返回，但刷新详情失败：{msg}"
+    next_title: "下一步"
+    next_deploy_hint: "能力已安装，尚未部署到节点；完成后才能试跑或等待事件触发。"
+    next_deployed_hint: "全部能力已部署，可以试跑、创建触发源或查看链路。"
+    next_test: "试跑"
+    next_source: "创建触发源"
+    next_trace: "查看链路"
     rendered: "渲染结果（不是试装）"
-    rendered_hint: "只读取预案与 values；没有冲突判定、资源写入或回执。"
-    dry_hint: "试装完成：所有持久状态零写入，没有保存安装记录。"
+    rendered_hint: "只读取预案与安装参数；没有冲突判定、资源写入或回执。"
+    dry_hint: "试装完成：没有写入任何状态，也没有保存安装记录。"
     dry_conclusion: "试装结论：新增 {a} 个对象 · 复用 {r} 个，没有任何写入"
     installed_hint: "已新增 / 复用资源并保存新回执；尚未自动部署。请查看未生效与未解析的引用。"
     atomic_conflict: "整份预案冲突：所有资源与回执零写入。"
@@ -2638,8 +2666,8 @@ pb:
     release_conflict_owner: "占用方：{release}（安装记录 {id}）"
     dependency_missing: "依赖未满足：先在本命名空间装好这些能力"
     invalid_installs: "服务端未返回有效的 installs 折叠视图。"
-    group_count: "{n} 组安装参数"
-    release_group: "{release} · {n} 组"
+    group_count: "{n} 组参数"
+    release_group: "{release} · {n} 组参数"
     single_receipt: "读取完整单次回执"
     no_installs: "还没有安装。装一次会产生第一份。"
     no_active_installs: "当前没有生效中的安装；下面是历史。"
@@ -2651,11 +2679,11 @@ pb:
     release_uninstalled_at: "卸载于 {at}"
     release_objects: "{c} 能力 / {s} 源"
     release_last_install: "最近安装 {at}"
-    restore_highlight: "按快照重装后新增的安装"
+    restore_highlight: "从安装记录恢复后新增的安装"
     yaml_title: "安装 YAML"
     yaml_empty: "该安装没有可展示的对象"
     yaml_load_failed: "YAML 载入失败"
-    raw_missing: '缺少原始预案文件（需要包含 playbook.yaml）；不能用摘要保存模板。'
+    raw_missing: '缺少原始预案文件（需要包含 playbook.yaml）；无法在没有原文的情况下保存模板。'
     file_map_invalid: "完整文件集必须是路径到原文的 JSON 对象。"
     file_map_values: "完整文件集里的每个文件内容都必须是字符串。"
     playbook_yaml_required: "文件集中缺少 playbook.yaml。"
@@ -2669,10 +2697,10 @@ pb:
     replace_draft: "用导入的完整文件集替换当前未保存草稿？"
     template_saved: "模板整体已保存；已有资源未变更，未触发安装。"
     draft_kept: "400 / 409：草稿原样保留。检查错误或显式重读，再决定保存；不会自动重试覆盖。"
-    reload_confirm: "重新读取整份预案会丢弃未保存文件与 values 输入，确定？"
+    reload_confirm: "重新读取整份预案会丢弃未保存文件与安装参数输入，确定？"
     reloaded: '已读取最新原始预案与版本令牌。'
-    values_object: "values 必须是 JSON 对象。"
-    json_selected: "本次动作将使用该完整 values JSON。"
+    values_object: "安装参数必须是 JSON 对象。"
+    json_selected: "本次动作将使用这份完整参数 JSON。"
     delete_confirm: "仅删除清单？能力、源、回执和来源记录全部保留，不是卸载。"
     deleted: "清单已删除；保留内容如下。"
     delete_stale: '版本已过期。先刷新获取当前版本；再次点击删除仍需重新确认。'
@@ -2684,7 +2712,7 @@ pb:
     uninstall_already: "这个安装此前已卸载，本次没有改动。"
     uninstall_reason: "明细里的原因：不属于这次安装（手工创建）、属于另一个安装、仍被另一个安装复用。"
     versions: "版本历史"
-    versions_hint: "每次改预案且内容不同就留一版；内容相同的保存不产生新版本。可以按任意一版安装。"
+    versions_hint: "每次改预案且内容不同就留一版；内容相同的保存不产生新版本。可以按任意一版安装，但按较早版本安装不是回滚：内容相同的能力会复用现有版本，内容不同的会新长出版本号，已有版本保持不变。"
     current_version: "当前版本 {n}"
     version_n: "版本 {n}"
     version_current_badge: "当前"
@@ -2695,6 +2723,19 @@ pb:
     version_empty: "还没有版本记录（预案第一次保存后出现）。"
     version_load_failed: "版本历史载入失败"
     version_unknown: "指定版本不存在或已不是当前版本，请刷新后再试。"
+    receipt_summary: "新增 {a} · 复用 {b} · 升级 {c}"
+    developer_details: "详情（原始数据）"
+    unapplied_routing: "声明的新下游未生效"
+    unapplied_targets: "声明的目标与参数未生效"
+    uninstalled_done: "已卸载「{release}」"
+    uninstalled_no_undo: "已卸载「{release}」；这次安装没有留下可恢复的安装记录"
+    undo_restored: "已从安装记录恢复「{release}」"
+    undo_restore_failed: "恢复失败：{msg}"
+    restore_already_installed: "这个安装还在生效，不需要恢复"
+    restore_no_snapshot: "这次安装没有留下可恢复的安装记录"
+    restore_pinned_gone: "安装记录里的能力版本已被删除，无法恢复"
+    restore_pin_missing_source: "安装记录里的源无法重建，请先建好这个源再恢复"
+    restore_conflict: "同名同版本的能力已存在且内容不同，无法恢复"
 
 node:
   artifacts:
@@ -3046,14 +3087,14 @@ release:
   back: 返回预案详情
   loading: 正在读取…
   release_word: 安装
-  params_full: 参数摘要
-  copy_digest: 复制参数摘要
+  params_full: 内容指纹
+  copy_digest: 复制内容指纹
   copy_install_id: 复制安装 ID
   installed_at: 最近安装
   current_badge: "当前"
   installed_version: "安装时版本 v{n}"
   receipt_playbook: "安装时版本"
-  upgrade: "升级这个安装"
+  upgrade: "升级安装"
   objects: 装出的对象
   capabilities: 能力
   sources: 源
