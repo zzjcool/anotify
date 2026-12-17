@@ -1294,7 +1294,7 @@ caps:
     disable: 'Deshabilitar'
     test: 'Ejecución de prueba'
     disable_title: 'Deshabilitar la capacidad {name}'
-    disable_body: 'Tras deshabilitar «{name}», los eventos de origen y los emit de aguas arriba ya no crean tareas (se registra un hecho de poda capability_disabled). Las tareas en cola o en ejecución no se ven afectadas; el despliegue, las nuevas versiones y las ejecuciones de prueba siguen funcionando.'
+    disable_body: 'Tras deshabilitar «{name}», los eventos de origen y los emit de aguas arriba ya no crean tareas (se registra un hecho de poda capability_disabled). Las tareas en cola o en ejecución no se ven afectadas; desplegar nuevas versiones, crear versiones y las ejecuciones de prueba siguen funcionando.'
   audit:
     title: 'Acciones recientes'
     loading: 'Cargando acciones recientes…'
@@ -1306,14 +1306,14 @@ caps:
     reason_label: 'Motivo: '
     version: 'Versión v{version}'
   cond:
-    Deployed: 'Desplegado'
+    Deployed: 'Versión actual desplegada'
     DownstreamResolved: 'Destinos resueltos'
     Implemented: 'Implementado'
     NodesAvailable: 'Nodos disponibles'
     none: 'El servidor no devolvió condiciones'
     title: '¿Puede ejecutarse?'
     hint:
-      Deployed: 'Al menos un nodo tiene la versión actual (otros pueden estar atrasados)'
+      Deployed: 'Al menos un nodo tiene desplegada la versión actual (otros nodos pueden seguir con una versión anterior)'
       DownstreamResolved: 'Todas las capacidades destino a las que emite se resuelven'
       Implemented: 'Script subido y punto de entrada declarado'
       NodesAvailable: 'Al menos un nodo declara poder ejecutarla'
@@ -1339,19 +1339,23 @@ caps:
     deploy_none: 'No se desplegó nada (0 nodos): confirma que un nodo esté autorizado para este espacio y en línea.'
     pushed: 'Desplegado'
     result_title: 'Resultado del despliegue'
-    submit: 'Confirmar despliegue'
+    submit: 'Desplegar nueva versión'
     submitting: 'Desplegando…'
-    title: 'Despliegue manual de {name}'
-    version: 'Versión objetivo'
+    title: 'Desplegar nueva versión de {name}'
+    version: 'Versión a desplegar'
+    version_hint: 'Despliega la nueva versión v{v}: las tareas nuevas de los nodos seleccionados usarán v{v}; las tareas existentes no se ven afectadas.'
+    rollback_option: 'v{v} · Reversión'
+    rollback_hint: 'Revertir a v{v}: los nodos seleccionados pasarán a ejecutar la versión anterior v{v}; la página de capacidad sigue tomando la última versión v{current} como referencia, así que esos nodos seguirán mostrando «Ejecuta una versión anterior».'
+    submit_rollback: 'Revertir a v{v}'
     banner_title: 'v{v} aún no está desplegada en ningún nodo'
-    banner_body: 'Las fuentes y capacidades anteriores que la referencian por nombre simple siempre resuelven a la última versión: sus tareas nuevas esperarán hasta que se despliegue esta versión.'
-    banner_deploy: 'Desplegar v{v}'
+    banner_body: 'Las fuentes y capacidades anteriores que la referencian por nombre simple siempre resuelven a la última versión: sus tareas nuevas esperarán hasta que la nueva versión se despliegue en un nodo.'
+    banner_deploy: 'Desplegar nueva versión v{v}'
     pick_nodes: 'Elegir nodos…'
-    stale_body: 'La versión actual ya está activa en al menos un nodo en línea; los nodos atrasados siguen con la versión anterior. Actualizarlos no afecta a los nodos ya actualizados.'
-    update_failed_body: 'Los nodos atrasados aún no tienen la versión actual. Inténtalo de nuevo.'
+    stale_body: 'La versión actual ya está desplegada en al menos un nodo en línea; los nodos atrasados siguen ejecutando una versión anterior. Desplegar la nueva versión no afecta a los nodos que ya tienen la actual.'
+    update_failed_body: 'Los nodos atrasados aún no tienen desplegada la versión actual. Inténtalo de nuevo.'
   save:
-    and_deploy: 'Guardar y desplegar en {n} nodo(s)'
-    only: 'Solo guardar (sin desplegar)'
+    and_deploy: 'Guardar y desplegar la nueva versión en {n} nodo(s)'
+    only: 'Solo guardar la nueva versión (sin desplegar)'
     warn_title: 'Guardar crea una versión nueva: los nodos siguen con la anterior'
     warn_text: '{nodes} ejecuta v{old}. Las fuentes y capacidades anteriores que la referencian por nombre simple siempre despachan la última versión: sus tareas nuevas esperan a que se despliegue.'
     warn_no_online: 'Ahora no hay ningún candidato de despliegue en línea: tras guardar, las tareas que la referencian también esperarán.'
@@ -1360,7 +1364,7 @@ caps:
     back: 'Volver a capacidades'
     btn: 'Detalles'
     delete: 'Eliminar'
-    deploy: 'Desplegar'
+    deploy: 'Desplegar nueva versión'
     edit: 'Editar'
     gone: 'Esta capacidad fue eliminada'
     gone_hint: 'Usa la barra de deshacer de abajo para restaurarla, o vuelve a la lista para ver las demás.'
@@ -1488,7 +1492,7 @@ caps:
     nodes: 'Nodos {total}'
   next:
     title: 'Siguiente paso'
-    deploy: 'Despliégalo en un nodo para que el script se ejecute allí'
+    deploy: 'Despliega la nueva versión en un nodo para que el script se ejecute de verdad en local'
     edit: 'Completa el script y su punto de entrada'
     nodes: 'Haz que un nodo en línea declare esta capacidad'
     capabilities: 'Crea antes las capacidades destino a las que entrega trabajo'
@@ -1498,14 +1502,14 @@ caps:
     nodes_btn: 'Abrir nodos'
     caps_btn: 'Abrir capacidades'
   nodes:
-    deployed: 'Sincronizado'
-    held_empty: 'Ningún nodo tiene esta capacidad todavía (pulsa Desplegar)'
-    missing: 'sin desplegar'
-    stale: 'Versión atrasada'
-    title: 'Estado en los nodos'
-    rollout: '{updated}/{total} nodos en línea actualizados'
-    rollout_behind: ', {n} atrasados'
-    update_stale: 'Actualizar nodos atrasados'
+    deployed: 'Versión actual desplegada'
+    held_empty: 'Ningún nodo tiene todavía esta capacidad (pulsa «Desplegar nueva versión» para empezar)'
+    missing: 'Versión actual sin desplegar'
+    stale: 'Ejecuta una versión anterior'
+    title: 'Estado de despliegue en los nodos'
+    rollout: '{updated}/{total} nodos en línea con la versión actual v{v}'
+    rollout_behind: ', {n} sin la versión actual'
+    update_stale: 'Desplegar la nueva versión en nodos atrasados'
   observed:
     emits: 'Registro de envíos'
     empty: 'No hay historial conservado (tras la limpieza observed queda vacío; no se inventan fechas)'
@@ -1588,11 +1592,12 @@ caps:
     test_sent: 'Ejecución de prueba enviada'
     created: 'Capacidad {name} creada'
     deleted: 'Capacidad {name} eliminada'
-    deployed: 'Desplegado ({n} nodos)'
+    deployed: 'Nueva versión desplegada ({n} nodos)'
+    rolled_back: 'Revertido a v{v} ({n} nodos)'
     saved: 'Capacidad {name} guardada'
   verdict:
     ready: 'Puede ejecutarse: se cumplen las cuatro condiciones'
-    ready_behind: 'Puede ejecutarse: {updated}/{total} nodos en línea actualizados, {n} atrasados'
+    ready_behind: 'Puede ejecutarse: {updated}/{total} nodos en línea con la versión actual v{v}, {n} sin ella'
     blocked: 'Aún no puede ejecutarse: {cond} sin cumplir ({reason})'
     disabled: 'Las condiciones se cumplen, pero está desactivada: no se crearán tareas'
     unknown: 'El servidor no devolvió condiciones, así que aún no se puede decidir'
@@ -2578,15 +2583,16 @@ pb:
     dry_run: "Simular (comprobar conflictos, cero escrituras)"
     install: "Instalar (solo añadir)"
     install_new: "Instalar (solo añadir)"
-    install_upgrade: "Actualizar a v{n}"
-    install_upgrade_hint: "Este nombre de instalación ya está activo: volver a instalar añade otro recibo; si cambia el contenido se crean nuevas versiones de los recursos, y si cambian los valores se registra otro conjunto de parámetros; los conjuntos y recibos anteriores se conservan."
+    install_upgrade: "Actualizar instalación a v{n}"
+    install_upgrade_hint: "Este nombre de instalación ya está activo: volver a instalar es una instalación de actualización, no una reversión. Añade otro recibo; si cambia el contenido se crean nuevas versiones de los recursos, y si cambian los valores se registra otro conjunto de parámetros; los conjuntos y recibos anteriores se conservan."
     install_reinstall: "Reinstalar"
     install_reinstall_hint: "Este nombre de instalación se usó antes y ahora está desinstalado: al instalar de nuevo se recrea con esta versión."
     release_installed_version: "Versión instalada v{n}"
     actions_hint: "El renderizado no lee conflictos. La simulación no guarda recibo. Cada instalación normal crea uno nuevo. Ninguna despliega automáticamente."
-    open_install: "Instalar / actualizar"
+    open_install: "Instalar / actualizar instalación"
     drawer_title: "Instalar este playbook"
     version_pick: "Versión a instalar"
+    version_pick_hint: "Instalar una versión anterior no es una reversión: las capacidades con el mismo contenido reutilizan la versión existente y el contenido distinto recibe un número de versión nuevo."
     checkup_ok: "Comprobación superada"
     checkup_incomplete: "Aún faltan elementos por encajar"
     checkup_attention: "{n} elemento(s) requieren atención"
@@ -2698,7 +2704,7 @@ pb:
     uninstall_already: "Esta instalación ya estaba desinstalada; ahora no hubo cambios."
     uninstall_reason: "Motivos en el detalle: creado a mano, pertenece a otra instalación o todavía lo reutiliza otra instalación."
     versions: "Historial de versiones"
-    versions_hint: "Cada guardado que cambia el playbook conserva una versión; guardar el mismo contenido no añade nada. Puedes instalar cualquiera."
+    versions_hint: "Cada guardado que cambia el playbook conserva una versión; guardar el mismo contenido no añade nada. Puedes instalar cualquiera, pero instalar una versión anterior no es una reversión: las capacidades con el mismo contenido reutilizan la versión existente, el contenido distinto recibe un número de versión nuevo y las versiones existentes se conservan intactas."
     current_version: "Versión actual {n}"
     version_n: "Versión {n}"
     version_current_badge: "Actual"
@@ -3080,7 +3086,7 @@ release:
   current_badge: "Actual"
   installed_version: "Versión instalada v{n}"
   receipt_playbook: "Versión instalada"
-  upgrade: "Actualizar esta instalación"
+  upgrade: "Actualizar instalación"
   objects: Objetos instalados
   capabilities: Capacidades
   sources: Fuentes

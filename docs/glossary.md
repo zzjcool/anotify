@@ -16,6 +16,8 @@
 | Anotify 部署本身 | 本站 | this hub | este hub | このハブ | 实例 · instance |
 | Playbook | 预案 | Playbook | Playbook | プレイブック | 安装包 · 文件包 · 包 · package |
 | 预案的一次安装（release） | 安装 | Installation | Instalación | インストール | 实例 · instance · 组 · release（作界面词时） |
+| 对已有安装名再装一次（换版本 / 换参数） | 升级安装 | Upgrade installation | Instalación de actualización | アップグレードインストール | 升级（指预案时）· 升级到 vN · 升级这个安装 |
+| 按较早版本安装（预案版本历史） | 按较早版本安装 | Install an older version | Instalar una versión anterior | 旧バージョンでインストール | 回滚（指预案版本时） |
 | 一次安装的一组参数（valuesDigest） | 参数组 | Param set | Conjunto de parámetros | パラメータセット | 组安装参数 · 参数摘要 · values（作界面词时） |
 | 安装时留下的可恢复记录（pinned 快照） | 安装记录 | Install record | Registro de instalación | インストール記録 | 快照 · pinned · 按快照重装 |
 | 内容指纹（digest） | 内容指纹 | Content fingerprint | Huella del contenido | 内容フィンガープリント | 内容摘要 · 摘要（指 digest 时）· digest（作界面词时） |
@@ -44,6 +46,10 @@
 
 「接收设备」一行随 `V4-D7` 一起退役（推送域整体删除了），表里不再保留该概念。
 
+预案按较早版本安装不是回滚：内容相同的能力复用现有版本，内容不同的新长出一个版本号，
+已有版本保持不变（12 格矩阵见 `internal/pkgspec/plan.go`）。所以预案的安装入口统一写
+「安装 / 升级安装」「升级安装到 vN」；版本历史与安装抽屉的说明必须写明「按较早版本安装不是回滚」。
+
 ## 3. 链路 ID：一个规范名 + 兼容别名
 
 `#582`、`#594`、`#600` 三处修的是同一件事，所以口径一次定死：
@@ -66,8 +72,9 @@
   这类改名属于**标识符**改动，必须同一批改完模板、脚本、`api/` 与 e2e，并保留旧深链（`?msg=`、
   `message.html`）的跳转。
 - **旧写法由脚本拦**：`scripts/check-ui-copy.mjs` 的 `BANNED_TERMS` 里登记了
-  `实例` / `超管` / `集群列表` / `安装包` / `Super admin` / `Fire now` / `Trace UID` 以及
+  `实例` / `超管` / `集群列表` / `安装包` / `Super admin` / `Fire now` / `Trace UID`、
   `组安装参数` / `参数摘要` / 界面词后挂的 `（release）/（values）/（created）` 等 wire 原词，
+  以及预案安装的 `安装 / 升级` / `升级到 vN` / `升级这个安装`（统一写「安装 / 升级安装」「升级安装」），
   @guard scripts/check-ui-copy.mjs#banned-term
   命中即失败；确实需要保留的键按**精确键名**登记理由（禁止通配），与 `EXEMPT_KEYS` 同形状。
 - 新增语言时，本表那一列就是译文来源；新增概念先加行，再改文案。

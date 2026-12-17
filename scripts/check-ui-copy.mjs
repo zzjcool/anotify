@@ -238,6 +238,18 @@ export const BANNED_TERMS = [
 	{ id: "ja-wire-labels", lang: "ja", re: /（(?:values|declared|actual|created|skipped)）/i, why: "界面标签不挂 wire 原词" },
 	{ id: "es-release-bracket", lang: "es", re: /\(release\)/, why: "界面说 Instalación / nombre de la instalación，不挂 wire 词 release" },
 	{ id: "es-skipped-bracket", lang: "es", re: /\(skipped\)/, why: "复用标签直接写 Reutilizado，不挂 wire 原词 skipped" },
+	{ id: "zh-playbook-install-entry", lang: "zh-CN", re: /安装\s*\/\s*升级(?!安装)/, why: "预案的安装入口统一叫「安装 / 升级安装」：不写会与节点程序升级混淆的「安装 / 升级」" },
+	{ id: "zh-playbook-upgrade-to", lang: "zh-CN", re: /升级到\s*v(?:\{n\}|\d+)/, why: "预案上对已有安装再装叫「升级安装」，写「升级安装到 vN」而不是「升级到 vN」" },
+	{ id: "zh-playbook-upgrade-this", lang: "zh-CN", re: /升级这个安装/, why: "预案的安装入口统一用「升级安装」：不写「升级这个安装」" },
+	{ id: "en-playbook-install-entry", lang: "en", re: /Install\s*\/\s*upgrade(?!\s+installation)/i, why: "Playbook install entry is called Install / upgrade installation, not Install / upgrade" },
+	{ id: "en-playbook-upgrade-to", lang: "en", re: /\bUpgrade to (?:v\{n\}|v\d+\b)/i, why: "Playbook upgrade installs use Upgrade installation to vN, not Upgrade to vN" },
+	{ id: "en-playbook-upgrade-this", lang: "en", re: /\bUpgrade this installation\b/i, why: "Playbook install entry is called Upgrade installation, not Upgrade this installation" },
+	{ id: "ja-playbook-install-entry", lang: "ja", re: /インストール\s*\/\s*アップグレード(?!インストール)/, why: "プレイブックのインストール入口は「インストール / アップグレードインストール」に統一する" },
+	{ id: "ja-playbook-upgrade-to", lang: "ja", re: /(?:v\{n\}|v\d+)\s*にアップグレード(?!インストール)/, why: "プレイブックのアップグレードインストールは「vN にアップグレードインストール」と書く" },
+	{ id: "ja-playbook-upgrade-this", lang: "ja", re: /このインストールをアップグレード/, why: "プレイブックのインストール入口は「アップグレードインストール」に統一する" },
+	{ id: "es-playbook-install-entry", lang: "es", re: /Instalar\s*\/\s*actualizar(?!\s+instalación)/i, why: "La entrada de instalación del playbook se llama Instalar / actualizar instalación" },
+	{ id: "es-playbook-upgrade-to", lang: "es", re: /\bActualizar a (?:v\{n\}|v\d+\b)/i, why: "La instalación de actualización del playbook se escribe Actualizar instalación a vN" },
+	{ id: "es-playbook-upgrade-this", lang: "es", re: /\bActualizar esta instalación\b/i, why: "La entrada de instalación del playbook se llama Actualizar instalación" },
 ];
 
 /** 命中（locale 值）：语言按 locale 文件名判；`table` 可注入，供自测验证键级白名单。 */
@@ -846,6 +858,18 @@ const SELF_TEST = {
 		{ text: `pb:\n  x: "作成（created）"\n`, rule: "banned-term", lang: "ja", hit: "（created）", term: "ja-wire-labels" },
 		{ text: `pb:\n  x: "Instalaciones (release)"\n`, rule: "banned-term", lang: "es", hit: "(release)", term: "es-release-bracket" },
 		{ text: `pb:\n  x: "Reutilizado (skipped)"\n`, rule: "banned-term", lang: "es", hit: "(skipped)", term: "es-skipped-bracket" },
+		{ text: `pb:\n  x: "安装 / 升级"\n`, rule: "banned-term", lang: "zh-CN", hit: "安装 / 升级", term: "zh-playbook-install-entry" },
+		{ text: `pb:\n  x: "升级到 v{n}"\n`, rule: "banned-term", lang: "zh-CN", hit: "升级到 v{n}", term: "zh-playbook-upgrade-to" },
+		{ text: `release:\n  x: "升级这个安装"\n`, rule: "banned-term", lang: "zh-CN", hit: "升级这个安装", term: "zh-playbook-upgrade-this" },
+		{ text: `pb:\n  x: "Install / upgrade"\n`, rule: "banned-term", lang: "en", hit: "Install / upgrade", term: "en-playbook-install-entry" },
+		{ text: `pb:\n  x: "Upgrade to v{n}"\n`, rule: "banned-term", lang: "en", hit: "Upgrade to v{n}", term: "en-playbook-upgrade-to" },
+		{ text: `release:\n  x: "Upgrade this installation"\n`, rule: "banned-term", lang: "en", hit: "Upgrade this installation", term: "en-playbook-upgrade-this" },
+		{ text: `pb:\n  x: "インストール / アップグレード"\n`, rule: "banned-term", lang: "ja", hit: "インストール / アップグレード", term: "ja-playbook-install-entry" },
+		{ text: `pb:\n  x: "v{n} にアップグレード"\n`, rule: "banned-term", lang: "ja", hit: "v{n} にアップグレード", term: "ja-playbook-upgrade-to" },
+		{ text: `release:\n  x: "このインストールをアップグレード"\n`, rule: "banned-term", lang: "ja", hit: "このインストールをアップグレード", term: "ja-playbook-upgrade-this" },
+		{ text: `pb:\n  x: "Instalar / actualizar"\n`, rule: "banned-term", lang: "es", hit: "Instalar / actualizar", term: "es-playbook-install-entry" },
+		{ text: `pb:\n  x: "Actualizar a v{n}"\n`, rule: "banned-term", lang: "es", hit: "Actualizar a v{n}", term: "es-playbook-upgrade-to" },
+		{ text: `release:\n  x: "Actualizar esta instalación"\n`, rule: "banned-term", lang: "es", hit: "Actualizar esta instalación", term: "es-playbook-upgrade-this" },
 	],
 	green: [
 		// 恢复码格式提示：`XXXX-XXXX` 不是 TODO / 不是占位数据
@@ -889,6 +913,10 @@ const SELF_TEST = {
 		{ text: `pb:\n  x: "Installations · 3 param sets"\n`, lang: "en" },
 		{ text: `pb:\n  x: "インストール · パラメータセット"\n`, lang: "ja" },
 		{ text: `pb:\n  x: "Instalaciones · conjuntos de parámetros"\n`, lang: "es" },
+		{ text: `pb:\n  x: "安装 / 升级安装 · 升级安装到 v2"\n`, lang: "zh-CN" },
+		{ text: `pb:\n  x: "Install / upgrade installation · Upgrade installation to v2"\n`, lang: "en" },
+		{ text: `pb:\n  x: "インストール / アップグレードインストール · v2 にアップグレードインストール"\n`, lang: "ja" },
+		{ text: `pb:\n  x: "Instalar / actualizar instalación · Actualizar instalación a v2"\n`, lang: "es" },
 	],
 	// 豁免：上一行带理由 → 绿；行内带理由 → 绿；标记了但没理由 → 仍然红。
 	exempt: [
