@@ -2071,6 +2071,8 @@ sources:
     capability_required: "各行に能力参照が必要です。"
     delete: "ソースを削除"
     delete_confirm: "ソース「{name}」を削除しますか？イベントとタスクは保持されます。"
+    delete_confirm_credentials: "ソース「{name}」を削除しますか？イベントとタスクは保持されます。認証情報は復元できないため、削除後は再作成が必要です。"
+    undo_failed_recreate: "ソース「{name}」は削除され、自動では復元できません。認証情報は復元できないため、再作成してください。"
     confirm_again: "再読込しました。最新状態を確認してください。削除は再確認が必要です。"
     reload_draft: "下書きを破棄して最新を再読込"
     draft_preserved: 'バージョン競合：下書きは保持し、新トークンで自動再試行しません。明示的に最新を再読込してください。'

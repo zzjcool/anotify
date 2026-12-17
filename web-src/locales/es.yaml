@@ -2071,6 +2071,8 @@ sources:
     capability_required: "Cada destino necesita una referencia."
     delete: "Eliminar fuente"
     delete_confirm: "¿Eliminar fuente «{name}»? Se conservan los eventos y tareas."
+    delete_confirm_credentials: "¿Eliminar fuente «{name}»? Se conservan los eventos y tareas. Las credenciales no se pueden recuperar; vuelve a crear el origen tras eliminarlo."
+    undo_failed_recreate: "El origen «{name}» se eliminó y no se pudo restaurar; las credenciales no se recuperan, vuelve a crearlo."
     confirm_again: "Recargado. Revisa el estado actual; eliminar exige otra confirmación."
     reload_draft: "Descartar borrador y recargar"
     draft_preserved: 'Conflicto de versión: se conserva el borrador; no se reintenta con otro token. Recarga explícitamente.'

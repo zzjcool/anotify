@@ -767,6 +767,14 @@ async function interactDialogs(c) {
     };
     const rowSelector = host === "capabilities" ? "#page-main [data-cap]" : host === "keys" ? "#page-main tbody tr" : host === "playbooks" ? "#page-main [data-slug]" : "#page-main [data-name]";
     const rowsBefore = await d.page.locator(rowSelector).count();
+    let credentialSource = false;
+    if (host === "sources") {
+      const sourceName = await d.page.locator(rowSelector).first().getAttribute("data-name");
+      const sourceDoc = await d.req("/v1/namespaces/default/sources/" + encodeURIComponent(sourceName));
+      const kind = sourceDoc && sourceDoc.spec ? sourceDoc.spec.kind : "";
+      const cfg = sourceDoc && sourceDoc.spec && sourceDoc.spec.config ? sourceDoc.spec.config : {};
+      credentialSource = kind === "webhook" || (kind === "poll" && !!(cfg.secretRef || cfg.secretSet));
+    }
 
     /* #378：原生 confirm 换成了共享弹层 #anotify-dialog（partials.js）。
        旧断言的事实全部保留，并且多钉两件事：
@@ -809,11 +817,8 @@ async function interactDialogs(c) {
     await waitClosed();
     /* #378：撤销条只有 5 秒窗口 —— 它比"行消失"更容易错过，所以先钉它（它同时是
        "删除真的成功"的证据：撤销条只在 DELETE + 列表重载都成功后才会弹）。 */
-    const undo = d.page.locator("#anotify-undo-host [data-undo-bar]").last();
     // 15s 是「等它出现」的上界，不是断言：撤销条自己的 5s 存活窗口（#378）由产品决定，
     // 与这个等待无关。CI runner 上 DELETE + 列表重载更慢，原来 4500ms 贴着 5s 窗口会误红。
-    await undo.waitFor({ state: "visible", timeout: 15000 });
-    const undoText = (await undo.innerText()).replace(/\s+/g, " ").trim();
     const writes = await writeWrites(d);
     assert.equal(writes.length, 1, "accepted dialog issues exactly one real write: " + JSON.stringify(writes.map(x => x.method + " " + x.url)).slice(0, 200));
     assert.equal(writes[0].method, "DELETE", "resource deletion is not Key revocation");
@@ -822,6 +827,17 @@ async function interactDialogs(c) {
     assert.ok([200, 202, 204].includes(writes[0].httpStatus), "write answered by the wire: " + writes[0].httpStatus);
     const rowsAfter = await d.page.locator(rowSelector).count();
     assert.equal(rowsAfter, rowsBefore - 1, "the deleted row left the live list " + rowsBefore + "→" + rowsAfter);
+    await d.page.waitForFunction(() => !document.querySelector("[aria-busy=\"true\"]"), null, { timeout: 5000 });
+    if (credentialSource) {
+      assert.match(accepted.body, /凭据不可恢复/);
+      assert.equal(await d.page.locator("#anotify-undo-host [data-undo-bar]").count(), 0, "凭据源删除后不承诺撤销");
+      assert.deepEqual(await d.page.evaluate(() => Array.from(document.querySelectorAll("[data-error-bar]")).map(n => n.innerText.replace(/\s+/g, " ").trim())), [], "凭据源删除成功不应报错");
+      await d.finish(); count.inc();
+      return ok(count.n, [{ page: host, lang: "zh-CN", theme: "light", viewport: "desktop", attempted: true, ok: true, dialog: first.body, write: writes[0].method + " " + writes[0].url, undo: "none" }]);
+    }
+    const undo = d.page.locator("#anotify-undo-host [data-undo-bar]").last();
+    await undo.waitFor({ state: "visible", timeout: 15000 });
+    const undoText = (await undo.innerText()).replace(/\s+/g, " ").trim();
 
     // ④ 删除后可撤销（#378）：撤销 = 用删除前的快照重建（不是延迟提交）
     assert.match(undoText, /已删除|Deleted|削除|Eliminad/i, "undo bar names the deleted object: " + undoText);

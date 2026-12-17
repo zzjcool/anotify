@@ -2071,6 +2071,8 @@ sources:
     capability_required: "Each target needs a capability reference."
     delete: "Delete source"
     delete_confirm: "Delete source “{name}”? Existing events and tasks are retained."
+    delete_confirm_credentials: "Delete source “{name}”? Existing events and tasks are retained. Credentials cannot be recovered; recreate the source after deleting."
+    undo_failed_recreate: "Source “{name}” was deleted and could not be restored; credentials cannot be recovered — recreate it."
     confirm_again: "Reloaded. Check the latest state; deleting requires another confirmation."
     reload_draft: "Discard draft and reload latest"
     draft_preserved: 'Version conflict: draft preserved; no automatic retry with a new token. Reload the latest resource explicitly.'
