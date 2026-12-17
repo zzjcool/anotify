@@ -178,7 +178,7 @@ func TestIssueFixVerdictRetryStaticCoverage(t *testing.T) {
 		"anotify-triage":         true,
 		"anotify-fix":            true,
 		"anotify-review":         true,
-		"anotify-record":         true,
+		"anotify-merge":          true,
 		"anotify-nightly-check":  true,
 		"anotify-nightly-fix":    true,
 		"anotify-nightly-review": true,
@@ -549,28 +549,33 @@ func TestIssueFixReleaseFixSecondRoundStaleVerdictNotReusedWhenRetryMissing(t *t
 	}
 }
 
-func TestIssueFixRecordConflictVerdictMissingNudgesSameSessionOnce(t *testing.T) {
+func TestIssueFixMergeConflictVerdictMissingNudgesSameSessionOnce(t *testing.T) {
 	f := setupConflictRecordFlow(t)
 	writeFlowStub(t, f, "pi", resolveConflictRetryPiStub)
+	writeFlowStub(t, f, "sleep", "#!/bin/sh\nexit 0\n")
 	extras := retryExtras(f.root, "2", `{"ok":true,"reason":"解开了"}`, "agent-verdict.json")
 	extras["GH_UPDATE_BRANCH_EXIT"] = "1"
-	extras["GH_PR_STATE"] = "MERGED"
+	extras["GH_PR_STATE"] = "OPEN"
+	extras["GH_PR_CHECKS"] = `[{"name":"pr-ready","state":"SUCCESS"}]`
+	extras["GH_MERGE_STATE"] = "CLEAN"
 	extras["ROUND_LIMIT"] = "3"
-	run := f.run("anotify-record", recordWatchParams("feature-branch", "1"), extras)
+	extras["WATCH_POLL_SEC"] = "0"
+	extras["WATCH_MAX_POLLS"] = "1"
+	run := f.run("anotify-merge", mergeParams("1"), extras)
 	if run.exit != 0 {
-		t.Fatalf("record 解冲突续催后应成功收尾，实际退出 %d\n%s", run.exit, run.output)
+		t.Fatalf("merge 解冲突续催后应成功合并并退出 0，实际退出 %d\n%s", run.exit, run.output)
 	}
 	if got := strings.TrimSpace(readRetryFile(t, extras["PI_COUNT"])); got != "2" {
-		t.Fatalf("record 解冲突 agent 调用 %q 次，期望续催共 2 次\n%s", got, run.output)
+		t.Fatalf("merge 解冲突 agent 调用 %q 次，期望续催共 2 次\n%s", got, run.output)
 	}
 	sids := readRetryLines(t, extras["PI_SID_LOG"])
 	if len(sids) != 2 || sids[0] == "" || sids[0] != sids[1] {
-		t.Fatalf("record 解冲突续催没有复用 session-id：%v\n%s", sids, run.output)
+		t.Fatalf("merge 解冲突续催没有复用 session-id：%v\n%s", sids, run.output)
 	}
 	if !strings.Contains(run.output, "续催解冲突 agent") {
-		t.Fatalf("record 日志里看不到解冲突续催：\n%s", run.output)
+		t.Fatalf("merge 日志里看不到解冲突续催：\n%s", run.output)
 	}
 	if len(run.emits) != 0 {
-		t.Fatalf("解冲突成功后已合入并等合并，不该再派发下游，实际 %+v\n%s", run.emits, run.output)
+		t.Fatalf("解冲突成功并合并后不该再派发下游，实际 %+v\n%s", run.emits, run.output)
 	}
 }
