@@ -595,6 +595,7 @@ login:
     need_username: Primero elige un nombre de usuario.
     login_failed: '{msg}'
     signup_failed: '{msg}'
+    registration_closed: "El registro de autoservicio está cerrado en esta instancia. Ponte en contacto con tu administrador."
     login_success_short: Sesión iniciada — entrando al workspace…
     signup_success_short: ¡Cuenta creada! — entrando al workspace…
     need_username_short: Por favor elige un usuario primero.

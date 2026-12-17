@@ -10477,6 +10477,234 @@ test('#1267 partials 与登录页不再各自硬编码页面白名单', () => {
   assert.match(loginSrc, /window\.AnotifyPages/);
 });
 
+function loginControllerNode(id) {
+	const node = fakeNode();
+	node.id = id;
+	node.value = "";
+	const listeners = new Map();
+	node.addEventListener = (type, fn) => {
+		if (!listeners.has(type)) listeners.set(type, []);
+		listeners.get(type).push(fn);
+	};
+	node.emit = (type, event = {}) => {
+		for (const fn of listeners.get(type) || []) fn(event);
+	};
+	return node;
+}
+
+async function loginControllerBoot({ routes, storage = {}, locale }) {
+	const nodes = new Map();
+	const preset = {
+		"login-panel": "auth-panel",
+		"signup-panel": "auth-panel hidden",
+		"status-box": "auth-status hidden",
+		"tab-login": "tab tab-btn active",
+		"tab-signup": "tab tab-btn",
+		"password-signup-panel": "hidden",
+		"codes-modal": "hidden",
+		"recovery-panel": "hidden",
+	};
+	for (const [id, cls] of Object.entries(preset)) {
+		const node = loginControllerNode(id);
+		node.className = cls;
+		nodes.set(id, node);
+	}
+	const ensure = (id) => {
+		if (!nodes.has(id)) nodes.set(id, loginControllerNode(id));
+		return nodes.get(id);
+	};
+	const doc = fakeDocument();
+	doc.getElementById = ensure;
+	doc.querySelector = () => null;
+	doc.querySelectorAll = () => [];
+	const calls = [];
+	const base = makeSandbox({
+		pathname: "/login.html",
+		storage,
+		document: doc,
+		anotifyPages: LOGIN_NEXT_PAGES,
+		fetch: async (p, init) => {
+			const key = String(p);
+			calls.push(key);
+			const handler = routes[key];
+			if (typeof handler === "function") return await handler(p, init);
+			if (handler instanceof Error) throw handler;
+			if (!handler) return jsonResponse({ error: "not found" }, 404);
+			return jsonResponse(handler.body, handler.status);
+		},
+	});
+	base.sandbox.URLSearchParams = URLSearchParams;
+	base.sandbox.performance = { now: () => 0 };
+	base.sandbox.addEventListener = () => {};
+	base.sandbox.PublicKeyCredential = function () {};
+	base.sandbox.navigator.credentials = {
+		create: async () => {
+			throw new Error("unexpected webauthn create");
+		},
+	};
+	if (locale) {
+		const parsed = parseLocale(
+			readFileSync(path.join(ROOT, "web-src/locales", locale + ".yaml"), "utf8"),
+			locale,
+		).entries;
+		base.sandbox.AnotifyI18n = Object.fromEntries(
+			[...parsed].map(([k, v]) => [k, v.value]),
+		);
+	}
+	const source = readFileSync(path.join(ROOT, "web-src/pages/login.html"), "utf8");
+	const script = source
+		.slice(source.indexOf('{{define "script"}}'))
+		.match(/<script>([\s\S]*?)<\/script>/)[1];
+	const ctx = vm.createContext(base.sandbox);
+	vm.runInContext("globalThis.window = globalThis; globalThis.self = globalThis;", ctx);
+	vm.runInContext(PARTIALS_SRC, ctx, { filename: "web/partials.js" });
+	vm.runInContext(script, ctx, { filename: "web-src/pages/login.html" });
+	const flush = async (n = 6) => {
+		for (let i = 0; i < n; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+	};
+	await flush();
+	return { nodes: ensure, calls, flush };
+}
+
+test("#1268 注册关闭的首访登录页不落注册 tab：隐藏注册入口并给出人话提示", async () => {
+	const closedText = parseLocale(
+		readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"),
+		"zh-CN",
+	).entries.get("login.status.registration_closed").value;
+	const run = await loginControllerBoot({
+		routes: {
+			"/v1/auth/me": { status: 401, body: { error: "未登录" } },
+			"/v1/auth/registration": { status: 200, body: { registration: "closed" } },
+		},
+		locale: "zh-CN",
+	});
+	assert.deepEqual(run.calls, ["/v1/auth/me", "/v1/auth/registration"]);
+	assert.equal(run.nodes("login-panel").classList.contains("hidden"), false);
+	assert.equal(run.nodes("signup-panel").classList.contains("hidden"), true);
+	assert.equal(run.nodes("tab-signup").classList.contains("hidden"), true);
+	assert.equal(run.nodes("tab-signup").disabled, true);
+	assert.equal(run.nodes("signup-btn").disabled, true);
+	assert.equal(run.nodes("password-signup-toggle").disabled, true);
+	assert.equal(run.nodes("password-signup-btn").disabled, true);
+	assert.equal(run.nodes("password-signup-panel").classList.contains("hidden"), true);
+	assert.equal(run.nodes("status-box").classList.contains("hidden"), false);
+	assert.equal(run.nodes("status-box").textContent, closedText);
+	assert.equal(run.nodes("status-box").textContent.includes("registration_closed"), false);
+	run.nodes("signup-btn").emit("click");
+	run.nodes("password-signup-panel").emit("submit", { preventDefault() {} });
+	await run.flush();
+	assert.deepEqual(run.calls, ["/v1/auth/me", "/v1/auth/registration"]);
+	assert.equal(run.nodes("status-box").textContent, closedText);
+});
+
+test("#1268 注册开放的首访仍默认落注册 tab，回访保持登录 tab", async () => {
+	const routes = {
+		"/v1/auth/me": { status: 401, body: { error: "未登录" } },
+		"/v1/auth/registration": { status: 200, body: { registration: "open" } },
+	};
+	const fresh = await loginControllerBoot({ routes });
+	assert.deepEqual(fresh.calls, ["/v1/auth/me", "/v1/auth/registration"]);
+	assert.equal(fresh.nodes("signup-panel").classList.contains("hidden"), false);
+	assert.equal(fresh.nodes("login-panel").classList.contains("hidden"), true);
+	assert.equal(fresh.nodes("tab-signup").classList.contains("hidden"), false);
+	assert.equal(fresh.nodes("tab-signup").disabled, undefined);
+	const seen = await loginControllerBoot({
+		routes,
+		storage: { "anotify.login.seen": "1" },
+	});
+	assert.equal(seen.nodes("login-panel").classList.contains("hidden"), false);
+	assert.equal(seen.nodes("signup-panel").classList.contains("hidden"), true);
+});
+
+test("#1268 注册状态探测失败时保持登录 tab，不隐藏注册入口也不猜", async () => {
+	for (const registration of [
+		new TypeError("offline"),
+		{ status: 500, body: { error: "boom" } },
+		{ status: 200, body: { registration: "weird" } },
+	]) {
+		const run = await loginControllerBoot({
+			routes: {
+				"/v1/auth/me": { status: 401, body: { error: "未登录" } },
+				"/v1/auth/registration": registration,
+			},
+		});
+		assert.deepEqual(run.calls, ["/v1/auth/me", "/v1/auth/registration"]);
+		assert.equal(run.nodes("login-panel").classList.contains("hidden"), false);
+		assert.equal(run.nodes("signup-panel").classList.contains("hidden"), true);
+		assert.equal(run.nodes("tab-signup").classList.contains("hidden"), false);
+		assert.equal(run.nodes("status-box").classList.contains("hidden"), true);
+	}
+});
+
+test("#1268 迟到的 registration_closed 映射为人话并收掉注册入口", async () => {
+	const closedText = parseLocale(
+		readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"),
+		"zh-CN",
+	).entries.get("login.status.registration_closed").value;
+	const run = await loginControllerBoot({
+		locale: "zh-CN",
+		routes: {
+			"/v1/auth/me": { status: 401, body: { error: "未登录" } },
+			"/v1/auth/registration": { status: 200, body: { registration: "open" } },
+			"/v1/auth/register/options": { status: 403, body: { error: "registration_closed" } },
+		},
+	});
+	run.nodes("new-username").value = "alice";
+	run.nodes("signup-btn").emit("click");
+	await run.flush();
+	assert.ok(run.calls.includes("/v1/auth/register/options"));
+	assert.equal(run.nodes("status-box").textContent, closedText);
+	assert.equal(run.nodes("status-box").textContent.includes("registration_closed"), false);
+	assert.equal(run.nodes("tab-signup").classList.contains("hidden"), true);
+	assert.equal(run.nodes("signup-panel").classList.contains("hidden"), true);
+	assert.equal(run.nodes("login-panel").classList.contains("hidden"), false);
+	assert.equal(run.nodes("signup-btn").disabled, true);
+});
+
+test("#1268 密码注册遇到 registration_closed 同样映射人话并禁用入口", async () => {
+	const closedText = parseLocale(
+		readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"),
+		"zh-CN",
+	).entries.get("login.status.registration_closed").value;
+	const run = await loginControllerBoot({
+		locale: "zh-CN",
+		routes: {
+			"/v1/auth/me": { status: 401, body: { error: "未登录" } },
+			"/v1/auth/registration": { status: 200, body: { registration: "open" } },
+			"/v1/auth/password/register": { status: 403, body: { error: "registration_closed" } },
+		},
+	});
+	run.nodes("new-username").value = "bob";
+	run.nodes("signup-password").value = "Passw0rd!123";
+	run.nodes("signup-password-confirm").value = "Passw0rd!123";
+	run.nodes("password-signup-panel").emit("submit", { preventDefault() {} });
+	await run.flush();
+	assert.ok(run.calls.includes("/v1/auth/password/register"));
+	assert.equal(run.nodes("status-box").textContent, closedText);
+	assert.equal(run.nodes("status-box").textContent.includes("registration_closed"), false);
+	assert.equal(run.nodes("tab-signup").classList.contains("hidden"), true);
+	assert.equal(run.nodes("password-signup-btn").disabled, true);
+	assert.equal(run.nodes("password-signup-panel").classList.contains("hidden"), true);
+});
+
+test("#1268 registration_closed 四语言都有非机器码文案", () => {
+	for (const lang of LANGS) {
+		const value = parseLocale(
+			readFileSync(path.join(ROOT, "web-src/locales", lang + ".yaml"), "utf8"),
+			lang,
+		).entries.get("login.status.registration_closed")?.value;
+		assert.ok(value && value.trim().length > 10, lang + " 缺少 registration_closed 人话文案");
+		assert.equal(value.includes("registration_closed"), false, lang + " 文案不得是机器码");
+	}
+});
+
+test("#1268 mock 提供注册状态端点供登录页探测", async () => {
+	const { req } = loadMock();
+	const r = await req("/v1/auth/registration");
+	assert.equal(r.status, 200);
+	assert.deepEqual(r.body, { registration: "open" });
+});
+
 // F3b2b: last two suites — truthful 384-view registry, retained UX19–23 and
 // aggregate rules that cannot be satisfied by a partial or retried run.
 test('F3b2b ui_shift registers every one of the 384 page views exactly once with an anonymous login view', async () => {
