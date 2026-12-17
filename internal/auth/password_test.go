@@ -632,3 +632,19 @@ func TestRegisterWithPassword_LongDisplayNameKept(t *testing.T) {
 		t.Errorf("displayName = %q", u.DisplayName)
 	}
 }
+
+func TestRegisterWithPasswordRecordsSessionSource(t *testing.T) {
+	svc := newTestService(t)
+	token, _, err := svc.RegisterWithPassword(context.Background(), "pwregsrc", "", "correct horse battery",
+		"Chrome · Linux", "203.0.113.9", "UA-register")
+	if err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	sess, err := svc.Sessions().Validate(context.Background(), token)
+	if err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	if sess.IP != "203.0.113.9" || sess.UserAgent != "UA-register" || sess.DeviceName != "Chrome · Linux" {
+		t.Fatalf("注册会话来源 = ip=%q ua=%q device=%q", sess.IP, sess.UserAgent, sess.DeviceName)
+	}
+}

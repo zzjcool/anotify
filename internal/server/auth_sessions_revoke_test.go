@@ -70,7 +70,7 @@ func TestAuthSessions_ListNeverLeaksToken(t *testing.T) {
 		if cont == "" {
 			break
 		}
-		keys, err := decodePageCursor(cont, "sessions|"+env.userID, 2)
+		keys, err := decodePageCursor(cont, "sessions|"+env.userID, 3)
 		if err != nil {
 			t.Fatalf("游标解不开：%v", err)
 		}
@@ -200,5 +200,125 @@ func TestAuthSessions_RevokeMethodNotAllowed(t *testing.T) {
 	rr := pkReq(t, env, http.MethodPost, "/v1/auth/sessions/"+env.sessionID, nil, true)
 	if rr.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("POST /v1/auth/sessions/{id} 应 405，got %d %s", rr.Code, rr.Body.String())
+	}
+}
+
+func TestAuthSessions_ListCurrentFirstAndSource(t *testing.T) {
+	env := newPasskeysTestEnv(t)
+	other, err := env.svc.Sessions().CreateWithSource(env.userID, "Chrome · macOS",
+		"203.0.113.7", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/126.0 Safari/537.36")
+	if err != nil {
+		t.Fatalf("create other session: %v", err)
+	}
+
+	var gotIDs []string
+	var firstCurrent bool
+	var sawSource bool
+	target := "/v1/auth/sessions?limit=1"
+	for page := 0; page < 10; page++ {
+		rr := pkReq(t, env, http.MethodGet, target, nil, true)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("GET %s: %d %s", target, rr.Code, rr.Body.String())
+		}
+		var doc struct {
+			Sessions []struct {
+				ID         string `json:"id"`
+				Current    bool   `json:"current"`
+				IP         string `json:"ip"`
+				UserAgent  string `json:"userAgent"`
+				DeviceName string `json:"deviceName"`
+			} `json:"sessions"`
+			Continue string `json:"continue"`
+		}
+		if err := json.Unmarshal(rr.Body.Bytes(), &doc); err != nil {
+			t.Fatalf("decode sessions: %v", err)
+		}
+		for _, s := range doc.Sessions {
+			gotIDs = append(gotIDs, s.ID)
+			if page == 0 && len(gotIDs) == 1 {
+				firstCurrent = s.Current && s.ID == env.sessionID
+			}
+			if s.ID == other.ID {
+				if s.IP != "203.0.113.7" || s.UserAgent != "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/126.0 Safari/537.36" || s.DeviceName != "Chrome · macOS" {
+					t.Fatalf("来源字段不符: %+v", s)
+				}
+				sawSource = true
+			}
+		}
+		if doc.Continue == "" {
+			break
+		}
+		target = "/v1/auth/sessions?limit=1&continue=" + doc.Continue
+	}
+	if !firstCurrent {
+		t.Fatalf("当前会话应置顶且标记 current，got ids=%v", gotIDs)
+	}
+	if len(gotIDs) != 2 || !sawSource {
+		t.Fatalf("会话列表不完整或缺少来源字段: ids=%v sawSource=%v", gotIDs, sawSource)
+	}
+}
+
+func TestAuthSessions_RevokeOthers(t *testing.T) {
+	env := newPasskeysTestEnv(t)
+	other1, err := env.svc.Sessions().CreateWithSource(env.userID, "Chrome · macOS", "203.0.113.7", "UA-1")
+	if err != nil {
+		t.Fatalf("create other1: %v", err)
+	}
+	other2, err := env.svc.Sessions().Create(env.userID, "Firefox · Linux")
+	if err != nil {
+		t.Fatalf("create other2: %v", err)
+	}
+	otherUID, err := env.db.InsertUser(context.Background(), "", "other-revoke", "Other")
+	if err != nil {
+		t.Fatalf("insert other user: %v", err)
+	}
+	foreign, err := env.svc.Sessions().Create(otherUID, "Safari · iOS")
+	if err != nil {
+		t.Fatalf("create foreign session: %v", err)
+	}
+
+	prime := httptest.NewRequest(http.MethodGet, "/v1/auth/me", nil)
+	prime.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: other1.Token})
+	primeRec := httptest.NewRecorder()
+	env.mux.ServeHTTP(primeRec, prime)
+	if primeRec.Code != http.StatusOK {
+		t.Fatalf("预热 other1 缓存失败: %d %s", primeRec.Code, primeRec.Body.String())
+	}
+
+	rr := pkReq(t, env, http.MethodDelete, "/v1/auth/sessions", nil, true)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("DELETE /v1/auth/sessions 应 200，got %d %s", rr.Code, rr.Body.String())
+	}
+	if m := decodeBody(t, rr); m["ok"] != true {
+		t.Fatalf("响应 = %v，want ok:true", m)
+	}
+	for name, tok := range map[string]string{"other1": other1.Token, "other2": other2.Token} {
+		if _, err := env.svc.Sessions().Validate(context.Background(), tok); err == nil {
+			t.Fatalf("%s 应被吊销", name)
+		}
+		req := httptest.NewRequest(http.MethodGet, "/v1/auth/me", nil)
+		req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: tok})
+		rec := httptest.NewRecorder()
+		env.mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("%s 吊销后访问 /v1/auth/me 应 401（缓存必须失效），got %d", name, rec.Code)
+		}
+	}
+	if _, err := env.svc.Sessions().Validate(context.Background(), foreign.Token); err != nil {
+		t.Fatalf("其他用户的会话被误删: %v", err)
+	}
+	if _, err := env.svc.Sessions().Validate(context.Background(), env.cookie.Value); err != nil {
+		t.Fatalf("当前会话被误删: %v", err)
+	}
+	ids, current, _ := sessionListDoc(t, env, "/v1/auth/sessions")
+	if len(ids) != 1 || len(current) != 1 || current[0] != env.sessionID {
+		t.Fatalf("批量吊销后列表应只剩当前会话: ids=%v current=%v", ids, current)
+	}
+
+	if rr := pkReq(t, env, http.MethodDelete, "/v1/auth/sessions", nil, false); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("匿名 DELETE /v1/auth/sessions 应 401，got %d", rr.Code)
+	}
+	if rr := pkReq(t, env, http.MethodPost, "/v1/auth/sessions", nil, true); rr.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST /v1/auth/sessions 应 405，got %d", rr.Code)
 	}
 }

@@ -159,7 +159,7 @@ func TestSchemaBaselineCapabilityColumns(t *testing.T) {
 		},
 		// 会话：#589 起 id 是**可公开**标识，凭据派生值只有 token_hash（列表/管理接口都不读它）。
 		"sessions": {
-			"id", "user_id", "token_hash", "device_name", "created_at", "expires_at", "last_seen",
+			"id", "user_id", "token_hash", "device_name", "ip", "user_agent", "created_at", "expires_at", "last_seen",
 		},
 		"edges": {"namespace_id", "from_is_source", "from_ref", "to_ref", "created_at"},
 		"node_configs": {
@@ -645,15 +645,15 @@ func TestSchemaBaselineLayoutMarkerIsSeparateFromLedger(t *testing.T) {
 	if got := rawUserVersion(t, path); got != 4 {
 		t.Fatalf("新库 PRAGMA user_version = %d, want 4（v4 布局格式标记）", got)
 	}
-	if v, err := db.SchemaVersion(); err != nil || v != 38 {
-		t.Fatalf("SchemaVersion = %d, %v; want 38（记账 = 块数，不是布局标记）", v, err)
+	if v, err := db.SchemaVersion(); err != nil || v != 39 {
+		t.Fatalf("SchemaVersion = %d, %v; want 39（记账 = 块数，不是布局标记）", v, err)
 	}
 	var n int
 	if err := db.QueryRow(`SELECT count(*) FROM schema_version`).Scan(&n); err != nil {
 		t.Fatalf("count schema_version: %v", err)
 	}
-	if n != 38 {
-		t.Fatalf("schema_version 行数 = %d, want 38（每块一行账：baseline、release、卸载标记、包版本历史、router 结局表、轮询状态、依赖索引、安装时快照、凭据审计、手动拉取审计、复原审计、保留期表达式索引、能力引用列索引、产物对象回收索引、产物上传按 task 索引、派发过期拒绝计数、节点授权回填、任务重跑关系、终态后置动作标记、补偿尝试计数与终态锚点、源业务并发键、会话凭据哈希、轮询租约、扇入屏障、attempt 时间类型、在途预算回填、cli_auth 授权请求方上下文、重跑边索引、节点排空意图拆列、尾段日志快照、节点进程管理器列、凭据授权集合、凭据审计动作（授权集合变更）、零因子自举标记、事件保留期索引（#953）、任务相位/等待原因值域触发器（#940）、会话过期索引（#955）、扇入范围列（#1241））", n)
+	if n != 39 {
+		t.Fatalf("schema_version 行数 = %d, want 39（每块一行账：baseline、release、卸载标记、包版本历史、router 结局表、轮询状态、依赖索引、安装时快照、凭据审计、手动拉取审计、复原审计、保留期表达式索引、能力引用列索引、产物对象回收索引、产物上传按 task 索引、派发过期拒绝计数、节点授权回填、任务重跑关系、终态后置动作标记、补偿尝试计数与终态锚点、源业务并发键、会话凭据哈希、轮询租约、扇入屏障、attempt 时间类型、在途预算回填、cli_auth 授权请求方上下文、重跑边索引、节点排空意图拆列、尾段日志快照、节点进程管理器列、凭据授权集合、凭据审计动作（授权集合变更）、零因子自举标记、事件保留期索引（#953）、任务相位/等待原因值域触发器（#940）、会话过期索引（#955）、扇入范围列（#1241）、会话来源列（#1271））", n)
 	}
 }
 

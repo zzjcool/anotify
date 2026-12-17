@@ -51,6 +51,8 @@ const ctxUserID ctxKey = "anotify.userID"
 
 const ctxSessionStart ctxKey = "anotify.sessionStart"
 
+const ctxClientIP ctxKey = "anotify.clientIP"
+
 // UserIDFromContext 从 context 取 userID（未登录返回空串）。
 func UserIDFromContext(ctx context.Context) string {
 	if v, ok := ctx.Value(ctxUserID).(string); ok {
@@ -63,6 +65,17 @@ func UserIDFromContext(ctx context.Context) string {
 // 供会话中间件注入登录身份；也可在测试中直接构造已鉴权 context。
 func WithUserID(ctx context.Context, userID string) context.Context {
 	return withUserID(ctx, userID)
+}
+
+func WithClientIP(ctx context.Context, ip string) context.Context {
+	return context.WithValue(ctx, ctxClientIP, ip)
+}
+
+func clientIPFromContext(ctx context.Context) string {
+	if v, ok := ctx.Value(ctxClientIP).(string); ok {
+		return v
+	}
+	return ""
 }
 
 // withUserID 把 userID 注入 context。
@@ -164,6 +177,10 @@ func HashSessionToken(token string) string {
 //
 // 两者拆开是 #589 的核心：会话 id 不再是令牌，于是「把列表 id 当 Cookie」不再能用。
 func (m *SessionManager) Create(userID, deviceName string) (*store.Session, error) {
+	return m.CreateWithSource(userID, deviceName, "", "")
+}
+
+func (m *SessionManager) CreateWithSource(userID, deviceName, ip, userAgent string) (*store.Session, error) {
 	tok, err := randomToken(32)
 	if err != nil {
 		return nil, err
@@ -175,6 +192,8 @@ func (m *SessionManager) Create(userID, deviceName string) (*store.Session, erro
 		TokenHash:  HashSessionToken(tok), // 落库的只有它
 		UserID:     userID,
 		DeviceName: deviceName,
+		IP:         SanitizeRequesterIP(ip),
+		UserAgent:  SanitizeUserAgent(userAgent),
 		CreatedAt:  now.Unix(),
 		ExpiresAt:  now.Add(m.ttl).Unix(),
 		LastSeen:   now.Unix(),
@@ -221,6 +240,18 @@ func (m *SessionManager) Revoke(ctx context.Context, id string) error {
 	}
 	m.InvalidateSession(s.TokenHash)
 	return nil
+}
+
+func (m *SessionManager) RevokeOthers(ctx context.Context, userID, token string) (int64, error) {
+	if token == "" {
+		return 0, errSessionInvalid
+	}
+	n, err := m.db.DeleteSessionsByUserExceptTokenHash(ctx, userID, HashSessionToken(token))
+	if err != nil {
+		return 0, err
+	}
+	m.InvalidateUser(userID)
+	return n, nil
 }
 
 // RevokeToken 按 Cookie 原文登出（手上没有公开 id）。

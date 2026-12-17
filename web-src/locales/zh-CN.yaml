@@ -750,6 +750,11 @@ security:
   unknown_device: 未知设备
   credential: 凭证
   current_session: 当前会话
+  revoke_others: 退出其他全部设备
+  revoking_others: 退出中…
+  device:
+    browser: 浏览器
+    unknown_os: 未知系统
   empty_passkeys: 添加 Passkey 后，这台设备可用指纹或 Face ID 直接登录，不必再输密码。
   empty_sessions: 当前没有活跃会话。
   in_use: 本机在用
@@ -769,6 +774,7 @@ security:
 
       用它的设备将无法再登录（可用恢复码兜底）。'
     revoke: 吊销「{name}」的登录会话？该设备将需要重新登录。
+    revoke_others: '退出其他全部设备？将吊销其余 {n} 个登录会话，这些设备需要重新登录。'
   alert:
     add_requirement: '添加 Passkey 需要：
 
@@ -788,6 +794,8 @@ security:
     add_failed: 添加失败：{msg}
     revoked: 已吊销「{name}」的会话
     revoke_failed: 吊销失败：{msg}
+    revoked_others: '已退出其他 {n} 台设备'
+    revoke_others_failed: '操作失败：{msg}'
 docs:
   title: 接入文档
   toc_heading: 本页目录
