@@ -2035,14 +2035,17 @@ sources:
     display: "Nombre visible (opcional)"
     kind: 'Tipo de fuente'
     immutable: "El nombre y tipo no se pueden cambiar; elimina y vuelve a crear."
-    kept_config: 'También hay {keys}. Se gestionan en YAML y se conservan tal cual al guardar.'
-    kept_target: 'Esta fila también tiene {keys}. Se gestionan en YAML y se conservan tal cual al guardar.'
+    kept_config: 'También hay {keys}. No se editan en este formulario y se conservan tal cual al guardar.'
+    kept_target: 'Esta fila también tiene {keys}. No se editan en este formulario y se conservan tal cual al guardar.'
     expr: "Expresión cron (cinco campos)"
     tz: "Zona IANA (por defecto Local)"
     token: "Nuevo token (solo escritura)"
     secret: "Nuevo secret HMAC (solo escritura)"
     sample: 'Ejemplo de referencia (no se despacha)'
     blank_credentials: 'Si dejas token/secret en blanco al editar no se cambia nada y las credenciales se conservan; la página solo muestra la URL del hook y si hay firma.'
+    new_credentials_github: 'Origen nuevo: si dejas token vacío se genera solo; un webhook de GitHub exige un secreto (el mismo que pongas en GitHub).'
+    new_credentials_custom: 'Origen nuevo: si dejas token vacío se genera solo; el secreto es opcional (si se define, se verifica la cabecera de firma).'
+    token_new_hint: 'Déjalo vacío para generarlo; después solo se muestra la URL del hook y el token no se vuelve a mostrar.'
     hmac: "El POST externo usa {type?, id?, payload?}. Con secret, firma los bytes originales con HMAC-SHA256 y X-Anotify-Signature: sha256=<hex>. Firma ausente o inválida: 401 sin eventos."
     payload: 'Payload estático (objeto JSON)'
     schema: 'Contrato del payload (opcional)'
@@ -2077,7 +2080,7 @@ sources:
     more: "Más acciones"
     saved_dry_hint: "Solo vista previa, sin evento; «Ejecutar ahora» crea el evento y despacha"
     yaml: "YAML original"
-    yaml_hint: 'Reconstruido desde la definición guardada; las credenciales son de solo escritura; incluye el config saneado'
+    yaml_hint: 'Solo lectura: reconstruido desde la definición guardada; las credenciales son de solo escritura; incluye el config saneado'
     yaml_loading: "Generando YAML…"
     yaml_error: "No se pudo cargar el YAML original"
     yaml_create:
@@ -2117,10 +2120,13 @@ sources:
     draft_dry: "Vista previa de borrador (sin guardar)"
     sender: "Remitente"
     sender_hint: "Cómo envía el sistema externo y cómo lo lee este lado"
-    sender_github: "GitHub"
-    sender_envelope: "Sobre de Anotify (scripts, curl)"
-    sender_custom: "Otro (avanzado: conservar el sobre actual)"
-    sender_custom_hint: "Conserva el envelope / signature existente de este origen; para cambiarlo usa el YAML original."
+    sender_github: "Webhook de GitHub"
+    sender_envelope: "Solicitud HTTP personalizada (scripts, curl)"
+    sender_custom_hint: "Acepta solicitudes JSON con el sobre de Anotify; firma HMAC opcional."
+    advanced_title: "Avanzado: sobre y firma (JSON)"
+    advanced_hint: "Este origen ya tiene un sobre / firma personalizados. Puedes editarlos aquí; si los guardas vacíos vuelve al sobre predeterminado de Anotify."
+    advanced_envelope: "envelope (objeto JSON)"
+    advanced_signature: "signature (objeto JSON)"
     gh_events: "Procesar solo estos eventos"
     gh_events_hint: "Se escribe en match.types de cada destino; los demás eventos se guardan pero no se despachan."
     gh_ev_opened: "PR abierta (opened)"
