@@ -17,6 +17,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { RULE, scanPageHtml } from "./check-raw-fetch.mjs";
 import { LANGS, parseLocale } from "./check-i18n-keys.mjs";
+import { bannedTermHit } from "./check-ui-copy.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -17218,7 +17219,8 @@ test('#1286 playbook: 实例行显示安装时版本，已卸载同名 release �
   const button = page.get('btn-install');
   releaseInput.value = 'blue';
   await releaseInput.fire('input');
-  assert.equal(button.textContent, '升级到 v2', '生效中同名 release 仍判升级');
+  assert.equal(button.textContent, '升级安装到 v2', '生效中同名 release 判升级安装');
+  assert.equal(button.title, zh()['pb.v4.install_upgrade_hint'], '升级安装提示说明不是回滚');
   releaseInput.value = 'old';
   await releaseInput.fire('input');
   assert.equal(button.textContent, '重新安装', '已卸载同名 release 不再判「升级到 vN」');
@@ -17227,6 +17229,68 @@ test('#1286 playbook: 实例行显示安装时版本，已卸载同名 release �
   await releaseInput.fire('input');
   assert.equal(button.textContent, '安装（只新增）', '全新 release 仍是普通安装');
   assert.equal(button.title, zh()['pb.v4.install'], '全新 release 沿用安装提示');
+});
+
+test('#1296 playbook: 安装入口统一「安装 / 升级安装」且版本说明写明较早版本安装不是回滚', () => {
+  const expected = {
+    'zh-CN': {
+      open_install: '安装 / 升级安装',
+      install_upgrade: '升级安装到 v{n}',
+      upgrade: '升级安装',
+      notRollback: /不是回滚/,
+      reuse: /复用现有版本/,
+      mint: /新长出版本号/,
+    },
+    en: {
+      open_install: 'Install / upgrade installation',
+      install_upgrade: 'Upgrade installation to v{n}',
+      upgrade: 'Upgrade installation',
+      notRollback: /not a rollback/i,
+      reuse: /reuse the existing version/i,
+      mint: /new version number/i,
+    },
+    ja: {
+      open_install: 'インストール / アップグレードインストール',
+      install_upgrade: 'v{n} にアップグレードインストール',
+      upgrade: 'アップグレードインストール',
+      notRollback: /ロールバックではありません/,
+      reuse: /既存の版を再利用/,
+      mint: /新しい版番号/,
+    },
+    es: {
+      open_install: 'Instalar / actualizar instalación',
+      install_upgrade: 'Actualizar instalación a v{n}',
+      upgrade: 'Actualizar instalación',
+      notRollback: /no (?:es )?una reversión/i,
+      reuse: /reutilizan la versión existente/i,
+      mint: /número de versión nuevo/i,
+    },
+  };
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+    const val = key => entries.get(key)?.value ?? '';
+    const want = expected[lang];
+    assert.equal(val('pb.v4.open_install'), want.open_install, lang + ': 预案安装入口统一叫「安装 / 升级安装」');
+    assert.equal(val('pb.v4.install_upgrade'), want.install_upgrade, lang + ': 已有安装名再装叫「升级安装到 vN」');
+    assert.equal(val('release.upgrade'), want.upgrade, lang + ': 安装详情页的升级入口同样叫「升级安装」');
+    assert.match(val('pb.v4.install_upgrade_hint'), want.notRollback, lang + ': 升级安装提示写明不是回滚');
+    assert.match(val('pb.v4.versions_hint'), want.notRollback, lang + ': 版本历史说明写明较早版本安装不是回滚');
+    assert.match(val('pb.v4.versions_hint'), want.reuse, lang + ': 版本历史说明写清内容相同会复用现有版本');
+    assert.match(val('pb.v4.versions_hint'), want.mint, lang + ': 版本历史说明写清内容不同会新长出版本号');
+    assert.match(val('pb.v4.version_pick_hint'), want.notRollback, lang + ': 安装抽屉版本选择说明写明不是回滚');
+    assert.match(val('pb.v4.version_pick_hint'), want.mint, lang + ': 安装抽屉版本选择说明写清新长出版本号');
+    for (const key of ['pb.v4.open_install', 'pb.v4.install_upgrade', 'pb.v4.versions_hint', 'pb.v4.version_pick_hint', 'release.upgrade']) {
+      assert.equal(bannedTermHit(lang, key, val(key)), null, lang + ' ' + key + ': 不得回退到旧措辞');
+    }
+  }
+  const page = readFileSync(path.join(ROOT, 'web-src/pages/playbook.html'), 'utf8');
+  assert.ok(page.includes('<p class="field-hint">{{t "pb.v4.versions_hint"}}</p>'), '版本历史里可见的较早版本安装说明');
+  assert.ok(page.includes('<p class="field-hint">{{t "pb.v4.version_pick_hint"}}</p>'), '安装抽屉版本选择下可见的较早版本安装说明');
+  assert.equal(bannedTermHit('zh-CN', 'pb.v4.open_install', '安装 / 升级')?.hit, '安装 / 升级', '守卫捕获旧的安装入口措辞');
+  assert.equal(bannedTermHit('zh-CN', 'pb.v4.install_upgrade', '升级到 v{n}')?.hit, '升级到 v{n}', '守卫捕获旧的升级措辞');
+  assert.equal(bannedTermHit('en', 'pb.v4.open_install', 'Install / upgrade')?.hit, 'Install / upgrade', '守卫捕获旧的英文安装入口措辞');
+  assert.equal(bannedTermHit('ja', 'pb.v4.open_install', 'インストール / アップグレード')?.hit, 'インストール / アップグレード', '守卫捕获旧的日文安装入口措辞');
+  assert.equal(bannedTermHit('es', 'pb.v4.open_install', 'Instalar / actualizar')?.hit, 'Instalar / actualizar', '守卫捕获旧的西文安装入口措辞');
 });
 
 test('#1286 playbook: 升级深链预填 release 并只开一次安装抽屉', async () => {
