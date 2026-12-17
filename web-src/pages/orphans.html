@@ -95,8 +95,17 @@
   const idleText = sec => {
     const n = Number(sec);
     if (!Number.isFinite(n) || n < 0) return "—";
-    if (n < 3600) return t("idle_min", { n: String(Math.max(1, Math.round(n / 60))) }, "{n} 分钟前");
-    return t("idle_hour", { n: String(Math.round(n / 3600)) }, "{n} 小时前");
+    if (n < 3600) return t("idle_min", { n: String(Math.max(1, Math.round(n / 60))) }, "{n} 分钟");
+    return t("idle_hour", { n: String(Math.round(n / 3600)) }, "{n} 小时");
+  };
+  const namespaceSlugs = doc => {
+    const out = Object.create(null);
+    const items = doc && Array.isArray(doc.items) ? doc.items : [];
+    for (const item of items) {
+      const meta = item && item.metadata;
+      if (meta && typeof meta.uid === "string" && meta.uid && typeof meta.name === "string" && meta.name) out[meta.uid] = meta.name;
+    }
+    return out;
   };
 
   function currentView() {
@@ -121,29 +130,36 @@
   }
 
   function fix(row, scope) {
-    if (scope === "*") return null;
-    const cap = "capability.html?namespace=" + encodeURIComponent(scope) + "&name=" + encodeURIComponent(row.capability || "");
+    const cap = scope
+      ? "capability.html?namespace=" + encodeURIComponent(scope) + "&name=" + encodeURIComponent(row.capability || "")
+      : "capabilities.html";
+    const caps = scope ? "capabilities.html?namespace=" + encodeURIComponent(scope) : "capabilities.html";
+    const ns = scope ? "namespace.html?name=" + encodeURIComponent(scope) : "namespaces.html";
     switch (row.nodeReason) {
       case "NotDeployed":
       case "CommandMissing":
         return { href: cap, text: t("fix_deploy", "去部署这个版本") };
       case "ValueMissing":
-        return { href: "namespace.html?name=" + encodeURIComponent(scope), text: t("fix_vars", "补变量值") };
+        return { href: ns, text: t("fix_vars", "补变量值") };
+      case "ConfigPending":
+        return { href: ns, text: t("fix_config", "去命名空间页应用配置") };
       case "NodeOffline":
       case "NoMatchingNode":
       case "NamespaceUnauthorized":
         return { href: "nodes.html", text: t("fix_nodes", "查看在线节点") };
     }
-    if (row.reason === "no_capability") return { href: "capabilities.html", text: t("fix_capability", "查看能力列表") };
+    if (row.reason === "no_capability") return { href: caps, text: t("fix_capability", "查看能力列表") };
     return null;
   }
 
   function row(res, scope) {
     const box = make("div", "orp-row");
     box.dataset.task = res.id || "";
+    box.dataset.ns = scope || "";
     const head = make("div", "orp-head");
-    const id = make(scope === "*" ? "span" : "a", "orp-id mono", res.id || "—");
-    if (scope !== "*") id.href = taskHref(scope, res.id);
+    if (ALL_NS) head.append(make("span", "badge badge-neutral mono", "#" + (scope || res.namespaceId || "—")));
+    const id = make(scope ? "a" : "span", "orp-id mono", res.id || "—");
+    if (scope) id.href = taskHref(scope, res.id);
     head.append(id);
     if (res.id) {
       const copy = make("button", "btn btn-ghost btn-sm", t("copy_id", "复制任务 ID"));
@@ -207,8 +223,10 @@
     return box;
   }
 
-  function truncatedNote() {
-    return t("truncated", { n: String(LIMIT) }, "仅显示前 {n} 条，缩小时间窗可看全");
+  function truncatedNote(allScopes) {
+    return allScopes
+      ? t("truncated_all", { n: String(LIMIT) }, "部分命名空间仅显示前 {n} 条，把时长调大可看全")
+      : t("truncated", { n: String(LIMIT) }, "仅显示前 {n} 条，把时长调大可看全");
   }
 
   async function failedTasks(scope) {
@@ -273,21 +291,32 @@
         return;
       }
       const params = new URLSearchParams({ namespace: scope, olderThan: age, limit: String(LIMIT) });
-      const doc = await A.api("/v1/orphans?" + params);
+      const namespaces = ALL_NS ? A.api("/v1/namespaces") : null;
+      const [doc, nsDoc] = await Promise.all([
+        A.api("/v1/orphans?" + params),
+        namespaces ? namespaces.catch(() => null) : Promise.resolve(null),
+      ]);
       if (current !== generation) return;
+      const slugs = namespaceSlugs(nsDoc);
       const rows = Array.isArray(doc.orphans) ? doc.orphans : [];
-      const truncated = rows.length >= LIMIT;
-      summary.textContent = t("count", { n: String(rows.length) }, "窗口内卡住 {n} 条") + (truncated ? " · " + truncatedNote() : "");
+      const truncated = ALL_NS
+        ? Object.values(rows.reduce((counts, res) => {
+          const key = String(res.namespaceId || "");
+          counts[key] = (counts[key] || 0) + 1;
+          return counts;
+        }, Object.create(null))).some(count => count >= LIMIT)
+        : rows.length >= LIMIT;
+      summary.textContent = t("count", { n: String(rows.length) }, "已卡住超过该时长 {n} 条") + (truncated ? " · " + truncatedNote(ALL_NS) : "");
       list.replaceChildren();
       if (!rows.length) {
         list.append(A.emptyNode({
           icon: EMPTY_ICON,
-          title: t("empty_title", "窗口内没有卡住的任务"),
+          title: t("empty_title", "没有卡住超过该时长的任务"),
           desc: t("empty_hint", "任务卡在待执行时，这里会给出节点级的精确原因。"),
         }));
         return;
       }
-      for (const res of rows) list.append(row(res, scope));
+      for (const res of rows) list.append(row(res, ALL_NS ? (slugs[res.namespaceId] || "") : scope));
     } catch (error) {
       if (current !== generation) return;
       summary.textContent = "";

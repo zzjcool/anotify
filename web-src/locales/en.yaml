@@ -406,6 +406,13 @@ task:
     pending_unknown: "No node can run this version right now."
     pending_next: "Open the capability to deploy"
     pending_hint: "Once this version is deployed, the task is dispatched on the next round."
+    waiting_reason:
+      waiting_for_slot: No free slot on any eligible node
+      retry_backoff: Backing off after the previous failure
+      waiting_for_config: The node config is not up to date for this revision
+      not_deployed: This version is not deployed to any node
+      no_eligible_node: No node matches the dispatch criteria
+      waiting_for_predecessor: The previous task with the same key is still running
     elapsed_ms: "Took {ms} ms"
     attempt: "Attempt / maximum"
     facts_stale: "Connection lost — showing the last state fetched"
@@ -3003,38 +3010,37 @@ orphans:
   failed_truncated: "Showing the first {n} failed tasks"
   failed_empty_hint: Failed tasks stay here; open a task ID to see its logs and retry.
   failed_open: Open task
-  window: Window
-  win_2m: Last 2 minutes
-  win_10m: Last 10 minutes
-  win_1h: Last hour
-  win_24h: Last 24 hours
+  window: Stuck for
+  win_2m: Stuck for over 2 minutes
+  win_10m: Stuck for over 10 minutes
+  win_1h: Stuck for over 1 hour
+  win_24h: Stuck for over 24 hours
   refresh: Refresh
   loading: Loading…
-  count: "{n} stuck in the window"
-  empty_title: No stuck tasks in this window
-  truncated: Showing the first {n} only — narrow the window to see them all
+  count: "{n} stuck longer than that"
+  empty_title: No tasks stuck longer than that
+  truncated: Showing the first {n} only — raise the duration to see them all
+  truncated_all: Some namespaces show the first {n} only — raise the duration to see them all
   copy_id: Copy task ID
   empty_hint: When a task cannot leave pending, its exact node-level reason shows up here.
   idle_label: Waiting
-  idle_min: "{n} min ago"
-  idle_hour: "{n} h ago"
+  idle_min: "{n} min"
+  idle_hour: "{n} h"
   reason_label: Not satisfied
   node_reason_label: Node side
   fix_deploy: Deploy this version
   fix_vars: Fill in variables
   fix_nodes: See online nodes
   fix_capability: Open capability list
+  fix_config: Apply config on the namespace page
   reason:
-    waiting_for_slot: No free slot on any eligible node
-    retry_backoff: Backing off after the previous failure
-    waiting_for_config: The node config is not up to date for this revision
-    not_deployed: This version is not deployed to any node
-    no_eligible_node: No node matches the dispatch criteria
-    waiting_for_predecessor: The previous task with the same key is still running
+    no_capability: Capability no longer exists
+    no_online_node: No node available
   node_reason:
     NotDeployed: This node lacks the version
     CommandMissing: This node lacks the entry command
     ValueMissing: A variable value is missing
+    ConfigPending: Node config is not in effect yet
     NodeOffline: Node is offline
     NoMatchingNode: No matching node
     NamespaceUnauthorized: This node is not authorized for the namespace

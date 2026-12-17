@@ -260,6 +260,10 @@
     let rerunLive = null;
     let rerunHasOptions = false;
 
+    const waitingReasonText = code => {
+      const label = t("task.v4.waiting_reason." + code, code);
+      return label && label !== code ? label + " · " + code : String(code);
+    };
     // value 可以是节点：时间字段传 <time datetime title>，只有节点才能带悬停信息
     function field(label, value) {
       const dd = el("dd", { class: "mono b2-wrap" });
@@ -705,7 +709,7 @@
          （仍留在 #task-facts 的文本里：e2e 按字段名断言，不把「没有值」
          当成字段不存在）。 */
       const entries = [
-        ["waitingReason", task.waitingReason],
+        ["waitingReason", task.waitingReason ? waitingReasonText(task.waitingReason) : task.waitingReason],
         ["nextAttemptAt", task.nextAttemptAt],
         [t("task.v4.attempt"), terminal.has(task.phase) && task.idempotent === false
           ? (task.attempt > 0

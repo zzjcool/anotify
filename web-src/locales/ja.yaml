@@ -406,6 +406,13 @@ task:
     pending_unknown: "現在このバージョンを実行できるノードがありません。"
     pending_next: "能力の詳細を開いてデプロイ"
     pending_hint: "このバージョンがデプロイされると、次の配信ラウンドでこのタスクが実行されます。"
+    waiting_reason:
+      waiting_for_slot: 利用可能なノードに空きスロットがない
+      retry_backoff: 前回の失敗後にバックオフ中
+      waiting_for_config: ノード設定がこのリビジョン未適用
+      not_deployed: このバージョンはどのノードにも未配備
+      no_eligible_node: 派遣条件を満たすノードがない
+      waiting_for_predecessor: 同じキーの前のタスクがまだ実行中
     elapsed_ms: "所要 {ms} ms"
     attempt: "試行 / 上限"
     facts_stale: "接続が切れています。表示は最後に取得した状態です"
@@ -3003,38 +3010,37 @@ orphans:
   failed_truncated: "先頭 {n} 件の失敗タスクのみ表示しています"
   failed_empty_hint: 失敗したタスクはここに残ります。タスク ID を開くとログと再実行を確認できます。
   failed_open: タスクを開く
-  window: 期間
-  win_2m: 直近 2 分
-  win_10m: 直近 10 分
-  win_1h: 直近 1 時間
-  win_24h: 直近 24 時間
+  window: 滞留期間
+  win_2m: 2 分以上滞留
+  win_10m: 10 分以上滞留
+  win_1h: 1 時間以上滞留
+  win_24h: 24 時間以上滞留
   refresh: 更新
   loading: 読み込み中…
-  count: 期間内に {n} 件滞留
-  empty_title: この時間枠に滞留中のタスクはありません
-  truncated: 先頭 {n} 件のみ表示しています。時間枠を狭めると全体を確認できます
+  count: この期間以上滞留 {n} 件
+  empty_title: この期間以上滞留中のタスクはありません
+  truncated: 先頭 {n} 件のみ表示しています。期間を長くすると全体を確認できます
+  truncated_all: 一部の名前空間は先頭 {n} 件のみ表示しています。期間を長くすると全体を確認できます
   copy_id: タスク ID をコピー
   empty_hint: タスクが pending のまま進まないとき、ノード側の正確な理由がここに出ます。
   idle_label: 待機
-  idle_min: "{n} 分前"
-  idle_hour: "{n} 時間前"
+  idle_min: "{n} 分"
+  idle_hour: "{n} 時間"
   reason_label: 未充足
   node_reason_label: ノード側
   fix_deploy: このバージョンを配備
   fix_vars: 変数値を補う
   fix_nodes: オンラインノードを見る
   fix_capability: 能力一覧を開く
+  fix_config: 名前空間ページで設定を適用
   reason:
-    waiting_for_slot: 利用可能なノードに空きスロットがない
-    retry_backoff: 前回の失敗後にバックオフ中
-    waiting_for_config: ノード設定がこのリビジョン未適用
-    not_deployed: このバージョンはどのノードにも未配備
-    no_eligible_node: 派遣条件を満たすノードがない
-    waiting_for_predecessor: 同じキーの前のタスクがまだ実行中
+    no_capability: 能力が存在しません
+    no_online_node: 利用可能なノードがありません
   node_reason:
     NotDeployed: このノードに該当バージョンがない
     CommandMissing: このノードに入口コマンドがない
     ValueMissing: 変数値が不足
+    ConfigPending: ノード設定がまだ適用されていません
     NodeOffline: ノードがオフライン
     NoMatchingNode: 一致するノードがない
     NamespaceUnauthorized: このノードに名前空間の権限がない
