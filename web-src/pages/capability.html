@@ -850,7 +850,7 @@
         parseJSON,
         copyText,
         readScope,
-        saveScope,
+        adoptUrlNamespace,
       } = A;
 
       A.mountLayout({
@@ -3053,8 +3053,7 @@
 
       /* ============================ 载入 ============================ */
       const initScope = async () => {
-        const ns = new URLSearchParams(location.search).get("namespace");
-        if (ns) saveScope({ namespace: ns });
+        adoptUrlNamespace();
         await ready();
       };
 

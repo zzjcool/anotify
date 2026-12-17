@@ -348,6 +348,8 @@ scope:
   all_sub: "Suma de todos los espacios de nombres"
   deployment_scope: "Global"
   no_namespace_here: "Esta página no cambia al cambiar de espacio de nombres"
+  deep_link_notice: "Esta página muestra el espacio de nombres {ns} (el alcance global no ha cambiado)"
+  back_all: "Volver a todos"
   healed: "El espacio de nombres en el que estabas se eliminó; se cambió a {ns}"
   shared_note: "Los espacios de nombres de este despliegue son compartidos por todos los miembros"
   sync_deferred: "Otra pestaña cambió de espacio de nombres. Esta página tiene cambios sin guardar: guárdalos o descártalos y recarga para sincronizar"
