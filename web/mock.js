@@ -5396,7 +5396,7 @@
 				const created = Date.parse(row.createdAt) || nowMs;
 				return {
 					id: row.name,
-					namespaceId: row.ns,
+					namespaceId: "ns_mock_" + row.ns,
 					traceId: row.traceUID || "",
 					capabilityId: "cap_mock_" + String(row.capability || ""),
 					capability: row.capability || "",

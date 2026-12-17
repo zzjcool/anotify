@@ -6302,6 +6302,7 @@ test("F2b2 four-page/four-language keys and forbidden old UI guard complement be
       const dynamic = {
         'task.v4.phase.': ['pending', 'running', 'succeeded', 'failed', 'cancelled', 'abandoned'],
         'task.v4.confirm_': ['cancel', 'abandon'],
+        'task.v4.waiting_reason.': ['waiting_for_slot', 'retry_backoff', 'waiting_for_config', 'not_deployed', 'no_eligible_node', 'waiting_for_predecessor'],
         'task.v4.': ['cancel', 'abandon'],
       };
       const requested = dynamic[match[1]]
@@ -7009,7 +7010,12 @@ test('#1085 orphans: ?namespace=* 原样进请求，布局画成全部命名空�
   assert.equal(layouts[0].scopeAllActive, true, '全部模式必须选中「全部命名空间」（面包屑/切换器同源）');
   const allRows = b2Find(all.get('orp-list'), n => String(n.className || '').includes('orp-id'));
   assert.ok(allRows.length, '全部模式必须真的列出孤儿任务');
-  assert.equal(allRows.some(n => n.tagName === 'A'), false, '跨 ns 汇总没有单 ns 可跳：行不得伪造成单 ns 深链');
+  assert.ok(all.calls.some(c => String(c.url).endsWith('/v1/namespaces')), '全部模式必须拉 /v1/namespaces 把 namespaceId 映射成 slug');
+  assert.ok(allRows.every(n => n.tagName === 'A'), '全部模式任务 ID 必须链到所属命名空间的任务详情');
+  const hrefOf = n => String(n.href || n.getAttribute('href') || '');
+  const allHrefs = allRows.map(hrefOf);
+  assert.ok(allHrefs.includes('task.html?namespace=default&id=tsk_mock_5&from=orphans'), '默认 ns 行链到 default 的详情');
+  assert.ok(allHrefs.includes('task.html?namespace=prod&id=tsk_mock_9&from=orphans'), 'prod 行链到 prod 的详情');
   const single = await orphanPage('?namespace=default', storedProd);
   const singleCall = single.calls.filter(c => String(c.url).includes('/v1/orphans')).at(-1);
   assert.match(singleCall.url, /namespace=default/);
@@ -7420,6 +7426,210 @@ test('#1111 跨标签改了 scope 之后本页重绘：行链接仍落在这个�
   const links = b2Find(nodes.get('nodes-list'), n => n.tagName === 'A' && String(n.href || '').includes('node.html?id='));
   assert.ok(links.length, '节点行必须渲染出来');
   assert.ok(links.every(n => String(n.href).endsWith('&namespace=prod')), '节点行链接同样按本页的 ns，实际：' + JSON.stringify(links.map(n => n.href)));
+});
+
+test('#1281 orphans 词表：reason 只留后端两值、等待原因词表挪到 task.v4、ConfigPending 有文案与修复入口、窗口方向纠正', () => {
+  const waiting = ['waiting_for_slot', 'retry_backoff', 'waiting_for_config', 'not_deployed', 'no_eligible_node', 'waiting_for_predecessor'];
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+    for (const code of ['no_capability', 'no_online_node']) {
+      assert.ok(entries.get(`orphans.reason.${code}`)?.value, `${lang} 缺 orphans.reason.${code}`);
+    }
+    for (const code of waiting) {
+      assert.equal(entries.has(`orphans.reason.${code}`), false, `${lang} 的 orphans.reason 不应再留等待原因词 ${code}`);
+      assert.ok(entries.get(`task.v4.waiting_reason.${code}`)?.value, `${lang} 缺 task.v4.waiting_reason.${code}`);
+    }
+    assert.ok(entries.get('orphans.node_reason.ConfigPending')?.value, `${lang} 缺 ConfigPending 文案`);
+    assert.ok(entries.get('orphans.fix_config')?.value, `${lang} 缺 ConfigPending 修复文案`);
+    for (const key of ['orphans.win_2m', 'orphans.win_10m', 'orphans.win_1h', 'orphans.win_24h']) {
+      assert.equal(/最近|Last |Últimos|直近/.test(entries.get(key)?.value || ''), false, `${lang} 的 ${key} 不能写成「最近」`);
+    }
+    assert.equal(/(分钟前|小时前|ago)/.test(entries.get('orphans.idle_min').value + ' ' + entries.get('orphans.idle_hour').value), false, `${lang} 的已等待时长不带「前」`);
+    const truncated = entries.get('orphans.truncated')?.value || '';
+    assert.equal(/调小|lower the duration|reduce el tiempo|期間を短く/.test(truncated), false, `${lang} 的截断提示不得把时间窗方向写反`);
+    assert.ok(entries.get('orphans.truncated_all')?.value, `${lang} 缺 orphans.truncated_all`);
+  }
+  const zh = parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries;
+  for (const [key, want] of [
+    ['orphans.reason.no_capability', '能力已不存在'],
+    ['orphans.reason.no_online_node', '没有可用节点'],
+    ['orphans.node_reason.ConfigPending', '节点配置还没应用'],
+    ['orphans.fix_config', '去命名空间页应用配置'],
+    ['orphans.win_2m', '已卡住超过 2 分钟'],
+    ['orphans.win_10m', '已卡住超过 10 分钟'],
+    ['orphans.win_1h', '已卡住超过 1 小时'],
+    ['orphans.win_24h', '已卡住超过 24 小时'],
+    ['orphans.idle_min', '{n} 分钟'],
+    ['orphans.idle_hour', '{n} 小时'],
+    ['orphans.truncated', '仅显示前 {n} 条，把时长调大可看全'],
+    ['orphans.truncated_all', '部分命名空间仅显示前 {n} 条，把时长调大可看全'],
+  ]) assert.equal(zh.get(key).value, want, key);
+});
+
+test('#1281 orphans 全部模式：namespaceId 映射 slug、行带 #ns 徽标、任务链接与修复链接照常给', async () => {
+  const page = await b2Page('orphans', '?namespace=*');
+  const hrefOf = n => String(n.href || n.getAttribute('href') || '');
+  assert.ok(page.calls.some(c => String(c.url).endsWith('/v1/namespaces')), '全部模式必须把 namespaceId 映射成 slug');
+  const allRows = b2Find(page.get('orp-list'), n => /(^|\s)orp-row(\s|$)/.test(String(n.className || '')) && n.dataset && n.dataset.task);
+  assert.ok(allRows.length >= 3, '全部模式必须跨命名空间列出孤儿任务');
+  const rowOf = id => allRows.find(r => r.dataset.task === id);
+  const row5 = rowOf('tsk_mock_5');
+  assert.ok(row5, 'default 的 tsk_mock_5 必须在全部模式出现');
+  assert.equal(row5.dataset.ns, 'default', '行上挂解析出的命名空间 slug');
+  const badge5 = b2Find(row5, n => /\bbadge\b/.test(String(n.className || '')))[0];
+  assert.ok(badge5, '全部模式行内必须有命名空间徽标');
+  assert.equal(b2Text(badge5).trim(), '#default');
+  const link5 = b2Find(row5, n => /\borp-id\b/.test(String(n.className || '')))[0];
+  assert.equal(link5.tagName, 'A', '全部模式任务 ID 必须可点');
+  assert.equal(hrefOf(link5), 'task.html?namespace=default&id=tsk_mock_5&from=orphans');
+  const fix5 = b2Find(row5, n => n.tagName === 'A' && /\bbtn\b/.test(String(n.className || '')))[0];
+  assert.ok(fix5, '全部模式仍必须给修复链接');
+  assert.equal(hrefOf(fix5), 'nodes.html');
+  const row9 = rowOf('tsk_mock_9');
+  assert.ok(row9, 'prod 的 tsk_mock_9 必须在全部模式出现');
+  assert.equal(row9.dataset.ns, 'prod');
+  assert.equal(b2Text(b2Find(row9, n => /\bbadge\b/.test(String(n.className || '')))[0]).trim(), '#prod');
+  assert.equal(hrefOf(b2Find(row9, n => /\borp-id\b/.test(String(n.className || '')))[0]), 'task.html?namespace=prod&id=tsk_mock_9&from=orphans');
+});
+
+test('#1281 orphans 全部模式：真实 reason/nodeReason 显示人话，ConfigPending 链到命名空间页，未解析命名空间不伪造深链', async () => {
+  const hrefOf = n => String(n.href || n.getAttribute('href') || '');
+  const zh = Object.fromEntries([...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries].map(([k, v]) => [k, v.value]));
+  const page = await b2Page('orphans', '?namespace=*', run => {
+    run.sandbox.AnotifyI18n = zh;
+    const inner = run.A.api;
+    run.A.api = async (url, opts) => {
+      const u = String(url);
+      if (u.startsWith('/v1/orphans')) {
+        return {
+          orphans: [
+            { id: 'tsk_cfg', namespaceId: 'ns_mock_prod', capability: 'run-tests', version: 1, idleSec: 600, reason: 'no_online_node', nodeReason: 'ConfigPending' },
+            { id: 'tsk_nocap', namespaceId: 'ns_mock_default', capability: 'gone', version: 1, idleSec: 300, reason: 'no_capability' },
+            { id: 'tsk_nocap_missing', namespaceId: 'ns_missing', capability: 'gone', version: 1, idleSec: 300, reason: 'no_capability' },
+            { id: 'tsk_unknown', namespaceId: 'ns_missing', capability: 'run-tests', version: 1, idleSec: 7200, reason: 'no_online_node', nodeReason: 'NotDeployed' },
+          ],
+          count: 3,
+          olderThan: 120,
+          namespace: '*',
+          allScopes: true,
+          hint: '',
+        };
+      }
+      if (u === '/v1/namespaces') {
+        return {
+          apiVersion: 'anotify/v1',
+          kind: 'NamespaceList',
+          metadata: {},
+          items: [
+            { metadata: { name: 'default', uid: 'ns_mock_default' } },
+            { metadata: { name: 'prod', uid: 'ns_mock_prod' } },
+          ],
+        };
+      }
+      return inner(url, opts);
+    };
+  });
+  const rows = b2Find(page.get('orp-list'), n => /(^|\s)orp-row(\s|$)/.test(String(n.className || '')) && n.dataset && n.dataset.task);
+  const rowOf = id => rows.find(r => r.dataset.task === id);
+  const cfg = rowOf('tsk_cfg');
+  assert.ok(cfg, 'ConfigPending 行必须渲染');
+  assert.match(b2Text(cfg), /没有可用节点/, 'no_online_node 显示人话');
+  assert.equal(b2Text(cfg).includes('no_online_node'), false, 'reason 原码不得露出');
+  assert.match(b2Text(cfg), /节点配置还没应用/);
+  const cfgFix = b2Find(cfg, n => n.tagName === 'A' && /\bbtn\b/.test(String(n.className || '')))[0];
+  assert.ok(cfgFix, 'ConfigPending 必须有修复链接');
+  assert.equal(cfgFix.textContent, '去命名空间页应用配置');
+  assert.equal(hrefOf(cfgFix), 'namespace.html?name=prod');
+  const nocap = rowOf('tsk_nocap');
+  assert.match(b2Text(nocap), /能力已不存在/);
+  assert.equal(b2Text(nocap).includes('no_capability'), false);
+  assert.equal(hrefOf(b2Find(nocap, n => n.tagName === 'A' && /\bbtn\b/.test(String(n.className || '')))[0]), 'capabilities.html?namespace=default');
+  const nocapMissing = rowOf('tsk_nocap_missing');
+  assert.equal(hrefOf(b2Find(nocapMissing, n => n.tagName === 'A' && /\bbtn\b/.test(String(n.className || '')))[0]), 'capabilities.html');
+  const unknown = rowOf('tsk_unknown');
+  assert.equal(b2Text(b2Find(unknown, n => /\bbadge\b/.test(String(n.className || '')))[0]).trim(), '#ns_missing', '未解析到 slug 时徽标退回原始 id');
+  assert.equal(b2Find(unknown, n => /\borp-id\b/.test(String(n.className || '')))[0].tagName, 'SPAN', '未知命名空间不伪造单 ns 深链');
+  assert.equal(hrefOf(b2Find(unknown, n => n.tagName === 'A' && /\bbtn\b/.test(String(n.className || '')))[0]), 'capabilities.html');
+});
+
+test('#1281 orphans 全部模式：/v1/namespaces 失败仍渲染列表（回退原始 id、不伪造深链）且刷新按钮收回 busy', async () => {
+  const page = await b2Page('orphans', '?namespace=*', run => {
+    const inner = run.A.api;
+    run.A.api = async (url, opts) => {
+      if (String(url) === '/v1/namespaces') throw new Error('namespaces down');
+      return inner(url, opts);
+    };
+  });
+  const rows = b2Find(page.get('orp-list'), n => /(^|\s)orp-row(\s|$)/.test(String(n.className || '')) && n.dataset && n.dataset.task);
+  assert.ok(rows.length >= 2, '命名空间列表失败不能吞掉孤儿列表');
+  const row5 = rows.find(r => r.dataset.task === 'tsk_mock_5');
+  assert.ok(row5, 'default 行仍在');
+  assert.equal(row5.dataset.ns, '', '映射失败时行上没有伪造的 slug');
+  assert.equal(b2Text(b2Find(row5, n => /\bbadge\b/.test(String(n.className || '')))[0]).trim(), '#ns_mock_default', '徽标退回原始 namespaceId');
+  assert.equal(b2Find(row5, n => /\borp-id\b/.test(String(n.className || '')))[0].tagName, 'SPAN', '映射失败不伪造任务深链');
+  assert.equal(page.get('orp-refresh').disabled, false, '刷新按钮回到可点');
+  assert.equal(page.get('orp-refresh').getAttribute('aria-busy'), null, '刷新按钮摘掉 aria-busy');
+});
+
+test('#1281 orphans 文案运行态：摘要说「已卡住超过该时长」、行内「已等待 N 分钟」不带「前」', async () => {
+  const zh = Object.fromEntries([...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries].map(([k, v]) => [k, v.value]));
+  const page = await b2Page('orphans', '?namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = zh; });
+  const summary = b2Text(page.get('orp-summary'));
+  assert.match(summary, /已卡住超过该时长 2 条/, '摘要必须说明是超过所选时长的任务');
+  assert.equal(summary.includes('窗口内'), false);
+  const listText = b2Text(page.get('orp-list'));
+  assert.match(listText, /已等待\s+\d+ 分钟/, '行内拼出「已等待 N 分钟」');
+  assert.equal(/(分钟前|小时前)/.test(listText), false, '行内不得再出现「分钟前/小时前」');
+});
+
+test('#1281 orphans 截断提示：按命名空间判断截断，文案指引调大时长', async () => {
+  const zh = Object.fromEntries([...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries].map(([k, v]) => [k, v.value]));
+  const nsDoc = {
+    apiVersion: 'anotify/v1',
+    kind: 'NamespaceList',
+    metadata: {},
+    items: [
+      { metadata: { name: 'default', uid: 'ns_mock_default' } },
+      { metadata: { name: 'prod', uid: 'ns_mock_prod' } },
+    ],
+  };
+  const rowsOf = (nsId, count, prefix) => Array.from({ length: count }, (_, i) => ({
+    id: `${prefix}_${i}`, namespaceId: nsId, capability: 'run-tests', version: 1, idleSec: 600, reason: 'no_online_node', nodeReason: 'NodeOffline',
+  }));
+  const orphanPage = async (search, orphans) => b2Page('orphans', search, run => {
+    run.sandbox.AnotifyI18n = zh;
+    const inner = run.A.api;
+    run.A.api = async (url, opts) => {
+      const u = String(url);
+      if (u.startsWith('/v1/orphans')) {
+        return { orphans, count: orphans.length, olderThan: 120, namespace: search.includes('*') ? '*' : 'default', allScopes: search.includes('*'), hint: '' };
+      }
+      if (u === '/v1/namespaces') return nsDoc;
+      return inner(url, opts);
+    };
+  });
+  const split = await orphanPage('?namespace=*', [...rowsOf('ns_mock_default', 60, 'd'), ...rowsOf('ns_mock_prod', 40, 'p')]);
+  const splitSummary = b2Text(split.get('orp-summary'));
+  assert.equal(splitSummary.includes('仅显示前'), false, '每个命名空间都未达上限时不得误报截断');
+  assert.match(splitSummary, /已卡住超过该时长 100 条/);
+  const capped = await orphanPage('?namespace=*', [...rowsOf('ns_mock_default', 100, 'd'), ...rowsOf('ns_mock_prod', 10, 'p')]);
+  const cappedSummary = b2Text(capped.get('orp-summary'));
+  assert.match(cappedSummary, /部分命名空间仅显示前 100 条/);
+  assert.match(cappedSummary, /把时长调大可看全/);
+  assert.equal(cappedSummary.includes('调小'), false);
+  const single = await orphanPage('?namespace=default', rowsOf('ns_mock_default', 100, 'd'));
+  const singleSummary = b2Text(single.get('orp-summary'));
+  assert.match(singleSummary, /仅显示前 100 条/);
+  assert.match(singleSummary, /把时长调大可看全/);
+  assert.equal(singleSummary.includes('部分命名空间'), false);
+});
+
+test('#1281 task 页复用 task.v4.waiting_reason：等待原因显示人话并保留原码', async () => {
+  const zh = Object.fromEntries([...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries].map(([k, v]) => [k, v.value]));
+  const page = await b2Page('task', '?namespace=default&id=tsk_mock_5', ({ sandbox }) => { sandbox.AnotifyI18n = zh; });
+  const facts = b2Text(page.get('task-facts'));
+  assert.match(facts, /上一次失败后正在退避/, 'waitingReason 必须按 task.v4.waiting_reason 显示人话');
+  assert.match(facts, /retry_backoff/, '原始等待原因码仍保留在诊断区');
 });
 
 test('#1102 orphans 时间窗进 URL 且可恢复、任务链接带 from=orphans；任务详情按 from 分发返回目标', async () => {

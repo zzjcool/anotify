@@ -258,6 +258,10 @@
     let rerunLive = null;
     let rerunHasOptions = false;
 
+    const waitingReasonText = code => {
+      const label = t("task.v4.waiting_reason." + code, code);
+      return label && label !== code ? label + " · " + code : String(code);
+    };
     // value 可以是节点：时间字段传 <time datetime title>，只有节点才能带悬停信息
     function field(label, value, fieldName) {
       const dd = el("dd", { class: "mono b2-wrap" });
@@ -668,7 +672,7 @@
           : t("task.v4.pending_hint", "部署这个版本后，这条任务会在下一轮派发时被执行。") }),
       );
       if (waiting) {
-        reason.append(el("span", { text: t("task.v4.pending_reason_label", "原因：") + A.codeLabel("waitingReason", waiting) }));
+        reason.append(el("span", { text: t("task.v4.pending_reason_label", "原因：") + waitingReasonText(waiting) }));
         if (task.nextAttemptAt) {
           reason.append(" · ", el("span", { "data-field": "nextAttemptAt" },
             t("task.v4.next_attempt_label", "下次尝试") + " ",
@@ -750,7 +754,7 @@
         text: value,
       });
       const entries = [
-        { key: "waitingReason", label: t("task.v4.waiting_reason_label", "等待原因"), value: task.waitingReason ? codeValue("waitingReason", task.waitingReason) : null },
+        { key: "waitingReason", label: t("task.v4.waiting_reason_label", "等待原因"), value: task.waitingReason ? waitingReasonText(task.waitingReason) : null },
         { key: "nextAttemptAt", label: t("task.v4.next_attempt_label", "下次尝试"), value: timeValue(task.nextAttemptAt) },
         { key: "attempt", label: t("task.v4.attempt"), value: terminal.has(task.phase) && task.idempotent === false
           ? (task.attempt > 0
