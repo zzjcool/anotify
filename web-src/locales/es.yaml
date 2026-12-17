@@ -3002,6 +3002,11 @@ site:
     entries: Páginas frecuentes
 orphans:
   title: Tareas atascadas
+  tab_failed: Tareas fallidas
+  failed_count: "{n} tareas fallidas"
+  failed_truncated: "Solo se muestran las primeras {n} tareas fallidas"
+  failed_empty_hint: Las tareas fallidas quedan aquí; abre un ID de tarea para ver los registros y reintentar.
+  failed_open: Abrir tarea
   window: Tiempo atascado
   win_2m: Atascada más de 2 minutos
   win_10m: Atascada más de 10 minutos

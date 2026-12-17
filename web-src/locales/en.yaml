@@ -3002,6 +3002,11 @@ site:
     entries: Common pages
 orphans:
   title: Stuck tasks
+  tab_failed: Failed tasks
+  failed_count: "{n} failed tasks"
+  failed_truncated: "Showing the first {n} failed tasks"
+  failed_empty_hint: Failed tasks stay here; open a task ID to see its logs and retry.
+  failed_open: Open task
   window: Stuck for
   win_2m: Stuck for over 2 minutes
   win_10m: Stuck for over 10 minutes

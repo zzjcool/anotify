@@ -3002,6 +3002,11 @@ site:
     entries: よく使うページ
 orphans:
   title: 滞留中のタスク
+  tab_failed: 失敗したタスク
+  failed_count: "失敗タスク {n} 件"
+  failed_truncated: "先頭 {n} 件の失敗タスクのみ表示しています"
+  failed_empty_hint: 失敗したタスクはここに残ります。タスク ID を開くとログと再実行を確認できます。
+  failed_open: タスクを開く
   window: 滞留期間
   win_2m: 2 分以上滞留
   win_10m: 10 分以上滞留
