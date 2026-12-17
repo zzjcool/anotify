@@ -1281,7 +1281,7 @@ function watchPing(name,watermark){
       if(payload!==undefined)out.payload=payload;
       else if(useSample)out.payload=sample;
       if(envelope.spec.kind==="webhook"&&senderNow()==="github")out.type=checkedTypes()[0]||"pull_request.opened";
-      const note=[];
+      const note=[t("draft_label")];
       if(useSample)note.push(t("dry_from_sample"));
       if(out.type)note.push(t("dry_event_type", { type: out.type }));
       preview($("form-result"),await request("dry-run",out),note.join(" · "));

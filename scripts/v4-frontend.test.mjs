@@ -11731,6 +11731,54 @@ test('R1b sources LIST real fire receipt opens Trace exact returned ID in same n
   });
   assert.ok(target.fetches.some(c => c.url === '/v1/namespaces/prod/traces/' + traceID));
 });
+test('#1298 source fire modal and draft dry-run state write consequences and label draft results', async () => {
+  const expected = {
+    'zh-CN': { dry: '试运行（不写入）', fire: '立即运行（写事件并派发）', preview: '试运行结果（不写入）', receipt: '接收回执（已写入事件）', draft: '试运行草稿（不写入）', draftLabel: '草稿（未保存）', hintActions: ['试运行', '立即运行'] },
+    en: { dry: 'Dry run (no writes)', fire: 'Run now (write event and dispatch)', preview: 'Dry run result (no writes)', receipt: 'Acceptance receipt (event written)', draft: 'Dry run draft (no writes)', draftLabel: 'Draft (unsaved)', hintActions: ['Dry run', 'Run now'] },
+    es: { dry: 'Simular (sin escrituras)', fire: 'Ejecutar ahora (escribe evento y despacha)', preview: 'Resultado de la simulación (sin escrituras)', receipt: 'Recibo de aceptación (evento escrito)', draft: 'Simular borrador (sin escrituras)', draftLabel: 'Borrador (sin guardar)', hintActions: ['Simular', 'Ejecutar ahora'] },
+    ja: { dry: '試運転（書き込みなし）', fire: '今すぐ実行（イベントを書き込んで配信）', preview: '試運転の結果（書き込みなし）', receipt: '受付結果（イベント書き込み済み）', draft: '下書きを試運転（書き込みなし）', draftLabel: '下書き（未保存）', hintActions: ['試運転', '今すぐ実行'] },
+  };
+  const locales = {};
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, 'web-src/locales', lang + '.yaml'), 'utf8'), lang).entries;
+    locales[lang] = Object.fromEntries([...entries].map(([k, v]) => [k, v.value]));
+    const want = expected[lang];
+    assert.equal(locales[lang]['sources.v4.saved_dry'], want.dry, lang + ' source fire modal dry action states no writes');
+    assert.equal(locales[lang]['sources.v4.fire_submit'], want.fire, lang + ' source fire submit states event write and dispatch');
+    assert.equal(locales[lang]['sources.v4.preview'], want.preview, lang + ' dry-run result states no writes');
+    assert.equal(locales[lang]['sources.v4.receipt'], want.receipt, lang + ' fire receipt states event written');
+    assert.equal(locales[lang]['sources.v4.draft_dry'], want.draft, lang + ' draft dry-run states no writes');
+    assert.equal(locales[lang]['sources.v4.draft_label'], want.draftLabel, lang + ' draft result is marked unsaved');
+    for (const action of want.hintActions) assert.ok(locales[lang]['sources.v4.saved_dry_hint'].includes(action), lang + ' fire modal consequence hint names ' + action);
+  }
+  const html = readFileSync(path.join(ROOT, 'web-src/pages/sources.html'), 'utf8');
+  const modal = html.slice(html.indexOf('<div id="fire-modal"'), html.indexOf('<div id="src-yaml-modal"'));
+  assert.match(modal, /<button id="fire-dry"[\s\S]*?\{\{t "sources\.v4\.saved_dry"\}\}/, 'fire modal dry button uses the no-write label');
+  assert.match(modal, /<button id="fire-submit"[\s\S]*?\{\{t "sources\.v4\.fire_submit"\}\}/, 'fire modal submit button states event write and dispatch');
+  assert.match(modal, /\{\{t "sources\.v4\.saved_dry_hint"\}\}/, 'fire modal explains both consequences before the buttons');
+  const editor = readFileSync(path.join(ROOT, 'web/source-editor.js'), 'utf8');
+  assert.match(editor, /<button id="btn-dry"[\s\S]*?\$\{A\.t\("sources\.v4\.draft_dry"\)\}/, 'source editor dry button uses the no-write label');
+  assert.match(editor, /const note=\[t\("draft_label"\)\];/, 'source editor annotated draft results');
+  assert.match(editor, /preview\(\$\("form-result"\),await request\("dry-run",out\),note\.join\(" · "\)\);/, 'draft dry-run result carries the draft annotation');
+  const zh = locales['zh-CN'];
+  const run = await b2Page('sources', '?namespace=prod', ({ sandbox }) => { sandbox.AnotifyI18n = zh; });
+  const fire = b2Find(run.get('src-list'), n => n.tagName === 'BUTTON' && n.textContent === zh['sources.v4.fire'])[0];
+  assert.ok(fire, 'source row exposes fire action');
+  await fire.onclick(); await run.settle();
+  const before = JSON.stringify(run.Mock.state);
+  await run.get('fire-dry').onclick(); await run.settle();
+  assert.equal(JSON.stringify(run.Mock.state), before, 'fire modal dry action makes zero writes');
+  const dryText = b2Text(run.get('fire-result'));
+  assert.ok(dryText.includes(zh['sources.v4.preview']), 'fire modal dry result is labelled no-write preview');
+  assert.equal(dryText.includes(zh['sources.v4.receipt']), false, 'dry result is not labelled as a written-event receipt');
+  assert.ok(run.calls.some(c => c.url.endsWith('/dry-run')));
+  await run.get('fire-submit').onclick(); await run.settle();
+  const fireText = b2Text(run.get('fire-result'));
+  assert.ok(fireText.includes(zh['sources.v4.receipt']), 'fire result is labelled as a written-event receipt');
+  assert.equal(fireText.includes(zh['sources.v4.preview']), false, 'fire receipt is not labelled as a dry run');
+  assert.ok(run.calls.some(c => c.url.endsWith('/fire')));
+  assert.notEqual(JSON.stringify(run.Mock.state), before, 'fire action writes state');
+});
 
 for (const stage of ['sameNS edit ABA', 'refresh GET']) {
   test(`R1b namespace edit epoch during ${stage} isolates old submission even with equal draft text`, async () => {
