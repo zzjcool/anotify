@@ -274,20 +274,23 @@ index:
       title: "接入一个 Agent（登录授权）"
       desc: "在本机跑一条命令完成登录授权，它写下的凭证就是后面上报事件用的。"
       state: "第 1 步 · 命令在下方「更多接入方式」里"
-    source:
-      title: "建一个源"
-      desc: "事件的入口：定时、Webhook 或手动触发。"
     capability:
       title: "建一个能力"
       desc: "事件到达后要跑什么（脚本与参数）。"
     node:
-      title: "登记一个节点"
-      desc: "真正执行能力的地方，登记后拿令牌安装。"
+      title: "登记并上线一个节点"
+      desc: "真正执行能力的地方；登记后按令牌安装，节点在线才算完成。"
+    deploy:
+      title: "部署能力到节点"
+      desc: "在能力页把当前版本部署到在线节点；未部署时新任务会一直等待。"
+    source:
+      title: "建一个源"
+      desc: "事件的入口：定时、Webhook 或手动触发，指向已部署的能力。"
     state_done: "已完成"
     state_current: "现在做这一步"
     state_todo: "等待上一步"
     state_unknown: "暂时取不到，无法判断"
-    all_done: "三步都齐了 —— 去源页面点「立即运行」，就会写出第一条事件。"
+    all_done: "五步都齐了 —— 去源页面点「立即运行」写出第一条事件；事件会先写入，任务在能力部署到在线节点后才执行。"
     all_done_link: "去源页面 →"
   quickstart:
     cta: 接入新 Agent
@@ -305,9 +308,13 @@ index:
 
       1. 运行 curl -fsSL {base}/agent-login.sh | ANOTIFY_BASE_URL={base} sh，按提示在浏览器批准授权，凭证会写到本机
 
-      2. 在 sources.html 新建一个手动源，名字用 agent
+      2. 在 capabilities.html 新建一个能力（脚本与参数）
 
-      3. 按 docs.html#agent 里的示例，在 Agent 结束时上报一条事件
+      3. 在 nodes.html 登记一个节点并按令牌安装，等节点在线
+
+      4. 在能力详情页把当前版本部署到在线节点
+
+      5. 在 sources.html 新建一个手动源，名字用 agent 并指向已部署的能力；再按 docs.html#agent 的示例，在 Agent 结束时上报一条事件
 
       '
   flow:
@@ -911,7 +918,7 @@ docs:
     note: 事件入库即返回 200。即使派发失败也是 200——事件不会因为下游出错而丢失，你可以稍后重放。
     curl:
       title: curl 示例
-      prereq: '示例里的源 <code class="doc-code">agent</code> 必须先建好（见「接入 Agent」第 1 步），否则照抄会得到 404 source not found。'
+      prereq: '示例里的源 <code class="doc-code">agent</code> 必须先建好（见「接入 Agent」第 5 步），否则照抄会得到 404 source not found。'
   node:
     intro: '节点是跑代码的地方。它主动连中枢、声明自己能跑哪些能力，然后接收 assign 帧干活。'
     connect:
@@ -927,13 +934,22 @@ docs:
   your_domain: hub.example.com
   agent:
     title: 接入 Agent
-    intro: Anotify 的核心场景：<b class="doc-em">Agent 完成任务后，这条完成事件进入事件流</b>，并沿源的下游表派发给能力。接入只需两步——先建源和上报 Key，然后在任务结束时发一个 POST 请求。
+    intro: 'Anotify 的核心场景：<b class="doc-em">Agent 完成任务后，这条完成事件进入事件流</b>，并沿源的下游表派发给能力。完整路径共五步——接入 Agent 授权、建能力、登记并上线节点、部署能力到节点、建源并上报；任务只有在能力部署到在线节点后才会执行。'
     step1:
-      title: 创建源与上报 Key
-      desc: 到 <a href="sources.html" class="doc-link">源</a> 页新建一个手动源（示例用 <code class="doc-code">agent</code>）；再到 <a href="keys.html" class="doc-link">API Keys</a> 页新建一个 <code class="doc-code">notify:send</code> 权限的 Key，立即保存。
+      title: 接入 Agent（登录授权）
+      desc: 到本机运行下面的登录命令并在浏览器批准授权；凭证会写到 <code class="doc-code">~/.config/anotify/credentials.json</code>，后续上报事件与代建 Key 都用它。
     step2:
-      title: 任务结束时上报
-      desc: 在 Agent 结束事件（如 pi 的 <code class="doc-code">agent_settled</code>）或脚本末尾，携带 Key 发 <code class="doc-code">POST /v1/namespaces/{namespace}/events</code>（namespace 换成你的命名空间）。
+      title: 建一个能力
+      desc: 到 <a href="capabilities.html" class="doc-link">能力</a> 页新建一个能力，填好要跑的脚本与参数。
+    step3:
+      title: 登记并上线节点
+      desc: 到 <a href="nodes.html" class="doc-link">节点</a> 页登记一个节点，按提示用令牌安装，等节点状态变为在线。
+    step4:
+      title: 部署能力到节点
+      desc: 打开能力详情页，把当前版本部署到在线的节点；未部署时新任务会一直等待。
+    step5:
+      title: 建源并上报事件
+      desc: 到 <a href="sources.html" class="doc-link">源</a> 页新建一个手动源（示例用 <code class="doc-code">agent</code>）并指向刚部署的能力；再到 <a href="keys.html" class="doc-link">API Keys</a> 页新建一个 <code class="doc-code">notify:send</code> 权限的 Key，立即保存。在 Agent 结束事件（如 pi 的 <code class="doc-code">agent_settled</code>）或脚本末尾，携带 Key 发 <code class="doc-code">POST /v1/namespaces/{namespace}/events</code>（namespace 换成你的命名空间）。
     login:
       title: 也可以用脚本代建 Key
       note: '在本机运行下面的命令并在浏览器里批准，凭证会写到 <code class="doc-code">~/.config/anotify/credentials.json</code>。<code class="doc-code">ANOTIFY_BASE_URL</code> 与命令里的域名都换成你的中枢地址（两处一致）——脚本只从它或第一个位置参数取地址，缺了就退出。'
@@ -3046,7 +3062,7 @@ release:
   loading: 正在读取…
   release_word: 安装
   params_full: 参数摘要
-  copy_digest: 复制完整摘要
+  copy_digest: 复制参数摘要
   copy_install_id: 复制安装 ID
   installed_at: 最近安装
   current_badge: "当前"
@@ -3059,25 +3075,28 @@ release:
   no_objects: 这一份安装还没有装出任何对象。
   receipt: 最近一次安装的回执
   no_receipt: 没有可读的安装回执。
+  receipt_summary: "本次安装：新建 {created} 个对象 · 复用 {reused} 个 · 升级 {upgraded} 个"
+  receipt_details: "详情（原始数据）"
   dependencies: 外部依赖
   no_dependencies: 没有外部依赖。
-  group_current: '第 {n} 组参数'
-  attempts: '装了 {n} 次'
+  group_current: '第 {n} 套参数'
+  attempts: '安装 {n} 次'
   yaml_title: 安装 YAML
   yaml_empty: 这一份安装没有对象可导出。
   yaml_failed: 导出失败
   as_current: 当前生效
   as_installed: 安装时
-  as_no_snapshot: 这一份安装没有留下快照，只能看当前生效的版本。
+  as_no_snapshot: 这一份安装没有留下安装记录，只能看当前生效的版本。
   as_current_gone: "安装已卸载，没有「当前生效」的版本可看。"
   uninstall: 卸载这次安装
-  uninstall_confirm: '卸载安装「{release}」：删掉它装出的能力与源，回执保留。'
+  uninstall_confirm: '卸载安装「{release}」：删掉它装出的能力与源，安装回执保留。'
   uninstalled_done: '已卸载「{release}」'
-  undo_restored: '已按快照恢复「{release}」'
+  uninstalled_no_record: '已卸载「{release}」；没有可恢复的安装记录。'
+  undo_restored: '已从安装记录恢复「{release}」'
   undo_restore_failed: '恢复失败：{msg}'
   uninstalled: 已卸载
-  uninstalled_notice: "这份安装已于 {at} 卸载，对象已删除；下面是安装时的快照。"
-  objects_gone: "对象已删除（安装已于 {at} 卸载）。YAML 的「安装时」可以导出当时的快照。"
+  uninstalled_notice: "这份安装已于 {at} 卸载，对象已删除；下面是安装记录。"
+  objects_gone: "对象已删除（安装已于 {at} 卸载）。YAML 的「安装时」可以导出当时的安装记录。"
   gone_title: 这份安装不存在
   gone_hint: '它从未装过，或所属的预案已被删除。'
   gone_back: 返回预案详情
@@ -3086,19 +3105,18 @@ release:
   missing_back: 返回预案列表
   missing_target: 链接里缺少预案名或安装名。
   invalid_detail: 服务端没有返回有效的安装详情。
-  restore: 按快照重装
-  restore_confirm_title: 按快照重装这次安装
-  restore_confirm_body: "将按快照重建这些能力：{caps}。涉及的源 {sources} 个。"
-  restore_confirm_note: "源也会重建：按快照里的包版本和这次安装的值重新渲染，重建不出来时才会被拒绝（409）。"
-  restore_confirm_ok: 按快照重装
+  restore: 从安装记录恢复
+  restore_confirm_title: 从安装记录恢复这次安装
+  restore_confirm_body: "将从安装记录恢复这些能力：{caps}。涉及的源 {sources} 个。"
+  restore_confirm_note: "源也会恢复：按安装记录里的包版本和这次安装的值重新渲染，恢复不了时才会被拒绝（409）。"
+  restore_confirm_ok: 从安装记录恢复
   restore_list_sep: 、
   restore_more: "…等 {n} 个"
-  restore_no_snapshot: 这次安装没有留下快照，无法按快照重装。
-  restore_already_installed: 这个安装还在生效中，不需要重装。
-  restore_pinned_gone: 快照里的能力版本已被删除，无法重装。
-  restore_pin_missing_source: 这个源无法按快照里的包版本重建，请先建好这个源再重装。
-  restore_conflict: 同名同版本的能力已存在，内容却与快照不同，无法重装。
-
+  restore_no_snapshot: 这次安装没有留下安装记录，无法恢复。
+  restore_already_installed: 这个安装还在生效中，不需要恢复。
+  restore_pinned_gone: 安装记录里的能力版本已被删除，无法恢复。
+  restore_pin_missing_source: 这个源无法按安装记录里的包版本重建，请先建好这个源再恢复。
+  restore_conflict: 同名同版本的能力已存在，内容却与安装记录不同，无法恢复。
 site:
   notfound:
     title: 这个页面不存在

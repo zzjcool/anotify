@@ -273,20 +273,23 @@ index:
       title: "Conecta un Agent (iniciar sesión)"
       desc: "Ejecuta un comando en esta máquina para iniciar sesión; la clave que escribe es la que reporta eventos después."
       state: "Paso 1 · el comando está en «Más formas de conectar», abajo"
-    source:
-      title: "Crea una fuente"
-      desc: "La entrada de eventos: programación, webhook o disparo manual."
     capability:
       title: "Crea una capacidad"
       desc: "Lo que se ejecuta al llegar un evento (script y parámetros)."
     node:
-      title: "Registra un nodo"
-      desc: "Donde se ejecutan de verdad las capacidades; al registrarlo obtienes un token para instalar."
+      title: "Registra un nodo y ponlo en línea"
+      desc: "Donde se ejecutan de verdad las capacidades; instálalo con el token tras registrarlo — el paso termina cuando el nodo está en línea."
+    deploy:
+      title: "Despliega la capacidad en el nodo"
+      desc: "En la página de la capacidad despliega la versión actual en un nodo en línea; hasta entonces las tareas nuevas esperan."
+    source:
+      title: "Crea una fuente"
+      desc: "La entrada de eventos: programación, webhook o disparo manual, apuntando a la capacidad desplegada."
     state_done: "Hecho"
     state_current: "Hazlo ahora"
     state_todo: "Espera al paso anterior"
     state_unknown: "No se pudo comprobar: desconocido"
-    all_done: "Los tres están listos: abre una fuente y pulsa «Ejecutar ahora» para escribir tu primer evento."
+    all_done: "Los cinco pasos están listos: abre una fuente y pulsa «Ejecutar ahora» para escribir tu primer evento. El evento se guarda primero; la tarea se ejecuta cuando la capacidad está desplegada en un nodo en línea."
     all_done_link: "Ir a fuentes →"
   quickstart:
     cta: Conectar nuevo Agent
@@ -304,9 +307,13 @@ index:
 
       1. Ejecuta curl -fsSL {base}/agent-login.sh | ANOTIFY_BASE_URL={base} sh, apruébalo en el navegador y la credencial queda guardada en esta máquina
 
-      2. Crea una fuente Manual llamada agent en sources.html
+      2. Crea una capacidad (script y parámetros) en capabilities.html
 
-      3. Sigue el ejemplo de docs.html#agent para reportar un evento al terminar el Agent
+      3. Registra un nodo en nodes.html e instálalo con el token, luego espera a que esté en línea
+
+      4. Despliega la versión actual de la capacidad en el nodo en línea desde la página de la capacidad
+
+      5. Crea una fuente Manual llamada agent en sources.html apuntando a la capacidad desplegada; luego sigue el ejemplo de docs.html#agent para reportar un evento al terminar el Agent
 
       '
   flow:
@@ -910,7 +917,7 @@ docs:
     note: Devuelve 200 en cuanto el evento se guarda. Un fallo de despacho también devuelve 200 — los eventos no se pierden por un error posterior; puedes reenviarlos luego.
     curl:
       title: ejemplo curl
-      prereq: 'La fuente <code class="doc-code">agent</code> del ejemplo debe existir primero (paso 1 de Conectar Agent); si no, el comando copiado devuelve 404 source not found.'
+      prereq: 'La fuente <code class="doc-code">agent</code> del ejemplo debe existir primero (paso 5 de Conectar Agent); si no, el comando copiado devuelve 404 source not found.'
   node:
     intro: 'Los nodos ejecutan código. Se conectan al hub, declaran qué capacidades pueden ejecutar y aceptan los frames assign.'
     connect:
@@ -926,13 +933,22 @@ docs:
   your_domain: hub.example.com
   agent:
     title: Conectar Agent
-    intro: 'El escenario principal de Anotify: <b class="doc-em">cuando un Agent termina una tarea, esa finalización entra en el flujo de eventos</b> y se despacha a las capacidades según la tabla descendente de la fuente. La integración son dos pasos: cree una fuente y una Key de reporte, y luego envíe un POST cuando termine la tarea.'
+    intro: 'El escenario principal de Anotify: <b class="doc-em">cuando un Agent termina una tarea, esa finalización entra en el flujo de eventos</b> y se despacha a las capacidades según la tabla descendente de la fuente. La ruta completa tiene cinco pasos: conecta el Agent, crea una capacidad, registra un nodo y ponlo en línea, despliega la capacidad en el nodo, y crea una fuente para reportar eventos; las tareas solo se ejecutan cuando la capacidad está desplegada en un nodo en línea.'
     step1:
-      title: Crear una fuente y una Key de reporte
-      desc: Vaya a <a href="sources.html" class="doc-link">Fuentes</a> y cree una fuente Manual (el ejemplo usa <code class="doc-code">agent</code>); luego vaya a la página <a href="keys.html" class="doc-link">API Keys</a> y cree una Key con permiso <code class="doc-code">notify:send</code>. Guárdela inmediatamente.
+      title: Conecta un Agent (iniciar sesión)
+      desc: Ejecuta el comando de inicio de sesión de abajo en esta máquina y apruébalo en el navegador; la credencial se guarda en <code class="doc-code">~/.config/anotify/credentials.json</code> y se usa para reportar eventos y crear Keys.
     step2:
-      title: Reportar al terminar la tarea
-      desc: En un evento de finalización del Agent (p. ej. <code class="doc-code">agent_settled</code> de pi) o al final del script, incluya la Key y haga <code class="doc-code">POST /v1/namespaces/{namespace}/events</code> (namespace = su espacio de nombres).
+      title: Crea una capacidad
+      desc: Ve a <a href="capabilities.html" class="doc-link">Capacidades</a> y crea una capacidad con el script y los parámetros que se ejecutarán.
+    step3:
+      title: Registra un nodo y ponlo en línea
+      desc: Ve a <a href="nodes.html" class="doc-link">Nodos</a>, registra un nodo, instálalo con el token que se muestra y espera a que su estado sea en línea.
+    step4:
+      title: Despliega la capacidad en el nodo
+      desc: Abre la página de detalle de la capacidad y despliega la versión actual en un nodo en línea; las tareas nuevas esperan hasta que esté desplegada.
+    step5:
+      title: Crea una fuente y reporta eventos
+      desc: Ve a <a href="sources.html" class="doc-link">Fuentes</a> y crea una fuente Manual (el ejemplo usa <code class="doc-code">agent</code>) apuntando a la capacidad desplegada; luego ve a la página <a href="keys.html" class="doc-link">API Keys</a> y crea una Key con permiso <code class="doc-code">notify:send</code>. Guárdala inmediatamente. En un evento de finalización del Agent (p. ej. <code class="doc-code">agent_settled</code> de pi) o al final del script, incluye la Key y haz <code class="doc-code">POST /v1/namespaces/{namespace}/events</code> (namespace = su espacio de nombres).
     login:
       title: O deja que el script cree la Key
       note: 'Ejecuta el comando en tu máquina y apruébalo en el navegador; la credencial se guarda en <code class="doc-code">~/.config/anotify/credentials.json</code>. Cambia <code class="doc-code">ANOTIFY_BASE_URL</code> y el dominio del comando por la dirección de tu hub (deben coincidir): el script toma la dirección de esa variable o de su primer argumento posicional, y sin ella termina.'
@@ -3044,8 +3060,8 @@ release:
   back: Volver al playbook
   loading: Cargando…
   release_word: instalación
-  params_full: Parámetros
-  copy_digest: Copiar parámetros completos
+  params_full: Resumen de parámetros
+  copy_digest: Copiar resumen de parámetros
   copy_install_id: Copiar ID de instalación
   installed_at: Última instalación
   current_badge: "Actual"
@@ -3058,25 +3074,28 @@ release:
   no_objects: Esta instalación todavía no instaló ningún objeto.
   receipt: Último recibo de instalación
   no_receipt: No hay recibo de instalación para mostrar.
+  receipt_summary: "Esta instalación: {created} objetos nuevos · {reused} reutilizados · {upgraded} actualizados"
+  receipt_details: "Detalles (datos sin procesar)"
   dependencies: Dependencias
   no_dependencies: Sin dependencias externas.
   group_current: 'Conjunto de parámetros {n}'
-  attempts: 'instalada {n} veces'
+  attempts: 'Instalada {n} veces'
   yaml_title: YAML de la instalación
   yaml_empty: Esta instalación no tiene objetos para exportar.
   yaml_failed: La exportación falló
   as_current: Vigente
   as_installed: Al instalar
-  as_no_snapshot: Esta instalación no guardó una instantánea, así que solo se muestra la versión vigente.
+  as_no_snapshot: Esta instalación no guardó un registro de instalación, así que solo se muestra la versión vigente.
   as_current_gone: "La instalación está desinstalada, así que no hay una versión vigente que mostrar."
   uninstall: Desinstalar esta instalación
-  uninstall_confirm: 'Desinstalar «{release}»: elimina las capacidades y fuentes que instaló; los recibos se conservan.'
+  uninstall_confirm: 'Desinstalar «{release}»: elimina las capacidades y fuentes que instaló; el recibo de instalación se conserva.'
   uninstalled_done: 'Desinstalado «{release}»'
-  undo_restored: '«{release}» restaurado desde su instantánea'
+  uninstalled_no_record: 'Desinstalado «{release}»; no hay ningún registro de instalación para restaurar.'
+  undo_restored: '«{release}» restaurado desde su registro de instalación'
   undo_restore_failed: 'No se pudo restaurar: {msg}'
   uninstalled: Desinstalada
-  uninstalled_notice: "Esta instalación se desinstaló el {at}; sus objetos ya no están y lo que sigue es la instantánea tomada al instalar."
-  objects_gone: "Los objetos ya no están (la instalación se desinstaló el {at}). La vista «Al instalar» de YAML exporta la instantánea de entonces."
+  uninstalled_notice: "Esta instalación se desinstaló el {at}; sus objetos ya no están y lo que sigue es su registro de instalación."
+  objects_gone: "Los objetos ya no están (la instalación se desinstaló el {at}). La vista «Al instalar» de YAML exporta el registro de instalación de entonces."
   gone_title: Esta instalación no existe
   gone_hint: 'Nunca se instaló, o su playbook se ha eliminado.'
   gone_back: Volver al playbook
@@ -3085,19 +3104,18 @@ release:
   missing_back: Volver a playbooks
   missing_target: Al enlace le falta el nombre del playbook o de la instalación.
   invalid_detail: El servidor no devolvió un detalle de instalación válido.
-  restore: Restaurar desde instantánea
-  restore_confirm_title: Restaurar esta instalación desde su instantánea
-  restore_confirm_body: "Se reconstruirán estas capacidades desde la instantánea: {caps}. Fuentes implicadas: {sources}."
-  restore_confirm_note: "Las fuentes también se reconstruyen: se vuelven a renderizar con la versión del paquete en la instantánea y los valores de esta instalación, y la restauración solo se rechaza (409) cuando eso no es posible."
-  restore_confirm_ok: Restaurar desde instantánea
+  restore: Restaurar desde el registro de instalación
+  restore_confirm_title: Restaurar esta instalación desde su registro de instalación
+  restore_confirm_body: "Se reconstruirán estas capacidades desde el registro de instalación: {caps}. Fuentes implicadas: {sources}."
+  restore_confirm_note: "Las fuentes también se reconstruyen: se vuelven a renderizar con la versión del paquete en el registro de instalación y los valores de esta instalación, y la restauración solo se rechaza (409) cuando eso no es posible."
+  restore_confirm_ok: Restaurar desde el registro de instalación
   restore_list_sep: ", "
   restore_more: "…{n} en total"
-  restore_no_snapshot: Esta instalación no dejó instantánea, así que no se puede restaurar desde ella.
+  restore_no_snapshot: Esta instalación no dejó registro de instalación, así que no se puede restaurar.
   restore_already_installed: Esta instalación sigue vigente, así que no hace falta restaurar.
-  restore_pinned_gone: Se eliminó una versión de capacidad de la instantánea, así que no se puede restaurar.
-  restore_pin_missing_source: Esta fuente no se puede reconstruir con la versión del paquete en la instantánea; cree la fuente y vuelva a restaurar.
-  restore_conflict: Ya existe una capacidad con el mismo nombre y versión pero con otro contenido, así que no se puede restaurar.
-
+  restore_pinned_gone: Se eliminó una versión de capacidad del registro de instalación, así que no se puede restaurar.
+  restore_pin_missing_source: Esta fuente no se puede reconstruir con la versión del paquete en el registro de instalación; cree la fuente y vuelva a restaurar.
+  restore_conflict: Ya existe una capacidad con el mismo nombre y versión pero con contenido distinto del registro de instalación, así que no se puede restaurar.
 site:
   notfound:
     title: Esta página no existe

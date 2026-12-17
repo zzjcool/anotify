@@ -273,20 +273,23 @@ index:
       title: "Connect an Agent (sign in)"
       desc: "Run one command on this machine to sign in; the key it writes is what reports events later."
       state: "Step 1 · the command is under “More ways to connect” below"
-    source:
-      title: "Create a source"
-      desc: "The entry point for events: schedule, webhook or manual trigger."
     capability:
       title: "Create a capability"
       desc: "What runs when an event arrives (script and parameters)."
     node:
-      title: "Register a node"
-      desc: "Where capabilities actually run; registering gives you a token to install with."
+      title: "Register a node and bring it online"
+      desc: "Where capabilities actually run; install with the token after registering — this step is done once the node is online."
+    deploy:
+      title: "Deploy the capability to the node"
+      desc: "Deploy the current version to an online node from the capability page; new tasks wait until it is deployed."
+    source:
+      title: "Create a source"
+      desc: "The entry point for events: schedule, webhook or manual trigger, pointing at the deployed capability."
     state_done: "Done"
     state_current: "Do this now"
     state_todo: "Waiting for the previous step"
     state_unknown: "Couldn''t check — unknown"
-    all_done: "All three are in place — open a source and hit “Run now” to write your first event."
+    all_done: "All five steps are in place — open a source and hit “Run now” to write your first event. Events are stored first; tasks run only after the capability is deployed to an online node."
     all_done_link: "Go to sources →"
   quickstart:
     cta: Connect a new Agent
@@ -304,9 +307,13 @@ index:
 
       1. Run curl -fsSL {base}/agent-login.sh | ANOTIFY_BASE_URL={base} sh, approve it in the browser when prompted, and the credential is written on this machine
 
-      2. Create a Manual source named agent on sources.html
+      2. Create a capability (script and parameters) on capabilities.html
 
-      3. Follow the example on docs.html#agent to report an event when the Agent finishes
+      3. Register a node on nodes.html and install it with the token, then wait until it is online
+
+      4. Deploy the capability current version to the online node from the capability page
+
+      5. Create a Manual source named agent on sources.html pointing at the deployed capability, then follow the example on docs.html#agent to report an event when the Agent finishes
 
       '
   flow:
@@ -910,7 +917,7 @@ docs:
     note: A 200 is returned as soon as the event is stored. Dispatch failures still return 200 — events are never lost because a downstream step failed; you can replay later.
     curl:
       title: curl example
-      prereq: 'The <code class="doc-code">agent</code> source in the example must exist first (step 1 of Connect Agent); otherwise the copied command returns 404 source not found.'
+      prereq: 'The <code class="doc-code">agent</code> source in the example must exist first (step 5 of Connect Agent); otherwise the copied command returns 404 source not found.'
   node:
     intro: 'Nodes run code. A node connects to the hub, declares which capabilities it can run, then takes assign frames.'
     connect:
@@ -926,13 +933,22 @@ docs:
   your_domain: hub.example.com
   agent:
     title: Connect Agent
-    intro: 'Anotify''s core scenario: <b class="doc-em">when an Agent finishes a task, that completion becomes an event in the event stream</b>, dispatched to capabilities along the source''s downstream table. Setup is two steps — create a source and a reporting Key, then send a POST request when the task ends.'
+    intro: 'Anotify''s core scenario: <b class="doc-em">when an Agent finishes a task, that completion becomes an event in the event stream</b>, dispatched to capabilities along the source''s downstream table. The full path has five steps — connect the Agent, create a capability, register and bring a node online, deploy the capability to the node, and create a source to report events; tasks run only after the capability is deployed to an online node.'
     step1:
-      title: Create a source and a reporting Key
-      desc: Go to <a href="sources.html" class="doc-link">Sources</a> and create a Manual source (the example uses <code class="doc-code">agent</code>); then go to the <a href="keys.html" class="doc-link">API Keys</a> page and create a Key with <code class="doc-code">notify:send</code> scope. Save it immediately.
+      title: Connect an Agent (sign in)
+      desc: Run the login command below on this machine and approve it in the browser; the credential is written to <code class="doc-code">~/.config/anotify/credentials.json</code> and is used for reporting events and for creating Keys.
     step2:
-      title: Report when the task ends
-      desc: On an Agent completion event (e.g. pi's <code class="doc-code">agent_settled</code>) or at the end of a script, include the Key and <code class="doc-code">POST /v1/namespaces/{namespace}/events</code> (namespace = your namespace).
+      title: Create a capability
+      desc: Go to <a href="capabilities.html" class="doc-link">Capabilities</a> and create a capability with the script and parameters to run.
+    step3:
+      title: Register a node and bring it online
+      desc: Go to <a href="nodes.html" class="doc-link">Nodes</a>, register a node, install it with the token shown, and wait until its status is online.
+    step4:
+      title: Deploy the capability to the node
+      desc: Open the capability detail page and deploy the current version to an online node; new tasks wait until it is deployed.
+    step5:
+      title: Create a source and report events
+      desc: Go to <a href="sources.html" class="doc-link">Sources</a> and create a Manual source (the example uses <code class="doc-code">agent</code>) pointing at the deployed capability; then go to the <a href="keys.html" class="doc-link">API Keys</a> page and create a Key with <code class="doc-code">notify:send</code> scope. Save it immediately. On an Agent completion event (e.g. pi''s <code class="doc-code">agent_settled</code>) or at the end of a script, include the Key and <code class="doc-code">POST /v1/namespaces/{namespace}/events</code> (namespace = your namespace).
     login:
       title: Or let the script create the Key
       note: 'Run the command below on your machine and approve it in the browser; the credential is written to <code class="doc-code">~/.config/anotify/credentials.json</code>. Replace <code class="doc-code">ANOTIFY_BASE_URL</code> and the domain in the command with your hub URL (both must match) — the script takes the address from that variable or its first positional argument and exits without one.'
@@ -3044,9 +3060,9 @@ release:
   back: Back to playbook
   loading: Loading…
   release_word: installation
-  params_full: Params
-  copy_digest: Copy full params
-  copy_install_id: Copy install ID
+  params_full: Parameter summary
+  copy_digest: Copy parameter summary
+  copy_install_id: Copy installation ID
   installed_at: Last installed
   current_badge: "Current"
   installed_version: "Installed version v{n}"
@@ -3058,25 +3074,28 @@ release:
   no_objects: This installation has not installed any objects yet.
   receipt: Latest install receipt
   no_receipt: No install receipt to show.
+  receipt_summary: "This install: {created} new objects · {reused} reused · {upgraded} upgraded"
+  receipt_details: "Details (raw data)"
   dependencies: Dependencies
   no_dependencies: No external dependencies.
-  group_current: 'Param set {n}'
-  attempts: 'installed {n} times'
+  group_current: 'Parameter set {n}'
+  attempts: 'Installed {n} times'
   yaml_title: Installation YAML
   yaml_empty: This installation has no objects to export.
   yaml_failed: Export failed
   as_current: Current
   as_installed: At install
-  as_no_snapshot: This install kept no snapshot, so only the version in effect now can be shown.
+  as_no_snapshot: This install kept no installation record, so only the version in effect now can be shown.
   as_current_gone: "The installation is uninstalled, so there is no version in effect to show."
   uninstall: Uninstall this installation
-  uninstall_confirm: 'Uninstall “{release}”: delete the capabilities and sources it installed; receipts are kept.'
+  uninstall_confirm: 'Uninstall “{release}”: delete the capabilities and sources it installed; the installation receipt is kept.'
   uninstalled_done: 'Uninstalled “{release}”'
-  undo_restored: 'Restored “{release}” from its snapshot'
+  uninstalled_no_record: 'Uninstalled “{release}”; there is no installation record to restore from.'
+  undo_restored: 'Restored “{release}” from its installation record'
   undo_restore_failed: 'Restore failed: {msg}'
   uninstalled: Uninstalled
-  uninstalled_notice: "This installation was uninstalled at {at}; its objects are gone, and what follows is the snapshot taken at install time."
-  objects_gone: 'Objects are gone (this installation was uninstalled at {at}). The “At install” view of YAML exports the snapshot from that time.'
+  uninstalled_notice: "This installation was uninstalled at {at}; its objects are gone, and what follows is its installation record."
+  objects_gone: 'Objects are gone (this installation was uninstalled at {at}). The “At install” view of YAML exports the installation record from that time.'
   gone_title: This installation does not exist
   gone_hint: 'It was never installed, or its playbook has been deleted.'
   gone_back: Back to playbook
@@ -3085,19 +3104,18 @@ release:
   missing_back: Back to playbooks
   missing_target: The link is missing the playbook or installation name.
   invalid_detail: The server did not return a valid installation detail.
-  restore: Restore from snapshot
-  restore_confirm_title: Restore this installation from its snapshot
-  restore_confirm_body: "Rebuild these capabilities from the snapshot: {caps}. Sources involved: {sources}."
-  restore_confirm_note: "Sources are rebuilt too: they are re-rendered from the snapshot package version and the values of this install, and the restore is rejected (409) only when that is not possible."
-  restore_confirm_ok: Restore from snapshot
+  restore: Restore from installation record
+  restore_confirm_title: Restore this installation from its installation record
+  restore_confirm_body: "Rebuild these capabilities from the installation record: {caps}. Sources involved: {sources}."
+  restore_confirm_note: "Sources are rebuilt too: they are re-rendered from the package version in the installation record and the values of this install, and the restore is rejected (409) only when that is not possible."
+  restore_confirm_ok: Restore from installation record
   restore_list_sep: ", "
   restore_more: "…and {n} in total"
-  restore_no_snapshot: This install left no snapshot, so it cannot be restored from one.
+  restore_no_snapshot: This install left no installation record, so it cannot be restored.
   restore_already_installed: This installation is still in effect, so no restore is needed.
-  restore_pinned_gone: A capability version from the snapshot has been deleted, so the restore cannot proceed.
-  restore_pin_missing_source: This source cannot be rebuilt from the snapshot package version; create the source first, then restore.
-  restore_conflict: A capability with the same name and version already exists with different content, so the restore cannot proceed.
-
+  restore_pinned_gone: A capability version from the installation record has been deleted, so the restore cannot proceed.
+  restore_pin_missing_source: This source cannot be rebuilt from the package version in the installation record; create the source first, then restore.
+  restore_conflict: A capability with the same name and version already exists but its content differs from the installation record, so the restore cannot proceed.
 site:
   notfound:
     title: This page doesn't exist
