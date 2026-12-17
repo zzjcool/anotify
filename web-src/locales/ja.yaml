@@ -1576,6 +1576,10 @@ code:
     applied: 配備済み
     pending: 配備中
     failed: 配備失敗
+  source_health:
+    ok: 正常
+    blocked: ブロック
+    disabled: 無効
 prune:
   no_target: 'ソースにターゲットがない'
   event_schema: 'イベントのペイロードがソースの宣言した契約に適合していません'
@@ -2052,7 +2056,6 @@ sources:
     last_fire: "最終実行"
     next_fire: "次回実行"
     last_error: "最終エラー"
-    installed: 'インストール元'
     config: "設定と状態"
     edges: "読み取り専用の対象参照"
     graph: "下流の構成図"
@@ -2772,7 +2775,6 @@ source_detail:
   resolved_yes: 'targets 解決済み'
   resolved_no: 'targets 未解決'
   created: '作成日時'
-  updated: '更新日時'
   last_poll: '最終ポーリング'
   consecutive_failures: '連続失敗'
   poll_config: 'ポーリング設定'

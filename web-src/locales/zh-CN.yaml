@@ -1577,6 +1577,10 @@ code:
     applied: 已部署
     pending: 部署中
     failed: 部署失败
+  source_health:
+    ok: 正常
+    blocked: 受阻
+    disabled: 已停用
 prune:
   no_target: 源没有目标
   event_schema: 事件载荷不符合源声明的载荷契约
@@ -2053,7 +2057,6 @@ sources:
     last_fire: "最近触发时间"
     next_fire: "下次触发时间"
     last_error: "最近错误"
-    installed: '安装来源'
     config: "配置与状态"
     edges: "只读的目标能力引用"
     graph: "下游配置图"
@@ -2773,7 +2776,6 @@ source_detail:
   resolved_yes: 'targets 已解析'
   resolved_no: 'targets 未解析'
   created: '创建时间'
-  updated: '更新时间'
   last_poll: '最近轮询'
   consecutive_failures: '连续失败'
   poll_config: '拉取配置'
