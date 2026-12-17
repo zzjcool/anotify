@@ -2609,6 +2609,12 @@ pb:
     yaml_empty: "该安装没有可展示的对象"
     yaml_load_failed: "YAML 载入失败"
     raw_missing: '缺少原始模板文件（需包含 playbook.yaml）；不能用摘要保存模板。'
+    file_map_invalid: "完整文件集必须是路径到原文的 JSON 对象。"
+    file_map_values: "完整文件集里的每个文件内容都必须是字符串。"
+    playbook_yaml_required: "文件集中缺少 playbook.yaml。"
+    playbook_yaml_empty: "playbook.yaml 不能为空。"
+    import_file_missing: "请选择要导入的完整文件集 JSON 文件。"
+    import_file_read_failed: "读取所选文件失败，请重新选择后再试。"
     missing_id: "缺少预案 slug。"
     invalid_path: "文件路径无效或已存在；请使用预案内相对路径。"
     entry_required: "playbook.yaml 是唯一入口，不能移除。"

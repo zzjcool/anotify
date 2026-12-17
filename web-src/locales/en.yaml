@@ -2608,6 +2608,12 @@ pb:
     yaml_empty: "This installation has no objects to show"
     yaml_load_failed: "Failed to load YAML"
     raw_missing: 'Raw template files (including playbook.yaml) are missing; a summary cannot be saved as a template.'
+    file_map_invalid: "The file map must be a JSON object mapping paths to raw text."
+    file_map_values: "Every file value in the map must be a string."
+    playbook_yaml_required: "The file map is missing playbook.yaml."
+    playbook_yaml_empty: "playbook.yaml must not be empty."
+    import_file_missing: "Choose a complete file-map JSON file to import."
+    import_file_read_failed: "Could not read the selected file; choose it again and retry."
     missing_id: "Missing playbook slug."
     invalid_path: "Invalid or duplicate file path; use a relative playbook path."
     entry_required: "playbook.yaml is the required entry and cannot be removed."

@@ -304,10 +304,13 @@
         : String(error == null ? "" : error);
     }
     const fieldHints = new Map();
+    let fieldHintSeq = 0;
     function clearFieldHint(control, host) {
       if (control && fieldHints.has(control)) {
         const old = fieldHints.get(control);
         if (old && typeof old.remove === "function") old.remove();
+        const oldId = old && (typeof old.getAttribute === "function" ? old.getAttribute("id") : old.id);
+        if (oldId && typeof control.getAttribute === "function" && control.getAttribute("aria-describedby") === oldId) control.removeAttribute("aria-describedby");
         fieldHints.delete(control);
       }
       if (control) {
@@ -323,20 +326,38 @@
     function showFieldHint(control, message, host) {
       clearFieldHint(control, host);
       const hint = localHintNode(message);
-      let attached = false;
-      if (control && typeof control.closest === "function") {
-        const field = control.closest(".field");
-        if (field && typeof field.append === "function") { field.append(hint); attached = true; }
-      }
-      if (!attached && control && typeof control.after === "function") { control.after(hint); attached = true; }
-      if (!attached && host && typeof host.append === "function") host.append(hint);
-      else if (!attached && host && typeof host.appendChild === "function") host.appendChild(hint);
+      const hintId = "pb-field-error-" + (++fieldHintSeq);
+      hint.setAttribute("id", hintId);
+      if (host && typeof host.append === "function") host.append(hint);
+      else if (host && typeof host.appendChild === "function") host.appendChild(hint);
       if (control) {
         control.classList.add("is-invalid");
         control.setAttribute("aria-invalid", "true");
+        control.setAttribute("aria-describedby", hintId);
         fieldHints.set(control, hint);
       }
       return hint;
+    }
+    function clearTemplateHints() {
+      clearFieldHint($("pb-new-path"), $("pb-template-state"));
+      clearFieldHint($("pb-file-path"), $("pb-template-state"));
+      clearFieldHint($("pb-import-map"), $("pb-template-state"));
+    }
+    function showTemplateHint(control, message) {
+      clearTemplateHints();
+      $("pb-template-state").replaceChildren();
+      showFieldHint(control, message, $("pb-template-state"));
+    }
+    function validateFilesMap(files) {
+      if (!files || typeof files !== "object" || Array.isArray(files)) throw localError(t("pb.v4.file_map_invalid", "完整文件集必须是路径到原文的 JSON 对象。"));
+      if (Object.values(files).some(v => typeof v !== "string")) throw localError(t("pb.v4.file_map_values", "完整文件集里的每个文件内容都必须是字符串。"));
+      if (!Object.prototype.hasOwnProperty.call(files, "playbook.yaml")) throw localError(t("pb.v4.playbook_yaml_required", "文件集中缺少 playbook.yaml。"));
+      if (!files["playbook.yaml"].trim()) throw localError(t("pb.v4.playbook_yaml_empty", "playbook.yaml 不能为空。"));
+      return files;
+    }
+    function localPlaybook(res) {
+      try { return model.playbook(res); }
+      catch (error) { throw localError(errorMessage(error)); }
     }
     const params = new URLSearchParams(location.search);
     const name = params.get("id") || "";
@@ -484,7 +505,7 @@
         if (input.tagName === "INPUT" && sub.type === "integer") input.step = "1";
         wrap.append(label, input, el("p", "field-hint", sub.description || sub.type || ""));
         $("pb-values").append(wrap); fields.push({ parts, sub, input, wrap });
-        input.addEventListener("input", () => { jsonValues = null; });
+        input.addEventListener("input", () => { jsonValues = null; clearFieldHint(input, wrap); });
       };
       if (schema.properties) for (const [key, sub] of Object.entries(schema.properties)) walk(sub, [key], (schema.required || []).includes(key));
       $("pb-schema-state").replaceChildren(el("p", "field-hint", t("pb.v4.schema_loaded")));
@@ -1043,18 +1064,18 @@
       }
       finally { loading = false; $("btn-rescan").disabled = false; $("pb-summary").removeAttribute("aria-busy"); }
     }
-    $("pb-file-path").addEventListener("change", () => { const next = $("pb-file-path").value; rememberFile(); filePicker(next); });
+    $("pb-new-path").addEventListener("input", () => clearFieldHint($("pb-new-path"), $("pb-template-state")));
+    $("pb-file-path").addEventListener("change", () => { const next = $("pb-file-path").value; clearFieldHint($("pb-file-path"), $("pb-template-state")); rememberFile(); filePicker(next); });
     $("pb-add-file").addEventListener("click", () => {
       rememberFile(); const key = $("pb-new-path").value.trim();
-      clearFieldHint($("pb-new-path"), $("pb-template-state"));
-      clearFieldHint($("pb-file-path"), $("pb-template-state"));
-      if (!key || key.startsWith("/") || key.split("/").some(p => p === ".." || !p) || key in draft) { showFieldHint($("pb-new-path"), t("pb.v4.invalid_path"), $("pb-template-state")); return; }
+      clearTemplateHints();
+      if (!key || key.startsWith("/") || key.split("/").some(p => p === ".." || !p) || key in draft) { showTemplateHint($("pb-new-path"), t("pb.v4.invalid_path")); return; }
       draft[key] = ""; filePicker(key); $("pb-new-path").value = "";
+      $("pb-template-state").replaceChildren();
     });
     $("pb-remove-file").addEventListener("click", async () => {
-      clearFieldHint($("pb-new-path"), $("pb-template-state"));
-      clearFieldHint($("pb-file-path"), $("pb-template-state"));
-      if (filePath === "playbook.yaml") { showFieldHint($("pb-file-path"), t("pb.v4.entry_required"), $("pb-template-state")); return; }
+      clearTemplateHints();
+      if (filePath === "playbook.yaml") { showTemplateHint($("pb-file-path"), t("pb.v4.entry_required")); return; }
       /* #378：删草稿里的文件是纯本地动作，「撤销」也就纯本地：删前留一份值，撤销时放回 draft。 */
       // 这一步之后会弹「已删除 · 撤销」条，所以弹层如实说「5 秒内可以撤销」。
       if (!(await confirmDanger({ body: t("pb.v4.remove_confirm", { path: filePath }), undo: true }))) return;
@@ -1062,6 +1083,7 @@
       const removedPath = filePath;
       const removed = draft[removedPath];
       delete draft[removedPath]; filePicker();
+      $("pb-template-state").replaceChildren();
       undoBar({
         message: t("common.undo.deleted", { name: removedPath }, "已删除「{name}」"),
         onUndo: () => { draft[removedPath] = removed; filePicker(removedPath); },
@@ -1083,15 +1105,21 @@
     $("pb-import-map").addEventListener("change", async event => {
       const control = event && event.target ? event.target : $("pb-import-map");
       reflectImport(control);
-      clearFieldHint(control, $("pb-template-state"));
+      clearTemplateHints();
       try {
+        const file = control.files && control.files[0];
+        if (!file) throw localError(t("pb.v4.import_file_missing", "请选择要导入的完整文件集 JSON 文件。"));
+        let text;
+        try { text = await file.text(); }
+        catch (e) { throw localError(t("pb.v4.import_file_read_failed", "读取所选文件失败，请重新选择后再试。")); }
         let files;
-        try { files = JSON.parse(await control.files[0].text()); }
+        try { files = JSON.parse(text); }
         catch (e) { throw localError(t("common.invalid_json", { msg: e.message }, "不是合法 JSON：{msg}")); }
-        if (!files || Array.isArray(files) || Object.values(files).some(v => typeof v !== "string") || !files["playbook.yaml"]) throw localError(t("pb.v4.raw_missing"));
+        validateFilesMap(files);
         if (!(await confirmDanger({ body: t("pb.v4.replace_draft") }))) return;
         draft = files; filePicker("playbook.yaml");
-      } catch (error) { showFieldHint(control, errorMessage(error), $("pb-template-state")); }
+        $("pb-template-state").replaceChildren();
+      } catch (error) { showTemplateHint(control, errorMessage(error)); }
     });
     $("pb-save-template").addEventListener("click", async () => {
       rememberFile(); $("pb-save-template").disabled = true;
@@ -1100,7 +1128,7 @@
         resource = await api(path(), { method: "PUT", body: JSON.stringify(body) });
         templateRV = resource.metadata.resourceVersion; checkup(); filePicker(filePath); markDraftClean();
         // Form schema is from the newly stored manifest, never a duplicate spec.values.
-        valuesForm(model.playbook({ ...resource, spec: { files: draft } }).valuesSchema);
+        valuesForm(localPlaybook({ ...resource, spec: { files: draft } }).valuesSchema);
         $("pb-template-state").textContent = t("pb.v4.template_saved");
       } catch (error) {
         if (errorFacts(error).kind === "local") {
@@ -1119,6 +1147,10 @@
         else $("pb-template-state").replaceChildren(loadErrorNode(error));
       }
     });
+    $("pb-values-json").addEventListener("input", () => {
+      jsonValues = null;
+      clearFieldHint($("pb-values-json"), $("pb-schema-state"));
+    });
     $("pb-use-json").addEventListener("click", () => {
       const control = $("pb-values-json");
       clearFieldHint(control, $("pb-schema-state"));
@@ -1129,6 +1161,7 @@
         if (!value || typeof value !== "object" || Array.isArray(value)) throw localError(t("pb.v4.values_object"));
         jsonValues = value; $("pb-schema-state").textContent = t("pb.v4.json_selected");
       } catch (error) {
+        jsonValues = null;
         $("pb-schema-state").replaceChildren();
         showFieldHint(control, errorMessage(error), $("pb-schema-state"));
       }

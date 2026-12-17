@@ -2608,6 +2608,12 @@ pb:
     yaml_empty: "このインストールに表示できるオブジェクトはありません"
     yaml_load_failed: "YAML の読み込みに失敗しました"
     raw_missing: '元のテンプレートファイル（playbook.yaml を含む）がありません。要約をテンプレートとして保存できません。'
+    file_map_invalid: "完全なファイルセットはパスから原文への JSON オブジェクトである必要があります。"
+    file_map_values: "ファイルセット内の各ファイル内容は文字列である必要があります。"
+    playbook_yaml_required: "ファイルセットに playbook.yaml がありません。"
+    playbook_yaml_empty: "playbook.yaml は空にできません。"
+    import_file_missing: "インポートする完全なファイルセットの JSON ファイルを選択してください。"
+    import_file_read_failed: "選択したファイルを読み込めませんでした。もう一度選択してください。"
     missing_id: "プレイブック slug がありません。"
     invalid_path: "無効または重複したパス。プレイブック内の相対パスを使用してください。"
     entry_required: "playbook.yaml は必須入口で削除できません。"

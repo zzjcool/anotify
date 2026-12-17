@@ -430,6 +430,15 @@
       $("pb-import-result").replaceChildren();
       clearImportMarks();
     }
+    function clearImportError() {
+      const host = $("pb-import-result");
+      if (host && host.children) {
+        for (const child of [...host.children]) {
+          if (child.classList && child.classList.contains("field-error") && typeof host.removeChild === "function") host.removeChild(child);
+        }
+      }
+      clearImportMarks();
+    }
     function showImportLocalError(error, field) {
       $("pb-import-result").replaceChildren(fieldErrorNode(errorMessage(error)));
       clearImportMarks();
@@ -441,6 +450,13 @@
     function parseLocalJson(text) {
       try { return JSON.parse(text); }
       catch (e) { throw localError(t("common.invalid_json", { msg: e.message }, "不是合法 JSON：{msg}")); }
+    }
+    function validateFilesMap(files) {
+      if (!files || typeof files !== "object" || Array.isArray(files)) throw localError(t("pb.v4.file_map_invalid", "完整文件集必须是路径到原文的 JSON 对象。"));
+      if (Object.values(files).some(v => typeof v !== "string")) throw localError(t("pb.v4.file_map_values", "完整文件集里的每个文件内容都必须是字符串。"));
+      if (!Object.prototype.hasOwnProperty.call(files, "playbook.yaml")) throw localError(t("pb.v4.playbook_yaml_required", "文件集中缺少 playbook.yaml。"));
+      if (!files["playbook.yaml"].trim()) throw localError(t("pb.v4.playbook_yaml_empty", "playbook.yaml 不能为空。"));
+      return files;
     }
 
     /* condition 的本地化短名：type 是封闭集合（playbook.plan 的四条派生条件），
@@ -673,8 +689,7 @@
           let path = directory ? file.webkitRelativePath.split("/").slice(1).join("/") : file.name;
           // A whole exported map is also a self-contained import, not a second manifest.
           if (!directory && input.files.length === 1 && file.name.endsWith(".json")) {
-            const parsed = parseLocalJson(await file.text());
-            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || Object.values(parsed).some(v => typeof v !== "string") || !parsed["playbook.yaml"]) throw localError(t("pb.v4.raw_missing"));
+            const parsed = validateFilesMap(parseLocalJson(await file.text()));
             $("pb-input-files").value = JSON.stringify(parsed, null, 2);
             $("pb-input-name").value = model.playbook.parseDocument(parsed["playbook.yaml"]).metadata.name;
             return;
@@ -696,9 +711,11 @@
     }
     $("pb-upload-files").addEventListener("change", () => upload($("pb-upload-files"), false));
     $("pb-upload-directory").addEventListener("change", () => upload($("pb-upload-directory"), true));
+    for (const id of ["pb-input-files", "pb-input-source", "pb-input-name"]) $(id).addEventListener("input", clearImportError);
     $("pb-input-kind").addEventListener("change", () => {
       const files = $("pb-input-kind").value === "files";
       $("pb-files-input").hidden = !files; $("pb-source-input").hidden = files;
+      clearImportError();
     });
     $("pb-import-form").addEventListener("submit", async event => {
       event.preventDefault(); $("pb-create").disabled = true;
@@ -709,8 +726,7 @@
         const name = $("pb-input-name").value.trim();
         let spec;
         if ($("pb-input-kind").value === "files") {
-          const files = parseLocalJson($("pb-input-files").value);
-          if (!files || typeof files !== "object" || Array.isArray(files) || Object.values(files).some(v => typeof v !== "string") || !files["playbook.yaml"]) throw localError(t("pb.v4.raw_missing"));
+          const files = validateFilesMap(parseLocalJson($("pb-input-files").value));
           spec = { files };
         } else {
           spec = { source: $("pb-input-source").value.trim() };

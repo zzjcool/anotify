@@ -4056,6 +4056,7 @@
 	function localError(message) {
 		const err = new Error(message == null ? "" : String(message));
 		err.local = true;
+		err.reason = "local";
 		return err;
 	}
 
@@ -4071,13 +4072,13 @@
 	function errorKind(status, message, reason, local) {
 		const s = Number(status) || 0;
 		for (const kind of ERROR_KINDS) if (kind.match(s, reason)) return kind;
+		if (!s && local) return ERROR_KINDS.find((k) => k.id === "local");
 		if (
 			!s &&
 			(reason === "Timeout" ||
 				/Failed to fetch|NetworkError|load failed|network error/i.test(message))
 		)
 			return ERROR_KINDS.find((k) => k.id === "offline");
-		if (!s && local) return ERROR_KINDS.find((k) => k.id === "local");
 		return {
 			id: "failed",
 			title: () => t("common.err.title.failed", "请求失败"),
@@ -7048,7 +7049,7 @@
 		let manifest = null;
 		if (isObj(spec.files) && typeof spec.files["playbook.yaml"] === "string") {
 			try { manifest = parsePlaybookDocument(spec.files["playbook.yaml"]); }
-			catch (error) { throw localError(error && error.message != null ? String(error.message) : String(error)); }
+			catch (error) { throw new Error(error && error.message != null ? String(error.message) : String(error)); }
 		}
 		const packageSpec = manifest && isObj(manifest.spec) ? manifest.spec : {};
 		const out = {

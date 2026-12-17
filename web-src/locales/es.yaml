@@ -2608,6 +2608,12 @@ pb:
     yaml_empty: "Esta instalación no tiene objetos que mostrar"
     yaml_load_failed: "No se pudo cargar el YAML"
     raw_missing: 'Faltan los archivos de plantilla originales (incluido playbook.yaml); no se puede guardar el resumen como plantilla.'
+    file_map_invalid: "El conjunto de archivos debe ser un objeto JSON que asigne rutas a texto original."
+    file_map_values: "Cada valor del conjunto de archivos debe ser una cadena de texto."
+    playbook_yaml_required: "Falta playbook.yaml en el conjunto de archivos."
+    playbook_yaml_empty: "playbook.yaml no puede estar vacío."
+    import_file_missing: "Elija un archivo JSON del conjunto completo de archivos para importar."
+    import_file_read_failed: "No se pudo leer el archivo seleccionado; vuelva a elegirlo e inténtelo de nuevo."
     missing_id: "Falta el nombre del playbook."
     invalid_path: "Ruta inválida o duplicada; use una ruta relativa."
     entry_required: "playbook.yaml es la entrada obligatoria y no se puede quitar."
