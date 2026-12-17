@@ -1073,20 +1073,7 @@
           return JSON.parse(text);
         }
 
-        // 登录成功后跳回来源页（?next=xxx）。白名单硬编码映射，不接受任意 URL，防 open redirect。
-        const NEXT_MAP = {
-          "index.html": "index.html",
-          "task.html": "task.html",
-          "message.html": "message.html",
-          "keys.html": "keys.html",
-          "security.html": "security.html",
-          "docs.html": "docs.html",
-          "cli-auth.html": "cli-auth.html",
-          "passkey-enroll.html": "passkey-enroll.html",
-          "events.html": "events.html",
-          "capabilities.html": "capabilities.html",
-          "nodes.html": "nodes.html",
-        };
+        // 登录成功后跳回来源页（?next=xxx）。白名单来自 sitegen 页面清单（window.AnotifyPages），不接受任意 URL，防 open redirect。
         function nextTarget() {
           const n = new URLSearchParams(location.search).get("next") || "";
           // next 形如 "index.html?msg=ntf_xx"：页名走白名单，查询串只允许安全字符
@@ -1094,7 +1081,8 @@
           const q = n.indexOf("?");
           const page = q >= 0 ? n.slice(0, q) : n;
           const qs = q >= 0 ? n.slice(q) : "";
-          const target = NEXT_MAP[page] || "index.html";
+          const known = Array.isArray(window.AnotifyPages) ? window.AnotifyPages : [];
+          const target = known.includes(page) ? page : "index.html";
           return /^[?][\w\-=&%.]*$/.test(qs) ? target + qs : target;
         }
 

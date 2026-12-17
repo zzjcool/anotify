@@ -2792,36 +2792,11 @@
 
 	/**
 	 * loginHref 生成登录页链接（#378）：页名走白名单、查询串只允许安全字符，防 open redirect。
-	 * redirectToLogin 与 401 错误态的「去登录」按钮共用它 —— 两边各自的 whitelist
-	 * 迟早漂移，而 401 的落点关系到「登录后回不回得来」。
 	 */
 	function loginHref() {
-		const PAGES = [
-			"index.html",
-			"task.html",
-			"message.html",
-			"keys.html",
-			"events.html",
-			// trace 页 (#107)：同样是带查询串的深层链接
-			"trace.html",
-			"sources.html",
-			// 源只读详情页：页面私有的深层链接（?namespace=&name=），名称链接从列表页
-			// 整页导航到这里 —— 必须留在白名单里，否则 401 后 next= 会回落到
-			// index.html，把参数丢掉。
-			"source-detail.html",
-			"capabilities.html",
-			// 能力详情页：同样是页面私有的深层链接（?namespace=&name=）。
-			"capability.html",
-			"release.html",
-			"nodes.html",
-			"security.html",
-			"admin.html",
-			"docs.html",
-			"cli-auth.html",
-			"passkey-enroll.html",
-		];
+		const known = Array.isArray(window.AnotifyPages) ? window.AnotifyPages : [];
 		const name = location.pathname.split("/").pop();
-		const page = PAGES.includes(name) ? name : "index.html";
+		const page = known.includes(name) ? name : "index.html";
 		// 保留查询串（如推送深链 ?msg=<id>），登录后仍能跳到目标消息。
 		const qs = /^[?][\w\-=&%.]*$/.test(location.search) ? location.search : "";
 		return "login.html?next=" + encodeURIComponent(page + qs);

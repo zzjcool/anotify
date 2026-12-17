@@ -37,6 +37,30 @@ const VARS_VIEW_SRC = readFileSync(path.join(ROOT, "web/vars-view.js"), "utf8");
 const MOCK_SRC = readFileSync(path.join(ROOT, "web/mock.js"), "utf8");
 const GRAPHS_SRC = readFileSync(path.join(ROOT, "web/graphs.js"), "utf8");
 const FLOGRAPH_SRC = readFileSync(path.join(ROOT, "web/flograph.js"), "utf8");
+const LOGIN_NEXT_PAGES = [
+	"admin.html",
+	"capabilities.html",
+	"capability.html",
+	"cli-auth.html",
+	"docs.html",
+	"events.html",
+	"index.html",
+	"keys.html",
+	"namespace.html",
+	"namespaces.html",
+	"node.html",
+	"nodes.html",
+	"orphans.html",
+	"passkey-enroll.html",
+	"playbook.html",
+	"playbooks.html",
+	"release.html",
+	"security.html",
+	"source-detail.html",
+	"sources.html",
+	"task.html",
+	"trace.html",
+];
 
 /* ------------------------------------------------------------------ *
  * 最小 DOM / 浏览器 stub（够 IIFE 加载与 helper 调用即可）
@@ -304,6 +328,7 @@ function makeSandbox(opts = {}) {
 			}
 		},
 	};
+	if (opts.anotifyPages) sandbox.AnotifyPages = opts.anotifyPages;
 
 	return { sandbox, store, calls, location, hrefWrites: () => hrefWrites };
 }
@@ -807,6 +832,7 @@ test("api 401 保留白名单跳转（行为不变）", async () => {
 	const { A, location } = loadAnotify({
 		fetch: async () => jsonResponse({ message: "unauthorized" }, 401),
 		pathname: "/capabilities.html",
+		anotifyPages: ["capabilities.html"],
 	});
 	A.saveScope({ namespace: "default" });
 	const err = await rejectsWith(A.api("/v1/namespaces/default/capabilities"));
@@ -832,6 +858,7 @@ test("api 并发 401 只跳一次登录页（重复赋值会打断同一个导�
 	const { A, hrefWrites, location } = loadAnotify({
 		fetch: async () => jsonResponse({ message: "unauthorized" }, 401),
 		pathname: "/index.html",
+		anotifyPages: ["index.html"],
 	});
 	A.saveScope({ namespace: "default" });
 	const results = await Promise.allSettled([
@@ -1313,6 +1340,7 @@ test("authed 页 raw 模式不绕开会话门闩：并发 401 只跳一次登录
 	const { A, hrefWrites, location } = loadAnotify({
 		fetch: async () => jsonResponse({ message: "unauthorized" }, 401),
 		pathname: "/keys.html",
+		anotifyPages: LOGIN_NEXT_PAGES,
 	});
 	A.saveScope({ namespace: "default" });
 	const results = await Promise.allSettled([
@@ -10359,8 +10387,8 @@ test('L1 retained exact password login validates known user/hash, preserves raw 
   assert.ok(Mock.state.auth.passwordHash);
 });
 
-async function l1Boot(response, search = '') {
-  const base = makeSandbox({ pathname: '/login.html', search, fetch: async () => {
+async function l1Boot(response, search = '', pages = LOGIN_NEXT_PAGES) {
+  const base = makeSandbox({ pathname: '/login.html', search, anotifyPages: pages, fetch: async () => {
     if (response instanceof Error) throw response;
     if (response === 'bad-json') return { status: 200, text: async () => 'not json', json: async () => { throw new SyntaxError('bad JSON'); } };
     return jsonResponse(response.body, response.status);
@@ -10396,6 +10424,57 @@ test('L1 actual login controller boots only valid canonical200 sessions through 
     const anonymous = await l1Boot(response, '?authenticated=1&username=demo');
     assert.equal(anonymous.location.href, '', 'anonymous/failed probe must not claim login');
   }
+});
+
+test('#1267 登录回跳白名单只来自 window.AnotifyPages：partials 与登录页共用同一份表并保留查询串', async () => {
+  const user = { id: 'usr_mock_demo', username: 'demo', displayName: 'demo', role: 'admin', disabled: false, createdAt: 123 };
+  const deepLinks = [
+    ['admin.html', '?section=users'],
+    ['trace.html', '?traceUID=evt_probe&from=events'],
+    ['sources.html', '?namespace=default&q=probe'],
+    ['source-detail.html', '?namespace=default&name=src_probe'],
+    ['capability.html', '?namespace=default&name=cap_probe'],
+    ['release.html', '?namespace=default&id=pb_probe&release=rel_probe'],
+    ['namespaces.html', '?from=issue-1267'],
+    ['namespace.html', '?name=default&namespace=default'],
+    ['node.html', '?namespace=default&id=node_probe'],
+    ['orphans.html', '?namespace=default&age=600'],
+    ['playbook.html', '?id=issue-fix'],
+    ['playbooks.html', '?q=probe'],
+  ];
+  for (const [page, search] of deepLinks) {
+    const { A, location } = loadAnotify({
+      fetch: async () => jsonResponse({ message: 'unauthorized' }, 401),
+      pathname: '/' + page,
+      search,
+      anotifyPages: LOGIN_NEXT_PAGES,
+    });
+    A.saveScope({ namespace: 'default' });
+    await rejectsWith(A.api('/v1/namespaces/default/playbooks'));
+    assert.equal(location.href, 'login.html?next=' + encodeURIComponent(page + search), 'loginHref ' + page);
+    const run = await l1Boot({ status: 200, body: user }, '?next=' + encodeURIComponent(page + search));
+    assert.equal(run.location.href, page + search, 'nextTarget ' + page);
+  }
+  const removed = await l1Boot({ status: 200, body: user }, '?next=' + encodeURIComponent('message.html?id=tsk_1'));
+  assert.equal(removed.location.href, 'index.html?id=tsk_1');
+  const noList = loadAnotify({
+    fetch: async () => jsonResponse({ message: 'unauthorized' }, 401),
+    pathname: '/playbook.html',
+    search: '?id=issue-fix',
+  });
+  noList.A.saveScope({ namespace: 'default' });
+  await rejectsWith(noList.A.api('/v1/namespaces/default/playbooks'));
+  assert.equal(noList.location.href, 'login.html?next=' + encodeURIComponent('index.html?id=issue-fix'));
+  const noLoginList = await l1Boot({ status: 200, body: user }, '?next=' + encodeURIComponent('playbook.html?id=issue-fix'), null);
+  assert.equal(noLoginList.location.href, 'index.html?id=issue-fix');
+});
+
+test('#1267 partials 与登录页不再各自硬编码页面白名单', () => {
+  assert.equal(/const PAGES = \[/.test(PARTIALS_SRC), false);
+  const loginSrc = readFileSync(path.join(ROOT, 'web-src/pages/login.html'), 'utf8');
+  assert.equal(loginSrc.includes('NEXT_MAP'), false);
+  assert.match(PARTIALS_SRC, /window\.AnotifyPages/);
+  assert.match(loginSrc, /window\.AnotifyPages/);
 });
 
 // F3b2b: last two suites — truthful 384-view registry, retained UX19–23 and
