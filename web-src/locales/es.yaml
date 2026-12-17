@@ -1297,7 +1297,7 @@ caps:
     none: 'El servidor no devolvió condiciones'
     title: '¿Puede ejecutarse?'
     hint:
-      Deployed: 'Al menos un nodo tiene esta versión'
+      Deployed: 'Al menos un nodo tiene la versión actual (otros pueden estar atrasados)'
       DownstreamResolved: 'Todas las capacidades destino a las que emite se resuelven'
       Implemented: 'Script subido y punto de entrada declarado'
       NodesAvailable: 'Al menos un nodo declara poder ejecutarla'
@@ -1331,6 +1331,8 @@ caps:
     banner_body: 'Las fuentes y capacidades anteriores que la referencian por nombre simple siempre resuelven a la última versión: sus tareas nuevas esperarán hasta que se despliegue esta versión.'
     banner_deploy: 'Desplegar v{v}'
     pick_nodes: 'Elegir nodos…'
+    stale_body: 'La versión actual ya está activa en al menos un nodo en línea; los nodos atrasados siguen con la versión anterior. Actualizarlos no afecta a los nodos ya actualizados.'
+    update_failed_body: 'Los nodos atrasados aún no tienen la versión actual. Inténtalo de nuevo.'
   save:
     and_deploy: 'Guardar y desplegar en {n} nodo(s)'
     only: 'Solo guardar (sin desplegar)'
@@ -1485,6 +1487,9 @@ caps:
     missing: 'sin desplegar'
     stale: 'Versión atrasada'
     title: 'Estado en los nodos'
+    rollout: '{updated}/{total} nodos en línea actualizados'
+    rollout_behind: ', {n} atrasados'
+    update_stale: 'Actualizar nodos atrasados'
   observed:
     emits: 'Registro de envíos'
     empty: 'No hay historial conservado (tras la limpieza observed queda vacío; no se inventan fechas)'
@@ -1571,6 +1576,7 @@ caps:
     saved: 'Capacidad {name} guardada'
   verdict:
     ready: 'Puede ejecutarse: se cumplen las cuatro condiciones'
+    ready_behind: 'Puede ejecutarse: {updated}/{total} nodos en línea actualizados, {n} atrasados'
     blocked: 'Aún no puede ejecutarse: {cond} sin cumplir ({reason})'
     disabled: 'Las condiciones se cumplen, pero está desactivada: no se crearán tareas'
     unknown: 'El servidor no devolvió condiciones, así que aún no se puede decidir'
