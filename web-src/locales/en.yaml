@@ -942,6 +942,8 @@ cliauth:
     code_label: 10-character code shown in your terminal
     placeholder: XXXXX-XXXXX
     hint: Valid for 10 minutes · Case-insensitive · No ambiguous characters like 0/O or 1/I
+    login_first: 'No code yet? Run this login command in your terminal first:'
+    already_ran: Already ran the script in your terminal? Enter the code it shows below
     continue: Continue
     busy: Looking up session…
     not_found: No authorization session matches this code. Check it and try again.
@@ -971,11 +973,11 @@ cliauth:
     denied_desc: The terminal will be notified. If this wasn't you, check whether someone is trying to sign in to your account.
     expired_badge: Expired
     expired_title: Session expired
-    expired_desc: Authorization sessions are valid for 10 minutes. Run the login script again in your terminal to get a new link or code.
+    expired_desc: Authorization sessions are valid for 10 minutes. Run the login command below again in your terminal to get a new link or code.
     expired_action: Enter a new code
     notfound_badge: Not found
     notfound_title: Session not found or incorrect code
-    notfound_desc: Check the code shown in your terminal and try again, or re-run the login script.
+    notfound_desc: Check the code shown in your terminal and try again, or run the login command below again.
     notfound_action: Try again
     consumed_badge: Already used
     consumed_title: This session was already authorized

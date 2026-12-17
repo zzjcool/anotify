@@ -8297,6 +8297,79 @@ test('#1121 cli-auth 审批屏的来源时间走共享格式化：本地日期 +
 	assert.ok(host.children.includes('203.0.113.42') && host.children.includes('anotify-cli/1.4.0'), '来源 IP/UA 不能被时刻挤掉');
 });
 
+test('#1273 cli-auth 入口与过期/未找到终态都给出带当前 origin 的可复制登录命令', async () => {
+	const source = readFileSync(path.join(ROOT, 'web-src/pages/cli-auth.html'), 'utf8');
+	const sectionOf = (id) => {
+		const m = new RegExp(`<section id="state-${id}"[\\s\\S]*?<\\/section>`).exec(source);
+		assert.ok(m, `缺少 state-${id} 区块`);
+		return m[0];
+	};
+	const entry = sectionOf('entry');
+	assert.match(entry, /id="entry-login-cmd"/, '入口态必须显示登录命令');
+	assert.match(entry, /id="entry-login-copy"/, '入口态必须提供复制按钮');
+	assert.match(entry, /cliauth\.entry\.login_first/, '入口态要说明命令的用途');
+	assert.match(entry, /cliauth\.entry\.already_ran/, '入口态要给「已在终端运行脚本」的层次');
+	for (const id of ['expired', 'notfound']) {
+		const block = sectionOf(id);
+		assert.match(block, new RegExp(`id="${id}-login-cmd"`), `${id} 终态必须重述登录命令`);
+		assert.match(block, new RegExp(`id="${id}-login-copy"`), `${id} 终态必须提供复制按钮`);
+	}
+	const cmdTemplate = parseLocale(
+		readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'),
+		'zh-CN',
+	).entries.get('index.quickstart.cmd_install')?.value || '';
+	assert.match(cmdTemplate, /\{base\}/, '登录命令模板必须带 {base}');
+	for (const lang of LANGS) {
+		const entries = parseLocale(
+			readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'),
+			lang,
+		).entries;
+		for (const key of ['cliauth.entry.login_first', 'cliauth.entry.already_ran']) {
+			const value = entries.get(key)?.value || '';
+			assert.ok(value.trim().length > 5, `${lang} 缺少 ${key} 文案`);
+		}
+	}
+	const clips = [];
+	const run = await b2Page('cli-auth', '', ({ sandbox }) => {
+		sandbox.location.protocol = 'https:';
+		sandbox.location.origin = 'https://hub.example';
+		sandbox.setTimeout = () => 0;
+		sandbox.navigator.clipboard.writeText = async (text) => { clips.push(text); };
+		for (const id of ['entry-login-cmd', 'expired-login-cmd', 'notfound-login-cmd']) {
+			sandbox.document.getElementById(id).textContent = cmdTemplate;
+		}
+		for (const id of ['entry-login-copy', 'expired-login-copy', 'notfound-login-copy']) {
+			const btn = sandbox.document.getElementById(id);
+			btn.dataset.copyText = cmdTemplate;
+			btn.textContent = '复制';
+		}
+	});
+	const want = cmdTemplate.split('{base}').join('https://hub.example');
+	for (const id of ['entry-login-cmd', 'expired-login-cmd', 'notfound-login-cmd']) {
+		assert.equal(run.get(id).textContent, want, `${id} 必须填成当前 origin 的登录命令`);
+	}
+	for (const id of ['entry-login-copy', 'expired-login-copy', 'notfound-login-copy']) {
+		const btn = run.get(id);
+		assert.equal(btn.dataset.copyText, want, `${id} 复制的必须是填好 origin 的命令`);
+		await btn.fire('click');
+	}
+	await run.settle();
+	assert.deepEqual(clips, [want, want, want], '入口、过期、未找到三处复制按钮都写入完整登录命令');
+});
+
+test('#1273 passkey-enroll 等待页倒计时改用剩余有效期文案', () => {
+	const source = readFileSync(path.join(ROOT, 'web-src/pages/passkey-enroll.html'), 'utf8');
+	const wait = /<section id="state-confirm-wait"[\s\S]*?<\/section>/.exec(source);
+	assert.ok(wait, '缺少 state-confirm-wait 区块');
+	assert.match(wait[0], /class="countdown-head"[\s\S]*?\{\{t "passkeyenroll\.panel\.expires_in"\}\}/, '等待页倒计时标签应使用「剩余有效期」');
+	assert.equal(wait[0].includes('cliauth.entry.hint'), false, '等待页倒计时不得复用短码输入提示');
+	const entries = parseLocale(
+		readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'),
+		'zh-CN',
+	).entries;
+	assert.ok(entries.get('passkeyenroll.panel.expires_in')?.value.trim(), 'passkeyenroll.panel.expires_in 必须在 locale 里有文案');
+});
+
 test('#1121 页面时间/日期格式只有一个实现：页面不得自己调 toLocaleTimeString / toLocaleDateString / Intl.DateTimeFormat', () => {
 	const dir = path.join(ROOT, 'web-src/pages');
 	const offenders = [];
