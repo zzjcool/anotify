@@ -1068,7 +1068,8 @@
           if (!res.ok) {
             let data = {};
             try { data = JSON.parse(text) || {}; } catch (e) { data = {}; }
-            const err = new Error(typeof data.error === "string" ? data.error : "HTTP " + res.status);
+            const rawMessage = typeof data.error === "string" ? data.error : "HTTP " + res.status;
+            const err = new Error(rawMessage.replace(/^auth:\s*/, ""));
             err.status = res.status; // 供 classifyFailure 判断 4xx / 5xx
             throw err;
           }

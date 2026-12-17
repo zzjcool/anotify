@@ -1377,6 +1377,8 @@ test("api 错误文案（#587/#611）：Status.message 优先、扁平 error 原
 		[{ kind: "Status", status: "Failure", code: 400, reason: "bad_request", message: "当前密码不正确" }, 400, "当前密码不正确"],
 		[{ message: "Status 的话", error: "扁平的话" }, 400, "Status 的话"],
 		[{ error: "至少保留一种登录方式：请先设置密码，再删除最后一个 Passkey。" }, 409, "至少保留一种登录方式：请先设置密码，再删除最后一个 Passkey。"],
+		[{ error: "auth: 至少保留一种登录方式：请先添加 Passkey 再移除密码" }, 409, "至少保留一种登录方式：请先添加 Passkey 再移除密码"],
+		[{ kind: "Status", status: "Failure", code: 403, reason: "Forbidden", message: "auth: 这个凭据是本次登录后新设的，请退出后重新登录再试" }, 403, "这个凭据是本次登录后新设的，请退出后重新登录再试"],
 		[{ error: { code: "upstream", message: "bad gateway from proxy" } }, 502, "bad gateway from proxy"],
 		[{ message: "", error: "" }, 400, "HTTP 400"],
 	];
@@ -10816,7 +10818,7 @@ test('L1D AUTH1 postJSON keeps exact identity error and status without resource 
   const source=readFileSync(path.join(ROOT,'web-src/pages/login.html'),'utf8');
   const start=source.indexOf('async function postJSON(');
   const fn=source.slice(start,source.indexOf('// 登录成功后跳回'));
-  for(const [status,body,message] of [[401,{error:'raw identity error'},'raw identity error'],[429,{error:'retry identity'},'retry identity'],[400,{kind:'Status',message:'wrong-domain'},'HTTP 400']]) {
+  for(const [status,body,message] of [[401,{error:'raw identity error'},'raw identity error'],[429,{error:'retry identity'},'retry identity'],[400,{kind:'Status',message:'wrong-domain'},'HTTP 400'],[400,{error:'auth: 内部前缀错误'},'内部前缀错误']]) {
     const {ctx}=loadAnotify({pathname:'/login.html',fetch:async()=>jsonResponse(body,status)});
     vm.runInContext(fn,ctx);
     await assert.rejects(vm.runInContext("postJSON('/v1/auth/password/login',{})",ctx),e=>e.message===message&&e.status===status);
@@ -13511,6 +13513,141 @@ test("security 深链：异步列表落地后重新对齐 #recovery-regen-btn，
 		"异步列表落地后必须重新对齐一次：上方内容变高会把按钮推出视口",
 	);
 	assert.equal(dom.doc.activeElement, btn, "重新对齐后焦点仍在按钮上");
+});
+
+async function bootSecurityPage1270(opts = {}) {
+	const state = {
+		passkeys: opts.passkeys || [],
+		pwd: opts.pwd || { hasPassword: true, updatedAt: 1700000000, bootstrapOnly: false },
+		recovery: opts.recovery || { unusedCount: 4, hasCodes: true },
+		failPwd: false,
+		failPasskeys: false,
+	};
+	const dom = securityPageDom();
+	const { A, ctx, sandbox } = loadAnotify({ document: dom.doc });
+	sandbox.URLSearchParams = URLSearchParams;
+	sandbox.URL = URL;
+	let refresh = null;
+	A.mountLayout = () => {};
+	A.mountPullRefresh = (fn) => { refresh = fn; };
+	A.toast = () => {};
+	A.confirmDanger = async () => true;
+	A.promptInput = async () => null;
+	A.api = async (path, init = {}) => {
+		const p = String(path);
+		if (init.method === "DELETE" && p.includes("/auth/passkeys/")) {
+			const id = decodeURIComponent(p.slice(p.lastIndexOf("/") + 1));
+			state.passkeys = state.passkeys.filter((x) => x.id !== id);
+			return {};
+		}
+		if (p.includes("/auth/passkeys")) {
+			if (state.failPasskeys) throw Object.assign(new Error("boom"), { status: 500 });
+			return { passkeys: state.passkeys };
+		}
+		if (p.includes("/auth/sessions")) return { sessions: [] };
+		if (p.includes("/auth/recovery/status")) return state.recovery;
+		if (p.includes("/auth/")) {
+			if (state.failPwd) throw Object.assign(new Error("boom"), { status: 500 });
+			return state.pwd;
+		}
+		return {};
+	};
+	const source = readFileSync(path.join(ROOT, "web-src/pages/security.html"), "utf8");
+	vm.runInContext(source.match(/<script>([\s\S]*?)<\/script>/)[1], ctx, {
+		filename: "web-src/pages/security.html",
+	});
+	const settle = async () => { for (let i = 0; i < 8; i++) await new Promise(setImmediate); };
+	await settle();
+	return {
+		dom, A, state, settle, source,
+		refresh: async () => { await refresh(); await settle(); },
+		removeBtn: () => dom.byId.get("password-remove-btn"),
+		removeHint: () => dom.byId.get("password-remove-hint"),
+	};
+}
+
+test("#1270 security 页：恢复码规则默认不展示，Passkey 行不再挂恒为 passkey 的徽章", async () => {
+	const page = await bootSecurityPage1270({
+		passkeys: [{ id: "pk-a", name: "Key A", type: "passkey", devices: "Chrome · Linux" }],
+	});
+	const hint = page.dom.byId.get("recovery-stepup-hint");
+	assert.equal(hint.classList.contains("hidden"), true, "正常账号的恢复码区块不常驻规则说明");
+	assert.equal((hint.textContent || "").trim(), "");
+	assert.match(page.source.split("<script>")[0], /id="recovery-stepup-hint" class="field-hint hidden"><\/p>/, "静态标记默认隐藏且不带规则文案");
+	const rows = page.dom.byId.get("passkey-list").children;
+	assert.equal(rows.length, 1);
+	const badges = b2Find(rows[0], (n) => /(?:^|\s)badge(?:\s|$)/.test(String(n.getAttribute?.("class") || n.className || "")));
+	assert.deepEqual(badges, [], "每行不再渲染服务端恒为 passkey 的英文徽章");
+	assert.doesNotMatch(b2Text(rows[0]), /passkey/i, "type:passkey 不得再漏到行文本");
+	assert.equal(page.removeBtn().disabled, false, "账号有 Passkey 时移除密码可用");
+	assert.equal(page.removeHint().classList.contains("hidden"), true);
+});
+
+test("#1270 security 页：锁定态只用平实文案，状态读取失败会清掉旧锁定态", async () => {
+	const page = await bootSecurityPage1270({
+		passkeys: [],
+		pwd: { hasPassword: true, updatedAt: 1700000000, bootstrapOnly: true },
+	});
+	const hint = page.dom.byId.get("recovery-stepup-hint");
+	assert.equal(hint.classList.contains("hidden"), false);
+	assert.match(hint.textContent, /不能重新生成恢复码/);
+	assert.doesNotMatch(hint.textContent, /重签|自举|运维|bootstrap_only/);
+	for (const id of ["passkey-add-btn", "enroll-entry-btn", "recovery-regen-btn"]) {
+		assert.equal(page.dom.byId.get(id).disabled, true, id + " 在锁定态被禁用");
+	}
+	page.state.failPwd = true;
+	await page.refresh();
+	assert.equal(hint.classList.contains("hidden"), true, "状态读取失败后不保留上一轮锁定提示");
+	assert.equal(page.dom.byId.get("recovery-regen-btn").disabled, false, "状态读取失败后不残留旧锁定禁用");
+	page.state.failPwd = false;
+	await page.refresh();
+	assert.equal(hint.classList.contains("hidden"), false, "恢复成功后重新显示锁定提示");
+	assert.equal(page.dom.byId.get("recovery-regen-btn").disabled, true);
+});
+
+test("#1270 security 页：无 Passkey 时移除密码从入口就禁用并给行内说明，删光 Passkey 后同步", async () => {
+	const empty = await bootSecurityPage1270({ passkeys: [] });
+	assert.equal(empty.removeBtn().classList.contains("hidden"), false, "有密码时展示移除密码入口");
+	assert.equal(empty.removeBtn().disabled, true, "0 Passkey 时移除密码从入口即禁用");
+	assert.equal(empty.removeHint().classList.contains("hidden"), false);
+	assert.match(empty.removeHint().textContent, /先添加 Passkey 才能移除密码/);
+	assert.equal(empty.removeBtn().title, empty.removeHint().textContent);
+	let opened = 0;
+	empty.A.openModal = () => { opened += 1; };
+	await empty.removeBtn().fire("click");
+	assert.equal(opened, 0, "被禁用的移除密码按钮点不开弹层");
+
+	const one = await bootSecurityPage1270({
+		passkeys: [{ id: "pk-only", name: "Only", type: "passkey" }],
+	});
+	assert.equal(one.removeBtn().disabled, false, "有 Passkey 时可移除密码");
+	const del = b2Find(one.dom.byId.get("passkey-list").children[0], (n) => n.getAttribute && n.getAttribute("data-act") === "delete")[0];
+	assert.ok(del, "行内有删除按钮");
+	await del.fire("click");
+	await one.settle();
+	assert.equal(b2Find(one.dom.byId.get("passkey-list"), (n) => n.getAttribute && n.getAttribute("data-uid")).length, 0);
+	assert.equal(one.removeBtn().disabled, true, "删掉最后一个 Passkey 后移除密码同步禁用");
+	assert.equal(one.removeHint().classList.contains("hidden"), false);
+	assert.match(one.removeHint().textContent, /先添加 Passkey 才能移除密码/);
+});
+
+test("#1270 四语言安全页文案去掉内部术语，恢复码规则文案已删除", () => {
+	const banned = /重签|自举|运维|users\.bootstrap_only|bootstrap flag|autoarranque|自己ブートストラップ|運用担当|operator/i;
+	for (const lang of LANGS) {
+		const file = path.join(ROOT, "web-src/locales", lang + ".yaml");
+		const { entries } = parseLocale(readFileSync(file, "utf8"), file);
+		assert.equal(entries.has("security.recovery.stepup_requirement"), false, lang + ": 常驻规则文案已删除");
+		assert.equal(entries.has("security.recovery.stepup_requirement_have"), false, lang + ": 常驻规则文案已删除");
+		assert.equal(entries.has("security.credential"), false, lang + ": 恒为 passkey 徽章的文案已删除");
+		const need = entries.get("security.password.remove_needs_passkey");
+		assert.ok(need && need.value.trim(), lang + ": 移除密码需要 Passkey 的行内说明必须存在");
+		const confirm = entries.get("security.password.confirm.remove");
+		assert.ok(confirm && !/恢复码|recovery code|リカバリーコード|código de recuperación/i.test(confirm.value), lang + ": 移除密码确认不再承诺恢复码可用");
+		for (const [key, entry] of entries) {
+			if (!key.startsWith("security.recovery.") && !key.startsWith("security.password.")) continue;
+			assert.doesNotMatch(entry.value, banned, lang + " " + key + ": " + entry.value);
+		}
+	}
 });
 
 test("#1059 trace 的「N 次尝试」弹层走共享 modal：打开暂停自动刷新、关闭恢复、刷新不留旧数据", async () => {
