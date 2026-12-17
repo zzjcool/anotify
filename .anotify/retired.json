@@ -87,7 +87,7 @@
 					"file": "scripts/v4-frontend.test.mjs",
 					"reason": "负例：回归测试覆盖已退役 scope 在列表里显示已下线与吊销提示",
 					"witness": "退役 notify:receive 显示本地化释义",
-					"hits": 3
+					"hits": 4
 				},
 				{
 					"file": "web-src/pages/keys.html",
