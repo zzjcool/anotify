@@ -20,6 +20,9 @@ case "$1 $2" in
   'pr comment')
     exit 0
     ;;
+  'pr edit')
+    exit "${GH_PR_EDIT_EXIT:-0}"
+    ;;
   'pr merge')
     exit "${GH_MERGE_EXIT:-0}"
     ;;
@@ -87,173 +90,77 @@ func TestIssueFixRecordWatchDeclaresFixDownstreamAndParams(t *testing.T) {
 	}
 }
 
-func TestIssueFixRecordApprovedWatchesUntilMerged(t *testing.T) {
+func TestIssueFixRecordApprovedMarksMergeReadyInsteadOfMerging(t *testing.T) {
 	f := newRecordWatchFlow(t, "feature-branch")
 	run := f.run("anotify-record", recordWatchParams("feature-branch", "2"), map[string]string{
-		"GH_PR_STATE": "MERGED",
-		"GH_HEAD":     "feature-branch",
+		"GH_PR_STATE":    "OPEN",
+		"GH_MERGE_STATE": "BLOCKED",
+		"GH_PR_CHECKS":   `[{"name":"pr-ready","state":"FAILURE"}]`,
+		"GH_HEAD":        "feature-branch",
 	})
 	if run.exit != 0 {
-		t.Fatalf("记录合并成功应退出 0，实际 %d\n%s", run.exit, run.output)
+		t.Fatalf("record approved 标记 merge-ready 后应退出 0，实际 %d\n%s", run.exit, run.output)
 	}
 	if len(run.emits) != 0 {
-		t.Fatalf("PR 已合并后不应再派发下游，实际 %+v\n%s", run.emits, run.output)
+		t.Fatalf("record approved 不再派发下游，实际 %+v\n%s", run.emits, run.output)
 	}
 	raw, err := os.ReadFile(f.ghLog)
 	if err != nil {
 		t.Fatalf("读 gh 日志: %v", err)
 	}
 	calls := string(raw)
-	mergeAt := strings.Index(calls, "pr merge 1231 --repo acme/repo --auto --squash")
-	pollAt := strings.Index(calls, "pr view 1231 --repo acme/repo --json state")
-	if mergeAt < 0 || pollAt < 0 || pollAt < mergeAt {
-		t.Fatalf("record 开启自动合并后必须轮询 PR 状态（merge=%d poll=%d）：\n%s", mergeAt, pollAt, calls)
-	}
-	if !strings.Contains(calls, "pr comment 1231 --repo acme/repo --body <!-- anotify:review-approved -->") {
-		t.Fatalf("PR 上没留 review-approved 标记：\n%s", calls)
-	}
-}
-
-func TestIssueFixRecordApprovedRedBouncesToFixWithFindings(t *testing.T) {
-	f := newRecordWatchFlow(t, "feature-branch")
-	checks := `[{"name":"pr-ready","state":"FAILURE"},{"name":"quick（make ci）","state":"FAILURE"},{"name":"e2e","state":"PENDING"}]`
-	run := f.run("anotify-record", recordWatchParams("feature-branch", "2"), map[string]string{
-		"GH_PR_STATE":     "OPEN",
-		"GH_MERGE_STATE":  "BLOCKED",
-		"GH_PR_CHECKS":    checks,
-		"GH_HEAD":         "feature-branch",
-		"ROUND_LIMIT":     "3",
-		"WATCH_POLL_SEC":  "0",
-		"WATCH_MAX_POLLS": "2",
-	})
-	if run.exit != 0 {
-		t.Fatalf("门禁红了回 fix 应成功退出，实际 %d\n%s", run.exit, run.output)
-	}
-	if len(run.emits) != 1 {
-		t.Fatalf("门禁红了应派发 1 条 fix，实际 %d 条：%+v\n%s", len(run.emits), run.emits, run.output)
-	}
-	emit := run.emits[0]
-	if emit.target != "anotify-fix" || emit.id != "watch-red-fix-2" {
-		t.Fatalf("emit = %q（id=%q），期望 anotify-fix（id=watch-red-fix-2）", emit.target, emit.id)
-	}
-	if got, _ := emit.data["round"].(float64); got != 2 {
-		t.Fatalf("回 fix 的 round=%v，期望保持当前轮次 2", emit.data["round"])
-	}
-	if got, _ := emit.data["branch"].(string); got != "feature-branch" {
-		t.Fatalf("回 fix 的 branch=%q，期望 feature-branch", got)
-	}
-	if got, _ := emit.data["pr"].(string); got != "https://github.com/acme/repo/pull/1231" {
-		t.Fatalf("回 fix 的 pr=%q", emit.data["pr"])
-	}
-	if got, _ := emit.data["area"].(string); got != "playbook" {
-		t.Fatalf("回 fix 的 area=%q，期望 playbook", got)
-	}
-	if got, _ := emit.data["scope"].(string); got != "record-approved-watch" {
-		t.Fatalf("回 fix 的 scope=%q", got)
-	}
-	findings, _ := emit.data["findings"].(string)
-	for _, want := range []string{"auto-merge 后门禁红了", "pr-ready", "quick（make ci）"} {
-		if !strings.Contains(findings, want) {
-			t.Fatalf("findings=%q 缺 %q", findings, want)
-		}
-	}
-	raw, _ := os.ReadFile(f.ghLog)
-	if !strings.Contains(string(raw), "带 findings 回 fix") {
-		t.Fatalf("issue 上没留回 fix 的说明：\n%s", raw)
-	}
-}
-
-func TestIssueFixRecordApprovedDirtyMergeStateBouncesToFix(t *testing.T) {
-	f := newRecordWatchFlow(t, "feature-branch")
-	run := f.run("anotify-record", recordWatchParams("feature-branch", "1"), map[string]string{
-		"GH_PR_STATE":     "OPEN",
-		"GH_MERGE_STATE":  "DIRTY",
-		"GH_PR_CHECKS":    `[]`,
-		"GH_HEAD":         "feature-branch",
-		"ROUND_LIMIT":     "3",
-		"WATCH_POLL_SEC":  "0",
-		"WATCH_MAX_POLLS": "1",
-	})
-	if run.exit != 0 {
-		t.Fatalf("mergeStateStatus=DIRTY 应回 fix 并退出 0，实际 %d\n%s", run.exit, run.output)
-	}
-	if len(run.emits) != 1 || run.emits[0].target != "anotify-fix" {
-		t.Fatalf("mergeStateStatus=DIRTY 应派发 fix，实际 %+v\n%s", run.emits, run.output)
-	}
-	findings, _ := run.emits[0].data["findings"].(string)
-	if !strings.Contains(findings, "DIRTY") {
-		t.Fatalf("findings=%q 没带上 mergeStateStatus=DIRTY", findings)
-	}
-}
-
-func TestIssueFixRecordApprovedRedAtRoundLimitEscalates(t *testing.T) {
-	f := newRecordWatchFlow(t, "feature-branch")
-	run := f.run("anotify-record", recordWatchParams("feature-branch", "3"), map[string]string{
-		"GH_PR_STATE":     "OPEN",
-		"GH_MERGE_STATE":  "BLOCKED",
-		"GH_PR_CHECKS":    `[{"name":"pr-ready","state":"FAILURE"}]`,
-		"GH_HEAD":         "feature-branch",
-		"ROUND_LIMIT":     "3",
-		"WATCH_POLL_SEC":  "0",
-		"WATCH_MAX_POLLS": "1",
-	})
-	if run.exit != 1 {
-		t.Fatalf("门禁红且 round 已到上限应非零退出（交回人），实际 %d\n%s", run.exit, run.output)
-	}
-	if len(run.emits) != 0 {
-		t.Fatalf("round 已到上限不应再回 fix，实际 %+v\n%s", run.emits, run.output)
-	}
-	raw, _ := os.ReadFile(f.ghLog)
-	calls := string(raw)
-	for _, want := range []string{"review 轮数已到上限", "重投 issue #1228"} {
+	for _, want := range []string{
+		"label create merge-ready --repo acme/repo",
+		"pr edit 1231 --repo acme/repo --add-label merge-ready",
+		"修复完成，review 通过",
+		"<!-- anotify:review-approved round=2 -->",
+	} {
 		if !strings.Contains(calls, want) {
-			t.Fatalf("到上限的提示缺 %q：\n%s", want, calls)
+			t.Fatalf("record approved 的 gh 调用缺 %q：\n%s", want, calls)
 		}
+	}
+	for _, bad := range []string{"pr merge", "pr checks", "pr view"} {
+		if strings.Contains(calls, bad) {
+			t.Fatalf("record approved 不该再做合并/门禁轮询（%q），这些已搬到合并器：\n%s", bad, calls)
+		}
+	}
+	recordRaw, err := os.ReadFile(filepath.Join(run.artDir, "record.json"))
+	if err != nil {
+		t.Fatalf("读 record.json: %v", err)
+	}
+	var record struct {
+		Outcome string `json:"outcome"`
+		Line    string `json:"line"`
+	}
+	if err := json.Unmarshal(recordRaw, &record); err != nil {
+		t.Fatalf("解析 record.json: %v\n%s", err, recordRaw)
+	}
+	if record.Outcome != "approved" || !strings.Contains(record.Line, "merge-ready") {
+		t.Fatalf("record.json=%+v，期望 outcome=approved 且说明已标记 merge-ready", record)
 	}
 }
 
-func TestIssueFixRecordApprovedPendingLeavesResubmitHint(t *testing.T) {
+func TestIssueFixRecordApprovedLabelFailureFailsClosed(t *testing.T) {
 	f := newRecordWatchFlow(t, "feature-branch")
 	run := f.run("anotify-record", recordWatchParams("feature-branch", "1"), map[string]string{
-		"GH_PR_STATE":     "OPEN",
-		"GH_MERGE_STATE":  "BLOCKED",
-		"GH_PR_CHECKS":    `[{"name":"pr-ready","state":"PENDING"}]`,
+		"GH_PR_EDIT_EXIT": "1",
 		"GH_HEAD":         "feature-branch",
-		"ROUND_LIMIT":     "3",
-		"WATCH_POLL_SEC":  "0",
-		"WATCH_MAX_POLLS": "1",
 	})
-	if run.exit != 0 {
-		t.Fatalf("门禁仍 pending 超时应退出 0，实际 %d\n%s", run.exit, run.output)
+	if run.exit != 1 {
+		t.Fatalf("标记 merge-ready 失败应非零退出，实际 %d\n%s", run.exit, run.output)
 	}
 	if len(run.emits) != 0 {
-		t.Fatalf("pending 不该回 fix，实际 %+v\n%s", run.emits, run.output)
+		t.Fatalf("标记 merge-ready 失败不该派发下游，实际 %+v\n%s", run.emits, run.output)
 	}
 	raw, _ := os.ReadFile(f.ghLog)
 	calls := string(raw)
-	if !strings.Contains(calls, "pr comment 1231") || !strings.Contains(calls, "重投 issue #1228") {
-		t.Fatalf("轮询超时必须在 PR 留重投提示：\n%s", calls)
+	for _, want := range []string{"标记 merge-ready 失败", "需要人接手", "anotify:review-rejected"} {
+		if !strings.Contains(calls, want) {
+			t.Fatalf("标记 merge-ready 失败的评论/标记缺 %q：\n%s", want, calls)
+		}
 	}
-	if !strings.Contains(run.output, "已在 PR 留重投提示") {
-		t.Fatalf("任务日志没说明留了重投提示：\n%s", run.output)
-	}
-}
-
-func TestIssueFixRecordApprovedClosedPRIsFailed(t *testing.T) {
-	f := newRecordWatchFlow(t, "feature-branch")
-	run := f.run("anotify-record", recordWatchParams("feature-branch", "1"), map[string]string{
-		"GH_PR_STATE": "CLOSED",
-		"GH_HEAD":     "feature-branch",
-	})
-	if run.exit != 1 {
-		t.Fatalf("PR 已关闭且未合并应判失败并退出 1，实际 %d\n%s", run.exit, run.output)
-	}
-	if len(run.emits) != 0 {
-		t.Fatalf("PR 已关闭不应派发下游，实际 %+v\n%s", run.emits, run.output)
-	}
-	raw, _ := os.ReadFile(f.ghLog)
-	if !strings.Contains(string(raw), "已关闭且未合并") {
-		t.Fatalf("PR 关闭未合并没留说明：\n%s", raw)
+	if strings.Contains(calls, "pr merge") {
+		t.Fatalf("标记失败时不该合并：\n%s", calls)
 	}
 }
 
@@ -277,7 +184,7 @@ func TestIssueFixReviewApprovedCarriesRoundAndContextToRecord(t *testing.T) {
 	}
 	data := run.emits[0].data
 	if got, _ := data["round"].(float64); got != 2 {
-		t.Fatalf("review→record 的 round=%v，期望 2（watch 要用它受 roundLimit 约束）", data["round"])
+		t.Fatalf("review→record 的 round=%v，期望 2（合并器轮数上限要用它）", data["round"])
 	}
 	if got, _ := data["area"].(string); got != "playbook" {
 		t.Fatalf("review→record 的 area=%q", data["area"])

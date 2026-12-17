@@ -15,17 +15,21 @@ POST /v1/hooks/<token>  {"payload":{"issue":649}}
         │ 提 PR
         │ 提 PR
         ▼
-   review ──通过──► record(approved)                     ← 结束
+   review ──通过──► record(approved) ──► 打 merge-ready 标签  ← 修 issue 链结束
         │ 有问题
         ▼
      fix ──做不成──► record(stuck)                       ← 结束
         │ 改完推送
         ▼
-   review ──第二轮通过──► record(approved)                    ← 结束
+   review ──第二轮通过──► record(approved) ──► 打 merge-ready 标签
         │ 仍不通过
         ▼
      record(escalate)                                    ← 交回人
 ```
+
+独立一路：`merge-cron` 源（每 5 分钟）→ `merge` 能力按 FIFO 处理所有 `merge-ready` 的 open PR：
+同步基线（冲突交给 agent）→ 等门禁 → `gh pr merge --squash --delete-branch`；解不了/门禁红就
+摘掉标签并带 findings 回 `fix`，超轮数或非冲突失败则评论交回人。
 
 装一次 = 一条仓库的修复线（`repo` 是安装参数），触发时只给 issue 号。
 
@@ -71,8 +75,10 @@ install 只**新建**缺失的能力/源；同名的已存在对象一律复用�
 | --- | --- | --- | --- |
 | `implementTimeoutSec` | 7200（2h） | 12 个 `implement-*` | 整数 1..86400（平台 `MaxTimeoutSec`），非法值装包期 400 `values_invalid` |
 | `fixTimeoutSec` | 7200（2h） | `fix` | 同上 |
+| `mergeTimeoutSec` | 7200（2h） | `merge` | 同上；合并器按总预算循环，预算用完正常退出，剩下的下一轮再处理 |
 
-`review` 固定 5400（90m）。`idleTimeoutSec` 不随墙钟调大：`implement-*` / `fix` 仍是 1800
+`review` 固定 5400（90m），`record` 固定 5400（90m），`merge` 的 `idleTimeoutSec` 与 `fix`
+一样是 1800。`idleTimeoutSec` 不随墙钟调大：`implement-*` / `fix` 仍是 1800
 （无进展 30 min 判 `no_progress`），是挂死的唯一防线。`timeoutSec: 0` 的平台语义是
 「不设本地执行超时」，本包 schema 的 minimum 是 1，装包期就会拒绝 0，不会静默降级。
 
@@ -103,8 +109,10 @@ triage 除了判断成立与模块，还判这条 issue **能不能一次做完*
   triage 声明 `spec.join: {policy: all_settled, scope: subtree, to: record}`，
   等这 N 支的**整棵子树**终态后平台派聚合 `record`（`params.join`）。
 * 分支 PR 只写 `Refs #N`（不写 `Fixes`，否则第一支合并就把 issue 关了）；聚合 `record` 从
-  join 成员的产物（`00-issue-*.txt` / `01-pr-*.txt`）汇总各 PR 状态，全部分支成功就评论并
-  `gh issue close`，有分支未成功则只评论不关单。`join.count=1`（single 路径的静态屏障）安静跳过。
+  join 成员的产物（`00-issue-*.txt` / `01-pr-*.txt`）汇总各 PR 状态。全部分支成功时还要等
+  **所有 PR 的 state 都变成 MERGED**（由合并器串行合并）才评论并 `gh issue close`；有 PR 仍
+  OPEN/已关闭未合并时只评论不关单（`JOIN_MERGE_POLL_SEC` / `JOIN_MERGE_MAX_POLLS` 控制等待，
+  默认 30s × 40）。有分支未成功同样只评论不关单。`join.count=1`（single 路径的静态屏障）安静跳过。
 
 ## 环是真的，就在图上
 
@@ -135,7 +143,10 @@ fix        {"ok": true|false, "reason": "..."}
 
 1. **没有裁决文件 = 任务失败**。脚本不猜、不把屏幕上的话当结论（`no parser on screen`）。
 2. **agent 的完整输出同时进 `agent.log` 和任务 stdout**（`tee`），作为证据，不参与判断。
-3. **不自动合并**：`review` 通过只是"这一环过了"，合并要人看（这条链到 `record(approved)` 就停）。
+3. **修与合分两条链**：`review` 通过后 `record(approved)` 只给 PR 打 `merge-ready` 标签并留评论
+   （`round` 写在 PR 评论的 `anotify:review-approved round=N` 标记里供合并器读），不再自己合并、
+   不再轮询门禁，修 issue 的链到此结束；合并由独立的 `merge-cron` 源触发的 `merge` 能力按 FIFO
+   串行完成，同一仓库用 `concurrency.key: merge-$(payload.repo)` + `policy: skip` 单飞。
 
 ## 装之前，节点上要有什么
 
@@ -144,7 +155,7 @@ fix        {"ok": true|false, "reason": "..."}
 | `pi`（或你填进 `agentCmd` 的任何 agent） | 干活的是它；`values.agentArgs` 默认 `-p --no-extensions --mode json`：非交互 + **不加载用户装的全局扩展**（`pi-async` 续跑会换会话，`anotify` 扩展的旧 ctx 随即 stale 抛错，整跳变 `script_failed`；要留就写 `-e <path>` 白名单）+ **逐行流式输出**（否则日志攒到退出才写，`no_progress` 会把在干活的任务判成挂死） |
 | `git` + 已登录的 `gh` | 建分支、开 PR、`gh issue close/comment` |
 | `jq` | 解析 `gh --json` 与裁决文件，并把 emit 的 payload 编码成严格 JSON（手拼字符串会被引号/换行打爆） |
-| `awk` | 只有 `record` 用：把 `record.json` 的自由文本转义成合法 JSON（POSIX 自带；缺了会在预检 `missing_requirement`） |
+| `awk` | 只有 `merge` 用：从 PR 正文兜底解析 `Fixes/Refs #N`（POSIX 自带；缺了会在预检 `missing_requirement`） |
 | 节点变量 `REPO_DIR` 指到的检出（见下节） | agent 在里面改；脚本 `cd` 进去，不自己 clone |
 | 模型凭据（pi 自己的配置） | 否则 agent 起不来，`agent.log` 里会有真原因 |
 | `anode path` 里有 `git`/`gh`/`jq`/`pi` 所在目录 | `requires.commands` 探测与任务 PATH 都取**节点启动快照**（`/etc/anode/install.json`），不从服务用户的 shell 继承。装了 go 却 `command not found` 就是这里漏了：`anode path add <dir>` |
@@ -281,11 +292,32 @@ resume:
 平台把失败消息注入 `resume_blocked`，`record` 把它写进 findings。人工点「重跑」也走
 同一个标记，所以同样会先过这条前置条件。
 
+## 合并器（`merge` 能力 + `merge-cron` 源）
+
+`record(approved)` 只把 PR 标成可合并，真正合并由合并器完成：
+
+- 源：`merge-cron`（cron，默认 `*/5 * * * *`，时区 `mergeCronTz`，payload `{repo}`），target
+  `{{values.project}}-merge`，`concurrency: {key: 'merge-$(payload.repo)', policy: skip}` 保证同一仓库
+  同一时刻只有一轮合并器在跑（串行 / 单飞）。
+- 队列：`gh pr list --state open --label merge-ready`，按 `createdAt` 升序取最早一条（FIFO），
+  一条处理完再取下一条；队列空了或总预算用完正常退出，剩下的下一轮再来。
+- 同步基线：先 `gh pr update-branch`，失败走本地临时 worktree 的 `git merge origin/$BASE_BRANCH`；
+  冲突时让 `agentCmd` 在当前目录解冲突并自检（不许 force / 不许丢掉任一方语义），解开后推回 PR 分支。
+- 门禁：`gh pr checks` + `mergeStateStatus` 轮询（`WATCH_POLL_SEC` / `WATCH_MAX_POLLS`）；绿了执行
+  `gh pr merge <n> --squash --delete-branch`。
+- 退回：冲突解不了或门禁红（含 DIRTY/检查失败）→ 摘掉 `merge-ready` 标签，按当前轮次带 findings
+  emit `anotify-fix`（round 取自 PR 评论标记 `anotify:review-approved round=N` 或分支名，仍受
+  `roundLimit` 约束）；到上限/配置无效/非冲突同步失败（fork、缺 REPO_DIR、worktree 失败等）→ 评论
+  交回人并摘标签；emit 被剪枝同样改交回人。
+- 等待门禁超时：在 PR 留重投提示、保留标签，继续队列里下一条，下一轮 cron 再试。
+- 解不了冲突/门禁红的 PR 被摘标签后不会在同一轮或下一轮被反复拾取；已经合并的 PR 不在 open 队列里，
+  跨周期重复跑不会二次合并（幂等）。
+
 ## 已知边界
 
-1. **`timeoutSec` 是整任务上限**：triage 1800s；`implement-*` / `fix` 默认 7200s（可由
-   `values.implementTimeoutSec` / `values.fixTimeoutSec` 调整，范围 1..86400）；review 5400s；
-   record 5400s。同链其它：`release-fix` 7200s、`nightly-check` 5400s、`nightly-fix` 3600s
+1. **`timeoutSec` 是整任务上限**：triage 1800s；`implement-*` / `fix` / `merge` 默认 7200s（可由
+   `values.implementTimeoutSec` / `values.fixTimeoutSec` / `values.mergeTimeoutSec` 调整，范围 1..86400）；
+   review 5400s；record 5400s。同链其它：`release-fix` 7200s、`nightly-check` 5400s、`nightly-fix` 3600s
    （本次不动）。`implement-*` / `fix` 另有 `idleTimeoutSec: 1800`（无进展判 `no_progress`），
    `review` 是 900；`timeoutSec: 0` 的平台语义是「不设本地超时」，平台硬上限 86400。
    这套数字是 2026-12-14 本批 8 次实测（#1237 / #1238）定的：implement 成功 12–53 min
@@ -297,9 +329,10 @@ resume:
 2. **同一分支上追加提交**：`fix` 不 force push；如果 agent 硬推了共享分支，那是它违约，
    review 里要抓（这也是 review 能力存在的理由之一）。
 3. **同一 issue 的 split 分支按 `scope` 故意并行**：同一 issue 的 N 支各开各的分支/PR，
-   节点侧不再有 `concurrency.locks` 排队（#1242），冲突留到合并时解（#1243）；
+   节点侧不再有 `concurrency.locks` 排队（#1242），冲突留到合并时由串行合并器解（#1243/#1310）；
    两次投递的 `triage` 也可并发，各自开出一条修复线。防重复投递靠源上的
-   `concurrency.key: issue-$(payload.issue)` + `policy: skip`（见上节），别删它。
+   `concurrency.key: issue-$(payload.issue)` + `policy: skip`（见上节），别删它；合并器的单飞靠
+   `merge-cron` 源上的 `concurrency.key: merge-$(payload.repo)` + `policy: skip`。
 4. **`roundLimit` 是保留字段**：当前固定三轮（`review` 里 `round -lt 3` 就回 `fix`）。要再放宽
    就改这一处常量并把 `docs/reports` 里的时长数据重新测一遍 —— 环展开的代价是显式的，
    写在包结构里而不是藏在一个参数后面。

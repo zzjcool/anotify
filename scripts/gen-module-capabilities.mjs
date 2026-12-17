@@ -66,6 +66,7 @@ const handwritten = [
 	"release-fix",
 	"release-review",
 	"release-record",
+	"merge",
 ].map((n) => `capabilities/${n}.yaml`);
 const names = [...handwritten, ...cfg.modules.map((m) => `capabilities/${nameOf(m)}`).sort()];
 const targets = [

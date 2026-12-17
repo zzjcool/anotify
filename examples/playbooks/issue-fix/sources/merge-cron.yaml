@@ -1,0 +1,31 @@
+apiVersion: anotify/v1
+kind: Source
+
+metadata:
+  name: '{{values.project}}-merge-cron'
+  displayName: '{{values.project}} 串行合并器'
+
+spec:
+  kind: cron
+  enabled: true
+  config:
+    expr: '{{values.mergeCronExpr}}'
+    tz: '{{values.mergeCronTz}}'
+    payload:
+      repo: '{{values.repo}}'
+    payloadSchema:
+      type: object
+      required: [repo]
+      properties:
+        repo:
+          type: string
+          description: 要合并的仓库（owner/name）
+    sample:
+      repo: zzjcool/anotify
+  targets:
+    - capability: '{{values.project}}-merge'
+      params:
+        repo: $(payload.repo)
+      concurrency:
+        key: 'merge-$(payload.repo)'
+        policy: skip

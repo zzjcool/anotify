@@ -331,53 +331,54 @@ func TestRecordPinsReviewMarkerOnPullRequest(t *testing.T) {
 	}
 }
 
-func TestIssueFixRecordSyncsBaseBranchBeforeAutoMerge(t *testing.T) {
+func TestIssueFixMergeSyncsBaseBranchBeforeMerge(t *testing.T) {
 	res := loadExample(t, "../../examples/playbooks/issue-fix")
-	var record *artifact.Artifact
+	var merge *artifact.Artifact
 	for _, c := range res.Capabilities {
-		if c.Metadata.Name == "anotify-record" {
-			record = c
+		if c.Metadata.Name == "anotify-merge" {
+			merge = c
 		}
 	}
-	if record == nil {
-		t.Fatal("没找到 record 能力")
+	if merge == nil {
+		t.Fatal("没找到 merge 能力")
 	}
-	body := record.Spec.Run.Files[record.Spec.Run.Entrypoint]
-	if record.Spec.Lifecycle.TimeoutSec < 3600 {
-		t.Fatalf("record 现在会跑解冲突 agent，timeoutSec=%d 撑不住（fix 给的是 5400）：撞上限被杀时整跳只留 timeout，PR 还停在冲突里",
-			record.Spec.Lifecycle.TimeoutSec)
+	body := merge.Spec.Run.Files[merge.Spec.Run.Entrypoint]
+	if merge.Spec.Lifecycle.TimeoutSec < 3600 {
+		t.Fatalf("merge 会跑解冲突 agent，timeoutSec=%d 撑不住", merge.Spec.Lifecycle.TimeoutSec)
 	}
-	if record.Spec.Lifecycle.IdleTimeoutSec == nil {
-		t.Fatal("record 跑 agent 却没写 idleTimeoutSec：卡死的 agent 会一直占着这一跳，链上没人知道它停了")
+	if merge.Spec.Lifecycle.IdleTimeoutSec == nil {
+		t.Fatal("merge 跑 agent 却没写 idleTimeoutSec")
+	}
+	if !merge.Spec.Lifecycle.Idempotent {
+		t.Fatal("merge 必须声明 lifecycle.idempotent: true")
 	}
 	declared := map[string]bool{}
-	for _, cmd := range record.Spec.Requires.Commands {
+	for _, cmd := range merge.Spec.Requires.Commands {
 		declared[cmd] = true
 	}
-	for _, cmd := range []string{"gh", "git", "jq"} {
+	for _, cmd := range []string{"gh", "git", "jq", "pi", "awk"} {
 		if !declared[cmd] {
-			t.Fatalf("record 的脚本用了 %s，但 requires.commands = %v 没声明：没有这条命令的节点会被当成可跑，派过去才缺命令",
-				cmd, record.Spec.Requires.Commands)
+			t.Fatalf("merge 的脚本用了 %s，但 requires.commands = %v 没声明", cmd, merge.Spec.Requires.Commands)
 		}
 	}
 	needsVar := false
-	for _, v := range record.Spec.Requires.Values {
+	for _, v := range merge.Spec.Requires.Values {
 		if v == "vars.REPO_DIR" {
 			needsVar = true
 		}
 	}
 	if !needsVar {
-		t.Fatalf("record 要在本地把基线合进 PR 分支，requires.values = %v 缺 vars.REPO_DIR", record.Spec.Requires.Values)
+		t.Fatalf("merge 要在本地把基线合进 PR 分支，requires.values = %v 缺 vars.REPO_DIR", merge.Spec.Requires.Values)
 	}
-	if v := record.Spec.Run.Env["REPO_DIR"]; v.FieldPath != "vars.REPO_DIR" {
-		t.Fatalf("run.env.REPO_DIR = %+v，期望引用节点变量 vars.REPO_DIR（写死路径的包一次就对所有节点生效）", v)
+	if v := merge.Spec.Run.Env["REPO_DIR"]; v.FieldPath != "vars.REPO_DIR" {
+		t.Fatalf("run.env.REPO_DIR = %+v，期望引用节点变量 vars.REPO_DIR", v)
 	}
 
 	at := func(s string) int {
 		t.Helper()
 		i := strings.Index(body, s)
 		if i < 0 {
-			t.Fatalf("record 脚本缺 %q：开 auto-merge 之前要先把 origin/<base> 合进 PR 分支，解不出冲突就不许合闸\n%s", s, body)
+			t.Fatalf("merge 脚本缺 %q\n%s", s, body)
 		}
 		return i
 	}
@@ -386,7 +387,7 @@ func TestIssueFixRecordSyncsBaseBranchBeforeAutoMerge(t *testing.T) {
 		head := name + "() {\n"
 		i := strings.Index(body, head)
 		if i < 0 {
-			t.Fatalf("record 脚本里没有 %s 函数：同步基线、解冲突、推回这三步必须各有边界\n%s", name, body)
+			t.Fatalf("merge 脚本里没有 %s 函数\n%s", name, body)
 		}
 		rest := body[i+len(head):]
 		end := strings.Index(rest, "\n}\n")
@@ -404,29 +405,23 @@ func TestIssueFixRecordSyncsBaseBranchBeforeAutoMerge(t *testing.T) {
 		}
 		return i
 	}
-	containsBase := inFn("sync_pr_branch", `merge-base --is-ancestor "origin/$base_branch" "origin/$branch"`)
 	updateBranch := inFn("sync_pr_branch", "gh pr update-branch")
 	localMerge := inFn("sync_pr_branch", "merge_local")
-	if !(containsBase < updateBranch) {
-		t.Fatalf("sync_pr_branch 先调 gh pr update-branch（%d）才判「分支已含基线」（%d）：每次重跑都会多一个合并提交",
-			updateBranch, containsBase)
-	}
 	if !(updateBranch < localMerge) {
-		t.Fatalf("sync_pr_branch 先走本地合并（%d）才试 gh pr update-branch（%d）：无冲突的白白多跑一次检出",
-			localMerge, updateBranch)
+		t.Fatalf("sync_pr_branch 先走本地合并（%d）才试 gh pr update-branch（%d）", localMerge, updateBranch)
 	}
-	checkout := inFn("merge_local", `worktree add "$wt" "origin/$branch"`)
+	checkout := inFn("merge_local", `worktree_add "$wt" "origin/$branch"`)
+	ancestor := inFn("merge_local", `merge-base --is-ancestor "origin/$base_branch" HEAD`)
 	mergeIn := inFn("merge_local", `merge --no-edit "origin/$base_branch"`)
 	takeAgent := inFn("merge_local", "if ! resolve_with_agent; then")
-	if !(checkout < mergeIn) || !(mergeIn < takeAgent) {
-		t.Fatalf("merge_local 的顺序不对：检出(%d) → merge(%d) → 交 agent(%d)，只有 merge 失败才叫 agent",
-			checkout, mergeIn, takeAgent)
+	if !(checkout < ancestor) || !(ancestor < mergeIn) || !(mergeIn < takeAgent) {
+		t.Fatalf("merge_local 顺序不对：检出(%d) → 判已含基线(%d) → merge(%d) → 交 agent(%d)",
+			checkout, ancestor, mergeIn, takeAgent)
 	}
 	syncFail := at("if ! sync_pr_branch; then")
-	armAuto := at(`gh pr merge "$num" --repo "$repo" --auto --squash`)
-	if !(syncFail < armAuto) {
-		t.Fatalf("record 在同步（%d）之前就开了 auto-merge（%d）：分支落后/冲突时 auto-merge 永远等不到",
-			syncFail, armAuto)
+	doMerge := at(`gh pr merge "$num" --repo "$repo" --squash --delete-branch`)
+	if !(syncFail < doMerge) {
+		t.Fatalf("merge 在同步（%d）之前就合并（%d）", syncFail, doMerge)
 	}
 	for _, want := range []string{
 		`merge --no-edit "origin/$base_branch"`,
@@ -436,15 +431,31 @@ func TestIssueFixRecordSyncsBaseBranchBeforeAutoMerge(t *testing.T) {
 		"git checkout --ours",
 		`jq -e '.ok == true' "$verdict"`,
 		"rev-parse -q --verify MERGE_HEAD",
-		"没有开启自动合并",
-		`if [ "$outcome" = "approved" ] && [ -n "$pr" ] && [ "$record_broken" = 0 ]; then`,
-		`[ "$record_broken" = 0 ] || exit 1`,
+		"merge-ready",
+		"sort_by(.createdAt)",
+		"merge-red-fix-$round",
+		"merge-sync-fix-$round",
 	} {
 		at(want)
 	}
 	for _, bad := range []string{"push --force", "push -f"} {
 		if strings.Contains(body, bad) {
-			t.Fatalf("record 往 PR 分支推合并时不许出现 %q：会把分支上已有的提交丢掉", bad)
+			t.Fatalf("merge 往 PR 分支推合并时不许出现 %q", bad)
+		}
+	}
+	var record *artifact.Artifact
+	for _, c := range res.Capabilities {
+		if c.Metadata.Name == "anotify-record" {
+			record = c
+		}
+	}
+	if record == nil {
+		t.Fatal("没找到 record 能力")
+	}
+	recordBody := record.Spec.Run.Files[record.Spec.Run.Entrypoint]
+	for _, gone := range []string{"gh pr merge", "watch_after_merge", "sync_pr_branch", "resolve_with_agent"} {
+		if strings.Contains(recordBody, gone) {
+			t.Fatalf("record 仍含 %q：合并/解冲突/门禁监听已经搬到 merge 能力", gone)
 		}
 	}
 }
@@ -1028,7 +1039,7 @@ func TestIssueFixReviewPreCheckRetriesGh(t *testing.T) {
 
 func TestIssueFixTimeoutValues(t *testing.T) {
 	const dir = "../../examples/playbooks/issue-fix"
-	checkTimeouts := func(label string, res *RenderResult, implement, fix int) {
+	checkTimeouts := func(label string, res *RenderResult, implement, fix, merge int) {
 		t.Helper()
 		seen := map[string]bool{}
 		implementCount := 0
@@ -1067,6 +1078,14 @@ func TestIssueFixTimeoutValues(t *testing.T) {
 					t.Fatalf("%s: %s 的 timeoutSec=%d，期望 5400", label, name, c.Spec.Lifecycle.TimeoutSec)
 				}
 				seen["record"] = true
+			case name == "anotify-merge":
+				seen["merge"] = true
+				if c.Spec.Lifecycle.TimeoutSec != merge {
+					t.Fatalf("%s: %s 的 timeoutSec=%d，期望 %d", label, name, c.Spec.Lifecycle.TimeoutSec, merge)
+				}
+				if c.Spec.Lifecycle.IdleTimeoutSec == nil || *c.Spec.Lifecycle.IdleTimeoutSec != 1800 {
+					t.Fatalf("%s: %s 的 idleTimeoutSec 必须保持 1800", label, name)
+				}
 			case name == "anotify-release-fix":
 				if c.Spec.Lifecycle.TimeoutSec != 7200 {
 					t.Fatalf("%s: %s 的 timeoutSec=%d，期望 7200", label, name, c.Spec.Lifecycle.TimeoutSec)
@@ -1079,17 +1098,18 @@ func TestIssueFixTimeoutValues(t *testing.T) {
 				seen["nightly-fix"] = true
 			}
 		}
-		if implementCount == 0 || !seen["fix"] || !seen["review"] || !seen["triage"] || !seen["record"] ||
+		if implementCount == 0 || !seen["fix"] || !seen["review"] || !seen["triage"] || !seen["record"] || !seen["merge"] ||
 			!seen["release-fix"] || !seen["nightly-fix"] {
 			t.Fatalf("%s: 超时断言没覆盖到全部能力：implement=%d seen=%v", label, implementCount, seen)
 		}
 	}
 
-	checkTimeouts("default", loadExample(t, dir), 7200, 7200)
+	checkTimeouts("default", loadExample(t, dir), 7200, 7200, 7200)
 	checkTimeouts("custom", loadExample(t, dir, map[string]any{
 		"implementTimeoutSec": 8100,
 		"fixTimeoutSec":       6600,
-	}), 8100, 6600)
+		"mergeTimeoutSec":     7500,
+	}), 8100, 6600, 7500)
 
 	pkg := loadExamplePackage(t, dir)
 	boundary := mustRender(t, pkg, map[string]any{
@@ -1097,8 +1117,9 @@ func TestIssueFixTimeoutValues(t *testing.T) {
 		"repo":                "zzjcool/anotify",
 		"implementTimeoutSec": 1,
 		"fixTimeoutSec":       86400,
+		"mergeTimeoutSec":     86400,
 	})
-	checkTimeouts("bounds", boundary, 1, 86400)
+	checkTimeouts("bounds", boundary, 1, 86400, 86400)
 
 	for _, tc := range []struct {
 		key   string
@@ -1116,6 +1137,12 @@ func TestIssueFixTimeoutValues(t *testing.T) {
 		{"fixTimeoutSec", "abc"},
 		{"fixTimeoutSec", ""},
 		{"fixTimeoutSec", "7200"},
+		{"mergeTimeoutSec", 0},
+		{"mergeTimeoutSec", -1},
+		{"mergeTimeoutSec", 86401},
+		{"mergeTimeoutSec", "abc"},
+		{"mergeTimeoutSec", ""},
+		{"mergeTimeoutSec", "7200"},
 	} {
 		vals := map[string]any{"project": "anotify", "repo": "zzjcool/anotify", tc.key: tc.value}
 		assertCode(t, renderErr(t, pkg, vals), CodeValuesInvalid)

@@ -235,12 +235,22 @@ func TestIssueFixImplementScopeBranchAndPRRef(t *testing.T) {
 const recordJoinGhStub = `#!/bin/sh
 printf '%s\n' "$*" >> "$GH_LOG"
 case "$1 $2" in
-  'pr view') printf '%s\n' "${GH_PR_STATE:-OPEN}" ;;
+  'pr view')
+    if [ -n "${GH_JOIN_STATE_FILE:-}" ]; then
+      if [ -f "$GH_JOIN_STATE_FILE.$3" ]; then
+        printf 'MERGED\n'
+      else
+        : > "$GH_JOIN_STATE_FILE.$3"
+        printf 'OPEN\n'
+      fi
+    else
+      printf '%s\n' "${GH_PR_STATE:-OPEN}"
+    fi ;;
 esac
 exit 0
 `
 
-func runIssueFixRecordScript(t *testing.T, params map[string]string) (int, string, string) {
+func runIssueFixRecordScript(t *testing.T, params map[string]string, extras ...map[string]string) (int, string, string) {
 	t.Helper()
 	shell := openShell(t)
 	res := loadExample(t, "../../examples/playbooks/issue-fix")
@@ -267,17 +277,27 @@ func runIssueFixRecordScript(t *testing.T, params map[string]string) (int, strin
 	}
 	cmd := exec.Command(shell.path, script)
 	cmd.Dir = root
-	cmd.Env = []string{
-		"PATH=" + bin + ":" + os.Getenv("PATH"),
-		"HOME=" + root,
-		"TMPDIR=" + root,
-		"ANOTIFY_ARTIFACT_DIR=" + artDir,
-		"GH_LOG=" + ghLog,
-		"BASE_BRANCH=develop",
-		"REPO_DIR=" + root,
+	env := map[string]string{
+		"PATH":                 bin + ":" + os.Getenv("PATH"),
+		"HOME":                 root,
+		"TMPDIR":               root,
+		"ANOTIFY_ARTIFACT_DIR": artDir,
+		"GH_LOG":               ghLog,
+		"BASE_BRANCH":          "develop",
+		"REPO_DIR":             root,
+		"JOIN_MERGE_POLL_SEC":  "0",
+		"JOIN_MERGE_MAX_POLLS": "0",
 	}
 	for _, key := range sortedKeys(params) {
-		cmd.Env = append(cmd.Env, protocol.ParamEnvName(key)+"="+params[key])
+		env[protocol.ParamEnvName(key)] = params[key]
+	}
+	for _, extra := range extras {
+		for k, v := range extra {
+			env[k] = v
+		}
+	}
+	for _, key := range sortedKeys(env) {
+		cmd.Env = append(cmd.Env, key+"="+env[key])
 	}
 	out, err := runStrict(t, shell, capability.Metadata.Name, cmd)
 	exit := 0
@@ -295,8 +315,8 @@ func runIssueFixRecordScript(t *testing.T, params map[string]string) (int, strin
 	return exit, out, ghCalls
 }
 
-func runIssueFixRecordJoin(t *testing.T, join string) (int, string, string) {
-	return runIssueFixRecordScript(t, map[string]string{"join": join})
+func runIssueFixRecordJoin(t *testing.T, join string, extras ...map[string]string) (int, string, string) {
+	return runIssueFixRecordScript(t, map[string]string{"join": join}, extras...)
 }
 
 func TestIssueFixRecordJoinAggregateCommentsAndCloses(t *testing.T) {
@@ -304,7 +324,7 @@ func TestIssueFixRecordJoinAggregateCommentsAndCloses(t *testing.T) {
 		`{"phase":"succeeded","artifacts":[{"path":"artifacts/00-issue-1224.txt"},{"path":"artifacts/01-pr-1231.txt"}]},` +
 		`{"phase":"succeeded","artifacts":[{"path":"artifacts/00-issue-1224.txt"},{"path":"artifacts/01-pr-1232.txt"}]},` +
 		`{"phase":"succeeded","artifacts":[{"path":"artifacts/00-issue-1224.txt"},{"path":"artifacts/01-pr-1233.txt"}]}]}`
-	exit, output, ghCalls := runIssueFixRecordJoin(t, join)
+	exit, output, ghCalls := runIssueFixRecordJoin(t, join, map[string]string{"GH_PR_STATE": "MERGED"})
 	if exit != 0 {
 		t.Fatalf("全成功聚合 record 退出 %d\n%s", exit, output)
 	}
@@ -317,6 +337,42 @@ func TestIssueFixRecordJoinAggregateCommentsAndCloses(t *testing.T) {
 		if strings.Contains(line, "PR #1231") && strings.Contains(line, "PR #1232") {
 			t.Fatalf("多条 PR 被粘在同一行（命令替换吃掉了换行）：%s", ghCalls)
 		}
+	}
+}
+
+func TestIssueFixRecordJoinWaitsForMergedBeforeClosing(t *testing.T) {
+	join := `{"count":2,"policy":"all_settled","descendants":{"total":5,"succeeded":5,"failed":0,"cancelled":0,"abandoned":0},"members":[` +
+		`{"phase":"succeeded","artifacts":[{"path":"artifacts/00-issue-1224.txt"},{"path":"artifacts/01-pr-1231.txt"}]},` +
+		`{"phase":"succeeded","artifacts":[{"path":"artifacts/00-issue-1224.txt"},{"path":"artifacts/01-pr-1232.txt"}]}]}`
+	exit, output, ghCalls := runIssueFixRecordJoin(t, join, map[string]string{
+		"GH_PR_STATE":          "OPEN",
+		"JOIN_MERGE_MAX_POLLS": "1",
+	})
+	if exit != 0 {
+		t.Fatalf("PR 仍 OPEN 的聚合 record 应评论后退出 0，退出 %d\n%s", exit, output)
+	}
+	if !strings.Contains(ghCalls, "尚未全部 MERGED") || !strings.Contains(ghCalls, "PR #1231=OPEN") {
+		t.Fatalf("PR 仍 OPEN 时评论应说明等待合并：%s", ghCalls)
+	}
+	if strings.Contains(ghCalls, "issue close 1224") {
+		t.Fatalf("PR 还 OPEN 时绝不能关 issue：%s", ghCalls)
+	}
+}
+
+func TestIssueFixRecordJoinPollsUntilAllMergedThenCloses(t *testing.T) {
+	join := `{"count":2,"policy":"all_settled","descendants":{"total":5,"succeeded":5,"failed":0,"cancelled":0,"abandoned":0},"members":[` +
+		`{"phase":"succeeded","artifacts":[{"path":"artifacts/00-issue-1224.txt"},{"path":"artifacts/01-pr-1231.txt"}]},` +
+		`{"phase":"succeeded","artifacts":[{"path":"artifacts/00-issue-1224.txt"},{"path":"artifacts/01-pr-1232.txt"}]}]}`
+	stateFile := filepath.Join(t.TempDir(), "state")
+	exit, output, ghCalls := runIssueFixRecordJoin(t, join, map[string]string{
+		"GH_JOIN_STATE_FILE":   stateFile,
+		"JOIN_MERGE_MAX_POLLS": "2",
+	})
+	if exit != 0 {
+		t.Fatalf("轮询到全部 MERGED 的聚合 record 应退出 0，退出 %d\n%s", exit, output)
+	}
+	if !strings.Contains(ghCalls, "全部分支成功") || !strings.Contains(ghCalls, "issue close 1224") {
+		t.Fatalf("PR 全部 MERGED 后才统一评论并关单：%s", ghCalls)
 	}
 }
 

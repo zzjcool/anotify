@@ -75,6 +75,22 @@ spec:
           范围 1..86400，非法值在装包期即 400 values_invalid。
           调它之后重装会因能力正文变化升级为新版本（upgraded）；能力 PATCH 不放行
           lifecycle.timeoutSec（400 immutable_field），改超时必须重装生成新版本。
+      mergeTimeoutSec:
+        type: integer
+        minimum: 1
+        maximum: 86400
+        default: 7200
+        description: |
+          合并器能力的整任务超时（秒）；范围 1..86400，非法值在装包期即 400 values_invalid。
+          合并器带总时间预算循环，预算耗尽时正常退出，剩下的留给下一轮 cron。
+      mergeCronExpr:
+        type: string
+        default: '*/5 * * * *'
+        description: 合并器多久扫一次 merge-ready 队列（标准 5 段 cron）
+      mergeCronTz:
+        type: string
+        default: Asia/Shanghai
+        description: 合并器 cron 的时区（空 = 服务器本地时区）
       nightlyBranch:
         type: string
         default: develop
@@ -125,6 +141,7 @@ spec:
     - capabilities/release-fix.yaml
     - capabilities/release-review.yaml
     - capabilities/release-record.yaml
+    - capabilities/merge.yaml
     - capabilities/implement-api.yaml
     - capabilities/implement-auth.yaml
     - capabilities/implement-cross.yaml
@@ -140,3 +157,4 @@ spec:
     - sources/issue-fix-hook.yaml
     - sources/nightly-cron.yaml
     - sources/release-hook.yaml
+    - sources/merge-cron.yaml

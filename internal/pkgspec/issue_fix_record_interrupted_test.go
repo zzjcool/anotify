@@ -10,7 +10,7 @@ import (
 	"github.com/zzjcool/anotify/internal/protocol"
 )
 
-func runRecordFallback(t *testing.T, params map[string]string) (int, string, string) {
+func runRecordFallback(t *testing.T, params map[string]string, extras ...map[string]string) (int, string, string) {
 	t.Helper()
 	shell := openShell(t)
 	res := loadExample(t, "../../examples/playbooks/issue-fix")
@@ -37,17 +37,27 @@ func runRecordFallback(t *testing.T, params map[string]string) (int, string, str
 	}
 	cmd := exec.Command(shell.path, script)
 	cmd.Dir = root
-	cmd.Env = []string{
-		"PATH=" + bin + ":" + os.Getenv("PATH"),
-		"HOME=" + root,
-		"TMPDIR=" + root,
-		"ANOTIFY_ARTIFACT_DIR=" + artDir,
-		"GH_LOG=" + ghLog,
-		"BASE_BRANCH=develop",
-		"REPO_DIR=" + root,
+	env := map[string]string{
+		"PATH":                 bin + ":" + os.Getenv("PATH"),
+		"HOME":                 root,
+		"TMPDIR":               root,
+		"ANOTIFY_ARTIFACT_DIR": artDir,
+		"GH_LOG":               ghLog,
+		"BASE_BRANCH":          "develop",
+		"REPO_DIR":             root,
+		"JOIN_MERGE_POLL_SEC":  "0",
+		"JOIN_MERGE_MAX_POLLS": "0",
 	}
 	for _, key := range sortedKeys(params) {
-		cmd.Env = append(cmd.Env, protocol.ParamEnvName(key)+"="+params[key])
+		env[protocol.ParamEnvName(key)] = params[key]
+	}
+	for _, extra := range extras {
+		for k, v := range extra {
+			env[k] = v
+		}
+	}
+	for _, key := range sortedKeys(env) {
+		cmd.Env = append(cmd.Env, key+"="+env[key])
 	}
 	out, err := runStrict(t, shell, capability.Metadata.Name, cmd)
 	exit := 0
