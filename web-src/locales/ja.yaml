@@ -2922,6 +2922,8 @@ namespace:
     context_namespace: "ネームスペースのコンテキスト"
     pick_node: "ノードを選ぶと、このネームスペースでの有効変数が表示されます。"
     no_nodes: "ノードがまだありません。"
+    no_serving_nodes: "このネームスペースにサービスするノードはまだありません。"
+    no_serving_nodes_link: "ノードページで承認を設定"
     no_param: "name パラメータがありません：ネームスペース一覧から入ってください。"
     not_found: "ネームスペースが存在しません（または削除済み）。"
 release:
