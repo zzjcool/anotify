@@ -7717,7 +7717,7 @@ test('#1102 orphans 时间窗进 URL 且可恢复、任务链接带 from=orphans
   const orphanBack = b2Find(fromOrphans.get('msg-error'), n => n.getAttribute && n.getAttribute('data-notfound-action') === 'back')[0];
   assert.ok(orphanBack, '任务 404 仍给返回入口');
   assert.equal(orphanBack.getAttribute('href'), 'orphans.html', '从阻塞任务页进来就回阻塞任务页，不是一律回事件流');
-  assert.equal(orphanBack.textContent, '返回卡住的任务');
+  assert.equal(orphanBack.textContent, '返回阻塞任务');
 
   const fromEvents = await b2Page('task', '?namespace=prod&id=tsk_mock_2');
   const eventsBack = b2Find(fromEvents.get('msg-error'), n => n.getAttribute && n.getAttribute('data-notfound-action') === 'back')[0];
@@ -9589,6 +9589,376 @@ test("#1285 playbook drawer shows render/dry results and errors inside the drawe
   assert.equal(b2Text(page.get('pb-drawer-receipt')).trim(), '', 'stale drawer receipt is cleared after failure');
   assert.ok(b2Find(page.get('pb-drawer-action-state'), n => n && n.getAttribute && n.getAttribute('data-raw-content') != null).length >= 1, 'new failure lands in the drawer');
   assert.equal(page.get('btn-render').disabled, false, 'render button is re-enabled after failure');
+});
+
+test("#1289 local errors use a dedicated kind with no request id, retry or admin routing", () => {
+  const { A } = loadAnotify();
+  for (const err of [
+    new SyntaxError("Unexpected token"),
+    { reason: "invalid_json", message: "不是合法 JSON：Unexpected token" },
+    A.localError("values 必须是 JSON 对象。"),
+  ]) {
+    const facts = A.errorFacts(err);
+    assert.equal(facts.kind, "local", "local error kind for " + err);
+    assert.equal(facts.retry, false, "local errors are not retryable server failures");
+    assert.equal(facts.requestId, "", "local errors carry no request id");
+    assert.doesNotMatch(facts.title + " " + facts.hint, /管理员|\badmin\b/i);
+  }
+  assert.equal(A.errorFacts({}).kind, "failed", "empty statusless object keeps the generic fallback");
+  assert.equal(A.errorFacts(new Error("events down")).kind, "failed", "unknown statusless errors keep the generic retryable failure");
+  assert.equal(A.errorFacts({ reason: "invalid_response", message: "bad shape" }).kind, "failed", "malformed server responses stay retryable failures");
+  for (const message of ["Network error", "Failed to fetch", "load failed", "network error"]) {
+    const facts = A.errorFacts(A.localError(message));
+    assert.equal(facts.kind, "local", "network-like local text stays local: " + message);
+    assert.equal(facts.retry, false, "local text is not retryable offline failure: " + message);
+  }
+  const local = A.localError("坏输入");
+  local.requestId = "rid-local";
+  const facts = A.errorFacts(local);
+  assert.equal(facts.kind, "local");
+  assert.equal(facts.requestId, "");
+  const node = A.loadErrorNode(local, () => {});
+  const text = b2Text(node);
+  assert.match(text, /坏输入/);
+  assert.doesNotMatch(text, /管理员|\badmin\b|请求 ID|rid-local|重试/i);
+  assert.equal(
+    b2Find(node, n => n.getAttribute && (n.getAttribute("data-err-action") || n.getAttribute("data-request-id"))).length,
+    0,
+    "local loadErrorNode renders no retry/copy/request-id actions",
+  );
+  assert.equal(b2Find(A.loadErrorNode({ status: 503, message: "down" }, () => {}), n => n.getAttribute && n.getAttribute("data-err-action") === "retry").length, 1, "server failures still expose retry");
+});
+
+test("#1289 modelPlaybook keeps read-path parse failures retryable", () => {
+  const { A } = loadAnotify();
+  const err = throwsWith(() => A.model.playbook({ spec: { files: { "playbook.yaml": "spec: &anchor {}" } } }));
+  const facts = A.errorFacts(err);
+  assert.equal(facts.kind, "failed", "server-stored unsupported YAML is a load failure, not local input");
+  assert.equal(facts.retry, true);
+  assert.match(err.message, /anchor|alias/i);
+});
+
+test("#1289 raw_missing copy has no literal HTML tags in any locale", () => {
+  for (const lang of ["zh-CN", "en", "ja", "es"]) {
+    const src = readFileSync(path.join(ROOT, "web-src/locales", lang + ".yaml"), "utf8");
+    const m = /^\s*raw_missing:\s*(.+)$/m.exec(src);
+    assert.ok(m, "raw_missing present in " + lang);
+    assert.equal(/<[^>]+>/.test(m[1]), false, "raw_missing must be plain text in " + lang + ": " + m[1]);
+    assert.doesNotMatch(m[1], /spec\.files/, "raw_missing should not expose wire field names in " + lang);
+  }
+});
+
+test("#1289 playbooks import local parse/validation errors are field-level with no server error card", async () => {
+  const list = await b2Page("playbooks", "?namespace=default", ({ sandbox }) => {
+    sandbox.AnotifyI18n = {
+      "pb.v4.raw_missing": "缺少原始模板文件（需包含 playbook.yaml）；不能用摘要保存模板。",
+      "pb.v4.file_map_invalid": "完整文件集必须是路径到原文的 JSON 对象。",
+      "pb.v4.file_map_values": "完整文件集里的每个文件内容都必须是字符串。",
+      "pb.v4.playbook_yaml_required": "文件集中缺少 playbook.yaml。",
+      "pb.v4.playbook_yaml_empty": "playbook.yaml 不能为空。",
+    };
+  });
+  const upload = list.get("pb-upload-files");
+  const result = list.get("pb-import-result");
+  upload.files = [{ name: "broken.json", text: async () => "{" }];
+  await upload.fire("change"); await list.settle();
+  let errors = b2Find(result, n => n.classList && n.classList.contains("field-error"));
+  assert.equal(errors.length, 1, "invalid upload JSON renders a field error");
+  assert.match(b2Text(errors[0]), /JSON/);
+  assert.doesNotMatch(b2Text(result), /<code>|<\/code>|管理员|\badmin\b|请求 ID|重试/i);
+  assert.equal(b2Find(result, n => n.getAttribute && (n.getAttribute("data-err-action") || n.getAttribute("data-raw-content") || n.getAttribute("data-request-id"))).length, 0, "no loadErrorNode payload for local upload errors");
+  assert.equal(upload.classList.contains("is-invalid"), true);
+  assert.equal(upload.getAttribute("aria-invalid"), "true");
+  assert.equal(list.get("pb-input-files").classList.contains("is-invalid"), true);
+
+  const good = { "playbook.yaml": playbookFiles()["playbook.yaml"] };
+  upload.files = [{ name: "pack.json", text: async () => JSON.stringify(good) }];
+  await upload.fire("change"); await list.settle();
+  assert.equal(b2Find(result, n => n.classList && n.classList.contains("field-error")).length, 0, "successful upload clears the field error");
+  assert.equal(upload.classList.contains("is-invalid"), false);
+  assert.equal(upload.getAttribute("aria-invalid"), null);
+  assert.equal(list.get("pb-input-files").classList.contains("is-invalid"), false);
+  assert.equal(list.get("pb-input-name").value, "project-chain");
+
+  list.get("pb-input-kind").value = "files";
+  list.get("pb-input-files").value = "{";
+  const beforePosts = list.calls.filter(c => c.opts && c.opts.method === "POST" && String(c.url).endsWith("/playbooks")).length;
+  await list.get("pb-import-form").fire("submit"); await list.settle();
+  errors = b2Find(result, n => n.classList && n.classList.contains("field-error"));
+  assert.equal(errors.length, 1, "invalid submit JSON renders a field error");
+  assert.match(b2Text(errors[0]), /JSON/);
+  assert.equal(b2Find(result, n => n.getAttribute && (n.getAttribute("data-err-action") || n.getAttribute("data-raw-content") || n.getAttribute("data-request-id"))).length, 0);
+  assert.equal(list.get("pb-input-files").getAttribute("aria-invalid"), "true");
+  assert.equal(list.get("pb-create").disabled, false, "local validation failure re-enables the create button");
+  assert.equal(list.calls.filter(c => c.opts && c.opts.method === "POST" && String(c.url).endsWith("/playbooks")).length, beforePosts, "invalid JSON never posts to the API");
+
+  list.get("pb-input-files").value = JSON.stringify({ "README.md": "x" });
+  await list.get("pb-import-form").fire("submit"); await list.settle();
+  errors = b2Find(result, n => n.classList && n.classList.contains("field-error"));
+  assert.equal(errors.length, 1, "missing playbook.yaml is a local field error");
+  assert.match(b2Text(errors[0]), /缺少 playbook\.yaml/);
+  assert.doesNotMatch(b2Text(result), /<code>|<\/code>|管理员|\badmin\b/i);
+  assert.equal(list.get("pb-create").disabled, false);
+
+  for (const [value, expected] of [
+    ["[]", /JSON 对象/],
+    [JSON.stringify({ "playbook.yaml": 1 }), /字符串/],
+    [JSON.stringify({ "playbook.yaml": "" }), /不能为空/],
+  ]) {
+    list.get("pb-input-files").value = value;
+    await list.get("pb-import-form").fire("submit"); await list.settle();
+    errors = b2Find(result, n => n.classList && n.classList.contains("field-error"));
+    assert.equal(errors.length, 1, "each validation cause renders one field error: " + value);
+    assert.match(b2Text(errors[0]), expected);
+    assert.equal(list.get("pb-input-files").getAttribute("aria-invalid"), "true");
+  }
+  list.get("pb-input-files").value = "{";
+  await list.get("pb-input-files").fire("input");
+  assert.equal(b2Find(result, n => n.classList && n.classList.contains("field-error")).length, 0, "editing clears the import field error");
+  assert.equal(list.get("pb-input-files").classList.contains("is-invalid"), false);
+  assert.equal(list.get("pb-input-files").getAttribute("aria-invalid"), null);
+});
+
+test("#1289 playbook values JSON and nested field parse failures are field-level without loadErrorNode", async () => {
+  const files = playbookFiles({ edit: d => {
+    d["playbook.yaml"].spec.values.properties.payload = { type: "object" };
+  } });
+  const page = await b2Page("playbook", "?namespace=default&id=project-chain", async ({ sandbox, req }) => {
+    sandbox.AnotifyI18n = {
+      "pb.v4.values_object": "values 必须是 JSON 对象。",
+    };
+    await pbCreate(req, files);
+  });
+  const valuesText = page.get("pb-values-json");
+  const schemaState = page.get("pb-schema-state");
+  valuesText.value = "{bad";
+  await page.get("pb-use-json").fire("click"); await page.settle();
+  let errors = b2Find(schemaState, n => n.classList && n.classList.contains("field-error"));
+  assert.equal(errors.length, 1, "invalid values JSON renders a field error");
+  assert.match(b2Text(errors[0]), /JSON/);
+  assert.equal(valuesText.classList.contains("is-invalid"), true);
+  assert.equal(valuesText.getAttribute("aria-invalid"), "true");
+  assert.equal(b2Find(schemaState, n => n.getAttribute && (n.getAttribute("data-err-action") || n.getAttribute("data-raw-content") || n.getAttribute("data-request-id"))).length, 0, "values JSON local error is not loadErrorNode");
+  assert.doesNotMatch(b2Text(schemaState), /管理员|\badmin\b|请求 ID|重试/i);
+
+  valuesText.value = "[]";
+  await page.get("pb-use-json").fire("click"); await page.settle();
+  errors = b2Find(schemaState, n => n.classList && n.classList.contains("field-error"));
+  assert.equal(errors.length, 1, "non-object values JSON is a local field error");
+  assert.match(b2Text(errors[0]), /对象/);
+  assert.equal(valuesText.classList.contains("is-invalid"), true);
+
+  valuesText.value = JSON.stringify({ project: "a" });
+  await page.get("pb-use-json").fire("click"); await page.settle();
+  assert.equal(b2Find(schemaState, n => n.classList && n.classList.contains("field-error")).length, 0, "valid JSON clears the field error");
+  assert.equal(valuesText.classList.contains("is-invalid"), false);
+  assert.equal(valuesText.getAttribute("aria-invalid"), null);
+
+  const valuesBox = page.get("pb-values");
+  const payload = b2Find(valuesBox, n => n && n.id === "pb-value-payload")[0];
+  assert.ok(payload, "object field control exists");
+  payload.value = "{bad";
+  await payload.fire("input");
+  const rendersBefore = page.calls.filter(c => String(c.url).includes("/render")).length;
+  await page.get("btn-render").fire("click"); await page.settle();
+  errors = b2Find(valuesBox, n => n.classList && n.classList.contains("field-error"));
+  assert.equal(errors.length, 1, "nested field parse error is shown on that field");
+  assert.match(b2Text(errors[0]), /payload/);
+  assert.equal(payload.classList.contains("is-invalid"), true);
+  assert.equal(payload.getAttribute("aria-invalid"), "true");
+  assert.equal(page.calls.filter(c => String(c.url).includes("/render")).length, rendersBefore, "invalid field JSON does not call render");
+  assert.equal(page.get("btn-render").disabled, false, "local validation failure re-enables action buttons");
+  assert.equal(b2Find(page.get("pb-action-state"), n => n.getAttribute && (n.getAttribute("data-raw-content") || n.getAttribute("data-err-action"))).length, 0);
+  assert.equal(b2Find(page.get("pb-drawer-action-state"), n => n.getAttribute && (n.getAttribute("data-raw-content") || n.getAttribute("data-err-action"))).length, 0);
+
+  payload.value = JSON.stringify({});
+  await payload.fire("input");
+  assert.equal(b2Find(valuesBox, n => n.classList && n.classList.contains("field-error")).length, 0, "editing the nested field clears its error");
+  assert.equal(payload.classList.contains("is-invalid"), false);
+  assert.equal(payload.getAttribute("aria-invalid"), null);
+
+  payload.value = "Network error";
+  await payload.fire("input");
+  const rendersBeforeNetwork = page.calls.filter(c => String(c.url).includes("/render")).length;
+  await page.get("btn-render").fire("click"); await page.settle();
+  errors = b2Find(valuesBox, n => n.classList && n.classList.contains("field-error"));
+  assert.equal(errors.length, 1, "network-like JSON parse text still renders on the nested field");
+  assert.match(b2Text(errors[0]), /payload/);
+  assert.equal(payload.classList.contains("is-invalid"), true);
+  assert.equal(payload.getAttribute("aria-invalid"), "true");
+  assert.equal(page.calls.filter(c => String(c.url).includes("/render")).length, rendersBeforeNetwork, "network-like local text does not call render");
+  assert.equal(b2Find(page.get("pb-action-state"), n => n.getAttribute && (n.getAttribute("data-raw-content") || n.getAttribute("data-err-action"))).length, 0);
+  assert.equal(page.get("btn-render").disabled, false);
+
+  payload.value = "";
+  await payload.fire("input");
+  valuesText.value = JSON.stringify({ project: "from-json" });
+  await page.get("pb-use-json").fire("click"); await page.settle();
+  valuesText.value = "{bad";
+  await page.get("pb-use-json").fire("click"); await page.settle();
+  assert.equal(b2Find(schemaState, n => n.classList && n.classList.contains("field-error")).length, 1, "failed use-json shows its field error");
+  valuesText.value = JSON.stringify({ project: "from-form" });
+  await valuesText.fire("input");
+  assert.equal(b2Find(schemaState, n => n.classList && n.classList.contains("field-error")).length, 0, "editing values JSON clears its error");
+  assert.equal(valuesText.classList.contains("is-invalid"), false);
+  assert.equal(valuesText.getAttribute("aria-invalid"), null);
+  const project = b2Find(valuesBox, n => n && n.id === "pb-value-project")[0];
+  assert.ok(project, "project field control exists");
+  project.value = "from-form";
+  await project.fire("input");
+  await page.get("btn-render").fire("click"); await page.settle();
+  const lastRender = page.calls.filter(c => String(c.url).includes("/render")).at(-1);
+  assert.equal(JSON.parse(lastRender.opts.body).values.project, "from-form", "failed use-json clears the previously applied JSON values");
+});
+
+test("#1289 playbook load, reload and save local branches stay field-level", async () => {
+  const missingId = await b2Page("playbook", "?namespace=default", ({ sandbox }) => {
+    sandbox.AnotifyI18n = { "pb.v4.missing_id": "缺少预案 slug。", "common.err.title.local": "输入有误" };
+  });
+  await missingId.settle();
+  let hints = b2Find(missingId.get("pb-load-state"), n => n.classList && n.classList.contains("field-error"));
+  assert.equal(hints.length, 1, "missing id is a local field hint");
+  assert.match(b2Text(hints[0]), /缺少预案 slug/);
+  assert.equal(missingId.get("pb-badge").textContent, "输入有误");
+  assert.equal(b2Find(missingId.get("pb-load-state"), n => n.getAttribute && n.getAttribute("data-err-action") === "retry").length, 0);
+
+  const noRaw = await b2Page("playbook", "?namespace=default&id=project-chain", async run => {
+    run.sandbox.AnotifyI18n = {
+      "pb.v4.raw_missing": "缺少原始模板文件（需包含 playbook.yaml）；不能用摘要保存模板。",
+      "common.err.title.local": "输入有误",
+    };
+    await pbCreate(run.req);
+    run.Mock.state.playbooks[0].files = { "README.md": "x" };
+  });
+  hints = b2Find(noRaw.get("pb-load-state"), n => n.classList && n.classList.contains("field-error"));
+  assert.equal(hints.length, 1, "raw_missing load is a local field hint");
+  assert.match(b2Text(hints[0]), /原始模板文件/);
+  assert.equal(b2Find(noRaw.get("pb-load-state"), n => n.getAttribute && n.getAttribute("data-err-action") === "retry").length, 0);
+  await noRaw.get("pb-reload-template").fire("click"); await noRaw.settle();
+  hints = b2Find(noRaw.get("pb-template-state"), n => n.classList && n.classList.contains("field-error"));
+  assert.equal(hints.length, 1, "reload raw_missing is a local field hint");
+  assert.match(b2Text(hints[0]), /原始模板文件/);
+  assert.equal(b2Find(noRaw.get("pb-template-state"), n => n.getAttribute && n.getAttribute("data-err-action") === "retry").length, 0);
+
+  const badYaml = await b2Page("playbook", "?namespace=default&id=project-chain", async run => {
+    await pbCreate(run.req);
+    run.Mock.state.playbooks[0].files["playbook.yaml"] = "metadata:\n  name: project-chain\nspec: &anchor {}\n";
+  });
+  assert.equal(b2Find(badYaml.get("pb-load-state"), n => n.getAttribute && n.getAttribute("data-err-action") === "retry").length, 1, "server-stored unsupported YAML remains a retryable load failure");
+  assert.equal(b2Find(badYaml.get("pb-load-state"), n => n.classList && n.classList.contains("field-error")).length, 0);
+
+  const saveLocal = await b2Page("playbook", "?namespace=default&id=project-chain", async run => {
+    await pbCreate(run.req);
+  });
+  saveLocal.get("pb-file-content").value = "metadata:\n  name: a\n  name: b\nspec: {}";
+  saveLocal.get("pb-file-path").value = "playbook.yaml";
+  const originalFetch = saveLocal.sandbox.fetch;
+  saveLocal.sandbox.fetch = async (url, opts) => {
+    if (String(url).endsWith("/playbooks/project-chain") && opts && opts.method === "PUT") {
+      return jsonResponse({ apiVersion: "anotify/v1", kind: "Playbook", metadata: { name: "project-chain", namespace: "default", resourceVersion: "rv-saved" }, spec: {}, status: {} });
+    }
+    return originalFetch(url, opts);
+  };
+  await saveLocal.get("pb-save-template").fire("click"); await saveLocal.settle();
+  hints = b2Find(saveLocal.get("pb-template-state"), n => n.classList && n.classList.contains("field-error"));
+  assert.equal(hints.length, 1, "saved draft parse failure is a local field hint");
+  assert.match(b2Text(hints[0]), /YAML|duplicate/i);
+  assert.equal(b2Find(saveLocal.get("pb-template-state"), n => n.getAttribute && n.getAttribute("data-err-action") === "retry").length, 0);
+  assert.equal(saveLocal.get("pb-save-template").disabled, false);
+});
+
+test("#1289 playbook template local hints replace stale state and distinguish causes", async () => {
+  const page = await b2Page("playbook", "?namespace=default&id=project-chain", async run => {
+    run.sandbox.AnotifyI18n = {
+      "pb.v4.invalid_path": "文件路径无效或已存在；请使用预案内相对路径。",
+      "pb.v4.entry_required": "playbook.yaml 是唯一入口，不能移除。",
+      "pb.v4.file_map_invalid": "完整文件集必须是路径到原文的 JSON 对象。",
+      "pb.v4.file_map_values": "完整文件集里的每个文件内容都必须是字符串。",
+      "pb.v4.playbook_yaml_required": "文件集中缺少 playbook.yaml。",
+      "pb.v4.playbook_yaml_empty": "playbook.yaml 不能为空。",
+      "pb.v4.import_file_missing": "请选择要导入的完整文件集 JSON 文件。",
+      "pb.v4.import_file_read_failed": "读取所选文件失败，请重新选择后再试。",
+    };
+    await pbCreate(run.req);
+  });
+  const templateState = page.get("pb-template-state");
+  page.get("pb-new-path").value = "../escape.yaml";
+  await page.get("pb-add-file").fire("click");
+  let hints = b2Find(templateState, n => n.classList && n.classList.contains("field-error"));
+  assert.equal(hints.length, 1, "add invalid path renders a field hint");
+  assert.match(b2Text(hints[0]), /文件路径无效/);
+  assert.equal(page.get("pb-new-path").classList.contains("is-invalid"), true);
+  assert.equal(page.get("pb-new-path").getAttribute("aria-invalid"), "true");
+  assert.ok(page.get("pb-new-path").getAttribute("aria-describedby"), "hint is linked with aria-describedby");
+  page.get("pb-new-path").value = "README.md";
+  await page.get("pb-new-path").fire("input");
+  assert.equal(b2Find(templateState, n => n.classList && n.classList.contains("field-error")).length, 0, "editing new path clears the hint");
+  assert.equal(page.get("pb-new-path").classList.contains("is-invalid"), false);
+  assert.equal(page.get("pb-new-path").getAttribute("aria-invalid"), null);
+  await page.get("pb-add-file").fire("click");
+  page.get("pb-file-path").value = "playbook.yaml";
+  await page.get("pb-file-path").fire("change");
+  await page.get("pb-remove-file").fire("click");
+  hints = b2Find(templateState, n => n.classList && n.classList.contains("field-error"));
+  assert.equal(hints.length, 1, "removing entry renders a field hint");
+  assert.match(b2Text(hints[0]), /唯一入口/);
+  assert.equal(page.get("pb-file-path").classList.contains("is-invalid"), true);
+
+  const originalFetch = page.sandbox.fetch;
+  page.sandbox.fetch = async (url, opts) => {
+    if (String(url).endsWith("/playbooks/project-chain") && opts && opts.method === "PUT") {
+      return jsonResponse({ kind: "Status", message: "boom", reason: "server_error" }, 500);
+    }
+    return originalFetch(url, opts);
+  };
+  await page.get("pb-save-template").fire("click"); await page.settle();
+  assert.ok(b2Find(templateState, n => n.getAttribute && n.getAttribute("data-err-action")).length >= 1, "server failure still renders loadErrorNode");
+  page.sandbox.fetch = originalFetch;
+  page.get("pb-new-path").value = "";
+  await page.get("pb-add-file").fire("click");
+  assert.equal(b2Find(templateState, n => n.getAttribute && (n.getAttribute("data-err-action") || n.getAttribute("data-raw-content"))).length, 0, "local hint replaces the stale server error card");
+  hints = b2Find(templateState, n => n.classList && n.classList.contains("field-error"));
+  assert.equal(hints.length, 1);
+  assert.match(b2Text(hints[0]), /文件路径无效/);
+
+  const importMap = page.get("pb-import-map");
+  const setImport = async file => {
+    importMap.files = file == null ? [] : [file];
+    await importMap.fire("change", { target: importMap });
+    await page.settle();
+  };
+  await setImport({ text: async () => "{" });
+  hints = b2Find(templateState, n => n.classList && n.classList.contains("field-error"));
+  assert.equal(hints.length, 1, "import invalid JSON renders a field hint");
+  assert.match(b2Text(hints[0]), /JSON/);
+  assert.equal(importMap.classList.contains("is-invalid"), true);
+  assert.equal(page.get("pb-new-path").classList.contains("is-invalid"), false, "only the active control is marked");
+  for (const [file, expected] of [
+    [{ text: async () => "[]" }, /JSON 对象/],
+    [{ text: async () => JSON.stringify({ "playbook.yaml": 1 }) }, /字符串/],
+    [{ text: async () => JSON.stringify({ "README.md": "x" }) }, /缺少 playbook\.yaml/],
+    [{ text: async () => JSON.stringify({ "playbook.yaml": "" }) }, /不能为空/],
+  ]) {
+    await setImport(file);
+    hints = b2Find(templateState, n => n.classList && n.classList.contains("field-error"));
+    assert.equal(hints.length, 1, "single local hint for each import validation cause");
+    assert.match(b2Text(hints[0]), expected);
+    assert.equal(b2Find(templateState, n => n.getAttribute && (n.getAttribute("data-err-action") || n.getAttribute("data-raw-content"))).length, 0);
+  }
+  await setImport();
+  hints = b2Find(templateState, n => n.classList && n.classList.contains("field-error"));
+  assert.equal(hints.length, 1);
+  assert.match(b2Text(hints[0]), /选择要导入/);
+  await setImport({ text: async () => { throw new Error("io"); } });
+  hints = b2Find(templateState, n => n.classList && n.classList.contains("field-error"));
+  assert.equal(hints.length, 1);
+  assert.match(b2Text(hints[0]), /读取所选文件失败/);
+  assert.doesNotMatch(b2Text(hints[0]), /不是合法 JSON/);
+  const valid = JSON.stringify({ "playbook.yaml": JSON.stringify({ metadata: { name: "project-chain" }, spec: {} }) });
+  await setImport({ text: async () => valid });
+  assert.equal(b2Find(templateState, n => n.classList && n.classList.contains("field-error")).length, 0, "valid import clears the field hint");
+  assert.equal(importMap.classList.contains("is-invalid"), false);
+  assert.equal(importMap.getAttribute("aria-invalid"), null);
 });
 
 test("R1 namespace deep link: playbooks list and capabilities actions bind the URL namespace (empty storage)", async () => {
@@ -12978,7 +13348,7 @@ test('S1 sidebar DOM mount keeps primary nav before the same role-gated admin se
   }
 });
 
-test('S1 nav IA: observe/resources/credentials headers are disclosure buttons and only remembered groups start folded', async () => {
+test('S1 nav IA: observe/resources/credentials headers are disclosure buttons and only remembered inactive groups start folded', async () => {
   for (const remembered of ['', 'observe', 'observe,credentials', 'resources,credentials']) {
     const run = loadAnotify({ storage: remembered ? { 'anotify-nav-groups': remembered } : {} });
     const doc = run.sandbox.document, ids = new Map(), timers = [];
@@ -12998,17 +13368,19 @@ test('S1 nav IA: observe/resources/credentials headers are disclosure buttons an
       const nav = b2Find(ids.get('sidebar'), n => n.tagName === 'NAV')[0];
       assert.ok(nav, 'primary nav mounted');
       const foldedSet = new Set(remembered.split(',').filter(Boolean));
+      const activeGroup = 'resources';
+      const expectedFolded = new Set([...foldedSet].filter(key => key !== activeGroup));
       const groups = nav.children;
       const buttons = groups.map(g => g.children[0]);
       assert.deepEqual(buttons.map(b => b.getAttribute('data-nav-group')), ['observe', 'resources', 'credentials'], 'groups follow the IA order');
       assert.ok(buttons.every(b => b.tagName === 'BUTTON' && b.className.split(/\s+/).includes('side-label')), 'every group header is a button wearing .side-label');
-      assert.deepEqual(buttons.map(b => b.getAttribute('aria-expanded')), ['observe', 'resources', 'credentials'].map(k => foldedSet.has(k) ? 'false' : 'true'), 'aria-expanded replays the remembered state');
+      assert.deepEqual(buttons.map(b => b.getAttribute('aria-expanded')), ['observe', 'resources', 'credentials'].map(k => expectedFolded.has(k) ? 'false' : 'true'), 'aria-expanded replays remembered state except the active group');
       const groupLinks = groups.map(g => g.children.filter(n => n.tagName === 'A'));
       const links = b2Find(nav, n => n.tagName === 'A' && n.className.split(/\s+/).includes('side-link'));
       assert.equal(links.length, 11, 'all eleven pages keep a sidebar link');
       const hidden = links.filter(a => a.className.split(/\s+/).includes('hidden'));
-      const rememberedHidden = buttons.reduce((sum, b, i) => sum + (foldedSet.has(b.getAttribute('data-nav-group')) ? groupLinks[i].length : 0), 0);
-      assert.equal(hidden.length, rememberedHidden, 'only remembered folded groups hide their links');
+      const rememberedHidden = buttons.reduce((sum, b, i) => sum + (expectedFolded.has(b.getAttribute('data-nav-group')) ? groupLinks[i].length : 0), 0);
+      assert.equal(hidden.length, rememberedHidden, 'only remembered folded inactive groups hide their links');
       assert.deepEqual(groupLinks.map(l => l.length), [3, 5, 3], 'observe 3 / execution resources 5 / credentials and account 3');
       assert.equal(groupLinks[1].slice(-1)[0].getAttribute('href'), 'namespaces.html', 'namespace management stays in the execution resources group');
       assert.ok(links.every(a => a.children.length === 2), 'every link stays icon then label, no second line of gloss');
@@ -15677,7 +16049,8 @@ test("#1289 local playbook parse and validation errors render field hints instea
   );
   const assertHint = (host, pattern, label) => {
     assert.equal(host.children.length, 1, `${label} 只留一条提示`);
-    assert.equal(host.children[0].className, "field-hint", `${label} 走普通 field-hint`);
+    assert.equal(host.children[0].className, "field-error", `${label} 走字段级 field-error`);
+    assert.equal(host.children[0].getAttribute("role"), "alert", `${label} 提示带 role=alert`);
     const text = b2Text(host.children[0]);
     assert.match(text, pattern, label);
     assert.doesNotMatch(text, /载入失败|请求失败|请求 ID|管理员|<code>/, `${label} 不得复用服务端故障 UI 或显示 HTML 标签`);
@@ -15692,12 +16065,12 @@ test("#1289 local playbook parse and validation errors render field hints instea
   list.get("pb-upload-files").files = [{ name: "broken.json", text: async () => "{" }];
   await list.get("pb-upload-files").fire("change");
   await list.settle();
-  assertHint(list.get("pb-import-result"), /不是合法的 JSON/, "读取损坏 JSON 文件");
+  assertHint(list.get("pb-import-result"), /不是合法.*JSON/, "读取损坏 JSON 文件");
   list.get("pb-input-kind").value = "files";
   list.get("pb-input-files").value = "{";
   await list.get("pb-import-form").fire("submit");
   await list.settle();
-  assertHint(list.get("pb-import-result"), /不是合法的 JSON/, "提交时解析文件集 JSON");
+  assertHint(list.get("pb-import-result"), /不是合法.*JSON/, "提交时解析文件集 JSON");
   assert.equal(list.get("pb-create").disabled, false, "本地解析失败后保存按钮恢复可用");
 
   const detail = await b2Page("playbook", "?namespace=default&id=project-chain", async run => {
@@ -15708,14 +16081,14 @@ test("#1289 local playbook parse and validation errors render field hints instea
   importMap.files = [{ text: async () => "{" }];
   await importMap.fire("change", { target: importMap });
   await detail.settle();
-  assertHint(detail.get("pb-template-state"), /不是合法的 JSON/, "导入损坏的模板 JSON");
+  assertHint(detail.get("pb-template-state"), /不是合法.*JSON/, "导入损坏的模板 JSON");
   importMap.files = [{ text: async () => JSON.stringify({ "other.yaml": "x" }) }];
   await importMap.fire("change", { target: importMap });
   await detail.settle();
-  assertHint(detail.get("pb-template-state"), /缺少原始.*playbook\.yaml/, "导入 map 缺少 playbook.yaml");
+  assertHint(detail.get("pb-template-state"), /缺少 playbook\.yaml/, "导入 map 缺少 playbook.yaml");
   detail.get("pb-values-json").value = "{";
   await detail.get("pb-use-json").fire("click");
-  assertHint(detail.get("pb-schema-state"), /不是合法的 JSON/, "采用损坏的 values JSON");
+  assertHint(detail.get("pb-schema-state"), /不是合法.*JSON/, "采用损坏的 values JSON");
   detail.get("pb-values-json").value = "[]";
   await detail.get("pb-use-json").fire("click");
   assertHint(detail.get("pb-schema-state"), /values 必须是 JSON 对象/, "采用非对象 values JSON");
@@ -16656,6 +17029,140 @@ test('#1286 release: 当前版本标当前、安装时版本来自回执、升�
   const failed = await make(false, true);
   assert.equal(installedText(failed), '—', '回执读取失败时版本落回占位，不卡在加载态');
   assert.match(b2Text(failed.get('rd-receipt-state')), /receipt unavailable/, '回执读取失败显示错误与重试入口');
+});
+
+test('#1290 术语与导航一致性：orphans 四语言同名、docs 目录对齐章节、zh 无 wire 原词、ja 回执/体检/未适用统一', () => {
+  const read = (lang) => parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+  const val = (entries, key) => entries.get(key)?.value ?? '';
+  const orphans = {
+    'zh-CN': { label: '阻塞任务', count: '通知：{n} 条新阻塞任务', quiet: '通知：没有新的阻塞任务', back: '返回阻塞任务' },
+    en: { label: 'Blocked tasks', count: 'Notifications: {n} new blocked tasks', quiet: 'Notifications: no new blocked tasks', back: 'Back to blocked tasks' },
+    es: { label: 'Tareas bloqueadas', count: 'Notificaciones: {n} tareas bloqueadas nuevas', quiet: 'Notificaciones: sin tareas bloqueadas nuevas', back: 'Volver a tareas bloqueadas' },
+    ja: { label: '滞留タスク', count: '通知：新規の滞留タスク {n} 件', quiet: '通知：新しい滞留タスクはありません', back: '滞留タスクに戻る' },
+  };
+  const docsNode = {
+    'zh-CN': 'anode：本机执行与配置',
+    en: 'anode: local execution & configuration',
+    es: 'anode: ejecución y configuración local',
+    ja: 'anode: 本機実行と設定',
+  };
+  for (const lang of LANGS) {
+    const entries = read(lang);
+    assert.equal(val(entries, 'common.nav.orphans'), orphans[lang].label, lang + ': sidebar orphans label');
+    assert.equal(val(entries, 'orphans.title'), orphans[lang].label, lang + ': orphans page title');
+    assert.equal(val(entries, 'index.kpi.failed'), orphans[lang].label, lang + ': home failed KPI label');
+    assert.equal(val(entries, 'common.nav.notification_count'), orphans[lang].count, lang + ': bell fresh label');
+    assert.equal(val(entries, 'common.nav.notification_quiet'), orphans[lang].quiet, lang + ': bell quiet label');
+    assert.equal(val(entries, 'task.back_orphans'), orphans[lang].back, lang + ': task back-to-orphans label');
+    assert.equal(val(entries, 'docs.toc.node'), docsNode[lang], lang + ': docs TOC node entry');
+    assert.equal(val(entries, 'docs.v4.node'), docsNode[lang], lang + ': docs node section title matches TOC');
+  }
+  const zh = read('zh-CN');
+  const wireFree = [];
+  for (const [key, entry] of zh) {
+    const stripped = entry.value.replace(/\{[^}]*\}/g, '');
+    if (/\b(?:pending|emit|capability_disabled|release)\b/i.test(stripped)) wireFree.push(key);
+  }
+  assert.deepEqual(wireFree, [], 'zh 界面文案不再混入协议原词 pending / emit / capability_disabled / release');
+  assert.match(val(zh, 'caps.act.disable_body'), /目标能力已停用/);
+  assert.match(val(zh, 'caps.delete.locked'), /安装/);
+  assert.match(val(zh, 'pb.v4.installed_hint'), /未解析的引用/);
+
+  const ja = read('ja');
+  assert.match(val(ja, 'docs.design.playbooks'), /プレイブックページ/);
+  assert.doesNotMatch(val(ja, 'docs.design.playbooks'), /プリセット（Playbook）/);
+  const receiptKeys = [
+    'pb.v4.last_install', 'pb.v4.last_install_open', 'pb.v4.actions_hint', 'pb.v4.instances_hint',
+    'pb.v4.dry_receipt', 'pb.v4.receipt', 'pb.v4.rendered_hint', 'pb.v4.dry_hint', 'pb.v4.installed_hint',
+    'pb.v4.atomic_conflict', 'pb.v4.release_conflict_owner', 'pb.v4.single_receipt', 'pb.v4.delete_confirm',
+    'pb.v4.uninstall_confirm', 'pb.v4.version_installed', 'work.code_receipt', 'release.receipt', 'release.no_receipt',
+  ];
+  for (const key of receiptKeys) {
+    const text = val(ja, key);
+    assert.ok(text.includes('受領書'), 'ja ' + key + ' 回执统一用受領書: ' + text);
+    assert.doesNotMatch(text, /記録|結果/, 'ja ' + key + ' 不再用記録/結果指代回执: ' + text);
+  }
+  for (const key of ['pb.v4.checkup', 'pb.v4.checkup_ok', 'pb.subtitle', 'pb.detail_subtitle', 'pb.rescanned', 'work.checkup_title', 'pb.v4.not_ready']) {
+    assert.match(val(ja, key), /点検/, 'ja ' + key + ' 体检统一用点検');
+  }
+  assert.equal(val(ja, 'work.checkup_title'), '点検');
+  assert.equal(val(ja, 'pb.v4.checkup_ok'), '点検合格');
+  for (const key of ['pb.v4.unapplied_count', 'pb.v4.checkup_attention', 'pb.v4.unapplied', 'pb.v4.installed_hint']) {
+    assert.match(val(ja, key), /未適用/, 'ja ' + key + ' 未生效统一用未適用');
+    assert.doesNotMatch(val(ja, key), /未反映/, 'ja ' + key + ' 不再用未反映');
+  }
+  for (const [key, entry] of ja) {
+    assert.doesNotMatch(entry.value, /プリセット（Playbook）|チェック合格|未反映/, 'ja ' + key + ' 残留旧译');
+  }
+});
+
+test('#1290 active nav group auto-expands while remembered folds persist and toggles still write', async () => {
+  for (const [active, expanded] of [['events', 'observe'], ['sources', 'resources'], ['keys', 'credentials']]) {
+    const stored = 'observe,resources,credentials';
+    const run = loadAnotify({ storage: { 'anotify-nav-groups': stored } });
+    const doc = run.sandbox.document, ids = new Map(), timers = [];
+    doc.createElement = tag => {
+      const n = fakeNode(tag), set = n.setAttribute, listeners = new Map();
+      n.setAttribute = (key, value) => {
+        set(key, value);
+        if (key === 'id') { n.id = String(value); ids.set(n.id, n); }
+        if (key === 'class') n.className = String(value);
+      };
+      n.addEventListener = (type, fn) => listeners.set(type, fn);
+      n.fire = (type, event) => listeners.get(type)?.call(n, event || { preventDefault() {}, stopPropagation() {} });
+      n.replaceWith = () => {};
+      const classes = () => new Set(n.className.split(/\s+/).filter(Boolean));
+      n.classList = {
+        contains: c => classes().has(c),
+        add(...cs) { n.className = [...new Set([...classes(), ...cs])].join(' '); },
+        remove(...cs) { n.className = [...classes()].filter(c => !cs.includes(c)).join(' '); },
+        toggle(c, force) { const on = force ?? !classes().has(c); this[on ? 'add' : 'remove'](c); return on; },
+      };
+      n.append = (...children) => { for (const child of children) if (child != null) { n.children.push(child); if (typeof child === 'object') child.parentElement = n; } };
+      n.appendChild = child => { n.append(child); return child; };
+      return n;
+    };
+    doc.createElementNS = (_, tag) => doc.createElement(tag);
+    doc.createDocumentFragment = () => doc.createElement('fragment');
+    const main = doc.createElement('main'); main.setAttribute('id', 'page-main'); doc.body.append(main);
+    doc.getElementById = id => ids.get(id) || null;
+    run.sandbox.addEventListener = () => {};
+    run.sandbox.removeEventListener = () => {};
+    run.sandbox.IntersectionObserver = class { observe() {} disconnect() {} };
+    run.sandbox.setInterval = fn => { const id = setInterval(fn, 100000); timers.push(id); return id; };
+    try {
+      run.A.mountLayout({ active });
+      const nav = b2Find(ids.get('sidebar'), n => n.tagName === 'NAV')[0];
+      assert.ok(nav, active + ': nav mounted');
+      const groups = nav.children;
+      const buttons = groups.map(g => g.children[0]);
+      const expandedMap = Object.fromEntries(buttons.map(b => [b.getAttribute('data-nav-group'), b.getAttribute('aria-expanded')]));
+      for (const key of ['observe', 'resources', 'credentials']) {
+        assert.equal(expandedMap[key], key === expanded ? 'true' : 'false', active + ': group ' + key + ' expanded state');
+      }
+      const links = buttons.map((b, i) => groups[i].children.filter(n => n.tagName === 'A'));
+      const activeLink = links.flat().find(a => a.classList.contains('active'));
+      assert.ok(activeLink, active + ': active link exists');
+      assert.equal(activeLink.classList.contains('hidden'), false, active + ': active link visible');
+      assert.equal(activeLink.getAttribute('aria-current'), 'page');
+      for (let i = 0; i < groups.length; i++) {
+        const key = buttons[i].getAttribute('data-nav-group');
+        for (const a of links[i]) assert.equal(a.classList.contains('hidden'), key !== expanded, active + ': link visibility in ' + key);
+      }
+      assert.equal(run.store.get('anotify-nav-groups'), stored, 'mount auto-expands active group without discarding remembered folds');
+      const otherKey = ['observe', 'resources', 'credentials'].find(key => key !== expanded);
+      const otherIndex = buttons.findIndex(b => b.getAttribute('data-nav-group') === otherKey);
+      buttons[otherIndex].fire('click');
+      assert.equal(buttons[otherIndex].getAttribute('aria-expanded'), 'true', 'click expands a folded group');
+      for (const a of links[otherIndex]) assert.equal(a.classList.contains('hidden'), false);
+      assert.equal(run.store.get('anotify-nav-groups'), ['observe', 'resources', 'credentials'].filter(k => k !== otherKey).join(','), 'toggle persists removing folded key');
+      const expandedIndex = buttons.findIndex(b => b.getAttribute('data-nav-group') === expanded);
+      buttons[expandedIndex].fire('click');
+      assert.equal(buttons[expandedIndex].getAttribute('aria-expanded'), 'false', 'click collapses active group');
+      for (const a of links[expandedIndex]) assert.equal(a.classList.contains('hidden'), true);
+      assert.match(run.store.get('anotify-nav-groups'), new RegExp('(?:^|,)' + expanded + '(?:,|$)'), 'collapse persists folded key');
+    } finally { for (const id of timers) clearInterval(id); }
+  }
 });
 
 test('#1291 release: 多参数组按钮显示可读名并用 aria-pressed 标出选中态', async () => {

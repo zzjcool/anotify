@@ -2606,7 +2606,7 @@
           if (e.reason === "dependency_locked") {
             const causes = (e.details || {}).causes || [];
             const owners = causes.map(cause => String(cause.message || "")).filter(Boolean).join("；");
-            msg.textContent = t("caps.delete.locked", "被这些预案依赖，先卸载对应 release 再删") + (owners ? " " + owners : "");
+            msg.textContent = t("caps.delete.locked", "被这些预案依赖，先卸载对应安装再删") + (owners ? " " + owners : "");
             msg.classList.remove("hidden");
             return;
           }
@@ -2678,7 +2678,7 @@
           if (before) {
             const ok = await A.confirmDanger({
               title: t("caps.act.disable_title", { name: name }, "停用能力 {name}"),
-              body: t("caps.act.disable_body", { name: name }, "停用「{name}」后，源事件与上游 emit 都不再为它建任务（留一条 capability_disabled 剪枝事实）。已排队与进行中的任务不受影响；部署、建版本与试跑照旧可用。",),
+              body: t("caps.act.disable_body", { name: name }, "停用「{name}」后，源事件与上游能力的产出都不再为它建任务（只留一条「目标能力已停用」的剪枝记录）。已排队与进行中的任务不受影响；部署、建版本与试跑照旧可用。",),
               confirmLabel: t("caps.act.disable", "停用"),
               danger: true,
               undo: true,
