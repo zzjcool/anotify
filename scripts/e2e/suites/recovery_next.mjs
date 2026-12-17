@@ -714,7 +714,7 @@ async function main() {
 	}
 
 	// ---------- 6. #890 自举标记：安全页第三态 ----------
-	console.log("--- #890 自举标记：安全页显示第三态并锁住三个入口 ---");
+	console.log("--- #890 锁定态：安全页显示第三态并锁住三个入口 ---");
 	{
 		const ctx = await browser.newContext();
 		await H.mockExternalCdn(ctx);
@@ -755,7 +755,7 @@ async function main() {
 			() =>
 				(
 					document.getElementById("recovery-stepup-hint")?.textContent || ""
-				).includes("自举"),
+				).includes("不能重新生成恢复码"),
 			null,
 			{ timeout: 10000 },
 		);
@@ -767,17 +767,21 @@ async function main() {
 		const state = await page.evaluate(() => ({
 			hint:
 				document.getElementById("recovery-stepup-hint")?.textContent || "",
+			hintHidden:
+				!!document
+					.getElementById("recovery-stepup-hint")
+					?.classList.contains("hidden"),
 			regen: document.getElementById("recovery-regen-btn")?.disabled,
 			add: document.getElementById("passkey-add-btn")?.disabled,
 			addEmpty: document.getElementById("passkey-add-empty")?.disabled,
 			enroll: document.getElementById("enroll-entry-btn")?.disabled,
 		}));
 		H.check(
-			"#890 第三态写明重签不可用、不随重新登录恢复、由运维清标记",
-			state.hint.includes("自举") &&
-				state.hint.includes("不会恢复") &&
-				state.hint.includes("运维") &&
-				state.hint.includes("users.bootstrap_only"),
+			"#890 第三态只用平实说明，不暴露重签/自举/运维/bootstrap_only",
+			state.hintHidden === false &&
+				state.hint.includes("不能重新生成恢复码") &&
+				state.hint.includes("妥善保存现有恢复码") &&
+				!/重签|自举|运维|bootstrap_only/.test(state.hint),
 			state.hint,
 		);
 		H.check(
@@ -786,7 +790,7 @@ async function main() {
 			state.hint,
 		);
 		H.check(
-			"#890 第三态锁住重签 / 补建 Passkey（页头与空态两面）/ 批准新设备",
+			"#890 第三态锁住重新生成 / 补建 Passkey（页头与空态两面）/ 批准新设备",
 			state.regen === true &&
 				state.add === true &&
 				state.addEmpty === true &&
