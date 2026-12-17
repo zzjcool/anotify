@@ -993,6 +993,9 @@ docs:
     node_note: "Node を登録し長期識別トークンを発行します。申告と認可は積集合、install は自動登録しません。"
     resource: 'ネームスペースのリソース（保存時の競合保護）'
     resource_note: 'リソース一覧を読み取ります。作成時は apiVersion・kind・metadata と定義フィールドを送ります。編集は書き込み可能なフィールドとバージョントークンだけを送ります。トークンが無いと 400、古いと 409 で下書きは保持されます。削除はクエリのバージョントークンを使います。'
+    config_read_only: 'エンドポイント一覧の <code class="doc-code">/config</code> エンドポイントは現在有効な設定の読み取り専用投影です。ノードとネームスペースの設定書き込みは、対応する <code class="doc-code">/yaml</code> エンドポイントに YAML 文書全体を送って行います。<code class="doc-code">GET /v1/system/config</code> はシステム保持期間を読み取り、管理者の書き込み面は <code class="doc-code">PUT /v1/system/config</code>、システム YAML は読み取り専用です。'
+    config_read_only_tag: '← 読み取り専用投影'
+    yaml_write_tag: '← 書き込み面（YAML）'
 
 cliauth:
   title: CLI デバイス認証

@@ -993,6 +993,9 @@ docs:
     node_note: "Register a Node, then issue a long-lived identity token. Declared namespaces intersect central authorization; install never auto-registers."
     resource: 'Namespaced resources (save-conflict protection)'
     resource_note: 'Read the resource list; create with apiVersion, kind, metadata and the definition fields. Edits send only writable fields plus the version token: a missing token returns 400, a stale one returns 409 and keeps the draft; DELETE uses the version token in the query.'
+    config_read_only: 'In the endpoint list, the <code class="doc-code">/config</code> endpoints are only read projections of the currently effective configuration; configuration writes for nodes and namespaces all go through the matching <code class="doc-code">/yaml</code> endpoint with a complete YAML document. <code class="doc-code">GET /v1/system/config</code> reads system retention; the admin write surface is <code class="doc-code">PUT /v1/system/config</code>, and the system YAML is read-only.'
+    config_read_only_tag: '← read-only projection'
+    yaml_write_tag: '← write surface (YAML)'
 
 cliauth:
   title: CLI Device Authorization

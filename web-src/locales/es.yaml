@@ -993,6 +993,9 @@ docs:
     node_note: "Registre Node y emita identidad duradera. Se intersectan namespaces declarados y autorizados; install nunca registra."
     resource: 'Recursos por espacio de nombres (protección de conflictos al guardar)'
     resource_note: 'Lee la lista de recursos; crea con apiVersion, kind, metadata y los campos de definición. Al editar se envían solo los campos escribibles y el token de versión: sin token devuelve 400, caducado devuelve 409 y conserva el borrador; DELETE usa el token de versión en la query.'
+    config_read_only: 'En la lista de endpoints, los endpoints <code class="doc-code">/config</code> son solo proyecciones de lectura de la configuración vigente; las escrituras de configuración de nodos y espacios de nombres van siempre por el endpoint <code class="doc-code">/yaml</code> correspondiente, con un documento YAML completo. <code class="doc-code">GET /v1/system/config</code> lee la retención del sistema; la superficie de escritura del administrador es <code class="doc-code">PUT /v1/system/config</code> y el YAML del sistema es de solo lectura.'
+    config_read_only_tag: '← solo proyección de lectura'
+    yaml_write_tag: '← superficie de escritura (YAML)'
 
 cliauth:
   title: Autorización de dispositivo CLI
