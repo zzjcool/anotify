@@ -618,12 +618,13 @@ keys:
     my_keys: Mis API Keys
   create:
     title: Nueva API Key
-    subtitle: Ponle un nombre y elige sus permisos
+    subtitle: Ponle un nombre; el permiso queda fijado en Enviar.
     name_label: Nombre
     name_placeholder: ej. Dev local / pipeline CI / Agent producción
     scope_label: Permisos
     scope_send_label: Enviar
     scope_send_desc: Para que Agents / CI hagan POST de eventos. Prefijo ant_send_
+    scope_fixed: Esta clave siempre tiene el permiso Enviar; no hace falta seleccionarlo.
     scope_hint: 'Esta Key solo puede reportar eventos; no puede leer nada de la consola.'
     cancel: Cancelar
     generate: Generar Key
@@ -637,14 +638,19 @@ keys:
     done: La he guardado
   scope:
     send: Enviar
+    receive_retired: Recepción de nodos (retirada)
+    retired_hint: 'Este permiso está retirado y la clave ya no se puede usar. Revócala y crea una nueva con notify:send.'
+    retired_mixed_hint: 'Este permiso está retirado, pero la clave sigue funcionando con sus otros permisos.'
   unnamed: Sin nombre
   unnamed_key: Key sin nombre
   summary: '{total} Keys · {active} activos'
+  summary_filtered: '{total} Keys · {active} activos · filtrando los {loaded} cargados — {matched} coinciden'
   empty: Crea una clave para que los Agents empiecen a reportar.
   created_at: Creado {date}
   status:
     enabled: Activado
     disabled: Revocado
+    retired: Retirado
   action:
     revoke: Revocar
   confirm:
@@ -658,7 +664,6 @@ keys:
     revoke_failed: 'Error al revocar: {msg}'
     created: Key creado
   error:
-    no_scope: Selecciona al menos un ámbito
     name_required: 'Ponle un nombre a esta clave para poder revocarla después'
     name_too_long: 'El nombre admite hasta 64 caracteres (ahora {n})'
     no_plaintext: El servidor no devolvió el texto plano del Key
