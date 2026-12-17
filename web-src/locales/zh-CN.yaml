@@ -943,6 +943,8 @@ cliauth:
     code_label: 终端显示的 10 位授权码
     placeholder: XXXXX-XXXXX
     hint: 短码 10 分钟内有效 · 不区分大小写 · 不含 0/O、1/I 等易混淆字符
+    login_first: '还没有授权码？先在终端运行这条登录命令：'
+    already_ran: 已经在终端运行了脚本？在下方输入终端显示的短码
     continue: 继续
     busy: 正在查找会话…
     not_found: 未找到该短码对应的授权会话，请核对后重试
@@ -972,11 +974,11 @@ cliauth:
     denied_desc: 终端会收到拒绝结果。如果这不是你的操作，请检查是否有人在尝试登录你的账号。
     expired_badge: 已过期
     expired_title: 会话已过期
-    expired_desc: 授权会话 10 分钟内有效。请回到终端重新运行登录脚本，获取新的链接或短码。
+    expired_desc: 授权会话 10 分钟内有效。请在终端重新运行下面的登录命令，获取新的链接或短码。
     expired_action: 输入新短码
     notfound_badge: 未找到
     notfound_title: 会话不存在或短码错误
-    notfound_desc: 请核对终端显示的短码后重试，或重新运行登录脚本。
+    notfound_desc: 请核对终端显示的短码后重试，或在终端重新运行下面的登录命令。
     notfound_action: 重新输入
     consumed_badge: 已使用
     consumed_title: 该会话已完成授权
