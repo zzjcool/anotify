@@ -348,8 +348,16 @@
           ? el("span", { class: "tr-ver", "data-attempt-index": attemptIndex,
               text: t("trace.attempt_n", { n: String(attemptIndex) }, "第 {n} 次尝试") })
           : null));
-      row.append(el("p", { class: "tr-meta", text: t("task.v4.attempt", "尝试 / 上限") + " " +
-        task.attempt + "/" + task.maxAttempts + (task.waitingReason ? " · " + task.waitingReason : "") }));
+      const attemptMeta = el("p", { class: "tr-meta" });
+      attemptMeta.append(t("task.v4.attempt", "尝试 / 上限") + " " + task.attempt + "/" + task.maxAttempts);
+      if (task.waitingReason) {
+        attemptMeta.append(" · ", el("span", {
+          "data-field": "waitingReason",
+          title: task.waitingReason,
+          text: A.codeLabel("waitingReason", task.waitingReason),
+        }));
+      }
+      row.append(attemptMeta);
       if (task.rerunOf) {
         row.append(el("p", { class: "tr-meta" },
           el("span", { text: t("task.v4.rerun_of_prefix", "这是") }),
@@ -357,10 +365,19 @@
           el("span", { text: t("task.v4.rerun_of_suffix", "的重跑。") })));
       }
       /* 空值字段不占位（同 MSG-1）：只列真正有值的那几个，不留一屏 '—' */
-      const extras = [];
-      if (task.parentTaskId) extras.push("parentTaskId: " + task.parentTaskId);
-      if (task.nextAttemptAt) extras.push("nextAttemptAt: " + task.nextAttemptAt);
-      if (extras.length) row.append(el("p", { class: "tr-meta tr-mono", text: extras.join(" · ") }));
+      const extras = el("p", { class: "tr-meta tr-mono" });
+      if (task.parentTaskId) {
+        extras.append(el("span", { "data-field": "parentTaskId" },
+          el("span", { text: t("task.v4.parent_task_label", "父任务") + ": " }),
+          el("a", { class: "tr-id", href: taskLink(task.parentTaskId), text: task.parentTaskId })));
+      }
+      if (task.nextAttemptAt) {
+        if (extras.children.length) extras.append(" · ");
+        extras.append(el("span", { "data-field": "nextAttemptAt" },
+          el("span", { text: t("task.v4.next_attempt_label", "下次尝试") + ": " }),
+          A.fmt.time(task.nextAttemptAt, { mode: "absolute" })));
+      }
+      if (extras.children.length) row.append(extras);
       const note = task.result.summary || task.result.error?.message || "";
       if (note) row.append(el("p", { class: "tr-meta" }, el("span", { "data-raw-content": "", text: note })));
       return row;

@@ -297,20 +297,26 @@
     const name = params.get("id") || "";
     const restoredRelease = params.get("restored") || "";
     const receiptParam = params.get("receipt") || "";
+    const prefillRelease = params.get("release") || "";
+    let installPrefillPending = params.get("install") === "1";
     Anotify.mountLayout({ active: "playbooks", title: t("pb.detail_title") });
     let resource, schema, draft, filePath, templateRV, draftBaseline = null;
     let fields = [], jsonValues = null, loading = false, currentVersion = 0;
     const installedReleases = new Set();
+    const uninstalledReleases = new Set();
     function paintInstallButton() {
       const button = $("btn-install");
       if (!button) return;
       const release = ($("pb-release").value || "").trim() || name;
       const picked = Number($("pb-version-select").value) || currentVersion;
       const upgrade = installedReleases.has(release);
+      const reinstall = !upgrade && uninstalledReleases.has(release);
       button.textContent = upgrade
         ? t("pb.v4.install_upgrade", { n: String(picked || "?") })
-        : t("pb.v4.install_new");
-      button.title = upgrade ? t("pb.v4.install_upgrade_hint") : t("pb.v4.install");
+        : reinstall ? t("pb.v4.install_reinstall") : t("pb.v4.install_new");
+      button.title = upgrade
+        ? t("pb.v4.install_upgrade_hint")
+        : reinstall ? t("pb.v4.install_reinstall_hint") : t("pb.v4.install");
       button.setAttribute("aria-label", button.title);
     }
     const path = suffix => nsPath("playbooks", name) + (suffix || "");
@@ -665,6 +671,10 @@
       const link = el("a", row.uninstalled ? "field-hint mono" : "field-label mono", row.release); // #565：已卸载行降级只复用现成的 .field-hint（--faint 在卡片底上仍 ≥4.5:1），不为历史另造样式。
       link.href = releaseHref(row.release);
       link.dataset.releaseLink = row.release;
+      const version = el("span", "field-hint", "");
+      version.dataset.releaseVersion = "";
+      version.hidden = true;
+      paintReleaseVersion(version, row.lastInstallId);
       const digest = el("span", "mono field-hint", shortDigest(row.digest));
       digest.title = row.digest;
       digest.dataset.digest = row.digest;
@@ -672,6 +682,7 @@
         row.uninstalled
           ? el("span", "badge badge-warn", t("pb.v4.release_uninstalled"))
           : el("span", "badge badge-success", t("pb.v4.release_active")),
+        version,
         digest,
         el("span", "field-hint", t("pb.v4.release_objects", { c: String(row.caps.size), s: String(row.sources.size) })),
         row.uninstalled
@@ -714,6 +725,38 @@
       }
       return box;
     }
+    const releaseVersions = new Map();
+    function paintReleaseVersion(node, installId) {
+      if (!node || !installId) return;
+      const known = releaseVersions.get(installId);
+      if (typeof known === "number") {
+        node.textContent = t("pb.v4.release_installed_version", { n: String(known) });
+        node.hidden = false;
+        return;
+      }
+      if (known) {
+        known.then(version => {
+          if (version == null) return;
+          node.textContent = t("pb.v4.release_installed_version", { n: String(version) });
+          node.hidden = false;
+        });
+        return;
+      }
+      const pending = api(path("/installs/" + encodeURIComponent(installId)))
+        .then(receipt => {
+          const version = receipt && receipt.playbook ? receipt.playbook.version : null;
+          if (version == null) return null;
+          releaseVersions.set(installId, version);
+          return version;
+        })
+        .catch(() => null);
+      releaseVersions.set(installId, pending);
+      pending.then(version => {
+        if (version == null) return;
+        node.textContent = t("pb.v4.release_installed_version", { n: String(version) });
+        node.hidden = false;
+      });
+    }
     function stampHint(tag, cls, key, value) { // {at} 换成 <time>：译文语序不动；t() 只收 key（无 fallback 参）
       const parts = t(key).split("{at}");
       const box = el(tag, cls);
@@ -729,10 +772,11 @@
         const release = group.release || "";
         let row = byRelease.get(release);
         if (!row) {
-          row = { release, groups: 0, digest: group.valuesDigest || "", lastAt: "", caps: new Set(), sources: new Set(), uninstalled: true, uninstalledAt: "" };
+          row = { release, groups: 0, digest: group.valuesDigest || "", lastAt: "", lastInstallId: "", caps: new Set(), sources: new Set(), uninstalled: true, uninstalledAt: "" };
           byRelease.set(release, row);
         }
         row.groups += 1;
+        if (group.lastInstallId && (!row.lastAt || group.lastAt >= row.lastAt)) row.lastInstallId = group.lastInstallId;
         if (group.lastAt && group.lastAt > row.lastAt) row.lastAt = group.lastAt;
         if (group.uninstalledAt) { if (group.uninstalledAt > row.uninstalledAt) row.uninstalledAt = group.uninstalledAt; }
         else row.uninstalled = false;
@@ -771,14 +815,19 @@
     }
     async function installs() {
       $("pb-installs").textContent = t("pb.v4.loading");
+      installedReleases.clear();
+      uninstalledReleases.clear();
+      paintInstallButton();
       try {
         const data = await api(path("/installs?include=uninstalled"));
         if (!Array.isArray(data.installs) || typeof data.total !== "number") throw new Error(t("pb.v4.invalid_installs"));
         const rows = releaseRows(data.installs);
-        installedReleases.clear();
         for (const group of data.installs) {
-          if (group && typeof group.release === "string" && group.release) installedReleases.add(group.release);
+          if (!group || typeof group.release !== "string" || !group.release) continue;
+          if (group.uninstalledAt) uninstalledReleases.add(group.release);
+          else installedReleases.add(group.release);
         }
+        for (const release of installedReleases) uninstalledReleases.delete(release);
         const active = rows.filter(row => !row.uninstalled);
         const history = rows.filter(row => row.uninstalled);
         status.instances = t("pb.v4.status_instances", { n: String(active.length) });
@@ -885,8 +934,16 @@
         $("pb-back").href = Anotify.listBackHref("playbooks.html", scoped("playbooks")); await refreshSummary();
         // Re-check never destroys a user's unsaved whole-map draft.
         if (!draft) await rawTemplate(true);
+        if (prefillRelease) $("pb-release").value = prefillRelease;
         $("pb-content").hidden = false; $("pb-load-state").replaceChildren(); await Promise.all([installs(), versions()]);
         if (receiptParam) await singleReceipt(receiptParam);
+        if (installPrefillPending) {
+          installPrefillPending = false;
+          openDrawer();
+          params.delete("install");
+          const query = params.toString();
+          history.replaceState(null, "", location.pathname + (query ? "?" + query : ""));
+        }
       } catch (error) {
         failedBadge();
         /* 404 就是「这个预案不在了」（#576）：不给「重试 / 复制详情」，也不印服务端英文原文。 */
