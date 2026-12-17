@@ -997,9 +997,9 @@
 				checked ? icon(["M20 6L9 17l-5-5"], "h-3.5 w-3.5 scope-check") : null,
 			);
 			b.addEventListener("click", () => {
-				/* 首页（声明了 scopeAll 的页面）选具体 ns：URL 是首页视图的唯一真源，
-				 * 所以跳 `index.html?namespace=<ns>` 整页重载；同时落盘让其他页面跟随
-				 * （与 switchScope 的落盘语义一致，只是目标是首页的显式 URL）。
+				/* 声明了 scopeAll 的页面选具体 ns：URL 是页面视图的唯一真源，
+				 * 所以跳 `?namespace=<ns>` 整页重载；同时落盘让其他页面跟随
+				 * （与 switchScope 的落盘语义一致，只是目标是显式 URL）。
 				 * 其他页面仍走既有 switchScope（内部 reload），一字不改。 */
 				if (showAll) {
 					saveScope({ namespace: ns.name });
@@ -1042,15 +1042,16 @@
 			return b;
 		};
 
-		/* 切到「全部命名空间」：去掉 URL 的 `?namespace=` 再整页重载（URL 是唯一真源，
-		 * 不 reload 的话页面里的数据还是上一个 ns 的）。**不写 localStorage** ——
-		 * 其他页面永远是单 ns，不该被首页的聚合视图带歪（D1/D5）；已在全部模式则保持原 URL（#1085）。 */
+		/* 切到「全部命名空间」：整页重载，不写 localStorage；已在全部模式则保持原 URL（#1085）。 */
 		function goAllNamespaces() {
 			if (allActive) {
 				close();
 				return;
 			}
-			navigateKeepingQuery((url) => url.searchParams.delete("namespace"));
+			navigateKeepingQuery((url) => {
+				if (switcher.scopeAllDropsParam) url.searchParams.delete("namespace");
+				else url.searchParams.set("namespace", "*");
+			});
 		}
 
 		/* 导航到 `url` 改过的同一页（保留 lang / u 等其余 query）：scope 切换必须是
@@ -1483,6 +1484,7 @@
 				 *   scopeAllActive = 当前就在全部模式（URL 是首页裸链接或 `?namespace=*`）。 */
 				scopeAll: false,
 				scopeAllActive: false,
+				scopeAllDropsParam: false,
 				/* 本页的范围参数：全站默认 `?namespace=`；页面若用**别的** query 表达
 				 * 「本页看/改哪个命名空间」（namespace.html 的 `?name=`）就显式声明。
 				 * 不声明它，顶栏切换只改 localStorage，页面停在旧值 —— 也就是「顶栏显示
@@ -1943,7 +1945,10 @@
 			if (bellBtn.dataset.failed != null && Number.isFinite(total)) {
 				writeNotifySeen(notifySeenKey(), total);
 			}
-			location.href = scopeAllMode ? "orphans.html?view=failed&namespace=*" : "orphans.html?view=failed";
+			const failedScope = scopeAllMode ? "*" : scopeNamespace();
+			location.href =
+				"orphans.html?view=failed" +
+				(failedScope ? "&namespace=" + encodeURIComponent(failedScope) : "");
 		}
 
 		/* D3 / #1113：抽屉态放大到桌面 = 关抽屉，角色与 body 滚动锁必须一并收口。 */
