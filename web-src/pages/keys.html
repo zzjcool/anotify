@@ -136,6 +136,15 @@
         background: var(--surface-3);
         color: var(--muted);
       }
+      .kx-chip-retired {
+        background: var(--warn-soft);
+        color: var(--pill-warn-fg);
+      }
+      .kx-retired-hint {
+        margin-top: 4px;
+        line-height: 1.4;
+        color: var(--pill-warn-fg);
+      }
 
       /* ---- 骨架：独立容器，数据到后整体 remove（不能进 #keys-body） ---- */
       .kx-skel {
@@ -207,14 +216,8 @@
       .kx-scope:hover {
         border-color: var(--line-strong);
       }
-      .kx-scope-send:has(:checked) {
-        border-color: color-mix(in srgb, var(--info) 55%, transparent);
-        background: color-mix(in srgb, var(--info) 10%, transparent);
-      }
-      .kx-check {
-        margin-top: 3px;
-        flex-shrink: 0;
-        accent-color: var(--accent);
+      .kx-scope-readonly {
+        cursor: default;
       }
       .kx-scope-main {
         display: flex;
@@ -342,7 +345,8 @@
         </a>
       </div>
       <div class="kx-endpoint-row">
-        <code class="kx-code">POST /v1/namespaces/{namespace}/events</code>
+        <code id="keys-endpoint" class="kx-code"></code>
+        <button type="button" id="keys-endpoint-copy" class="copy-btn">{{t "keys.save.copy"}}</button>
         <span class="kx-endpoint-label">{{t "keys.header_label"}}:</span>
         <code class="kx-code kx-code-key">Authorization: Bearer ant_send_…</code>
       </div>
@@ -484,23 +488,16 @@
         <div class="kx-scopes">
           <span class="field-label">{{t "keys.create.scope_label"}}</span>
           <div class="kx-scope-list">
-            <!-- cursor-pointer 保留：e2e 用 `.cursor-pointer` 选择 scope 卡 -->
-            <label class="kx-scope kx-scope-send cursor-pointer">
-              <input
-                type="checkbox"
-                class="kx-check"
-                name="key-scope"
-                value="notify:send"
-                checked
-              />
+            <div class="kx-scope kx-scope-readonly">
               <span class="kx-scope-main">
                 <span class="kx-scope-title"
                   >{{t "keys.create.scope_send_label"}}<code class="kx-scope-code">notify:send</code></span
                 >
                 <span class="kx-scope-desc">{{t "keys.create.scope_send_desc"}}</span>
               </span>
-            </label>
+            </div>
           </div>
+          <p class="field-hint">{{t "keys.create.scope_fixed"}}</p>
           <p class="field-hint">{{t "keys.create.scope_hint"}}</p>
           <p id="create-error" class="field-error hidden" role="alert"></p>
         </div>
@@ -569,8 +566,10 @@
 
       // 权限 → 表格 chip 的类（颜色全在页内样式里走 token）
       const SCOPE_META = {
-        "notify:send": { labelKey: "keys.scope.send", cls: "kx-chip kx-chip-send" },
+        "notify:send": { cls: "kx-chip kx-chip-send" },
+        "notify:receive": { cls: "kx-chip kx-chip-retired", retired: true },
       };
+      const KEY_SCOPES = ["notify:send"];
 
       let LOAD_ERROR = null;
       let NEW_KEY_PLAIN = "";
@@ -589,6 +588,17 @@
         KEYS_QUERY = "";
         listState.set("q", "");
         renderKeys();
+      }
+
+      function endpointText() {
+        const scope = (Anotify.readScope && Anotify.readScope()) || {};
+        const ns = String(scope.namespace || "").trim() || "default";
+        return "POST /v1/namespaces/" + encodeURIComponent(ns) + "/events";
+      }
+
+      function renderEndpoint() {
+        const node = $("keys-endpoint");
+        if (node) node.textContent = endpointText();
       }
 
       const fmt = window.Anotify.fmt; // 展示层唯一时间实现；模型里存原始时间（不存显示串）
@@ -649,9 +659,22 @@
       // 摘要句的 `{demo}` 是历史占位符（演示数据只由 /mock.js 在 fetch 层注入，页面没有 demo 分支）：
       // 这里渲染成空串，绝不把字面量印给用户（locale 修正句见 keys.fixes.json，模板侧只是兜底）。
       function summaryLine() {
-        const rows = visibleKeys();
-        const active = rows.filter((k) => k.enabled).length;
-        return t("keys.summary", { total: String(rows.length), active: String(active), demo: "" }, "{total} 个 Key · {active} 启用");
+        const total = keyList.items.length;
+        const active = keyList.items.filter((k) => k.enabled).length;
+        if (KEYS_QUERY.trim()) {
+          const matched = visibleKeys().length;
+          return t(
+            "keys.summary_filtered",
+            {
+              total: String(total),
+              active: String(active),
+              loaded: String(total),
+              matched: String(matched),
+            },
+            "{total} 个 Key · {active} 启用 · 在已加载的 {loaded} 条中筛选，匹配 {matched} 条",
+          );
+        }
+        return t("keys.summary", { total: String(total), active: String(active), demo: "" }, "{total} 个 Key · {active} 启用");
       }
 
       // 四种视图互斥：loading / error / empty / ready
@@ -666,10 +689,20 @@
 
       function scopeChip(s) {
         const meta = SCOPE_META[s];
+        const label =
+          s === "notify:receive"
+            ? t("keys.scope.receive_retired", "节点接收（已下线）")
+            : s === "notify:send"
+              ? t("keys.scope.send", "上报")
+              : s;
         return el("span", {
           class: meta ? meta.cls : "kx-chip kx-chip-other",
-          text: meta ? t(meta.labelKey, s) : s,
+          text: label,
         });
+      }
+
+      function isRetiredScope(s) {
+        return !!(SCOPE_META[s] && SCOPE_META[s].retired);
       }
 
       function stampSentence(key, fallback, value) { // 「创建于 {date}」：{date} 换成 <time>，语序不动
@@ -678,6 +711,8 @@
       }
 
       function keyRow(k) {
+        const retiredOnly = k.scopes.length > 0 && k.scopes.every(isRetiredScope);
+        const hasRetired = k.scopes.some(isRetiredScope);
         return el(
           "tr",
           { "data-uid": k.id },
@@ -701,6 +736,15 @@
             "td",
             { "data-label": t("keys.col.scope", "权限") },
             el("div", { class: "kx-chip-row" }, ...k.scopes.map(scopeChip)),
+            hasRetired
+              ? el("div", {
+                  class: "kx-cell-sub kx-retired-hint",
+                  text: t(
+                    "keys.scope.retired_hint",
+                    "此权限已下线，Key 无法再调用；请吊销后改用含 notify:send 的新 Key。",
+                  ),
+                })
+              : null,
           ),
           el(
             "td",
@@ -712,10 +756,18 @@
             "td",
             { "data-label": t("keys.col.status", "状态") },
             el("span", {
-              class: "status-badge " + (k.enabled ? "status-on" : "status-off"),
-              text: k.enabled
-                ? t("keys.status.enabled", "启用")
-                : t("keys.status.disabled", "已停用"),
+              class:
+                "status-badge " +
+                (!k.enabled
+                  ? "status-off"
+                  : retiredOnly
+                    ? "status-warn"
+                    : "status-on"),
+              text: !k.enabled
+                ? t("keys.status.disabled", "已停用")
+                : retiredOnly
+                  ? t("keys.status.retired", "已下线")
+                  : t("keys.status.enabled", "启用"),
             }),
           ),
           el(
@@ -756,6 +808,7 @@
         const summary = $("keys-summary");
         const more = $("keys-load-more");
         const rows = visibleKeys();
+        renderEndpoint();
         if (summary) summary.textContent = summaryLine();
         if (more) {
           more.classList.toggle("hidden", !keyList.more);
@@ -867,9 +920,6 @@
         markName(false);
         $("new-key-name").value = "";
         $("new-key-value").textContent = "";
-        document
-          .querySelectorAll('input[name="key-scope"]')
-          .forEach((c, i) => (c.checked = i === 0));
         NEW_KEY_PLAIN = "";
         CREATED_IN_MODAL = false;
         setStep(1);
@@ -926,12 +976,6 @@
           back.focus({ preventScroll: true });
       }
 
-      function selectedScopes() {
-        return Array.from(
-          document.querySelectorAll('input[name="key-scope"]:checked'),
-        ).map((c) => c.value);
-      }
-
       function markName(bad) {
         const nameEl = $("new-key-name");
         if (!nameEl) return;
@@ -947,7 +991,7 @@
         if (btn && btn.disabled) return;
         const nameEl = $("new-key-name");
         const name = nameEl ? nameEl.value.trim() : "";
-        const scopes = selectedScopes();
+        const scopes = KEY_SCOPES;
         const errEl = $("create-error");
         if (!name) {
           errEl.textContent = t(
@@ -968,13 +1012,6 @@
           errEl.classList.remove("hidden");
           markName(true);
           if (nameEl) nameEl.focus({ preventScroll: true });
-          return;
-        }
-        if (scopes.length === 0) {
-          errEl.textContent = t("keys.error.no_scope", "请至少选择一个权限范围");
-          errEl.classList.remove("hidden");
-          const firstScope = document.querySelector('input[name="key-scope"]');
-          if (firstScope) firstScope.focus({ preventScroll: true });
           return;
         }
         markName(false);
@@ -1039,6 +1076,9 @@
       bind("create-submit", "click", () => generateKey());
       bind("create-done", "click", () => finishCreate());
       bind("new-key-copy", "click", (e) => copyNewKey(e.currentTarget));
+      bind("keys-endpoint-copy", "click", (e) => {
+        window.Anotify.copyText(e.currentTarget, () => endpointText());
+      });
 
       // 点遮罩关闭（只有点在遮罩本身、不是面板里才算）
       if (MODAL_EL)
@@ -1074,6 +1114,7 @@
         renderKeys();
       });
       $("keys-load-more").addEventListener("click", () => keyList.loadMore());
+      renderEndpoint();
       loadKeys();
       /* 下拉刷新：重新拉取 Key 列表 */
       mountPullRefresh(loadKeys);
