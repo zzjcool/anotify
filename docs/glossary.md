@@ -15,7 +15,11 @@
 | --- | --- | --- | --- | --- | --- |
 | Anotify 部署本身 | 本站 | this hub | este hub | このハブ | 实例 · instance |
 | Playbook | 预案 | Playbook | Playbook | プレイブック | 安装包 · 文件包 · 包 · package |
-| 预案的一次安装（release） | 安装 | Installation | Instalación | インストール | 实例 · instance · 组 |
+| 预案的一次安装（release） | 安装 | Installation | Instalación | インストール | 实例 · instance · 组 · release（作界面词时） |
+| 一次安装的一组参数（valuesDigest） | 参数组 | Param set | Conjunto de parámetros | パラメータセット | 组安装参数 · 参数摘要 · values（作界面词时） |
+| 安装时留下的可恢复记录（pinned 快照） | 安装记录 | Install record | Registro de instalación | インストール記録 | 快照 · pinned · 按快照重装 |
+| 内容指纹（digest） | 内容指纹 | Content fingerprint | Huella del contenido | 内容フィンガープリント | 内容摘要 · 摘要（指 digest 时）· digest（作界面词时） |
+| 安装回执（receipt） | 安装回执 | Install receipt | Recibo de instalación | インストール受領書 | 回执记录 · 结果记录 · receipt（作界面词时） |
 | 节点上的进程槽位（`instances[i]`） | 槽位 | slot | ranura | スロット | 实例 · instance |
 | Source | 源 | Source | fuente | ソース | 事件源 · 来源 |
 | Capability | 能力 | Capability | capacidad | ケイパビリティ | — |
@@ -62,7 +66,8 @@
   这类改名属于**标识符**改动，必须同一批改完模板、脚本、`api/` 与 e2e，并保留旧深链（`?msg=`、
   `message.html`）的跳转。
 - **旧写法由脚本拦**：`scripts/check-ui-copy.mjs` 的 `BANNED_TERMS` 里登记了
-  `实例` / `超管` / `集群列表` / `安装包` / `Super admin` / `Fire now` / `Trace UID`，
+  `实例` / `超管` / `集群列表` / `安装包` / `Super admin` / `Fire now` / `Trace UID` 以及
+  `组安装参数` / `参数摘要` / 界面词后挂的 `（release）/（values）/（created）` 等 wire 原词，
   @guard scripts/check-ui-copy.mjs#banned-term
   命中即失败；确实需要保留的键按**精确键名**登记理由（禁止通配），与 `EXEMPT_KEYS` 同形状。
 - 新增语言时，本表那一列就是译文来源；新增概念先加行，再改文案。
