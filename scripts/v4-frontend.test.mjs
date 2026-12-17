@@ -6301,7 +6301,7 @@ test("F2b2 index failed KPI: zero is not a link, real count keeps the events ent
   assert.equal(emptyCard.getAttribute('aria-disabled'), 'true', '#601：不可点要有可读的语义');
   assert.equal(b2Text(empty.get('kpi-failed-sub')).trim(), '没有失败任务', '#601：副行写结论，不是口径说明');
   const busy = await b2Page('index', '?namespace=default');
-  assert.equal(busy.get('kpi-failed-link').getAttribute('href'), 'orphans.html', '#1063：失败 KPI 落到阻塞任务页（events 没有 status 筛选）');
+  assert.equal(busy.get('kpi-failed-link').getAttribute('href'), 'orphans.html?view=failed', '#1280：失败 KPI 落到阻塞任务页的失败任务视图');
   assert.equal(busy.get('kpi-failed-link').getAttribute('aria-disabled'), null);
   assert.notEqual(b2Text(busy.get('kpi-failed-sub')).trim(), '没有失败任务');
 });
@@ -6714,13 +6714,13 @@ test('#1063 events: ?namespace=* 跨 ns 读；单 ns 行为不变', async () => 
 test('#1063 index: 全部命名空间模式下「全部事件 →」带 ?namespace=*，失败 KPI 落 orphans', async () => {
   const all = await b2Page('index', '?namespace=*');
   assert.equal(all.get('events-open').getAttribute('href'), 'events.html?namespace=*', '全部模式跳事件页必须带上全部范围');
-  assert.equal(all.get('kpi-failed-link').getAttribute('href'), 'orphans.html?namespace=*', '#1085：全部模式的失败 KPI 必须把全部范围带给阻塞任务页');
+  assert.equal(all.get('kpi-failed-link').getAttribute('href'), 'orphans.html?view=failed&namespace=*', '#1280：全部模式的失败 KPI 必须带上失败视图与全部范围');
   const single = await b2Page('index', '?namespace=default');
   assert.equal(single.get('events-open').getAttribute('href'), null, '单 ns 模式不改写事件页链接（沿用静态 href）');
-  assert.equal(single.get('kpi-failed-link').getAttribute('href'), 'orphans.html', '#1085：单 ns 模式的落点逐字不变（范围由 localStorage 跟随）');
+  assert.equal(single.get('kpi-failed-link').getAttribute('href'), 'orphans.html?view=failed', '#1280：单 ns 模式的失败 KPI 落到失败任务视图（范围由 localStorage 跟随）');
   const source = readFileSync(path.join(ROOT, 'web-src/pages/index.html'), 'utf8');
   assert.match(source, /id="events-open"[^>]*href="events\.html"/, '静态链接仍指向事件页（JS 只在全部模式加范围）');
-  assert.match(source, /id="kpi-failed-link"\s*\n\s*href="orphans\.html"/, '静态 KPI 落点也是阻塞任务页');
+  assert.match(source, /id="kpi-failed-link"\s*\n\s*href="orphans\.html\?view=failed"/, '静态 KPI 落点也是失败任务视图');
   assert.equal(/status=failed/.test(source), false, '首页不得再留一个自称不生效的 status 深链');
 });
 
@@ -6796,7 +6796,7 @@ test('#1063 通知铃：落点是阻塞任务页，不是全量事件流', async
     const bell = await settleBell(h);
     assert.equal(bell.dataset.failed, '2');
     bell.click();
-    assert.equal(String(h.run.sandbox.location.href), 'orphans.html', '铃铛落点必须是阻塞任务页');
+    assert.equal(String(h.run.sandbox.location.href), 'orphans.html?view=failed', '铃铛落点必须是失败任务视图');
   } finally { for (const id of h.timers) clearInterval(id); }
 });
 
@@ -6811,7 +6811,7 @@ test('#1085 通知铃 / 面包屑：全部模式的落点带 ?namespace=*，范�
     assert.equal(String(crumb.textContent), '全部命名空间', '全部模式的范围行必须说「全部命名空间」');
     assert.equal(crumb.dataset.ns, '*', '范围行的 data-ns 是契约锚点（D5）');
     bell.click();
-    assert.equal(String(h.run.sandbox.location.href), 'orphans.html?namespace=*', '全部模式的铃铛必须把全部范围带给阻塞任务页');
+    assert.equal(String(h.run.sandbox.location.href), 'orphans.html?view=failed&namespace=*', '全部模式的铃铛必须带上失败视图与全部范围');
   } finally { for (const id of h.timers) clearInterval(id); }
 });
 
@@ -6911,6 +6911,110 @@ test('#1085 orphans: ?namespace=* 原样进请求，布局画成全部命名空�
   const bareCall = bare.calls.filter(c => String(c.url).includes('/v1/orphans')).at(-1);
   assert.match(bareCall.url, /namespace=prod/, '裸 URL 仍按持久化范围取数（既有行为不变）');
   assert.equal(layouts[2].scopeAll, false);
+});
+
+test('#1280 orphans 失败视图：?view=failed 列真实失败任务，不再请求 /v1/orphans', async () => {
+  const run = await b2Page('orphans', '?namespace=default&view=failed');
+  const failedCall = run.calls.filter(c => /\/v1\/namespaces\/default\/tasks\?/.test(String(c.url))).at(-1);
+  assert.ok(failedCall, '失败视图必须读取任务列表');
+  assert.match(String(failedCall.url), /[?&]status=failed(&|$)/, '失败视图必须用服务端 status=failed 过滤');
+  assert.match(String(failedCall.url), /[?&]limit=500(&|$)/, '失败视图应一次取足 500 条');
+  assert.equal(run.calls.some(c => String(c.url).includes('/v1/orphans')), false, '失败视图不得继续请求只列 pending 的 /v1/orphans');
+  const direct = await run.req('/v1/namespaces/default/tasks?status=failed&limit=500');
+  assert.equal(direct.status, 200);
+  assert.deepEqual(direct.body.items.map(i => i.metadata.name), ['tsk_mock_4'], 'mock 的 status 过滤必须与真实服务一致');
+  assert.match(String(run.get('orp-summary').textContent), /失败任务\s*1\s*条/, '摘要必须写出失败任务条数');
+  const rows = b2Find(run.get('orp-list'), n => String(n.className || '').includes('orp-id'));
+  assert.equal(rows.length, 1, '只列 failed，不把同 ns 的 pending/succeeded 混进来');
+  assert.equal(rows[0].textContent, 'tsk_mock_4');
+  assert.equal(rows[0].tagName, 'A');
+  assert.match(String(rows[0].href || rows[0].getAttribute('href')), /task\.html\?namespace=default&id=tsk_mock_4&from=orphans/);
+  const listText = b2Text(run.get('orp-list'));
+  assert.match(listText, /run-tests@3/);
+  assert.match(listText, /max_attempts_exceeded/);
+  assert.match(listText, /script_failed/);
+  assert.equal(run.get('orp-tab-failed').getAttribute('aria-pressed'), 'true');
+  assert.equal(run.get('orp-tab-pending').getAttribute('aria-pressed'), 'false');
+  assert.equal(run.get('orp-age-wrap').hidden, true, '失败视图不显示只作用于 pending 的时间窗');
+});
+
+test('#1280 orphans 页签切换：写回 URL 并重新取对应视图，空态与错误态都收口 busy', async () => {
+  const urls = [];
+  const run = await b2Page('orphans', '?namespace=default', ({ sandbox }) => {
+    sandbox.history = {
+      replaceState: (_state, _title, url) => {
+        const written = String(url);
+        urls.push(written);
+        const at = written.indexOf('?');
+        sandbox.location.search = at >= 0 ? written.slice(at) : '';
+      },
+    };
+  });
+  assert.ok(run.calls.some(c => String(c.url).includes('/v1/orphans')), '默认仍是阻塞任务视图');
+  await run.get('orp-tab-failed').fire('click');
+  await run.settle();
+  assert.match(urls.at(-1), /[?&]view=failed(&|$)/, '切到失败视图必须写进 URL');
+  assert.ok(run.calls.some(c => /\/v1\/namespaces\/default\/tasks\?status=failed/.test(String(c.url))), '切页签后必须重新取失败任务');
+  assert.equal(run.get('orp-age-wrap').hidden, true);
+  assert.equal(run.get('orp-tab-failed').getAttribute('aria-pressed'), 'true');
+  await run.get('orp-tab-pending').fire('click');
+  await run.settle();
+  assert.equal(/[?&]view=failed(&|$)/.test(urls.at(-1)), false, '回到默认视图时移除默认参数');
+  assert.equal(run.get('orp-age-wrap').hidden, false);
+  assert.equal(run.get('orp-tab-pending').getAttribute('aria-pressed'), 'true');
+  assert.ok(run.calls.filter(c => String(c.url).includes('/v1/orphans')).length >= 2);
+
+  const empty = await b2Page('orphans', '?namespace=prod&view=failed');
+  assert.match(String(empty.get('orp-summary').textContent), /失败任务\s*0\s*条/);
+  const emptyNode = b2Find(empty.get('orp-list'), n => String(n.className || '').split(/\s+/).includes('empty-title'))[0];
+  assert.ok(emptyNode, '没有失败任务时必须走共享空态');
+  assert.match(String(emptyNode.textContent), /没有失败任务/);
+
+  const broken = await b2Page('orphans', '?namespace=default&view=failed', r => {
+    const api = r.A.api;
+    r.A.api = (url, opts) => String(url).includes('/tasks?status=failed')
+      ? Promise.reject(new Error('tasks offline'))
+      : api(url, opts);
+  });
+  assert.equal(broken.get('orp-refresh').disabled, false, '失败路径必须把刷新按钮恢复可点');
+  assert.equal(broken.get('orp-list').getAttribute('aria-busy'), null, '失败路径必须摘掉 aria-busy');
+  assert.ok(broken.get('orp-list').children.length, '失败路径必须渲染可重试错误节点');
+  assert.match(b2Text(broken.get('orp-list')), /tasks offline/);
+});
+
+test('#1280 orphans 失败视图全部模式：逐个命名空间取 failed 并汇总，不用非法的 * 路径', async () => {
+  const run = await b2Page('orphans', '?view=failed&namespace=*', ({ Mock }) => {
+    Mock.state.tasks.push({
+      ns: 'prod',
+      name: 'tsk_mock_12',
+      traceUID: 'trace_mock_t2',
+      capability: 'run-tests',
+      capabilityVersion: 3,
+      params: {},
+      phase: 'failed',
+      attempt: 2,
+      maxAttempts: 3,
+      nodeName: 'anode-1',
+      instanceId: 1,
+      startedAt: new Date(Date.now() - 120000).toISOString(),
+      finishedAt: new Date(Date.now() - 60000).toISOString(),
+      createdAt: new Date(Date.now() - 1000).toISOString(),
+      envDiagnostics: [],
+      result: { summary: 'failed in prod', artifacts: [], error: { reason: 'script_failed', message: 'prod boom' } },
+      attempts: [],
+    });
+  });
+  const taskCalls = run.calls.map(c => String(c.url)).filter(u => /\/tasks(\?|$)/.test(u));
+  assert.ok(taskCalls.some(u => u.includes('/v1/namespaces/default/tasks?status=failed')), '必须逐 ns 取 default 的失败任务');
+  assert.ok(taskCalls.some(u => u.includes('/v1/namespaces/prod/tasks?status=failed')), '必须逐 ns 取 prod 的失败任务');
+  assert.equal(taskCalls.some(u => u.includes('/v1/namespaces/*/tasks')), false, '真实任务列表接口不接受 * 路径，不得请求');
+  const rows = b2Find(run.get('orp-list'), n => String(n.className || '').includes('orp-id'));
+  assert.deepEqual(rows.map(n => n.textContent).sort(), ['tsk_mock_12', 'tsk_mock_4'], '必须汇总各 ns 的失败任务');
+  const hrefs = rows.map(n => String(n.href || n.getAttribute('href')));
+  assert.ok(hrefs.some(h => /namespace=default&id=tsk_mock_4/.test(h)));
+  assert.ok(hrefs.some(h => /namespace=prod&id=tsk_mock_12/.test(h)));
+  assert.match(b2Text(run.get('orp-list')), /prod boom/);
+  assert.match(String(run.get('orp-summary').textContent), /失败任务\s*2\s*条/);
 });
 
 function resumeMemory(harness) {

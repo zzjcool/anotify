@@ -15,6 +15,8 @@
   .orp-message { padding: 16px; }
   .orp-skel-id { width: 34ch; max-width: 60%; height: 14px; }
   .orp-skel-chip { width: 48ch; max-width: 80%; height: 12px; }
+  .orp-tabs { margin-top: 8px; }
+  .orp-age-wrap { display: inline-flex; align-items: center; gap: 8px; }
 </style>
 {{end}}
 {{define "content"}}
@@ -22,15 +24,21 @@
   <div class="page-head">
     <div class="min-w-0">
       <h2 class="page-title">{{t "orphans.title"}}</h2>
+      <div id="orp-tabs" class="tabs orp-tabs" role="group">
+        <button id="orp-tab-pending" type="button" class="tab active" aria-pressed="true" aria-controls="orp-list">{{t "common.nav.orphans"}}</button>
+        <button id="orp-tab-failed" type="button" class="tab" aria-pressed="false" aria-controls="orp-list">{{t "orphans.tab_failed"}}</button>
+      </div>
     </div>
     <div class="page-actions">
-      <label class="field-label" for="orp-age">{{t "orphans.window"}}</label>
-      <select id="orp-age" class="input">
-        <option value="120" selected>{{t "orphans.win_2m"}}</option>
-        <option value="600">{{t "orphans.win_10m"}}</option>
-        <option value="3600">{{t "orphans.win_1h"}}</option>
-        <option value="86400">{{t "orphans.win_24h"}}</option>
-      </select>
+      <div id="orp-age-wrap" class="orp-age-wrap">
+        <label class="field-label" for="orp-age">{{t "orphans.window"}}</label>
+        <select id="orp-age" class="input">
+          <option value="120" selected>{{t "orphans.win_2m"}}</option>
+          <option value="600">{{t "orphans.win_10m"}}</option>
+          <option value="3600">{{t "orphans.win_1h"}}</option>
+          <option value="86400">{{t "orphans.win_24h"}}</option>
+        </select>
+      </div>
       <button id="orp-refresh" class="btn btn-ghost" type="button" data-palette-refresh>{{t "orphans.refresh"}}</button>
     </div>
   </div>
@@ -66,22 +74,51 @@
   const list = $("orp-list"), summary = $("orp-summary");
   let generation = 0;
   const LIMIT = 100;
+  const FAILED_LIMIT = 500;
   const state = A.listState({
     page: "orphans.html",
-    keys: ["age"],
-    defaults: { age: "120" },
+    keys: ["age", "view"],
+    defaults: { age: "120", view: "pending" },
     bind: { age: "orp-age" },
   });
   const EMPTY_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5V12l3 1.8"/></svg>';
+  const tabPending = $("orp-tab-pending"), tabFailed = $("orp-tab-failed"), ageWrap = $("orp-age-wrap");
 
   const reasonLabel = code => (code ? t("reason." + code, code) : "—");
   const nodeReasonLabel = code => (code ? t("node_reason." + code, code) : null);
+  const chip = (label, value) => {
+    const c = make("span", "orp-chip", label + " ");
+    c.append(make("b", null, value));
+    return c;
+  };
+  const taskHref = (ns, id) => "task.html?namespace=" + encodeURIComponent(ns) + "&id=" + encodeURIComponent(id || "") + "&from=orphans";
   const idleText = sec => {
     const n = Number(sec);
     if (!Number.isFinite(n) || n < 0) return "—";
     if (n < 3600) return t("idle_min", { n: String(Math.max(1, Math.round(n / 60))) }, "{n} 分钟前");
     return t("idle_hour", { n: String(Math.round(n / 3600)) }, "{n} 小时前");
   };
+
+  function currentView() {
+    return state.get("view") === "failed" ? "failed" : "pending";
+  }
+
+  function syncView(view) {
+    const failed = view === "failed";
+    for (const [node, active] of [[tabPending, !failed], [tabFailed, failed]]) {
+      if (!node) continue;
+      node.classList.toggle("active", active);
+      node.setAttribute("aria-pressed", active ? "true" : "false");
+    }
+    if (ageWrap) ageWrap.hidden = failed;
+  }
+
+  function switchView(name) {
+    const view = name === "failed" ? "failed" : "pending";
+    if (currentView() !== view) state.set("view", view);
+    syncView(view);
+    load();
+  }
 
   function fix(row, scope) {
     if (scope === "*") return null;
@@ -106,7 +143,7 @@
     box.dataset.task = res.id || "";
     const head = make("div", "orp-head");
     const id = make(scope === "*" ? "span" : "a", "orp-id mono", res.id || "—");
-    if (scope !== "*") id.href = "task.html?namespace=" + encodeURIComponent(scope) + "&id=" + encodeURIComponent(res.id || "") + "&from=orphans";
+    if (scope !== "*") id.href = taskHref(scope, res.id);
     head.append(id);
     if (res.id) {
       const copy = make("button", "btn btn-ghost btn-sm", t("copy_id", "复制任务 ID"));
@@ -117,11 +154,6 @@
     if (res.capability) head.append(make("span", "card-sub", res.capability + "@" + res.version));
     box.append(head);
     const chips = make("div", "orp-chips");
-    const chip = (label, value) => {
-      const c = make("span", "orp-chip", label + " ");
-      c.append(make("b", null, value));
-      return c;
-    };
     chips.append(chip(t("idle_label", "已等待"), idleText(res.idleSec)));
     chips.append(chip(t("reason_label", "不满足"), reasonLabel(res.reason)));
     const nr = nodeReasonLabel(res.nodeReason);
@@ -138,17 +170,81 @@
     return box;
   }
 
+  function failedRow(task, scope) {
+    const meta = (task && task.metadata) || {};
+    const spec = (task && task.spec) || {};
+    const status = (task && task.status) || {};
+    const ns = meta.namespace || (scope === "*" ? "" : scope);
+    const id = meta.name || "";
+    const cap = spec.capability || {};
+    const box = make("div", "orp-row");
+    box.dataset.task = id;
+    const head = make("div", "orp-head");
+    const idNode = make(ns ? "a" : "span", "orp-id mono", id || "—");
+    if (ns && id) idNode.href = taskHref(ns, id);
+    head.append(idNode);
+    if (id) {
+      const copy = make("button", "btn btn-ghost btn-sm", t("copy_id", "复制任务 ID"));
+      copy.type = "button";
+      copy.addEventListener("click", () => A.copyText(copy, () => String(id)));
+      head.append(copy);
+    }
+    if (cap.name) head.append(make("span", "card-sub", cap.name + (cap.version != null ? "@" + cap.version : "")));
+    box.append(head);
+    const chips = make("div", "orp-chips");
+    if (scope === "*" && ns) chips.append(chip(A.t("common.notfound.ns_label", null, "命名空间"), ns));
+    const error = (status.result && status.result.error) || null;
+    const reason = [error && error.reason, error && error.message].filter(Boolean).join(" · ") || "—";
+    chips.append(chip(A.t("common.field.reason", null, "失败原因"), reason));
+    box.append(chips);
+    const actions = make("div", "orp-actions");
+    if (ns && id) {
+      const open = make("a", "btn btn-ghost btn-sm", t("failed_open", "查看任务"));
+      open.href = taskHref(ns, id);
+      actions.append(open);
+    }
+    box.append(actions);
+    return box;
+  }
+
   function truncatedNote() {
     return t("truncated", { n: String(LIMIT) }, "仅显示前 {n} 条，缩小时间窗可看全");
   }
 
+  async function failedTasks(scope) {
+    const listTasks = async ns => {
+      const doc = await A.api("/v1/namespaces/" + encodeURIComponent(ns) + "/tasks?status=failed&limit=" + FAILED_LIMIT);
+      if (!doc || doc.kind !== "TaskList" || !Array.isArray(doc.items)) throw new Error("malformed TaskList");
+      return doc.items;
+    };
+    if (scope !== "*") {
+      const items = await listTasks(scope);
+      return { items, truncated: items.length >= FAILED_LIMIT };
+    }
+    const doc = await A.api("/v1/namespaces");
+    if (!doc || doc.kind !== "NamespaceList" || !Array.isArray(doc.items)) throw new Error("malformed NamespaceList");
+    const names = doc.items.map(it => it && it.metadata && it.metadata.name).filter(Boolean);
+    const batches = await Promise.all(names.map(ns => listTasks(ns)));
+    const items = [];
+    let truncated = false;
+    for (const batch of batches) {
+      if (batch.length >= FAILED_LIMIT) truncated = true;
+      items.push(...batch);
+    }
+    items.sort((a, b) => String((b.metadata && b.metadata.creationTimestamp) || "").localeCompare(String((a.metadata && a.metadata.creationTimestamp) || "")));
+    return { items, truncated };
+  }
+
   async function load() {
     const current = ++generation;
+    const view = currentView();
+    syncView(view);
     const refresh = $("orp-refresh");
     try {
       await A.ready();
     } catch (error) {
       if (current === generation) {
+        summary.textContent = "";
         list.replaceChildren(A.loadErrorNode(error, load));
         list.removeAttribute("aria-busy");
       }
@@ -160,6 +256,22 @@
     refresh.setAttribute("aria-busy", "true");
     summary.textContent = t("loading", "正在读取…");
     try {
+      if (view === "failed") {
+        const result = await failedTasks(scope);
+        if (current !== generation) return;
+        summary.textContent = t("failed_count", { n: String(result.items.length) }, "失败任务 {n} 条") + (result.truncated ? " · " + t("failed_truncated", { n: String(FAILED_LIMIT) }, "仅显示前 {n} 条失败任务") : "");
+        list.replaceChildren();
+        if (!result.items.length) {
+          list.append(A.emptyNode({
+            icon: EMPTY_ICON,
+            title: A.t("index.kpi.failed_none", null, "没有失败任务"),
+            desc: t("failed_empty_hint", "任务失败后会保留在这里，点任务 ID 查看日志与重试。"),
+          }));
+          return;
+        }
+        for (const task of result.items) list.append(failedRow(task, scope));
+        return;
+      }
       const params = new URLSearchParams({ namespace: scope, olderThan: age, limit: String(LIMIT) });
       const doc = await A.api("/v1/orphans?" + params);
       if (current !== generation) return;
@@ -190,6 +302,11 @@
     }
   }
 
+  const initialView = state.get("view") === "failed" ? "failed" : "pending";
+  if (state.get("view") !== initialView) state.set("view", initialView);
+  syncView(initialView);
+  if (tabPending) tabPending.addEventListener("click", () => switchView("pending"));
+  if (tabFailed) tabFailed.addEventListener("click", () => switchView("failed"));
   $("orp-refresh").addEventListener("click", load);
   $("orp-age").addEventListener("change", () => {
     state.set("age", $("orp-age").value);

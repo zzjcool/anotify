@@ -5073,7 +5073,7 @@
 		let list = state.tasks.filter((t) => t.ns === ns);
 		const trace = ctx.query.get("traceUID");
 		if (trace) list = list.filter((t) => t.traceUID === trace);
-		const phase = ctx.query.get("phase");
+		const phase = ctx.query.get("status") || ctx.query.get("phase");
 		if (phase) list = list.filter((t) => t.phase === phase);
 		const cap = ctx.query.get("capability");
 		if (cap) list = list.filter((t) => t.capability === cap);

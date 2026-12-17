@@ -2992,6 +2992,11 @@ site:
     entries: 常用入口
 orphans:
   title: 卡住的任务
+  tab_failed: 失败任务
+  failed_count: "失败任务 {n} 条"
+  failed_truncated: "仅显示前 {n} 条失败任务"
+  failed_empty_hint: 任务失败后会保留在这里，点任务 ID 查看日志与重试。
+  failed_open: 查看任务
   window: 时间窗口
   win_2m: 最近 2 分钟
   win_10m: 最近 10 分钟

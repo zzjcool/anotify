@@ -925,7 +925,7 @@
       <div class="min-w-0">
         <a
           id="kpi-failed-link"
-          href="orphans.html"
+          href="orphans.html?view=failed"
           class="card stat card-pad h-full kpi-link card-hover"
         >
           <div class="flex items-start justify-between gap-2">
@@ -1856,7 +1856,7 @@
         card.title = t("index.kpi.failed_none", "没有失败任务");
         return;
       }
-      card.setAttribute("href", ALL ? "orphans.html?namespace=*" : "orphans.html");
+      card.setAttribute("href", ALL ? "orphans.html?view=failed&namespace=*" : "orphans.html?view=failed");
       card.removeAttribute("aria-disabled");
       card.classList.add("card-hover");
       card.removeAttribute("title");
