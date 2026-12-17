@@ -2901,6 +2901,8 @@ namespace:
     context_namespace: "Contexto del espacio"
     pick_node: "Elija un nodo para ver sus vars efectivas en este espacio."
     no_nodes: "Todavía no hay nodos."
+    no_serving_nodes: "Todavía no hay nodos que sirvan este espacio de nombres."
+    no_serving_nodes_link: "Configurar la autorización en la página de Nodos"
     no_param: "Falta el parámetro name: entre desde la lista de espacios."
     not_found: "El espacio de nombres no existe (o fue eliminado)."
 release:
