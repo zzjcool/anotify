@@ -217,6 +217,7 @@ type nodeStatus struct {
 
 	EffectiveNamespaces []string          `json:"effectiveNamespaces"`
 	AgentVersion        string            `json:"agentVersion,omitempty"`
+	TargetVersion       string            `json:"targetVersion,omitempty"`
 	Instances           []nodeInstanceRef `json:"instances"`
 	LastSeenAt          string            `json:"lastSeenAt,omitempty"`
 
@@ -946,6 +947,10 @@ func (a *nodeAPI) readEnvelope(ctx context.Context, n *store.Node, nsID string) 
 func (a *nodeAPI) envelopeFromFacts(ctx context.Context, n *store.Node, nsID string,
 	cfg *store.NodeConfig, insts []*store.NodeInstance, effective []string) (nodeReadEnvelope, error) {
 
+	targetVersion := ""
+	if a.upgrade != nil {
+		targetVersion = strings.TrimSpace(a.upgrade.TargetVersion())
+	}
 	status := nodeStatus{
 		Online:              a.d.Hub != nil && a.d.Hub.Online(n.ID),
 		Draining:            n.Draining,
@@ -963,6 +968,7 @@ func (a *nodeAPI) envelopeFromFacts(ctx context.Context, n *store.Node, nsID str
 		AppliedHash:         cfg.AppliedHash,
 		EffectiveNamespaces: nodeNonNilStrings(effective),
 		AgentVersion:        n.AgentVersion,
+		TargetVersion:       targetVersion,
 		Instances:           nodeInstanceRefs(insts),
 		Supervisor:          n.Supervisor,
 		Upgrade:             nodeUpgradeDoc(n.AgentUpgrade),

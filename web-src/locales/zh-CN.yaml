@@ -1722,14 +1722,14 @@ nodes:
     version_unknown: 未知（老版本）
     stale_hint: 有新版本可用
     latest: 已是最新
-    btn: 升级
-    sending: 升级中…
-    confirm: 升级 {name} 上的 agent？会替换节点上的二进制并重启 agent；正在跑的任务会等完（grace 20s）。
-    sent: '已发出升级，节点重启后生效（稍后刷新可看到新版本）'
-    failed: '升级失败：'
-    ack_failed: '节点上的升级没成功：'
+    btn: 更新节点程序
+    sending: 正在更新节点程序…
+    confirm: 更新 {name} 上的节点程序？会替换节点上的二进制并重启 agent；正在跑的任务会等完（grace 20s）。
+    sent: '已发出更新节点程序，节点重启后生效（稍后刷新可看到新版本）'
+    failed: '更新节点程序失败：'
+    ack_failed: '节点上的节点程序更新没成功：'
     ack_stale: 节点未回复（可能已断线）
-    no_binary_hint: 中枢没有配置 ANOTIFY_AGENT_BIN，自升级不可用；请在节点上跑 anotify-agent upgrade，或重跑安装脚本
+    no_binary_hint: 中枢没有配置 ANOTIFY_AGENT_BIN，无法更新节点程序；请在节点上跑 anotify-agent upgrade，或重跑安装脚本
     err:
       need_root: '需要 root 权限，在节点上执行：sudo anotify-agent upgrade'
       bad_sha: 服务端二进制可能被改动，已拒绝
@@ -1964,35 +1964,36 @@ nodes:
     not_draining: "这台节点已经不在排空中了。"
     drained_by: "操作人 {actor}"
     drained_at: "排空于 {time}"
-    upgrade: "请求升级"
-    upgrade_title: "升级 {name}？"
-    upgrade_confirm: "节点会下载中枢自带的新版本并自动重启，重启期间（通常不到 10 秒）不接新任务，手上的任务不受影响。"
+    upgrade: "更新节点程序"
+    upgrade_title: "更新 {name} 的节点程序？"
+    upgrade_confirm: "节点会下载中枢自带的节点程序并重启 agent；运行中的任务会等完，重启期间（通常不到 10 秒）不接新任务。"
     upgrade_latest: "已是最新"
-    latest_hint: "这台节点已经是最新版本 {version}。"
-    upgrade_offline_hint: "{name} 离线，连上后才能升级。"
-    upgrade_up_to_date: "已是最新版本 {version}。"
-    upgrade_sent: "已通知 {name} 升级到 {version}，节点会自动重启。"
-    upgrade_no_binary: "这个中枢没有携带节点二进制，无法远程升级。"
-    upgrade_failed: "升级没有完成（{error}），节点会继续按当前版本工作。"
-    upgrading: "升级中…"
-    upgrade_timeout: "升级没有在 2 分钟内完成：节点可能还在下载，也可能已经失败。可以重试。"
-    upgrade_timeline: "升级进度"
+    upgrade_available: "可更新到 v{version}"
+    latest_hint: "这台节点的节点程序已是最新版本 {version}。"
+    upgrade_offline_hint: "{name} 离线，连上后才能更新节点程序。"
+    upgrade_up_to_date: "节点程序已是最新版本 {version}。"
+    upgrade_sent: "已通知 {name} 更新节点程序到 {version}，节点会自动重启。"
+    upgrade_no_binary: "这个中枢没有携带节点程序，无法远程更新。"
+    upgrade_failed: "更新节点程序没有完成（{error}），节点会继续按当前版本工作。"
+    upgrading: "正在更新节点程序…"
+    upgrade_timeout: "更新节点程序没有在 2 分钟内完成：节点可能还在下载，也可能已经失败。可以重试。"
+    upgrade_timeline: "更新节点程序进度"
     upgrade_phase_downloaded: "已下载"
     upgrade_phase_verified: "已校验"
     upgrade_phase_drained: "已停止接单"
     upgrade_phase_replaced: "已替换二进制"
     upgrade_phase_restarting: "正在重启"
     upgrade_phase_reconnected: "已用新版本重连"
-    upgrade_status_sent: "升级进行中"
-    upgrade_status_ok: "升级完成"
-    upgrade_status_failed: "升级失败"
+    upgrade_status_sent: "节点程序更新中"
+    upgrade_status_ok: "节点程序更新完成"
+    upgrade_status_failed: "节点程序更新失败"
     upgrade_status_stuck: "需要人工重启"
     upgrade_failed_reason: "停在「{phase}」：{reason}"
     upgrade_failed_only_reason: "失败原因：{reason}"
     upgrade_stuck_hint: "二进制已替换，但进程没有用新版本重启。请登录节点重启 anode（systemctl restart anode，或重新拉起进程）。"
     upgrade_from_to: "{from} → {to}"
     upgrade_supervisor_none: "无进程管理器"
-    upgrade_supervisor_none_hint: "此节点没有进程管理器（容器或裸进程）：升级依赖自重启，若失败需要人工重启。"
+    upgrade_supervisor_none_hint: "此节点没有进程管理器（容器或裸进程）：更新节点程序依赖自重启，若失败需要人工重启。"
     failed_unknown: "请重试；一直失败就把详情发给管理员。"
     retry: "重试"
     rotate_failed: "轮换没有完成：{error}"

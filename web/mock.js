@@ -1586,6 +1586,7 @@
 			appliedHash: row.appliedRevision ? mockDigest("applied-" + row.name + "-" + row.appliedRevision) : "",
 			effectiveNamespaces: nodeEffectiveNamespaces(row),
 			agentVersion: f.agentVersion || "",
+			...(state.agentBinary ? { targetVersion: AGENT_VERSION } : {}),
 			...(row.supervisor ? { supervisor: String(row.supervisor) } : {}),
 			...(row.upgrade ? { upgrade: clone(row.upgrade) } : {}),
 			...(Array.isArray(f.instances) ? { instances: clone(f.instances) } : {}),

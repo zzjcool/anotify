@@ -527,6 +527,57 @@ func TestNodeUpgradeEndpointUpToDateAndForce(t *testing.T) {
 	})
 }
 
+func TestNodeReadExposesUpgradeTargetVersion(t *testing.T) {
+	statusOfRead := func(t *testing.T, rr *httptest.ResponseRecorder) map[string]any {
+		t.Helper()
+		if rr.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200（body=%s）", rr.Code, rr.Body.String())
+		}
+		body := decodeJSON(t, rr)
+		status, ok := body["status"].(map[string]any)
+		if !ok {
+			t.Fatalf("响应缺少 status 对象: %s", rr.Body.String())
+		}
+		return status
+	}
+
+	t.Run("带节点程序：列表与详情都暴露 targetVersion", func(t *testing.T) {
+		f := newUpgradeFixture(t, true)
+		detail := statusOfRead(t, f.do(t, http.MethodGet, "/v1/nodes/"+f.node.Name, nil))
+		if got := detail["targetVersion"]; got != f.target {
+			t.Fatalf("详情 status.targetVersion = %v, want %q", got, f.target)
+		}
+		list := decodeJSON(t, f.do(t, http.MethodGet, "/v1/nodes", nil))
+		items, _ := list["items"].([]any)
+		if len(items) != 1 {
+			t.Fatalf("列表 items 数 = %d, want 1（body=%s）", len(items), f.do(t, http.MethodGet, "/v1/nodes", nil).Body.String())
+		}
+		item, _ := items[0].(map[string]any)
+		itemStatus, _ := item["status"].(map[string]any)
+		if got := itemStatus["targetVersion"]; got != f.target {
+			t.Fatalf("列表 status.targetVersion = %v, want %q", got, f.target)
+		}
+	})
+
+	t.Run("没带节点程序：列表与详情都省略 targetVersion", func(t *testing.T) {
+		f := newUpgradeFixture(t, false)
+		detail := statusOfRead(t, f.do(t, http.MethodGet, "/v1/nodes/"+f.node.Name, nil))
+		if _, ok := detail["targetVersion"]; ok {
+			t.Fatalf("未带二进制时不应暴露 targetVersion: %v", detail["targetVersion"])
+		}
+		list := decodeJSON(t, f.do(t, http.MethodGet, "/v1/nodes", nil))
+		items, _ := list["items"].([]any)
+		if len(items) != 1 {
+			t.Fatalf("列表 items 数 = %d, want 1", len(items))
+		}
+		item, _ := items[0].(map[string]any)
+		itemStatus, _ := item["status"].(map[string]any)
+		if _, ok := itemStatus["targetVersion"]; ok {
+			t.Fatalf("列表未带二进制时不应暴露 targetVersion: %v", itemStatus["targetVersion"])
+		}
+	})
+}
+
 // TestIsUniqueVersionRule 是上面行为用例的纯函数对照（边界值一眼可读）。
 func TestIsUniqueVersionRule(t *testing.T) {
 	for _, tc := range []struct {
