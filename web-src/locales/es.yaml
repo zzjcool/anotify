@@ -3028,8 +3028,8 @@ release:
   back: Volver al playbook
   loading: Cargando…
   release_word: instalación
-  params_full: Parámetros
-  copy_digest: Copiar parámetros completos
+  params_full: Resumen de parámetros
+  copy_digest: Copiar resumen de parámetros
   copy_install_id: Copiar ID de instalación
   installed_at: Última instalación
   current_badge: "Actual"
@@ -3042,25 +3042,28 @@ release:
   no_objects: Esta instalación todavía no instaló ningún objeto.
   receipt: Último recibo de instalación
   no_receipt: No hay recibo de instalación para mostrar.
+  receipt_summary: "Esta instalación: {created} objetos nuevos · {reused} reutilizados · {upgraded} actualizados"
+  receipt_details: "Detalles (datos sin procesar)"
   dependencies: Dependencias
   no_dependencies: Sin dependencias externas.
   group_current: 'Conjunto de parámetros {n}'
-  attempts: 'instalada {n} veces'
+  attempts: 'Instalada {n} veces'
   yaml_title: YAML de la instalación
   yaml_empty: Esta instalación no tiene objetos para exportar.
   yaml_failed: La exportación falló
   as_current: Vigente
   as_installed: Al instalar
-  as_no_snapshot: Esta instalación no guardó una instantánea, así que solo se muestra la versión vigente.
+  as_no_snapshot: Esta instalación no guardó un registro de instalación, así que solo se muestra la versión vigente.
   as_current_gone: "La instalación está desinstalada, así que no hay una versión vigente que mostrar."
   uninstall: Desinstalar esta instalación
-  uninstall_confirm: 'Desinstalar «{release}»: elimina las capacidades y fuentes que instaló; los recibos se conservan.'
+  uninstall_confirm: 'Desinstalar «{release}»: elimina las capacidades y fuentes que instaló; el recibo de instalación se conserva.'
   uninstalled_done: 'Desinstalado «{release}»'
-  undo_restored: '«{release}» restaurado desde su instantánea'
+  uninstalled_no_record: 'Desinstalado «{release}»; no hay ningún registro de instalación para restaurar.'
+  undo_restored: '«{release}» restaurado desde su registro de instalación'
   undo_restore_failed: 'No se pudo restaurar: {msg}'
   uninstalled: Desinstalada
-  uninstalled_notice: "Esta instalación se desinstaló el {at}; sus objetos ya no están y lo que sigue es la instantánea tomada al instalar."
-  objects_gone: "Los objetos ya no están (la instalación se desinstaló el {at}). La vista «Al instalar» de YAML exporta la instantánea de entonces."
+  uninstalled_notice: "Esta instalación se desinstaló el {at}; sus objetos ya no están y lo que sigue es su registro de instalación."
+  objects_gone: "Los objetos ya no están (la instalación se desinstaló el {at}). La vista «Al instalar» de YAML exporta el registro de instalación de entonces."
   gone_title: Esta instalación no existe
   gone_hint: 'Nunca se instaló, o su playbook se ha eliminado.'
   gone_back: Volver al playbook
@@ -3069,19 +3072,18 @@ release:
   missing_back: Volver a playbooks
   missing_target: Al enlace le falta el nombre del playbook o de la instalación.
   invalid_detail: El servidor no devolvió un detalle de instalación válido.
-  restore: Restaurar desde instantánea
-  restore_confirm_title: Restaurar esta instalación desde su instantánea
-  restore_confirm_body: "Se reconstruirán estas capacidades desde la instantánea: {caps}. Fuentes implicadas: {sources}."
-  restore_confirm_note: "Las fuentes también se reconstruyen: se vuelven a renderizar con la versión del paquete en la instantánea y los valores de esta instalación, y la restauración solo se rechaza (409) cuando eso no es posible."
-  restore_confirm_ok: Restaurar desde instantánea
+  restore: Restaurar desde el registro de instalación
+  restore_confirm_title: Restaurar esta instalación desde su registro de instalación
+  restore_confirm_body: "Se reconstruirán estas capacidades desde el registro de instalación: {caps}. Fuentes implicadas: {sources}."
+  restore_confirm_note: "Las fuentes también se reconstruyen: se vuelven a renderizar con la versión del paquete en el registro de instalación y los valores de esta instalación, y la restauración solo se rechaza (409) cuando eso no es posible."
+  restore_confirm_ok: Restaurar desde el registro de instalación
   restore_list_sep: ", "
   restore_more: "…{n} en total"
-  restore_no_snapshot: Esta instalación no dejó instantánea, así que no se puede restaurar desde ella.
+  restore_no_snapshot: Esta instalación no dejó registro de instalación, así que no se puede restaurar.
   restore_already_installed: Esta instalación sigue vigente, así que no hace falta restaurar.
-  restore_pinned_gone: Se eliminó una versión de capacidad de la instantánea, así que no se puede restaurar.
-  restore_pin_missing_source: Esta fuente no se puede reconstruir con la versión del paquete en la instantánea; cree la fuente y vuelva a restaurar.
-  restore_conflict: Ya existe una capacidad con el mismo nombre y versión pero con otro contenido, así que no se puede restaurar.
-
+  restore_pinned_gone: Se eliminó una versión de capacidad del registro de instalación, así que no se puede restaurar.
+  restore_pin_missing_source: Esta fuente no se puede reconstruir con la versión del paquete en el registro de instalación; cree la fuente y vuelva a restaurar.
+  restore_conflict: Ya existe una capacidad con el mismo nombre y versión pero con contenido distinto del registro de instalación, así que no se puede restaurar.
 site:
   notfound:
     title: Esta página no existe

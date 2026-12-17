@@ -3028,8 +3028,8 @@ release:
   back: プレイブックに戻る
   loading: 読み込み中…
   release_word: インストール
-  params_full: パラメータ
-  copy_digest: パラメータ全文をコピー
+  params_full: パラメータの要約
+  copy_digest: 要約をコピー
   copy_install_id: インストール ID をコピー
   installed_at: 最終インストール
   current_badge: "現在"
@@ -3042,6 +3042,8 @@ release:
   no_objects: このインストールはまだオブジェクトを作成していません。
   receipt: 最新のインストール受領書
   no_receipt: 表示できるインストール受領書がありません。
+  receipt_summary: "今回のインストール：新規 {created} 件 · 再利用 {reused} 件 · アップグレード {upgraded} 件"
+  receipt_details: "詳細（生データ）"
   dependencies: 依存関係
   no_dependencies: 外部依存はありません。
   group_current: 'パラメータセット {n}'
@@ -3051,16 +3053,17 @@ release:
   yaml_failed: エクスポートに失敗しました
   as_current: 現在有効
   as_installed: インストール時
-  as_no_snapshot: このインストールにはスナップショットが残っていないため、現在有効なバージョンのみ表示します。
+  as_no_snapshot: このインストールにはインストール記録が残っていないため、現在有効なバージョンのみ表示します。
   as_current_gone: "インストールはアンインストール済みのため、表示できる現在有効なバージョンはありません。"
   uninstall: このインストールを削除
-  uninstall_confirm: 'インストール「{release}」を削除します：作成したケイパビリティとソースを削除し、結果は保持します。'
+  uninstall_confirm: 'インストール「{release}」を削除します：作成したケイパビリティとソースを削除し、受領書は保持します。'
   uninstalled_done: '「{release}」をアンインストールしました'
-  undo_restored: 'スナップショットから「{release}」を復元しました'
+  uninstalled_no_record: '「{release}」をアンインストールしました。復元できるインストール記録はありません。'
+  undo_restored: 'インストール記録から「{release}」を復元しました'
   undo_restore_failed: '復元できませんでした：{msg}'
   uninstalled: 削除済み
-  uninstalled_notice: "このインストールは {at} にアンインストールされ、オブジェクトは削除されました。以下はインストール時点のスナップショットです。"
-  objects_gone: "オブジェクトは削除されました（インストールは {at} にアンインストール済み）。YAML の「インストール時」で当時のスナップショットを書き出せます。"
+  uninstalled_notice: "このインストールは {at} にアンインストールされ、オブジェクトは削除されました。以下はインストール記録です。"
+  objects_gone: "オブジェクトは削除されました（インストールは {at} にアンインストール済み）。YAML の「インストール時」で当時のインストール記録を書き出せます。"
   gone_title: このインストールは存在しません
   gone_hint: '一度もインストールされていないか、所属するプレイブックが削除されています。'
   gone_back: プレイブックに戻る
@@ -3069,19 +3072,18 @@ release:
   missing_back: プレイブック一覧に戻る
   missing_target: リンクにプレイブック名またはインストール名がありません。
   invalid_detail: サーバーが有効なインストール詳細を返しませんでした。
-  restore: スナップショットから復元
-  restore_confirm_title: スナップショットからこのインストールを復元
-  restore_confirm_body: "スナップショットから次のケイパビリティを作り直します：{caps}。関与するソースは {sources} 件です。"
-  restore_confirm_note: "ソースも作り直します：スナップショットのパッケージバージョンと今回のインストール時の値から再描画し、作り直せない場合にのみ拒否されます（409）。"
-  restore_confirm_ok: スナップショットから復元
+  restore: インストール記録から復元
+  restore_confirm_title: インストール記録からこのインストールを復元
+  restore_confirm_body: "インストール記録から次のケイパビリティを作り直します：{caps}。関与するソースは {sources} 件です。"
+  restore_confirm_note: "ソースも作り直します：インストール記録のパッケージバージョンと今回のインストール時の値から再描画し、作り直せない場合にのみ拒否されます（409）。"
+  restore_confirm_ok: インストール記録から復元
   restore_list_sep: 、
   restore_more: "…ほか計 {n} 件"
-  restore_no_snapshot: このインストールにはスナップショットが残っていないため、スナップショットから復元できません。
+  restore_no_snapshot: このインストールにはインストール記録が残っていないため、復元できません。
   restore_already_installed: このインストールはまだ有効なため、復元は不要です。
-  restore_pinned_gone: スナップショット内のケイパビリティのバージョンが削除済みのため、復元できません。
-  restore_pin_missing_source: スナップショット内のソースをパッケージのそのバージョンから作り直せません。先にこのソースを作成してから復元してください。
-  restore_conflict: 同じ名前・バージョンのケイパビリティが別の内容で存在するため、復元できません。
-
+  restore_pinned_gone: インストール記録内のケイパビリティのバージョンが削除済みのため、復元できません。
+  restore_pin_missing_source: インストール記録内のソースをパッケージのそのバージョンから作り直せません。先にこのソースを作成してから復元してください。
+  restore_conflict: 同じ名前・バージョンのケイパビリティがインストール記録と別の内容で存在するため、復元できません。
 site:
   notfound:
     title: このページは存在しません

@@ -17386,20 +17386,197 @@ test('#1291 release: 多参数组按钮显示可读名并用 aria-pressed 标出
   assert.equal(host.hidden, false, '多参数组选择器必须显示');
   const buttons = b2Find(host, n => n.tagName === 'BUTTON');
   assert.equal(buttons.length, 2, '两组参数各一个按钮');
-  assert.match(b2Text(buttons[0]), /第 1 组参数/, '组按钮可见文字给可读组名，不再只有摘要');
-  assert.match(b2Text(buttons[0]), /装了 2 次/, '组按钮可见文字包含安装次数');
-  assert.match(b2Text(buttons[1]), /第 2 组参数/);
-  assert.match(b2Text(buttons[1]), /装了 1 次/);
+  assert.match(b2Text(buttons[0]), /第 1 套参数/, '组按钮可见文字给可读组名，不再只有摘要');
+  assert.match(b2Text(buttons[0]), /安装 2 次/, '组按钮可见文字包含安装次数');
+  assert.match(b2Text(buttons[1]), /第 2 套参数/);
+  assert.match(b2Text(buttons[1]), /安装 1 次/);
   assert.match(b2Text(buttons[0]), /\d{4}-\d{2}-\d{2}/, '组按钮可见文字包含安装时间');
+  for (const button of buttons) {
+    assert.doesNotMatch(b2Text(button), /组|111111111111|222222222222/, '组按钮可见文字不露禁用词与裸摘要: ' + b2Text(button));
+    assert.match(button.title, /1111111111111111|2222222222222222/, '完整摘要收在按钮提示里');
+  }
   assert.equal(buttons[0].getAttribute('aria-pressed'), 'true', '当前组 aria-pressed=true');
   assert.equal(buttons[1].getAttribute('aria-pressed'), 'false', '非当前组 aria-pressed=false');
-  assert.match(b2Text(page.get('rd-summary')), /111111111111/, '初始摘要指向第一组');
+  assert.equal(b2Text(page.get('rd-summary')).includes('111111111111'), false, '摘要短号不直接露出');
+  const copyBtn = root => b2Find(root, n => n.id === 'rd-copy-digest')[0];
+  assert.equal(copyBtn(page.get('rd-summary')).title, 'sha256:1111111111111111', '初始完整摘要收在复制按钮提示里');
   await buttons[1].fire('click');
   await page.settle();
   const after = b2Find(page.get('rd-groups'), n => n.tagName === 'BUTTON');
   assert.equal(after[0].getAttribute('aria-pressed'), 'false', '切换后旧组 aria-pressed=false');
   assert.equal(after[1].getAttribute('aria-pressed'), 'true', '切换后新组 aria-pressed=true');
-  assert.match(b2Text(page.get('rd-summary')), /222222222222/, '切换后摘要跟随所选组');
+  assert.equal(b2Text(page.get('rd-summary')).includes('222222222222'), false, '切换后仍不露裸摘要');
+  assert.equal(copyBtn(page.get('rd-summary')).title, 'sha256:2222222222222222', '切换后复制按钮跟随所选组的完整摘要');
+});
+
+test('#1295 release: 安装详情隐藏裸摘要与内部安装 ID，参数组/回执先给人话，恢复术语统一为安装记录', async () => {
+  const dict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const group = (digest, attempts, installedAt, name) => ({
+    valuesDigest: digest,
+    values: {},
+    attempts,
+    installedAt,
+    lastInstallId: 'ins_' + name + '_0123456789',
+    objects: { capabilities: [{ name: name + '-cap', version: 1, digest: 'sha256:' + name + 'digest0123456789' }], sources: [] },
+    dependencies: [],
+  });
+  const detail = {
+    playbook: { name: 'project-chain', version: 2 },
+    release: 'multi',
+    valuesDigest: 'sha256:1111111111111111',
+    installedAt: '2026-01-02T00:00:00Z',
+    lastInstallId: 'ins_first_0123456789',
+    params: { digest: 'sha256:1111111111111111', groups: 2 },
+    objects: { capabilities: [], sources: [] },
+    dependencies: [],
+    groups: [
+      group('sha256:1111111111111111', 2, '2026-01-01T00:00:00Z', 'first'),
+      group('sha256:2222222222222222', 1, '2026-01-02T00:00:00Z', 'second'),
+    ],
+  };
+  const receipt = {
+    playbook: { name: 'project-chain', version: 1, filesDigest: 'sha256:feedface0123456789' },
+    created: { capabilities: ['demo-review@2'], sources: [] },
+    skipped: { capabilities: [], sources: ['demo-src'] },
+    upgraded: [{ capability: 'demo-review', from: 1, to: 2, affects: { edges: 3, sources: 1 } }],
+    dependencies: [],
+  };
+  const page = await b2Page('release', '?namespace=default&id=project-chain&release=multi', ({ A, sandbox }) => {
+    sandbox.AnotifyI18n = dict;
+    const original = A.api;
+    A.api = async (url, opts) => {
+      const target = String(url);
+      if (target.includes('/releases/multi?include=uninstalled')) return JSON.parse(JSON.stringify(detail));
+      if (target.includes('/installs/ins_first_0123456789')) return JSON.parse(JSON.stringify(receipt));
+      return original(url, opts);
+    };
+  });
+  const summaryText = b2Text(page.get('rd-summary'));
+  assert.equal(/sha256:|111111111111|ins_/.test(summaryText), false, '摘要不露裸摘要或内部安装 ID: ' + summaryText);
+  assert.match(summaryText, /参数摘要/);
+  assert.equal(b2Find(page.get('rd-summary'), n => n.id === 'rd-copy-digest')[0].title, 'sha256:1111111111111111', '完整摘要收进复制按钮提示');
+  assert.equal(b2Find(page.get('rd-summary'), n => n.id === 'rd-copy-install')[0].title, 'ins_first_0123456789', '内部安装 ID 收进复制按钮提示');
+  assert.equal(b2Text(page.get('rd-objects')).includes('sha256:'), false, '对象行不露裸摘要');
+  const versionBadge = b2Find(page.get('rd-objects'), n => n.title === 'sha256:firstdigest0123456789')[0];
+  assert.ok(versionBadge, '能力摘要收进版本标记的提示');
+  const receiptText = b2Text(page.get('rd-receipt'));
+  assert.match(receiptText, /本次安装：新建 1 个对象 · 复用 1 个 · 升级 1 个/, '回执首屏先给人话结论');
+  const upgradedBox = b2Find(page.get('rd-receipt'), n => n.dataset && n.dataset.receiptAxis === 'upgraded')[0];
+  const directLines = (upgradedBox.children || []).filter(n => n.tagName === 'P').map(b2Text).join(' ');
+  assert.match(directLines, /demo-review · v1 → v2/, '升级条目给人话升级路径');
+  assert.doesNotMatch(directLines, /"capability"|"from"/, '升级细节不把原始 JSON 常驻卡片');
+  const details = b2Find(upgradedBox, n => n.tagName === 'DETAILS')[0];
+  assert.ok(details, '原始数据收进折叠区');
+  assert.equal(b2Text(b2Find(details, n => n.tagName === 'SUMMARY')[0]).trim(), dict['release.receipt_details']);
+  const pre = b2Find(details, n => n.tagName === 'PRE')[0];
+  assert.ok(pre && b2Text(pre).includes('"capability": "demo-review"'), '折叠区保留原始 JSON');
+  const versionBox = b2Find(page.get('rd-receipt'), n => n.dataset && n.dataset.receiptAxis === 'playbook')[0];
+  assert.equal(b2Text(versionBox).includes('sha256:'), false, '回执版本行不露裸摘要');
+  assert.equal(b2Find(versionBox, n => n.tagName === 'P')[0].title, 'sha256:feedface0123456789');
+});
+
+test('#1295 release 术语：四语言恢复文案统一为安装记录，中文不残留禁用词组', () => {
+  const read = lang => parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+  const releaseValues = lang => [...read(lang)].filter(([key]) => key.startsWith('release.'));
+  const zh = Object.fromEntries([...read('zh-CN')].map(([k, v]) => [k, v.value]));
+  for (const key of ['restore', 'restore_confirm_title', 'restore_confirm_body', 'restore_confirm_note', 'restore_confirm_ok', 'undo_restored', 'restore_no_snapshot', 'restore_pinned_gone', 'restore_pin_missing_source', 'restore_conflict', 'as_no_snapshot', 'uninstalled_notice', 'objects_gone']) {
+    assert.match(zh['release.' + key], /安装记录/, 'zh 恢复/快照文案统一为安装记录: ' + key);
+  }
+  assert.ok(zh['release.uninstalled_no_record'].includes('没有可恢复的安装记录'), 'zh 无记录卸载明说没有可恢复的安装记录');
+  assert.ok(zh['release.restore'].startsWith('从安装记录恢复'), 'zh 恢复动作统一为从安装记录恢复');
+  assert.equal(zh['release.receipt_summary'].includes('{created}') && zh['release.receipt_summary'].includes('{reused}') && zh['release.receipt_summary'].includes('{upgraded}'), true);
+  for (const [key, entry] of releaseValues('zh-CN')) {
+    assert.doesNotMatch(entry.value, /快照|组/, 'zh release 词条不残留快照/组: ' + key + ' = ' + entry.value);
+  }
+  const expected = {
+    en: { snapshot: /snapshot/i, record: /installation record/i, restore: /^Restore from installation record/ },
+    ja: { snapshot: /スナップショット/, record: /インストール記録/, restore: /^インストール記録から復元/ },
+    es: { snapshot: /instantánea/i, record: /registro de instalación/i, restore: /^Restaurar desde el registro de instalación/ },
+  };
+  for (const [lang, rule] of Object.entries(expected)) {
+    const values = Object.fromEntries([...read(lang)].map(([k, v]) => [k, v.value]));
+    for (const key of ['restore', 'restore_confirm_title', 'restore_confirm_body', 'restore_confirm_note', 'restore_confirm_ok', 'undo_restored', 'restore_no_snapshot', 'restore_pinned_gone', 'restore_pin_missing_source', 'restore_conflict', 'as_no_snapshot', 'uninstalled_notice', 'objects_gone']) {
+      assert.match(values['release.' + key], rule.record, lang + ' ' + key + ' 统一到安装记录');
+    }
+    assert.match(values['release.restore'], rule.restore, lang + ' 恢复动作统一从安装记录恢复');
+    for (const [key, entry] of releaseValues(lang)) {
+      assert.doesNotMatch(entry.value, rule.snapshot, lang + ' release 词条不残留快照词: ' + key + ' = ' + entry.value);
+    }
+    assert.ok(values['release.receipt_details'].length > 0 && values['release.uninstalled_no_record'].length > 0);
+  }
+});
+
+test('#1295 release: 有安装记录时卸载给撤销条，没有记录时先确认并明说无法恢复', async () => {
+  const dict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const makePage = async pinned => {
+    let uninstalled = false;
+    const apiCalls = [];
+    const receipt = { playbook: { name: 'project-chain', version: 1 }, created: { capabilities: [], sources: [] }, skipped: { capabilities: [], sources: [] }, upgraded: [], dependencies: [] };
+    const detailFor = () => {
+      const objects = uninstalled ? { capabilities: [], sources: [] } : { capabilities: [{ name: 'rel-cap', version: 1, digest: 'sha256:cap' }], sources: [] };
+      return {
+        playbook: { name: 'project-chain', version: 1 },
+        release: 'rel',
+        valuesDigest: 'sha256:aaaaaaaaaaaaaaaa',
+        installedAt: '2026-01-01T00:00:00Z',
+        lastInstallId: 'ins_rel_1',
+        params: { digest: 'sha256:aaaaaaaaaaaaaaaa', groups: 1 },
+        objects,
+        dependencies: [],
+        groups: [{ valuesDigest: 'sha256:aaaaaaaaaaaaaaaa', values: {}, attempts: 1, installedAt: '2026-01-01T00:00:00Z', lastInstallId: 'ins_rel_1', objects, dependencies: [] }],
+        ...(uninstalled ? { objectsGone: true, uninstalledAt: '2026-01-02T00:00:00Z' } : {}),
+        pinned,
+      };
+    };
+    const page = await b2Page('release', '?namespace=default&id=project-chain&release=rel', ({ A, sandbox }) => {
+      sandbox.AnotifyI18n = dict;
+      const original = A.api;
+      A.api = async (url, opts = {}) => {
+        const target = String(url);
+        const method = (opts && opts.method) || 'GET';
+        apiCalls.push({ url: target, method, body: opts && opts.body });
+        if (target.includes('/releases/rel?include=uninstalled')) return JSON.parse(JSON.stringify(detailFor()));
+        if (target.includes('/installs/ins_rel_1')) return JSON.parse(JSON.stringify(receipt));
+        if (target.endsWith('/releases/rel') && method === 'DELETE') { uninstalled = true; return {}; }
+        if (target.endsWith('/releases/rel/restore') && method === 'POST') { uninstalled = false; return {}; }
+        return original(url, opts);
+      };
+    });
+    return { page, apiCalls };
+  };
+  const restorable = await makePage([{ kind: 'capability', name: 'rel-cap', version: 1, digest: 'sha256:cap' }]);
+  await restorable.page.get('rd-uninstall').fire('click');
+  await restorable.page.settle();
+  assert.equal(restorable.page.confirmCalls.length, 0, '有安装记录时卸载不先弹确认');
+  assert.equal(restorable.page.get('rd-uninstall').hidden, true, '卸载后隐藏卸载按钮');
+  const bar = b2Find(restorable.page.get('anotify-undo-host'), n => n && n.dataset && n.dataset.undoBar !== undefined)[0];
+  assert.ok(bar, '有安装记录时卸载成功后给撤销条');
+  assert.match(b2Text(bar), /已卸载「rel」/);
+  const undo = b2Find(bar, n => n.dataset && n.dataset.undoAction !== undefined)[0];
+  assert.ok(undo, '撤销条有撤销按钮');
+  await undo.fire('click');
+  await restorable.page.settle();
+  const restoreCall = restorable.apiCalls.find(c => c.method === 'POST' && c.url.endsWith('/releases/rel/restore'));
+  assert.ok(restoreCall, '点撤销调用恢复');
+  assert.equal(JSON.parse(restoreCall.body).valuesDigest, 'sha256:aaaaaaaaaaaaaaaa', '撤销按原参数组恢复');
+  assert.match(b2Text(restorable.page.get('anotify-toast-host')), /已从安装记录恢复「rel」/, '撤销成功提示统一为从安装记录恢复');
+  assert.equal(restorable.page.get('rd-uninstall').hidden, false, '撤销后回到生效中，卸载按钮恢复可见');
+
+  const plain = await makePage([]);
+  await plain.page.get('rd-uninstall').fire('click');
+  await plain.page.settle();
+  assert.equal(plain.page.confirmCalls.length, 1, '没有安装记录时卸载前先确认');
+  assert.match(plain.page.confirmCalls[0].body, /卸载安装「rel」/);
+  assert.equal(plain.page.nodes.has('anotify-undo-host'), false, '不可恢复时不给空撤销条');
+  assert.match(b2Text(plain.page.get('anotify-toast-host')), /没有可恢复的安装记录/, '不可恢复时卸载完成提示明说没有可恢复的安装记录');
+  assert.match(plain.page.get('rd-identity').textContent, /已卸载/, '已卸载身份行标已卸载');
+  assert.doesNotMatch(plain.page.get('rd-identity').textContent, /当前/, '已卸载身份行不再误标当前');
 });
 
 test('#1291 playbooks: 条件 chip 的可见文字写出状态，不只靠颜色和圆点', async () => {

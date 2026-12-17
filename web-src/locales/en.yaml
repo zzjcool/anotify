@@ -3028,9 +3028,9 @@ release:
   back: Back to playbook
   loading: Loading…
   release_word: installation
-  params_full: Params
-  copy_digest: Copy full params
-  copy_install_id: Copy install ID
+  params_full: Parameter summary
+  copy_digest: Copy parameter summary
+  copy_install_id: Copy installation ID
   installed_at: Last installed
   current_badge: "Current"
   installed_version: "Installed version v{n}"
@@ -3042,25 +3042,28 @@ release:
   no_objects: This installation has not installed any objects yet.
   receipt: Latest install receipt
   no_receipt: No install receipt to show.
+  receipt_summary: "This install: {created} new objects · {reused} reused · {upgraded} upgraded"
+  receipt_details: "Details (raw data)"
   dependencies: Dependencies
   no_dependencies: No external dependencies.
-  group_current: 'Param set {n}'
-  attempts: 'installed {n} times'
+  group_current: 'Parameter set {n}'
+  attempts: 'Installed {n} times'
   yaml_title: Installation YAML
   yaml_empty: This installation has no objects to export.
   yaml_failed: Export failed
   as_current: Current
   as_installed: At install
-  as_no_snapshot: This install kept no snapshot, so only the version in effect now can be shown.
+  as_no_snapshot: This install kept no installation record, so only the version in effect now can be shown.
   as_current_gone: "The installation is uninstalled, so there is no version in effect to show."
   uninstall: Uninstall this installation
-  uninstall_confirm: 'Uninstall “{release}”: delete the capabilities and sources it installed; receipts are kept.'
+  uninstall_confirm: 'Uninstall “{release}”: delete the capabilities and sources it installed; the installation receipt is kept.'
   uninstalled_done: 'Uninstalled “{release}”'
-  undo_restored: 'Restored “{release}” from its snapshot'
+  uninstalled_no_record: 'Uninstalled “{release}”; there is no installation record to restore from.'
+  undo_restored: 'Restored “{release}” from its installation record'
   undo_restore_failed: 'Restore failed: {msg}'
   uninstalled: Uninstalled
-  uninstalled_notice: "This installation was uninstalled at {at}; its objects are gone, and what follows is the snapshot taken at install time."
-  objects_gone: 'Objects are gone (this installation was uninstalled at {at}). The “At install” view of YAML exports the snapshot from that time.'
+  uninstalled_notice: "This installation was uninstalled at {at}; its objects are gone, and what follows is its installation record."
+  objects_gone: 'Objects are gone (this installation was uninstalled at {at}). The “At install” view of YAML exports the installation record from that time.'
   gone_title: This installation does not exist
   gone_hint: 'It was never installed, or its playbook has been deleted.'
   gone_back: Back to playbook
@@ -3069,19 +3072,18 @@ release:
   missing_back: Back to playbooks
   missing_target: The link is missing the playbook or installation name.
   invalid_detail: The server did not return a valid installation detail.
-  restore: Restore from snapshot
-  restore_confirm_title: Restore this installation from its snapshot
-  restore_confirm_body: "Rebuild these capabilities from the snapshot: {caps}. Sources involved: {sources}."
-  restore_confirm_note: "Sources are rebuilt too: they are re-rendered from the snapshot package version and the values of this install, and the restore is rejected (409) only when that is not possible."
-  restore_confirm_ok: Restore from snapshot
+  restore: Restore from installation record
+  restore_confirm_title: Restore this installation from its installation record
+  restore_confirm_body: "Rebuild these capabilities from the installation record: {caps}. Sources involved: {sources}."
+  restore_confirm_note: "Sources are rebuilt too: they are re-rendered from the package version in the installation record and the values of this install, and the restore is rejected (409) only when that is not possible."
+  restore_confirm_ok: Restore from installation record
   restore_list_sep: ", "
   restore_more: "…and {n} in total"
-  restore_no_snapshot: This install left no snapshot, so it cannot be restored from one.
+  restore_no_snapshot: This install left no installation record, so it cannot be restored.
   restore_already_installed: This installation is still in effect, so no restore is needed.
-  restore_pinned_gone: A capability version from the snapshot has been deleted, so the restore cannot proceed.
-  restore_pin_missing_source: This source cannot be rebuilt from the snapshot package version; create the source first, then restore.
-  restore_conflict: A capability with the same name and version already exists with different content, so the restore cannot proceed.
-
+  restore_pinned_gone: A capability version from the installation record has been deleted, so the restore cannot proceed.
+  restore_pin_missing_source: This source cannot be rebuilt from the package version in the installation record; create the source first, then restore.
+  restore_conflict: A capability with the same name and version already exists but its content differs from the installation record, so the restore cannot proceed.
 site:
   notfound:
     title: This page doesn't exist
