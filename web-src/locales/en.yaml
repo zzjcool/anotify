@@ -583,13 +583,13 @@ login:
     login_success: Signed in — entering workspace…
     signup_success: Account created — entering workspace…
     unsupported: This browser doesn't support Passkey (WebAuthn). Please use the latest Safari / Chrome.
-    cancelled_login: Cancelled. Try again and pick this device's Passkey in the system prompt, or sign up if this device doesn't have one yet.
+    cancelled_login: Cancelled. Try again and pick this device's Passkey in the system prompt, or sign up if this device doesn't have one yet. If you have set a password, you can also click "Sign in with a password" below.
     cancelled_signup: Cancelled. Try again and allow Passkey creation in the prompt that appeared.
-    timeout_login: Sign-in timed out and the prompt closed. Try again. If no prompt ever appears, this environment has no usable authenticator.
+    timeout_login: Sign-in timed out and the prompt closed. Try again. If no prompt ever appears, this environment has no usable authenticator. If you have set a password, you can also click "Sign in with a password" below.
     timeout_signup: Passkey creation timed out and the prompt closed. Try again. If no system prompt appears, use a device with fingerprint, Face ID, or Windows Hello. You can also sign in with a recovery code below.
-    no_authenticator_login: This environment has no platform authenticator, so the browser never showed a Passkey prompt. Use a device that already has your Passkey, or sign in with a recovery code below.
+    no_authenticator_login: This environment has no platform authenticator, so the browser never showed a Passkey prompt. Use a device that already has your Passkey; if you have set a password, click "Sign in with a password" below, or sign in with a recovery code.
     no_authenticator_signup: This environment has no platform authenticator, so the browser never showed a prompt you could allow. Use a device with fingerprint, Face ID, or Windows Hello. If you already have an account, you can also sign in with a recovery code below.
-    uncertain_login: Passkey sign-in didn't finish. If you never saw a system prompt, use a device that already has your Passkey, or sign in with a recovery code below. If you dismissed a prompt, try again and pick the Passkey.
+    uncertain_login: Passkey sign-in didn't finish. If you never saw a system prompt, use a device that already has your Passkey. If you have set a password, click "Sign in with a password" below, or sign in with a recovery code. If you dismissed a prompt, try again and pick the Passkey.
     uncertain_signup: Passkey creation didn't finish. If you never saw a system prompt, use a device with fingerprint, Face ID, or Windows Hello. If you dismissed a prompt, try again and allow creation there.
     security: The browser blocked Passkey (the page is not a secure origin, or the domain doesn't match the site configuration). Open it over https or localhost.
     need_username: Please pick a username first.
