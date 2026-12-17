@@ -748,7 +748,7 @@ const listTasksBenchSQL = `SELECT ` + taskColumns + ` FROM tasks WHERE namespace
 	` ORDER BY created_at DESC, id DESC LIMIT ?`
 
 // getSessionBenchSQL 与 GetSession 的 SQL 文本逐字一致。
-const getSessionBenchSQL = `SELECT id, user_id, device_name, created_at, expires_at, last_seen FROM sessions WHERE id = ?`
+const getSessionBenchSQL = `SELECT id, user_id, device_name, ip, user_agent, created_at, expires_at, last_seen FROM sessions WHERE id = ?`
 
 // stmtBenchEnv 是两条读路径基准共用的夹具：内存库 + N 行任务 + 1 个会话。
 type stmtBenchEnv struct {
@@ -891,7 +891,7 @@ func BenchmarkGetSessionBaseline(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		var s Session
 		err := env.db.QueryRowContext(ctx, getSessionBenchSQL, env.sessionID).Scan(
-			&s.ID, &s.UserID, &s.DeviceName, &s.CreatedAt, &s.ExpiresAt, &s.LastSeen)
+			&s.ID, &s.UserID, &s.DeviceName, &s.IP, &s.UserAgent, &s.CreatedAt, &s.ExpiresAt, &s.LastSeen)
 		if err != nil {
 			b.Fatalf("直查 GetSession SQL: %v", err)
 		}

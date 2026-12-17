@@ -401,7 +401,7 @@ func TestMigrationTaskBudgetBackfill(t *testing.T) {
 	revertSecretAudit(t, db)
 	for _, col := range [][2]string{
 		{"tasks", "outcome_dispatched_at"}, {"tasks", "outcome_dispatch_attempts"}, {"tasks", "concurrency_key"},
-		{"sessions", "token_hash"}, {"sources", "poll_lease_until"},
+		{"sessions", "token_hash"}, {"sessions", "ip"}, {"sessions", "user_agent"}, {"sources", "poll_lease_until"},
 		{"nodes", "supervisor"},
 		{"cli_auth_sessions", "knock_nonce_hash"}, {"cli_auth_sessions", "requester_ip"}, {"cli_auth_sessions", "requester_ua"},
 		{"nodes", "draining"}, {"nodes", "drained_at"}, {"nodes", "drained_by"},
@@ -549,6 +549,8 @@ func TestMigrationNodeDrainingBackfill(t *testing.T) {
 	mustExec(t, db, `ALTER TABLE users DROP COLUMN bootstrap_only`)
 	mustExec(t, db, `ALTER TABLE namespace_secrets DROP COLUMN allowed_hosts`)
 	mustExec(t, db, `ALTER TABLE task_joins DROP COLUMN scope`)
+	mustExec(t, db, `ALTER TABLE sessions DROP COLUMN ip`)
+	mustExec(t, db, `ALTER TABLE sessions DROP COLUMN user_agent`)
 	revertSecretAudit(t, db)
 	mustExec(t, db, `DELETE FROM schema_version WHERE version >= 29`)
 	if v, err := db.SchemaVersion(); err != nil || v != 28 {

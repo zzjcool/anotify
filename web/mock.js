@@ -5459,9 +5459,22 @@
 		json({
 			sessions: [
 				{
-					id: "sess_mock_current",
-					deviceName: "Chrome on Linux",
+					id: "sess_mock_old",
+					deviceName: "Browser · Unknown OS",
 					username: ME.username,
+					ip: "",
+					userAgent: "",
+					createdAt: now() - 86400 * 9,
+					expiresAt: now() + 86400 * 7,
+					lastSeen: now() - 86400 * 2,
+					current: false,
+				},
+				{
+					id: "sess_mock_current",
+					deviceName: "Chrome · Linux",
+					username: ME.username,
+					ip: "203.0.113.10",
+					userAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
 					createdAt: now() - 3600,
 					expiresAt: now() + 86400 * 7,
 					lastSeen: now() - 60,
@@ -5470,6 +5483,7 @@
 			],
 		}),
 	);
+	on("DELETE", /^\/v1\/auth\/sessions$/, () => json({ ok: true }));
 	on("DELETE", /^\/v1\/auth\/sessions\/([^/]+)$/, () => json({ ok: true }));
 	on("GET", /^\/v1\/auth\/recovery\/status$/, () => json({ unusedCount: 8, hasCodes: true }));
 	on("POST", /^\/v1\/auth\/recovery\/regenerate$/, () =>

@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/go-webauthn/webauthn/webauthn"
 
+	"github.com/zzjcool/anotify/internal/auth/authtest"
 	"github.com/zzjcool/anotify/internal/store"
 )
 
@@ -534,5 +536,48 @@ func TestUserHandlePrefix(t *testing.T) {
 				t.Errorf("前缀不应超过 8 字符, got %d", len(got))
 			}
 		})
+	}
+}
+
+func TestFinishLoginRecordsSessionSource(t *testing.T) {
+	svc := newTestService(t)
+	u := &store.User{ID: store.NewUserID(), Username: "source-login", CreatedAt: store.Now()}
+	if err := svc.db.CreateUser(u); err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	authn, err := authtest.New()
+	if err != nil {
+		t.Fatalf("authtest.New: %v", err)
+	}
+	pk, err := authn.Passkey(u.ID, "test-passkey", store.Now())
+	if err != nil {
+		t.Fatalf("passkey row: %v", err)
+	}
+	if err := svc.db.CreatePasskey(pk); err != nil {
+		t.Fatalf("create passkey: %v", err)
+	}
+	opts, err := svc.BeginLogin(u.Username)
+	if err != nil {
+		t.Fatalf("BeginLogin: %v", err)
+	}
+	body, err := authn.Assertion(opts)
+	if err != nil {
+		t.Fatalf("Assertion: %v", err)
+	}
+	const ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+	r := httptest.NewRequest(http.MethodPost, "/v1/auth/login", bytes.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("User-Agent", ua)
+	r = r.WithContext(WithClientIP(r.Context(), "203.0.113.7"))
+	token, err := svc.FinishLogin(u.Username, r)
+	if err != nil {
+		t.Fatalf("FinishLogin: %v", err)
+	}
+	sess, err := svc.Sessions().Validate(context.Background(), token)
+	if err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	if sess.IP != "203.0.113.7" || sess.UserAgent != ua || sess.DeviceName != "Chrome · macOS" {
+		t.Fatalf("会话来源 = ip=%q ua=%q device=%q", sess.IP, sess.UserAgent, sess.DeviceName)
 	}
 }

@@ -192,3 +192,23 @@ func TestNormalizeAndFormatRecoveryCode(t *testing.T) {
 		t.Errorf("normalize spaced failed")
 	}
 }
+
+func TestRecoveryLoginRecordsSessionSource(t *testing.T) {
+	svc := newTestService(t)
+	u := createUser(t, svc, "recovery-src")
+	codes, err := svc.IssueRecoveryCodes(context.Background(), u.ID)
+	if err != nil {
+		t.Fatalf("issue: %v", err)
+	}
+	token, err := svc.LoginWithRecoveryCode("recovery-src", codes[0], "Recovery · Unknown", "198.51.100.4", "UA-recovery")
+	if err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	sess, err := svc.Sessions().Validate(context.Background(), token)
+	if err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	if sess.IP != "198.51.100.4" || sess.UserAgent != "UA-recovery" {
+		t.Fatalf("恢复码登录来源丢失: ip=%q ua=%q", sess.IP, sess.UserAgent)
+	}
+}
