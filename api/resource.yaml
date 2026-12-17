@@ -5015,6 +5015,9 @@ components:
           type: array
           items: {type: string}
         agentVersion: {type: string}
+        targetVersion:
+          type: string
+          description: "中枢自带节点程序的目标版本（= 中枢自己的版本）；与 agentVersion 比较即可在节点列表/详情直接判断「可更新 / 已是最新」。省略 = 这个部署没带节点程序（远程更新不可用）。`dev` / 含 `dirty` 的版本号不唯一标识构建，不能据此判「已是最新」"
         supervisor:
           type: string
           enum: [systemd, none]

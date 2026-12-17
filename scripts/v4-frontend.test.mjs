@@ -8514,25 +8514,25 @@ test('#626 node lifecycle: drain/resume round-trip, human action results, offlin
 		'nodes.v4.drain_done_busy': '已排空 {name}：手上的 {n} 个任务跑完后不再接新任务。',
 		'nodes.v4.resume_done': '已恢复接单：{name} 重新开始接新任务。',
 		'nodes.v4.drain_undo': '已排空「{name}」。撤销 = 立刻恢复接单。',
-		'nodes.v4.upgrade_up_to_date': '已是最新版本 {version}。',
-		'nodes.v4.upgrade_sent': '已通知 {name} 升级到 {version}，节点会自动重启。',
+		'nodes.v4.upgrade': '更新节点程序',
+		'nodes.v4.upgrade_available': '可更新到 v{version}',
+		'nodes.v4.upgrade_title': '更新 {name} 的节点程序？',
+		'nodes.v4.upgrade_confirm': '会下载中枢自带的节点程序并重启 agent。',
+		'nodes.v4.upgrade_up_to_date': '节点程序已是最新版本 {version}。',
+		'nodes.v4.upgrade_sent': '已通知 {name} 更新节点程序到 {version}，节点会自动重启。',
 		'nodes.v4.upgrade_latest': '已是最新',
-		'nodes.v4.upgrade_offline_hint': '{name} 离线，连上后才能升级。',
-		'nodes.v4.upgrading': '升级中…',
+		'nodes.v4.latest_hint': '这台节点的节点程序已是最新版本 {version}。',
+		'nodes.v4.upgrade_offline_hint': '{name} 离线，连上后才能更新节点程序。',
+		'nodes.v4.upgrading': '正在更新节点程序…',
 	});
 	const stateOf = (page) => page.get('node-action-state');
 	const detail = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
 	const target = detail.Mock.state.nodes.find(row => row.name === 'anode-1').facts.agentVersion;
-	assert.ok(target, '夹具里的在线节点必须上报 agent 版本（up_to_date 的判据）');
-	assert.equal(detail.get('node-upgrade').disabled, false, '在线节点可以升级');
-
-	await detail.get('node-upgrade').onclick(); await detail.settle();
-	assert.equal(detail.confirmCalls[0].danger, false, '升级不是「不可撤销」：主色按钮、不带不可撤销说明');
-	assert.equal(stateOf(detail).textContent, '已是最新版本 ' + target + '。', 'up_to_date 要翻成人话，不是整段 JSON');
-	assert.equal(stateOf(detail).textContent.includes('{"status"'), false, '页面上不许出现 {"status"');
-	assert.equal(stateOf(detail).dataset.state, 'upgrade_up_to_date');
+	assert.ok(target, '夹具里的在线节点必须上报 agent 版本（已是最新的判据）');
 	assert.equal(detail.get('node-upgrade').textContent, '已是最新');
-	assert.equal(detail.get('node-upgrade').disabled, true, '已是最新时按钮禁用而不是再发一次');
+	assert.equal(detail.get('node-upgrade').disabled, true, '读面已证明是最新：按钮直接禁用而不是再发一次');
+	assert.equal(detail.get('node-upgrade').title, '这台节点的节点程序已是最新版本 ' + target + '。');
+	assert.equal(b2Find(detail.get('node-facts'), n => n && n.dataset && n.dataset.upgradeState === 'latest')[0]?.textContent, '已是最新');
 
 	const nodeGets = () => detail.calls.filter(c => c.url === '/v1/nodes/anode-1' && (!c.opts || !c.opts.method || c.opts.method === 'GET')).length;
 	const drainPosts = () => detail.calls.filter(c => c.url === '/v1/nodes/anode-1/drain' && c.opts.method === 'POST').length;
@@ -8568,11 +8568,27 @@ test('#626 node lifecycle: drain/resume round-trip, human action results, offlin
 	assert.equal(detail.get('node-resume').hidden, true);
 
 	const sent = await b2Page('node', '?id=anode-2&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
+	assert.equal(sent.get('node-upgrade').textContent, '更新节点程序');
+	assert.equal(sent.get('node-upgrade').disabled, false, '可更新的在线节点必须能点');
+	assert.equal(sent.get('node-upgrade').title, '可更新到 v' + target);
+	assert.equal(b2Find(sent.get('node-facts'), n => n && n.dataset && n.dataset.upgradeState === 'available')[0]?.textContent, '可更新到 v' + target);
 	await sent.get('node-upgrade').onclick(); await sent.settle();
+	assert.equal(sent.confirmCalls[0].title, '更新 anode-2 的节点程序？');
+	assert.equal(sent.confirmCalls[0].confirmLabel, '更新节点程序');
+	assert.equal(sent.confirmCalls[0].danger, false, '更新节点程序不是「不可撤销」：主色按钮、不带不可撤销说明');
 	assert.equal(stateOf(sent).dataset.state, 'upgrade_sent');
-	assert.equal(stateOf(sent).textContent, '已通知 anode-2 升级到 ' + target + '，节点会自动重启。');
-	assert.ok(b2Find(sent.get('node-facts'), n => n && n.dataset && n.dataset.upgrading === 'true').length === 1,
-		'升级下发后事实条上要有「升级中…」，直到 agentVersion 变化');
+	assert.equal(stateOf(sent).textContent, '已通知 anode-2 更新节点程序到 ' + target + '，节点会自动重启。');
+	assert.equal(b2Find(sent.get('node-facts'), n => n && n.dataset && n.dataset.upgrading === 'true')[0]?.textContent, '正在更新节点程序…',
+		'更新下发后事实条上要有「正在更新节点程序…」，直到 agentVersion 变化');
+
+	const raced = await b2Page('node', '?id=anode-2&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
+	raced.Mock.state.nodes.find(row => row.name === 'anode-2').facts.agentVersion = target;
+	await raced.get('node-upgrade').onclick(); await raced.settle();
+	assert.equal(stateOf(raced).dataset.state, 'upgrade_up_to_date');
+	assert.equal(stateOf(raced).textContent, '节点程序已是最新版本 ' + target + '。', 'up_to_date 要翻成人话，不是整段 JSON');
+	assert.equal(stateOf(raced).textContent.includes('{"status"'), false, '页面上不许出现 {"status"');
+	assert.equal(raced.get('node-upgrade').textContent, '已是最新');
+	assert.equal(raced.get('node-upgrade').disabled, true, '重读后目标版本与自报一致，按钮保持禁用');
 
 	const offlineName = detail.Mock.state.nodes.filter(row => row.connected !== true).map(row => row.name)[0];
 	assert.ok(offlineName, '夹具里要有一台离线节点');
@@ -8581,7 +8597,7 @@ test('#626 node lifecycle: drain/resume round-trip, human action results, offlin
 		Mock.state.nodes.find(row => row.name === offlineName).draining = true;
 	});
 	assert.equal(offline.get('node-upgrade').disabled, true, '离线节点的升级入口必须禁用（不是点了才报英文错误）');
-	assert.equal(offline.get('node-upgrade').title, offlineName + ' 离线，连上后才能升级。');
+	assert.equal(offline.get('node-upgrade').title, offlineName + ' 离线，连上后才能更新节点程序。');
 	assert.equal(offline.get('node-resume').hidden, false, '排空中的离线节点也要有「恢复接单」');
 	assert.equal(offline.get('node-resume').disabled, false, '离线不挡解除排空（#868）：唯一入口不能按连接态禁用');
 	assert.equal(/连上后才能恢复接单/.test(offline.get('node-resume').title || ''), false, '不再有「离线不能恢复」的提示');
@@ -8619,12 +8635,14 @@ test('#626 r1: 失败不淡出且改人话、淡出清 data-state、undrain 只�
 		'nodes.v4.drain_done_busy': '已排空 {name}：手上的 {n} 个任务跑完后不再接新任务。',
 		'nodes.v4.resume_done': '已恢复接单：{name} 重新开始接新任务。',
 		'nodes.v4.not_draining': '这台节点已经不在排空中了。',
-		'nodes.v4.upgrade': '请求升级',
+		'nodes.v4.upgrade': '更新节点程序',
+		'nodes.v4.upgrade_available': '可更新到 v{version}',
 		'nodes.v4.upgrade_latest': '已是最新',
-		'nodes.v4.upgrade_up_to_date': '已是最新版本 {version}。',
-		'nodes.v4.upgrade_sent': '已通知 {name} 升级到 {version}，节点会自动重启。',
-		'nodes.v4.upgrade_failed': '升级没有完成（{error}），节点会继续按当前版本工作。',
-		'nodes.v4.upgrade_timeout': '升级没有在 2 分钟内完成：节点可能还在下载，也可能已经失败。可以重试。',
+		'nodes.v4.latest_hint': '这台节点的节点程序已是最新版本 {version}。',
+		'nodes.v4.upgrade_up_to_date': '节点程序已是最新版本 {version}。',
+		'nodes.v4.upgrade_sent': '已通知 {name} 更新节点程序到 {version}，节点会自动重启。',
+		'nodes.v4.upgrade_failed': '更新节点程序没有完成（{error}），节点会继续按当前版本工作。',
+		'nodes.v4.upgrade_timeout': '更新节点程序没有在 2 分钟内完成：节点可能还在下载，也可能已经失败。可以重试。',
 		'nodes.v4.failed_unknown': '请重试；一直失败就把详情发给管理员。',
 		'nodes.v4.retry': '重试',
 		'nodes.v4.rotate': '轮换身份令牌',
@@ -8659,27 +8677,27 @@ test('#626 r1: 失败不淡出且改人话、淡出清 data-state、undrain 只�
 	assert.equal(stateOf(faded).dataset.state, '', '淡出后 data-state 也必须清掉（否则「曾到过」会冒充「还在显示」）');
 	assert.equal(stateOf(faded).dataset.reason, '');
 
-	const failed = await b2Page('node', '?id=anode-1&namespace=default', ({ Mock, sandbox }) => {
+	const failed = await b2Page('node', '?id=anode-2&namespace=default', ({ Mock, sandbox }) => {
 		sandbox.AnotifyI18n = dict;
 		Mock.failUpgrade('checksum_mismatch');
 	});
 	const failClock = clockOf(failed);
 	await failed.get('node-upgrade').onclick(); await failed.settle();
 	assert.equal(stateOf(failed).dataset.state, 'upgrade_failed');
-	assert.equal(stateOf(failed).textContent, '升级没有完成（请重试；一直失败就把详情发给管理员。），节点会继续按当前版本工作。');
+	assert.equal(stateOf(failed).textContent, '更新节点程序没有完成（请重试；一直失败就把详情发给管理员。），节点会继续按当前版本工作。');
 	assert.equal(/checksum_mismatch|Node upgrade failed/.test(stateOf(failed).textContent), false, '失败文案不得把协议原文塞进人话');
 	assert.equal(stateOf(failed).dataset.reason, 'checksum_mismatch', '原始 reason 留在 data-reason 上供排障');
 	assert.equal(retryIn(stateOf(failed)).length, 1, '失败留在原地并给「重试」');
 	assert.deepEqual(failClock.scheduled(), [], '失败不排队淡出');
 	failClock.advance(10000);
-	assert.equal(stateOf(failed).textContent.includes('升级没有完成'), true, '推进时钟也不淡出');
+	assert.equal(stateOf(failed).textContent.includes('更新节点程序没有完成'), true, '推进时钟也不淡出');
 
-	const known = await b2Page('node', '?id=anode-1&namespace=default', ({ Mock, sandbox }) => {
+	const known = await b2Page('node', '?id=anode-2&namespace=default', ({ Mock, sandbox }) => {
 		sandbox.AnotifyI18n = dict;
 		Mock.failUpgrade('bad_sha');
 	});
 	await known.get('node-upgrade').onclick(); await known.settle();
-	assert.equal(stateOf(known).textContent, '升级没有完成（服务端二进制可能被改动，已拒绝），节点会继续按当前版本工作。', '已知升级码翻成四语言人话');
+	assert.equal(stateOf(known).textContent, '更新节点程序没有完成（服务端二进制可能被改动，已拒绝），节点会继续按当前版本工作。', '已知升级码翻成四语言人话');
 
 	const stale = await b2Page('node', '?id=anode-1&namespace=default', ({ Mock, sandbox }) => {
 		sandbox.AnotifyI18n = dict;
@@ -8705,14 +8723,15 @@ test('#626 r1: 失败不淡出且改人话、淡出清 data-state、undrain 只�
 	assert.equal(b2Find(dropped.get('node-facts'), n => n && n.dataset && n.dataset.draining === 'true').length, 0, '解除后排空徽章消失');
 
 	const latest = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
-	await latest.get('node-upgrade').onclick(); await latest.settle();
 	assert.equal(latest.get('node-upgrade').disabled, true);
 	assert.equal(latest.get('node-upgrade').textContent, '已是最新');
 	await latest.get('node-refresh').onclick(); await latest.settle();
-	assert.equal(latest.get('node-upgrade').textContent, '请求升级', '页头刷新 = 重新问一次中枢，「已是最新」不能把按钮永久禁用');
-	assert.equal(latest.get('node-upgrade').disabled, false);
+	assert.equal(latest.get('node-upgrade').textContent, '已是最新', '目标版本来自读面：刷新后仍判「已是最新」');
+	assert.equal(latest.get('node-upgrade').disabled, true);
 
 	const waiting = await b2Page('node', '?id=anode-2&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
+	assert.equal(waiting.get('node-upgrade').textContent, '更新节点程序');
+	assert.equal(waiting.get('node-upgrade').disabled, false);
 	const waitClock = clockOf(waiting);
 	await waiting.get('node-upgrade').onclick(); await waiting.settle();
 	assert.equal(stateOf(waiting).dataset.state, 'upgrade_sent');
@@ -8721,7 +8740,7 @@ test('#626 r1: 失败不淡出且改人话、淡出清 data-state、undrain 只�
 	assert.equal(b2Find(waiting.get('node-facts'), n => n && n.dataset && n.dataset.upgrading === 'true').length, 0,
 		'节点 2 分钟没换版本就收掉「升级中…」');
 	assert.equal(stateOf(waiting).dataset.state, 'upgrade_timeout');
-	assert.equal(stateOf(waiting).textContent, '升级没有在 2 分钟内完成：节点可能还在下载，也可能已经失败。可以重试。');
+	assert.equal(stateOf(waiting).textContent, '更新节点程序没有在 2 分钟内完成：节点可能还在下载，也可能已经失败。可以重试。');
 	assert.equal(retryIn(stateOf(waiting)).length, 1);
 
 	const menu = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
@@ -9073,6 +9092,62 @@ test('#1141 可逆动作统一：乐观翻转 + busy 守卫 + 回执对账 + 失
 });
 
 
+test('#1296 node read surface: 列表与详情直接显示可更新/已是最新，措辞统一为更新节点程序', async () => {
+	const zh = Object.fromEntries(
+		[...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+			.map(([k, v]) => [k, v.value]),
+	);
+	assert.equal(zh['nodes.v4.upgrade'], '更新节点程序');
+	assert.match(zh['nodes.v4.upgrade_available'], /\{version\}/);
+	for (const lang of LANGS) {
+		const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+		assert.ok(entries.get('nodes.v4.upgrade_available')?.value.includes('{version}'), `${lang} 的 upgrade_available 需要版本占位符`);
+	}
+	const list = await b2Page('nodes', '?namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = zh; });
+	const rowOf = name => b2Find(list.get('nodes-list'), n => n && n.dataset && n.dataset.node === name)[0];
+	const target = list.Mock.state.nodes.find(row => row.name === 'anode-1').facts.agentVersion;
+	const latestBadge = b2Find(rowOf('anode-1'), n => n && n.dataset && n.dataset.upgradeState === 'latest')[0];
+	assert.ok(latestBadge, '最新的节点行必须有「已是最新」徽章');
+	assert.equal(latestBadge.textContent, '已是最新');
+	assert.equal(latestBadge.dataset.targetVersion, target);
+	const availableBadge = b2Find(rowOf('anode-2'), n => n && n.dataset && n.dataset.upgradeState === 'available')[0];
+	assert.ok(availableBadge, '落后的节点行必须直接显示可更新');
+	assert.equal(availableBadge.textContent, '可更新到 v' + target);
+	assert.equal(availableBadge.dataset.targetVersion, target);
+	assert.equal(b2Text(rowOf('anode-2')).includes('更新节点程序'), false, '列表只报差值，不冒充详情动作');
+
+	const detailLatest = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = zh; });
+	assert.equal(detailLatest.get('node-upgrade').textContent, '已是最新');
+	assert.equal(detailLatest.get('node-upgrade').disabled, true);
+	const detailBadge = b2Find(detailLatest.get('node-facts'), n => n && n.dataset && n.dataset.upgradeState === 'latest')[0];
+	assert.equal(detailBadge?.textContent, '已是最新');
+	const detailAvailable = await b2Page('node', '?id=anode-2&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = zh; });
+	assert.equal(detailAvailable.get('node-upgrade').textContent, '更新节点程序');
+	assert.equal(detailAvailable.get('node-upgrade').disabled, false);
+	assert.equal(detailAvailable.get('node-upgrade').title, '可更新到 v' + target);
+	assert.equal(b2Find(detailAvailable.get('node-facts'), n => n && n.dataset && n.dataset.upgradeState === 'available')[0]?.textContent, '可更新到 v' + target);
+
+	const noBinary = await b2Page('nodes', '?namespace=default', ({ sandbox, Mock }) => {
+		sandbox.AnotifyI18n = zh;
+		Mock.noAgentBinary();
+	});
+	assert.equal(b2Find(noBinary.get('nodes-list'), n => n && n.dataset && n.dataset.upgradeState).length, 0, '读面没有目标版本时不猜可更新/已是最新');
+	const noBinaryDetail = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox, Mock }) => {
+		sandbox.AnotifyI18n = zh;
+		Mock.noAgentBinary();
+	});
+	assert.equal(noBinaryDetail.get('node-upgrade').textContent, '更新节点程序');
+	assert.equal(noBinaryDetail.get('node-upgrade').disabled, false, '没有目标版本时不能冒充已是最新');
+	assert.equal(b2Find(noBinaryDetail.get('node-facts'), n => n && n.dataset && n.dataset.upgradeState).length, 0);
+
+	const { A } = loadMock();
+	assert.equal(A.nodeUpgradeState({ targetVersion: 'dev', agentVersion: 'dev' }), 'available', 'dev 版本不唯一，同串不能判已是最新');
+	assert.equal(A.nodeUpgradeState({ targetVersion: '1.5.0+dirty', agentVersion: '1.5.0+dirty' }), 'available', 'dirty 版本不唯一，同串不能判已是最新');
+	assert.equal(A.nodeUpgradeState({ targetVersion: '1.5.0', agentVersion: '1.5.0' }), 'latest');
+	assert.equal(A.nodeUpgradeState({ targetVersion: '1.5.0', agentVersion: '1.4.0' }), 'available');
+	assert.equal(A.nodeUpgradeState({ agentVersion: '1.4.0' }), '');
+});
+
 test('#863 node upgrade facts: 时间线、失败原因、stuck 出口与 supervisor 都来自服务端事实', async () => {
 	const dict = plain({
 		'nodes.v4.upgrade_status_stuck': '需要人工重启',
@@ -9091,10 +9166,11 @@ test('#863 node upgrade facts: 时间线、失败原因、stuck 出口与 superv
 		'nodes.v4.upgrade_from_to': '{from} → {to}',
 		'nodes.upgrade.err.bad_sha': '服务端二进制可能被改动，已拒绝',
 		'nodes.upgrade.err.restarting_stuck': '二进制已替换，但进程没有以新版本重启（需要人工重启节点）',
-		'nodes.v4.upgrade': '请求升级',
-		'nodes.v4.upgrade_sent': '已通知 {name} 升级到 {version}，节点会自动重启。',
+		'nodes.v4.upgrade': '更新节点程序',
+		'nodes.v4.upgrade_available': '可更新到 v{version}',
+		'nodes.v4.upgrade_sent': '已通知 {name} 更新节点程序到 {version}，节点会自动重启。',
 		'nodes.v4.upgrade_latest': '已是最新',
-		'nodes.v4.upgrade_timeout': '升级超时。',
+		'nodes.v4.upgrade_timeout': '更新节点程序超时。',
 		'nodes.v4.retry': '重试',
 	});
 	const seed = async (req, Mock, name, upgrade) => {
