@@ -10671,6 +10671,171 @@ test('R1 A2d capability detail observed: taskId/24h 计数/emits(ok)/pruned/50 �
   );
 });
 
+test('#1294 capability detail: 在线节点更新汇总、逐节点状态与按 nodes 的更新落后节点动作', async () => {
+  const zh = () => Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const run = await b2Page('capability', '?namespace=default&name=analyze-pr', ({ sandbox }) => {
+    sandbox.AnotifyI18n = zh();
+  });
+  const nodesSec = () => b2Find(run.get('cap-body'), (n) => n.getAttribute && n.getAttribute('data-sec') === 'nodes')[0];
+  const summary = () => b2Find(nodesSec(), (n) => n.getAttribute && n.getAttribute('data-rollout') === 'summary')[0];
+  assert.ok(nodesSec(), '节点区块必须渲染');
+  assert.ok(summary(), '节点区块必须给出在线节点更新汇总');
+  assert.match(b2Text(summary()), /1\/3 台在线节点已更新/, '按在线候选节点计算已更新数');
+  assert.match(b2Text(summary()), /2 台落后/, '未部署与版本落后的在线节点都算落后');
+  const nodesText = b2Text(nodesSec());
+  for (const name of ['anode-1', 'anode-2', 'anode-laptop']) {
+    assert.ok(nodesText.includes(name), '逐节点状态必须列出在线节点 ' + name);
+  }
+  assert.ok(nodesText.includes('未部署'), '从未部署的在线候选节点显示未部署');
+  assert.ok(nodesText.includes('版本落后'), '旧版本节点显示版本落后');
+  const banner = run.get('cap-deploy-banner');
+  assert.equal(banner.classList.contains('hidden'), false, '有落后节点时顶部横幅必须可见');
+  assert.match(b2Text(run.get('cap-deploy-banner-title')), /1\/3 台在线节点已更新/);
+  const btn = b2Find(run.get('cap-deploy-banner-actions'), (n) => n && n.dataset && n.dataset.act === 'update-stale')[0];
+  assert.ok(btn, '横幅必须提供更新落后节点动作');
+  assert.equal(b2Text(btn).trim(), '更新落后节点');
+  await btn.fire('click');
+  await run.settle();
+  const deployCall = run.calls.filter((c) => c.opts && c.opts.method === 'POST' && /\/capabilities\/analyze-pr\/deploy$/.test(c.url)).at(-1);
+  assert.ok(deployCall, '点击更新落后节点必须 POST /deploy');
+  assert.deepEqual(JSON.parse(deployCall.opts.body), { version: 2, nodes: ['anode-2', 'anode-laptop'] }, '只更新未更新/落后的在线节点');
+  assert.match(b2Text(summary()), /3\/3 台在线节点已更新/, '更新成功后汇总刷新为全部在线节点已更新');
+  assert.equal(b2Find(summary(), (n) => n && n.dataset && n.dataset.act === 'update-stale').length, 0, '全部更新后不再显示落后动作');
+  assert.equal(banner.classList.contains('hidden'), true, '全部更新后顶部横幅隐藏');
+});
+
+test('#1294 capability detail: Deployed 为真仍显示 N/M 在线节点与落后节点更新动作（聚合口径一致）', async () => {
+  const zh = () => Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const run = await b2Page('capability', '?namespace=default&name=fixer', ({ sandbox }) => {
+    sandbox.AnotifyI18n = zh();
+    const raw = sandbox.fetch;
+    sandbox.fetch = async (p, init) => {
+      const res = await raw(p, init);
+      if (String(p) === '/v1/namespaces/default/capabilities/fixer' && (!init || !init.method || init.method === 'GET')) {
+        const body = await res.json();
+        const dep = body.status.conditions.find((c) => c && c.type === 'Deployed');
+        if (dep) {
+          dep.status = 'True';
+          dep.reason = 'Valid';
+          dep.message = '';
+        }
+        body.status.ready = true;
+        return jsonResponse(body, res.status);
+      }
+      return res;
+    };
+  });
+  const banner = run.get('cap-deploy-banner');
+  assert.equal(banner.classList.contains('hidden'), false, 'Deployed 为真但仍有落后节点时横幅不能消失');
+  const bannerText = b2Text(run.get('cap-deploy-banner-title')) + ' ' + b2Text(run.get('cap-deploy-banner-text'));
+  assert.match(bannerText, /2\/3 台在线节点已更新/);
+  assert.match(bannerText, /1 台落后/);
+  const body = run.get('cap-body');
+  assert.match(b2Text(body), /可以跑：2\/3 台在线节点已更新，1 台落后/, '就绪结论也说明并非全部在线节点已更新');
+  const btn = b2Find(run.get('cap-deploy-banner-actions'), (n) => n && n.dataset && n.dataset.act === 'update-stale')[0];
+  assert.ok(btn, 'Deployed 为真时仍必须能更新落后节点');
+  await btn.fire('click');
+  await run.settle();
+  const deployCall = run.calls.filter((c) => c.opts && c.opts.method === 'POST' && /\/capabilities\/fixer\/deploy$/.test(c.url)).at(-1);
+  assert.ok(deployCall, '更新落后节点必须 POST /deploy');
+  assert.deepEqual(JSON.parse(deployCall.opts.body), { version: 1, nodes: ['anode-laptop'] }, '只把落后节点传给 deploy.nodes');
+});
+
+test('#1294 capability detail: 状态里缺失的在线候选节点补显为未部署并纳入更新目标', async () => {
+  const zh = () => Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const run = await b2Page('capability', '?namespace=default&name=analyze-pr', ({ sandbox }) => {
+    sandbox.AnotifyI18n = zh();
+    const raw = sandbox.fetch;
+    sandbox.fetch = async (p, init) => {
+      const res = await raw(p, init);
+      if (String(p) === '/v1/namespaces/default/capabilities/analyze-pr' && (!init || !init.method || init.method === 'GET')) {
+        const body = await res.json();
+        body.status.nodes = body.status.nodes.filter((n) => n.name !== 'anode-2');
+        const dep = body.status.conditions.find((c) => c && c.type === 'Deployed');
+        if (dep) {
+          dep.status = 'True';
+          dep.reason = 'Valid';
+          dep.message = '';
+        }
+        return jsonResponse(body, res.status);
+      }
+      return res;
+    };
+  });
+  const nodesSec = b2Find(run.get('cap-body'), (n) => n.getAttribute && n.getAttribute('data-sec') === 'nodes')[0];
+  const summary = b2Find(nodesSec, (n) => n.getAttribute && n.getAttribute('data-rollout') === 'summary')[0];
+  assert.match(b2Text(summary), /1\/3 台在线节点已更新/);
+  assert.match(b2Text(summary), /2 台落后/);
+  const missingRow = b2Find(nodesSec, (n) => String(n.className || '').split(/\s+/).includes('cap-line') && b2Text(n).includes('anode-2'))[0];
+  assert.ok(missingRow, 'status.nodes 没列出的在线候选也必须逐节点显示');
+  assert.match(b2Text(missingRow), /未部署/);
+  const btn = b2Find(summary, (n) => n && n.dataset && n.dataset.act === 'update-stale')[0];
+  assert.ok(btn, '节点区块汇总必须提供更新落后节点动作');
+  await btn.fire('click');
+  await run.settle();
+  const deployCall = run.calls.filter((c) => c.opts && c.opts.method === 'POST' && /\/capabilities\/analyze-pr\/deploy$/.test(c.url)).at(-1);
+  assert.ok(deployCall, '更新落后节点必须 POST /deploy');
+  assert.deepEqual(JSON.parse(deployCall.opts.body), { version: 2, nodes: ['anode-2', 'anode-laptop'] });
+});
+
+test('#1294 capability detail: 更新落后节点失败后横幅可重试且不会卡在提交中', async () => {
+  const zh = () => Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  let failures = 1;
+  const run = await b2Page('capability', '?namespace=default&name=fixer', ({ sandbox }) => {
+    sandbox.AnotifyI18n = zh();
+    const raw = sandbox.fetch;
+    sandbox.fetch = async (p, init) => {
+      if (String(p) === '/v1/namespaces/default/capabilities/fixer/deploy' && init && init.method === 'POST' && failures > 0) {
+        failures -= 1;
+        return jsonResponse({ reason: 'internal', message: 'boom' }, 500);
+      }
+      const res = await raw(p, init);
+      if (String(p) === '/v1/namespaces/default/capabilities/fixer' && (!init || !init.method || init.method === 'GET')) {
+        const body = await res.json();
+        const dep = body.status.conditions.find((c) => c && c.type === 'Deployed');
+        if (dep) {
+          dep.status = 'True';
+          dep.reason = 'Valid';
+          dep.message = '';
+        }
+        return jsonResponse(body, res.status);
+      }
+      return res;
+    };
+  });
+  const banner = run.get('cap-deploy-banner');
+  const actions = run.get('cap-deploy-banner-actions');
+  const first = b2Find(actions, (n) => n && n.dataset && n.dataset.act === 'update-stale')[0];
+  assert.ok(first, '初始横幅必须有更新落后节点按钮');
+  await first.fire('click');
+  await run.settle();
+  assert.match(b2Text(run.get('cap-deploy-banner-title')), /部署没有成功/);
+  const retry = b2Find(actions, (n) => n && n.dataset && n.dataset.act === 'update-stale')[0];
+  assert.ok(retry, '失败后横幅仍提供重试按钮');
+  assert.notEqual(retry.disabled, true, '失败后按钮必须恢复可点');
+  assert.equal(retry.getAttribute('aria-busy'), null, '失败后按钮不得残留 aria-busy');
+  await retry.fire('click');
+  await run.settle();
+  const deployCalls = run.calls.filter((c) => c.opts && c.opts.method === 'POST' && /\/capabilities\/fixer\/deploy$/.test(c.url));
+  assert.equal(deployCalls.length, 2, '失败后 BUSY 必须清零，重点可重试成功');
+  assert.deepEqual(JSON.parse(deployCalls[1].opts.body), { version: 1, nodes: ['anode-laptop'] });
+  const nodesSec = b2Find(run.get('cap-body'), (n) => n.getAttribute && n.getAttribute('data-sec') === 'nodes')[0];
+  assert.match(b2Text(nodesSec), /3\/3 台在线节点已更新/, '重试成功后汇总更新为全部在线节点已更新');
+  assert.equal(banner.classList.contains('hidden'), true, '重试成功后横幅隐藏');
+});
+
 test('R1 A2c source detail: 原始 YAML 折叠块默认收起、展开才取，且不含 secret 明文', async () => {
   const run = await b2Page('source-detail', '?namespace=default&name=deploy-hook');
   const box = run.get('src-detail-yaml');

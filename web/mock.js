@@ -1883,6 +1883,7 @@
 			enabled: row.enabled !== false,
 			conditions: conditions,
 			nodes: nodeStates,
+			deployCandidates: candidates.map((n) => ({ name: n.name, online: nodeOnline(n) })),
 			// resolved 的每条都是「解析结果」，不是原始引用：`ref` 只是内部拼装字段
 			resolved: {
 				next: resolvedNext.map((r) => {
