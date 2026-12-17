@@ -5062,6 +5062,129 @@ test("#931 keys controller: 翻页失败落在 #keys-more-error 内联卡，刷�
   assert.equal(box.children.length, 0, '成功后错误卡自己消失');
 });
 
+test("#1272 keys controller: 退役 notify:receive 显示本地化释义与已下线状态，并保留吊销入口", async () => {
+  const run = await b2Page('keys', '', ({ sandbox, Mock }) => {
+    sandbox.AnotifyI18n = {
+      'keys.scope.send': '上报',
+      'keys.scope.receive_retired': '节点接收（已下线）',
+      'keys.scope.retired_hint': '此权限已下线，Key 无法再调用；请吊销后改用含 notify:send 的新 Key。',
+      'keys.status.enabled': '启用',
+      'keys.status.retired': '已下线',
+    };
+    Mock.state.keys = [
+      { id: 'k_active', name: 'active-key', scopes: ['notify:send'], prefix: 'ant_send_x', createdAt: 1, lastUsedAt: null, enabled: true },
+      { id: 'k_retired', name: 'retired-key', scopes: ['notify:receive'], prefix: 'ant_recv_x', createdAt: 1, lastUsedAt: null, enabled: true },
+    ];
+  });
+  const rows = () => b2Find(run.get('keys-body'), n => n.tagName === 'TR' && n.getAttribute && n.getAttribute('data-uid'));
+  const retired = rows().find(r => r.getAttribute('data-uid') === 'k_retired');
+  const active = rows().find(r => r.getAttribute('data-uid') === 'k_active');
+  assert.ok(retired && active, '两条 Key 都应渲染');
+  const scopeCell = retired.children.find(n => n.getAttribute && n.getAttribute('data-label') === '权限');
+  const statusCell = retired.children.find(n => n.getAttribute && n.getAttribute('data-label') === '状态');
+  const scopeText = b2Text(scopeCell);
+  assert.match(scopeText, /节点接收（已下线）/, '退役 scope 显示中文释义');
+  assert.match(scopeText, /此权限已下线/, '行内给出下线提示');
+  assert.doesNotMatch(scopeText, /notify:receive/, '不再裸露原始 token');
+  assert.equal(b2Text(statusCell).trim(), '已下线', '全退役 scope 的 Key 不再显示启用');
+  assert.equal(retired.children.find(n => n.getAttribute && n.getAttribute('data-label') === '状态').children[0].className, 'status-badge status-warn');
+  const revoke = b2Find(retired, n => n.tagName === 'BUTTON' && n.getAttribute && n.getAttribute('data-act') === 'revoke')[0];
+  assert.ok(revoke && revoke.getAttribute('disabled') == null, '退役 Key 仍保留可点的吊销按钮');
+  assert.match(b2Text(active), /上报/);
+  assert.equal(b2Text(active.children.find(n => n.getAttribute && n.getAttribute('data-label') === '状态')).trim(), '启用');
+  assert.equal(run.get('keys-summary').textContent, '2 个 Key · 1 启用', '全退役 scope 的 Key 不计入启用数');
+});
+
+test("#1272 keys controller: 混合 scope 的 Key 仍启用且提示只说明该权限已下线", async () => {
+  const run = await b2Page('keys', '', ({ sandbox, Mock }) => {
+    sandbox.AnotifyI18n = {
+      'keys.scope.send': '上报',
+      'keys.scope.receive_retired': '节点接收（已下线）',
+      'keys.scope.retired_mixed_hint': '此权限已下线，Key 仍可通过其他权限调用。',
+      'keys.status.enabled': '启用',
+    };
+    Mock.state.keys = [
+      { id: 'k_mixed', name: 'mixed-key', scopes: ['notify:send', 'notify:receive'], prefix: 'ant_mix_x', createdAt: 1, lastUsedAt: null, enabled: true },
+    ];
+  });
+  const row = b2Find(run.get('keys-body'), n => n.tagName === 'TR' && n.getAttribute && n.getAttribute('data-uid') === 'k_mixed')[0];
+  assert.ok(row, '混合 scope 的 Key 应渲染');
+  const scopeCell = row.children.find(n => n.getAttribute && n.getAttribute('data-label') === '权限');
+  const statusCell = row.children.find(n => n.getAttribute && n.getAttribute('data-label') === '状态');
+  const scopeText = b2Text(scopeCell);
+  assert.match(scopeText, /上报/, '有效 scope 仍有释义');
+  assert.match(scopeText, /此权限已下线，Key 仍可通过其他权限调用/, '混合 scope 只说明该权限已下线');
+  assert.doesNotMatch(scopeText, /无法再调用|吊销/, '不诱导吊销仍可用的 Key');
+  assert.equal(b2Text(statusCell).trim(), '启用');
+  assert.equal(statusCell.children[0].className, 'status-badge status-on');
+  assert.equal(run.get('keys-summary').textContent, '1 个 Key · 1 启用', '混合 scope 的 Key 仍计入启用数');
+});
+
+test("#1272 keys controller: 单合法 scope 不再复选，创建直接提交 notify:send", async () => {
+  const src = readFileSync(path.join(ROOT, 'web-src/pages/keys.html'), 'utf8');
+  assert.doesNotMatch(src, /name="key-scope"/, '单一合法 scope 不再渲染 checkbox');
+  assert.match(src, /class="kx-scope kx-scope-readonly"/, '改为一行的只读说明');
+  assert.match(src, /keys\.create\.scope_fixed/, '只读说明有文案');
+  const run = await b2Page('keys', '', ({ Mock }) => {
+    Mock.state.keys = [];
+  });
+  await run.get('btn-create').fire('click', { currentTarget: run.get('btn-create') });
+  run.get('new-key-name').value = 'fixed-scope-key';
+  await run.get('create-submit').fire('click');
+  await run.settle();
+  const post = run.calls.find(c => c.url === '/v1/keys' && c.opts && c.opts.method === 'POST');
+  assert.ok(post, '没有复选框也应直接发出创建请求');
+  assert.deepEqual(JSON.parse(post.opts.body).scopes, ['notify:send'], '创建请求固定携带唯一合法 scope');
+  assert.equal(run.get('create-error').textContent, '');
+});
+
+test("#1272 keys controller: 搜索摘要保持已加载全量口径并注明筛选范围", async () => {
+  const run = await b2Page('keys', '', ({ Mock }) => {
+    Mock.state.keys = Array.from({ length: 20 }, (_, i) => ({
+      id: 'key_page_' + i,
+      name: 'loaded-' + String(i).padStart(2, '0'),
+      scopes: ['notify:send'],
+      prefix: 'ant_' + i,
+      createdAt: 1,
+      lastUsedAt: null,
+      enabled: i !== 0,
+    }));
+  });
+  const summary = run.get('keys-summary');
+  assert.equal(summary.textContent, '20 个 Key · 19 启用');
+  const search = run.get('keys-search');
+  search.value = 'loaded-01';
+  await search.fire('input', { target: search });
+  await run.settle();
+  assert.equal(b2Find(run.get('keys-body'), n => n.tagName === 'TR').length, 1, '搜索仍按当前已加载行过滤');
+  assert.match(summary.textContent, /^20 个 Key · 19 启用/, '摘要总数不随过滤结果变小');
+  assert.match(summary.textContent, /在已加载的 20 条中筛选，匹配 1 条/);
+  search.value = 'no-such-key';
+  await search.fire('input', { target: search });
+  await run.settle();
+  assert.match(summary.textContent, /^20 个 Key · 19 启用/, '零匹配时总数仍保持全量口径');
+  assert.match(summary.textContent, /在已加载的 20 条中筛选，匹配 0 条/);
+  assert.match(b2Text(run.get('keys-body')), /没有符合筛选条件的条目/);
+});
+
+test("#1272 keys controller: 上报接口跟随当前命名空间并支持复制", async () => {
+  const copied = [];
+  const run = await b2Page('keys', '', ({ sandbox, A }) => {
+    A.saveScope({ namespace: 'prod' });
+    sandbox.navigator.clipboard = { writeText: async (text) => { copied.push(text); } };
+  });
+  const endpoint = run.get('keys-endpoint');
+  assert.equal(endpoint.textContent, 'POST /v1/namespaces/prod/events', '接口地址替换为当前命名空间');
+  const btn = run.get('keys-endpoint-copy');
+  await btn.fire('click', { currentTarget: btn });
+  await run.settle();
+  assert.deepEqual(copied, ['POST /v1/namespaces/prod/events'], '复制按钮写入当前接口地址');
+  const bootstrap = await b2Page('keys', '', ({ Mock }) => {
+    Mock.state.namespaces = Mock.state.namespaces.filter(n => n.name !== 'default');
+  });
+  assert.equal(bootstrap.get('keys-endpoint').textContent, 'POST /v1/namespaces/prod/events', '未存 scope 时按引导结果刷新为默认命名空间 prod');
+});
+
 test("#938 admin controller: 提权走危险确认，禁用/启用直接执行 + 撤销条（同一处理器四分支）", async () => {
   const toasts = [];
   const run = await b2Page('admin', '', page => {
@@ -6037,6 +6160,113 @@ test('#1232 node: 部署行不再逐行盖「已部署」胶囊，任务行成�
   const failed = taskRows.find(r => b2Text(r).includes('tsk_mock_4'));
   assert.ok(failed, '失败任务行必须存在');
   assert.match(b2Text(failed), /· 失败/, '失败态才写原因: ' + b2Text(failed));
+});
+
+test('#1276 node: YAML 草稿纳入离开守卫与刷新确认，取消保留草稿、确认后重读', async () => {
+  const dict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const page = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
+  let answer = false;
+  const asks = [];
+  page.A.confirmDanger = async opts => { asks.push(opts); return answer; };
+  assert.equal(unloadWarns(page), false, '刚载入无草稿：不拦刷新');
+  const input = page.get('node-yaml-input');
+  const source = page.get('node-yaml-text').textContent;
+  assert.ok(source.includes('apiVersion:'), 'YAML 读面必须先载入');
+  const draft = source + '\n# draft\n';
+  input.value = draft;
+  await input.fire('input');
+  assert.equal(page.get('node-yaml-state').textContent, dict['nodes.v4.yaml_dirty']);
+  assert.equal(unloadWarns(page), true, '只改 YAML 草稿不碰表格，也必须拦离开');
+  const before = page.calls.length;
+  await page.get('node-refresh').onclick();
+  assert.equal(asks.at(-1).body, dict['nodes.v4.vars_refresh_confirm'], '只改 YAML 也要先确认刷新');
+  assert.equal(input.value, draft, '取消刷新保留 YAML 草稿');
+  assert.equal(unloadWarns(page), true, '取消刷新后仍是草稿');
+  assert.equal(page.calls.length, before, '取消刷新不发任何请求');
+  answer = true;
+  await page.get('node-refresh').onclick();
+  await page.settle();
+  assert.equal(asks.at(-1).body, dict['nodes.v4.vars_refresh_confirm']);
+  assert.equal(page.get('node-yaml-input').value, page.get('node-yaml-text').textContent, '确认刷新后输入框回到服务端原文');
+  assert.equal(page.get('node-yaml-state').textContent, '', '确认刷新后 YAML 状态行清空');
+  assert.equal(unloadWarns(page), false, '确认刷新后 yamlDirty 清零');
+});
+
+test('#1276 node: 表格保存前确认覆盖 YAML 草稿，取消不写、确认写入并刷新', async () => {
+  const dict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const page = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
+  let answer = false;
+  const asks = [];
+  page.A.confirmDanger = async opts => { asks.push(opts); return answer; };
+  const input = page.get('node-yaml-input');
+  const draft = page.get('node-yaml-text').textContent + '\n# draft\n';
+  input.value = draft;
+  await input.fire('input');
+  await page.get('node-vars-add').onclick();
+  const editorInputs = b2Find(page.get('node-vars-table'), n => n.tagName === 'INPUT');
+  const nameInput = editorInputs.find(n => n.dataset.field === 'name');
+  const valueInput = editorInputs.find(n => n.dataset.field === 'value');
+  assert.ok(nameInput && valueInput, '新增行必须给出名字与值输入框');
+  nameInput.value = 'NEW_VAR';
+  valueInput.value = 'v2';
+  const apply = b2Find(page.get('node-vars-table'), n => n.tagName === 'BUTTON' && n.dataset.act === 'vars-apply')[0];
+  assert.ok(apply, '编辑行必须给出确定按钮');
+  await apply.fire('click');
+  assert.equal(page.get('node-vars-save').disabled, false, '表格改动后保存按钮启用');
+  const puts = () => page.calls.filter(c => c.opts && c.opts.method === 'PUT' && /\/v1\/nodes\/anode-1\/yaml$/.test(c.url));
+  await page.get('node-vars-save').onclick();
+  await page.settle();
+  assert.equal(asks.at(-1).body, dict['nodes.v4.vars_save_yaml_confirm'], '表格保存前必须先问覆盖 YAML 草稿');
+  assert.equal(puts().length, 0, '取消后不发 PUT …/yaml');
+  assert.equal(input.value, draft, '取消后 YAML 草稿逐字保留');
+  assert.equal(page.get('node-vars-save').disabled, false, '取消后表格保存入口仍在');
+  answer = true;
+  await page.get('node-vars-save').onclick();
+  await page.settle();
+  assert.equal(asks.at(-1).body, dict['nodes.v4.vars_save_yaml_confirm']);
+  assert.equal(puts().length, 1, '确认后发一次 PUT …/yaml');
+  assert.notEqual(input.value, draft, '确认后 YAML 输入改为生成的文档');
+  assert.match(input.value, /NEW_VAR/);
+  assert.equal(unloadWarns(page), false, '保存成功后两个草稿标记都清零');
+  assert.equal(page.get('node-vars-save').disabled, true);
+  const row = b2Find(page.get('node-vars-table'), n => n.tagName === 'TR' && n.dataset && n.dataset.key === 'NEW_VAR')[0];
+  assert.ok(row, '保存成功后表格按服务端值重建出新行');
+});
+
+test('#1276 node: YAML 保存后变量总览自动刷新；生效 vars/limits 来源列本地化', async () => {
+  const dict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const page = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
+  const cellText = (hostId, key, col) => {
+    const row = b2Find(page.get(hostId), n => n.tagName === 'TR' && n.dataset && n.dataset.key === key)[0];
+    assert.ok(row, hostId + ' 缺少行 ' + key);
+    return b2Find(row, n => n.tagName === 'TD')[col]?.textContent;
+  };
+  assert.equal(cellText('node-machine-vars', 'SOURCE_ROOT', 2), dict['nodes.v4.vars_source_local'], '本机来源显示译文，不是 wire 字面量 local');
+  assert.equal(cellText('node-machine-vars', 'TOOLCHAIN', 2), dict['nodes.v4.vars_source_node'], '节点来源显示译文，不是 wire 字面量 node');
+  assert.equal(cellText('node-machine-limits', 'total', 2), dict['nodes.v4.vars_source_node'], 'limits 来源列同样本地化');
+  const tableValue = () => {
+    const row = b2Find(page.get('node-vars-table'), n => n.tagName === 'TR' && n.dataset && n.dataset.key === 'TOOLCHAIN')[0];
+    return row ? b2Find(row, n => n.tagName === 'TD')[1]?.textContent : null;
+  };
+  assert.equal(tableValue(), '/opt/go1.25', '表格初始值来自服务端');
+  const input = page.get('node-yaml-input');
+  const draft = input.value.replace('/opt/go1.25', '/opt/go1.26');
+  assert.notEqual(draft, input.value, '夹具 YAML 必须含 TOOLCHAIN 值');
+  input.value = draft;
+  await input.fire('input');
+  await page.get('node-yaml-save').onclick();
+  await page.settle();
+  assert.equal(tableValue(), '/opt/go1.26', 'YAML 保存后变量总览按服务端值刷新');
+  assert.equal(unloadWarns(page), false, 'YAML 保存成功后草稿标记清零');
 });
 
 test('#1232 capability: 条件行不再同值两次——正常态只出现一次「正常」，异常态仍带不同依据', async () => {

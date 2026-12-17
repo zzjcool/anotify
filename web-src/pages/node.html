@@ -203,7 +203,7 @@
      跳过时只在表格上方留一行说明，下一次真的刷新成功就收掉。 */
   const varsDraft = () => varsDirty || !!varsEditing;
   const varsPaused = on => { $('node-vars-paused').hidden = !on; };
-  A.guardUnload(varsDraft);
+  A.guardUnload(() => varsDraft() || yamlDirty);
   const varsView = {
     host: $('node-vars-table'),
     suggest: $('node-vars-suggest'),
@@ -265,6 +265,7 @@
     const vars = VT.rowsToVars(varsRows, docVars);
     const diff = VT.diffVars(config.vars || {}, vars);
     if (!diff.added.length && !diff.removed.length && !diff.changed.length) return varsSetState(t('vars_no_changes'));
+    if (yamlDirty && !(await A.confirmDanger({ body: t('vars_save_yaml_confirm') }))) return;
     $('node-vars-save').disabled = true; varsSetState(t('loading'));
     try {
       const text = editDoc({ spec: { vars } });
@@ -394,7 +395,7 @@
       $('node-yaml-input').value = value.yaml; yamlDirty = false;
       adoptYAML(value.yaml);
       msg('node-yaml-state', t('yaml_saved'));
-      await loadFacts(); await loadConfig();
+      await loadFacts(); await loadConfig(); await refreshVars();
       return value;
     } catch (e) {
       const causes = Array.isArray(e.details?.causes) ? e.details.causes : [];
@@ -414,7 +415,7 @@
     const table = make('table', 'c2-table'), head = make('tr');
     for (const title of [t('key'), t('value'), t('source')]) head.appendChild(make('th', null, title));
     const thead = make('thead'); thead.appendChild(head); table.appendChild(thead); const body = make('tbody');
-    for (const [key, value] of rows) { const row = make('tr'); row.dataset.key = key; for (const text of [key, valueText(value, key), source(key)]) row.appendChild(make('td', null, text)); body.appendChild(row); }
+    for (const [key, value] of rows) { const row = make('tr'); row.dataset.key = key; for (const text of [key, valueText(value, key), window.AnotifyVarsView.sourceLabel(t, source(key))]) row.appendChild(make('td', null, text)); body.appendChild(row); }
     table.appendChild(body); $(id).appendChild(table);
   };
   /* ---------- ND-5：顶部事实条 chip 化 + 键值成对 ---------- */
@@ -891,8 +892,9 @@
     finally { $('node-load-state').removeAttribute('aria-busy'); }
   }
   $('node-refresh').onclick = async () => {
-    const draft = varsDraft();
+    const draft = varsDraft() || yamlDirty;
     if (draft && !(await A.confirmDanger({ body: t('vars_refresh_confirm') }))) return;
+    if (yamlDirty) { yamlDirty = false; clearYAMLErrors(); msg('node-yaml-state', ''); }
     await boot(draft);
   };
   boot();

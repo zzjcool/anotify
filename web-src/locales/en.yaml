@@ -618,12 +618,13 @@ keys:
     my_keys: My API keys
   create:
     title: New API Key
-    subtitle: Give it a name and choose its scopes
+    subtitle: Give it a name; the scope is fixed to Send.
     name_label: Name
     name_placeholder: e.g. Local dev / CI pipeline / Production Agent
     scope_label: Scope
     scope_send_label: Send
     scope_send_desc: For Agents / CI to POST events. Prefix ant_send_
+    scope_fixed: This key always has the Send scope; no selection is needed.
     scope_hint: 'This Key can only report events; it cannot read anything in the console.'
     cancel: Cancel
     generate: Generate Key
@@ -637,14 +638,19 @@ keys:
     done: I've saved it
   scope:
     send: Send
+    receive_retired: Node receive (retired)
+    retired_hint: 'This scope is retired and the key no longer works. Revoke it and create a new key with notify:send.'
+    retired_mixed_hint: 'This scope is retired; the key can still be used through its other scopes.'
   unnamed: Unnamed
   unnamed_key: Unnamed Key
   summary: '{total} Keys · {active} active'
+  summary_filtered: '{total} Keys · {active} active · filtering the {loaded} loaded, {matched} match'
   empty: Create a key so Agents can start reporting.
   created_at: Created {date}
   status:
     enabled: Enabled
     disabled: Revoked
+    retired: Retired
   action:
     revoke: Revoke
   confirm:
@@ -658,7 +664,6 @@ keys:
     revoke_failed: 'Revoke failed: {msg}'
     created: Key created
   error:
-    no_scope: Please select at least one scope
     name_required: 'Name this key so you can find and revoke it later'
     name_too_long: 'Name is limited to 64 characters (currently {n})'
     no_plaintext: Server did not return the Key plaintext
@@ -1808,7 +1813,8 @@ nodes:
     vars_reset: "Discard changes"
     vars_reset_confirm: "Discard unsaved table changes and redraw from the server?"
     vars_refresh_paused: "Unsaved changes: refresh paused"
-    vars_refresh_confirm: "Refreshing redraws the table from the server and drops the unsaved changes. Refresh anyway?"
+    vars_refresh_confirm: "Refreshing redraws the table and YAML from the server and drops the unsaved changes. Refresh anyway?"
+    vars_save_yaml_confirm: "Saving the table overwrites the unsaved YAML draft. Save anyway?"
     vars_saved: "Saved: table changes were written into the same YAML document."
     vars_no_changes: "No changes."
     vars_finish_edit: "Apply or cancel the row you are editing first."

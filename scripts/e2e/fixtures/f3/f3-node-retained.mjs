@@ -202,9 +202,10 @@ export async function nodeRetained(d,mode){
     assert.ok(!yamlDoc.includes('status:'), 'YAML 不含派生只读面 status');
     assert.ok((await calls()).some(c => c.method === 'GET' && /\/yaml$/.test(c.url)), '编辑面由 GET …/yaml 预热（不是本地拼的）');
     if (d.mock) {
+      const tr = await dict();
       assert.equal(await page.locator('#node-machine-limits [data-key="total"] td').nth(1).innerText(), '4');
-      assert.equal(await page.locator('#node-machine-limits [data-key="perCapability.fixer"] td').nth(2).innerText(), 'local');
-      assert.equal(await page.locator('#node-machine-limits [data-key="perCapability.*"] td').nth(2).innerText(), 'node');
+      assert.equal(await page.locator('#node-machine-limits [data-key="perCapability.fixer"] td').nth(2).innerText(), tr['nodes.v4.vars_source_local']);
+      assert.equal(await page.locator('#node-machine-limits [data-key="perCapability.*"] td').nth(2).innerText(), tr['nodes.v4.vars_source_node']);
     } else {
       /* 真实权威下**预算只有节点层**这一份可读事实：NodeStatus（resource.yaml·NodeStatus）
        * 没有 machineLimits / localLimits 两个字段，hello 的 localLimits 只进
@@ -217,7 +218,8 @@ export async function nodeRetained(d,mode){
       assert.equal(await page.locator('#node-machine-limits [data-key="total"] td').nth(1).innerText(), String(cfg.limits.total));
       assert.equal(await page.locator('#node-machine-limits [data-key="perCapability.*"] td').nth(1).innerText(), String(cfg.limits.perCapability['*']));
       assert.equal(await page.locator('#node-machine-limits [data-key="perCapability.fixer"] td').nth(1).innerText(), String(cfg.limits.perCapability.fixer));
-      assert.equal(await page.locator('#node-machine-limits [data-key="total"] td').nth(2).innerText(), 'node');
+      const tr = await dict();
+      assert.equal(await page.locator('#node-machine-limits [data-key="total"] td').nth(2).innerText(), tr['nodes.v4.vars_source_node']);
     }
     assert.equal(await page.locator('#node-machine-vars [data-key="NS_ONLY"]').count(), 0);
     const config = (await req(configPath)).body;
