@@ -1766,7 +1766,7 @@ nodes:
     name_ph: '例如 my-mbp'
     name_hint: '小写字母、数字、点（.）、下划线（_）、短横线（-），1–63 个字符，且以字母或数字开头'
     instances: "安装"
-    instances_hint: "一次安装一份：列表按安装聚合（同一安装用多套参数装过会显示「N 组」），点进去看对象、回执、YAML 与卸载。"
+    instances_hint: "一次安装一行：同一安装用多套参数装过时合成一行，并标出参数组数；点进去看对象、回执、YAML 与卸载。"
     submit: '注册'
     cancel: '取消'
     submitting: '注册中…'
@@ -2574,20 +2574,20 @@ pb:
     search_scope: "搜索只在已加载的 {n} 条里匹配"
     duplicate_files: "路径重复，请使用保留相对路径的目录输入。"
     checkup: "体检：conditions / items"
-    values: "安装参数（values）"
+    values: "安装参数"
     release: "安装名"
     release_hint: "同一个预案可以装出多份：各自的名字与安装参数互不干扰；留空则用预案名。"
-    values_json: "完整 values JSON 输入"
-    values_json_hint: "与表单发送同一个 values 对象（不是另一个协议）；仅在点击采用后使用。"
-    use_json: "采用 JSON 值"
+    values_json: "完整安装参数 JSON 输入"
+    values_json_hint: "与表单发送同一份安装参数；仅在点击采用后使用。"
+    use_json: "采用 JSON 参数"
     render: "渲染（纯预览）"
     dry_run: "试装（冲突检查，零写入）"
     install: "安装（只新增）"
     install_new: "安装（只新增）"
     install_upgrade: "升级安装到 v{n}"
-    install_upgrade_hint: "这个安装名已经存在：再装一次是升级安装，不是回滚；会新增一条回执，内容变了会新建版本的资源，参数不同会另记一组参数，原有参数组与回执仍然保留。"
+    install_upgrade_hint: "这个安装名已经生效：再装一次是升级安装，不是回滚；会新增一条回执，内容变了会新建版本的资源，参数不同会另记一组参数，原有参数组与回执仍然保留。"
     install_reinstall: "重新安装"
-    install_reinstall_hint: "这个安装名曾经装过，当前已卸载：装完会重新按这一版的参数安装"
+    install_reinstall_hint: "这个安装名此前装过、当前已卸载：装完会按这一版重新安装。"
     release_installed_version: "安装时版本 v{n}"
     actions_hint: "渲染不读冲突库；试装不保存回执；每次普通安装都产生新回执。以上操作均不会自动部署。"
     open_install: "安装 / 升级安装"
@@ -2598,10 +2598,10 @@ pb:
     checkup_incomplete: "还有未就绪项"
     checkup_attention: "{n} 项未生效"
     status_version: "版本 v{n}"
-    status_instances: "{n} 次安装"
+    status_instances: "{n} 份生效安装"
     versions_brief: "{n} 个版本"
     instances: "安装"
-    instances_hint: "一次安装一份：列表按安装聚合（同一安装用多套参数装过会显示「N 组」），点进去看对象、回执、YAML 与卸载。"
+    instances_hint: "一次安装一行：同一安装用多套参数装过时合成一行，并标出参数组数；点进去看对象、回执、YAML 与卸载。"
     attempts_n: "尝试 {n} 次"
     template: "编辑 / 导出原始预案"
     file_path: "预案内相对路径"
@@ -2617,20 +2617,20 @@ pb:
     delete_section: '删除这个预案'
     delete_hint: '不是卸载：能力、源、安装回执都会保留。删除需要当前版本令牌和确认。'
     unapplied: "未生效的差异 — 未就绪"
-    unapplied_hint: "已有定义只复用，不会改 next / targets.params。请比较声明与实际值，再人工编辑。"
-    declared: "预案中声明（declared）"
-    actual: "库中实际（actual）"
+    unapplied_hint: "已有定义只复用，不会改它现有的下游或参数。请比较声明与实际值，再人工编辑。"
+    declared: "预案中声明"
+    actual: "库中实际值"
     omitted: '省略（使用默认值）'
     schema_loaded: '已从原始预案读取取值定义。'
-    dry_receipt: "试装回执（未持久化）"
+    dry_receipt: "试装回执（未保存）"
     receipt: "单次安装回执"
-    created: "新建（created）"
-    skipped: "复用（skipped）"
+    created: "新建"
+    skipped: "复用"
     none: "无"
     upgraded: "内容升级与影响面"
     external: "预案外已有引用"
     pending: "尚未解析的引用"
-    notes: "提示（稳定代码）"
+    notes: "提示"
     manual_deploy_hint: "安装不部署；请到能力页选版本与节点，人工部署。"
     manual_deploy: "前往能力页人工部署"
     deploy_hint: "安装不会自动部署；点「部署全部」会依次部署到全部候选节点。"
@@ -2650,8 +2650,8 @@ pb:
     next_source: "创建触发源"
     next_trace: "查看链路"
     rendered: "渲染结果（不是试装）"
-    rendered_hint: "只读取预案与 values；没有冲突判定、资源写入或回执。"
-    dry_hint: "试装完成：所有持久状态零写入，没有保存安装记录。"
+    rendered_hint: "只读取预案与安装参数；没有冲突判定、资源写入或回执。"
+    dry_hint: "试装完成：没有写入任何状态，也没有保存安装记录。"
     dry_conclusion: "试装结论：新增 {a} 个对象 · 复用 {r} 个，没有任何写入"
     installed_hint: "已新增 / 复用资源并保存新回执；尚未自动部署。请查看未生效与未解析的引用。"
     atomic_conflict: "整份预案冲突：所有资源与回执零写入。"
@@ -2659,8 +2659,8 @@ pb:
     release_conflict_owner: "占用方：{release}（安装记录 {id}）"
     dependency_missing: "依赖未满足：先在本命名空间装好这些能力"
     invalid_installs: "服务端未返回有效的 installs 折叠视图。"
-    group_count: "{n} 组安装参数"
-    release_group: "{release} · {n} 组"
+    group_count: "{n} 组参数"
+    release_group: "{release} · {n} 组参数"
     single_receipt: "读取完整单次回执"
     no_installs: "还没有安装。装一次会产生第一份。"
     no_active_installs: "当前没有生效中的安装；下面是历史。"
@@ -2672,11 +2672,11 @@ pb:
     release_uninstalled_at: "卸载于 {at}"
     release_objects: "{c} 能力 / {s} 源"
     release_last_install: "最近安装 {at}"
-    restore_highlight: "按快照重装后新增的安装"
+    restore_highlight: "从安装记录恢复后新增的安装"
     yaml_title: "安装 YAML"
     yaml_empty: "该安装没有可展示的对象"
     yaml_load_failed: "YAML 载入失败"
-    raw_missing: '缺少原始预案文件（需要包含 playbook.yaml）；不能用摘要保存模板。'
+    raw_missing: '缺少原始预案文件（需要包含 playbook.yaml）；无法在没有原文的情况下保存模板。'
     file_map_invalid: "完整文件集必须是路径到原文的 JSON 对象。"
     file_map_values: "完整文件集里的每个文件内容都必须是字符串。"
     playbook_yaml_required: "文件集中缺少 playbook.yaml。"
@@ -2690,10 +2690,10 @@ pb:
     replace_draft: "用导入的完整文件集替换当前未保存草稿？"
     template_saved: "模板整体已保存；已有资源未变更，未触发安装。"
     draft_kept: "400 / 409：草稿原样保留。检查错误或显式重读，再决定保存；不会自动重试覆盖。"
-    reload_confirm: "重新读取整份预案会丢弃未保存文件与 values 输入，确定？"
+    reload_confirm: "重新读取整份预案会丢弃未保存文件与安装参数输入，确定？"
     reloaded: '已读取最新原始预案与版本令牌。'
-    values_object: "values 必须是 JSON 对象。"
-    json_selected: "本次动作将使用该完整 values JSON。"
+    values_object: "安装参数必须是 JSON 对象。"
+    json_selected: "本次动作将使用这份完整参数 JSON。"
     delete_confirm: "仅删除清单？能力、源、回执和来源记录全部保留，不是卸载。"
     deleted: "清单已删除；保留内容如下。"
     delete_stale: '版本已过期。先刷新获取当前版本；再次点击删除仍需重新确认。'
@@ -2716,6 +2716,19 @@ pb:
     version_empty: "还没有版本记录（预案第一次保存后出现）。"
     version_load_failed: "版本历史载入失败"
     version_unknown: "指定版本不存在或已不是当前版本，请刷新后再试。"
+    receipt_summary: "新增 {a} · 复用 {b} · 升级 {c}"
+    developer_details: "详情（原始数据）"
+    unapplied_routing: "声明的新下游未生效"
+    unapplied_targets: "声明的目标与参数未生效"
+    uninstalled_done: "已卸载「{release}」"
+    uninstalled_no_undo: "已卸载「{release}」；这次安装没有留下可恢复的安装记录"
+    undo_restored: "已从安装记录恢复「{release}」"
+    undo_restore_failed: "恢复失败：{msg}"
+    restore_already_installed: "这个安装还在生效，不需要恢复"
+    restore_no_snapshot: "这次安装没有留下可恢复的安装记录"
+    restore_pinned_gone: "安装记录里的能力版本已被删除，无法恢复"
+    restore_pin_missing_source: "安装记录里的源无法重建，请先建好这个源再恢复"
+    restore_conflict: "同名同版本的能力已存在且内容不同，无法恢复"
 
 node:
   artifacts:
@@ -3067,8 +3080,8 @@ release:
   back: 返回预案详情
   loading: 正在读取…
   release_word: 安装
-  params_full: 参数摘要
-  copy_digest: 复制参数摘要
+  params_full: 内容指纹
+  copy_digest: 复制内容指纹
   copy_install_id: 复制安装 ID
   installed_at: 最近安装
   current_badge: "当前"

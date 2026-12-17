@@ -228,6 +228,16 @@ export const BANNED_TERMS = [
 	{ id: "en-super-admin", lang: "en", re: /\bSuper[\s-]?admin\b/i, why: "管理员角色只有一个名字：Admin" },
 	{ id: "en-fire-now", lang: "en", re: /\bFire now\b/i, why: "手动触发源的按钮叫 Run now" },
 	{ id: "trace-uid", lang: "en", re: /\bTrace UID\b/i, why: "界面标签统一「链路 ID / Trace ID」", scopes: ["values", "pages"] },
+	{ id: "zh-install-groups", lang: "zh-CN", re: /组安装参数/, why: "一次安装的一组参数统一叫「参数组」：写「N 组参数」不当安装单位" },
+	{ id: "zh-param-digest", lang: "zh-CN", re: /参数摘要/, why: "参数组合叫「参数组」、内容哈希叫「内容指纹」，不再用「参数摘要」" },
+	{ id: "zh-values-word", lang: "zh-CN", re: /（values）/, why: "安装参数不挂 wire 词 values：写「安装参数」" },
+	{ id: "zh-wire-labels", lang: "zh-CN", re: /（(?:declared|actual|created|skipped)）/i, why: "界面标签不挂 wire 原词：写「新建 / 复用 / 预案中声明 / 库中实际值」" },
+	{ id: "en-release-bracket", lang: "en", re: /\(release\)/, why: "界面说 Installation / installation name，不挂 wire 词 release" },
+	{ id: "en-skipped-bracket", lang: "en", re: /\(skipped\)/, why: "复用标签直接写 Reused，不挂 wire 原词 skipped" },
+	{ id: "ja-release-bracket", lang: "ja", re: /（release）/, why: "界面说 インストール / インストール名，不挂 wire 词 release" },
+	{ id: "ja-wire-labels", lang: "ja", re: /（(?:values|declared|actual|created|skipped)）/i, why: "界面标签不挂 wire 原词" },
+	{ id: "es-release-bracket", lang: "es", re: /\(release\)/, why: "界面说 Instalación / nombre de la instalación，不挂 wire 词 release" },
+	{ id: "es-skipped-bracket", lang: "es", re: /\(skipped\)/, why: "复用标签直接写 Reutilizado，不挂 wire 原词 skipped" },
 	{ id: "zh-playbook-install-entry", lang: "zh-CN", re: /安装\s*\/\s*升级(?!安装)/, why: "预案的安装入口统一叫「安装 / 升级安装」：不写会与节点程序升级混淆的「安装 / 升级」" },
 	{ id: "zh-playbook-upgrade-to", lang: "zh-CN", re: /升级到\s*v(?:\{n\}|\d+)/, why: "预案上对已有安装再装叫「升级安装」，写「升级安装到 vN」而不是「升级到 vN」" },
 	{ id: "zh-playbook-upgrade-this", lang: "zh-CN", re: /升级这个安装/, why: "预案的安装入口统一用「升级安装」：不写「升级这个安装」" },
@@ -838,6 +848,16 @@ const SELF_TEST = {
 		{ text: `ux:\n  x: "Super admin"\n`, rule: "banned-term", lang: "en", hit: "Super admin", term: "en-super-admin" },
 		{ text: `src:\n  x: "Fire now"\n`, rule: "banned-term", lang: "en", hit: "Fire now", term: "en-fire-now" },
 		{ text: `events:\n  x: "Trace UID"\n`, rule: "banned-term", lang: "en", hit: "Trace UID", term: "trace-uid" },
+		{ text: `pb:\n  x: "6 组安装参数"\n`, rule: "banned-term", lang: "zh-CN", hit: "组安装参数", term: "zh-install-groups" },
+		{ text: `pb:\n  x: "参数摘要 f40caa6edcb0"\n`, rule: "banned-term", lang: "zh-CN", hit: "参数摘要", term: "zh-param-digest" },
+		{ text: `pb:\n  x: "安装参数（values）"\n`, rule: "banned-term", lang: "zh-CN", hit: "（values）", term: "zh-values-word" },
+		{ text: `pb:\n  x: "新建（created）"\n`, rule: "banned-term", lang: "zh-CN", hit: "（created）", term: "zh-wire-labels" },
+		{ text: `pb:\n  x: "Installations (release)"\n`, rule: "banned-term", lang: "en", hit: "(release)", term: "en-release-bracket" },
+		{ text: `pb:\n  x: "Reused (skipped)"\n`, rule: "banned-term", lang: "en", hit: "(skipped)", term: "en-skipped-bracket" },
+		{ text: `pb:\n  x: "インストール（release）"\n`, rule: "banned-term", lang: "ja", hit: "（release）", term: "ja-release-bracket" },
+		{ text: `pb:\n  x: "作成（created）"\n`, rule: "banned-term", lang: "ja", hit: "（created）", term: "ja-wire-labels" },
+		{ text: `pb:\n  x: "Instalaciones (release)"\n`, rule: "banned-term", lang: "es", hit: "(release)", term: "es-release-bracket" },
+		{ text: `pb:\n  x: "Reutilizado (skipped)"\n`, rule: "banned-term", lang: "es", hit: "(skipped)", term: "es-skipped-bracket" },
 		{ text: `pb:\n  x: "安装 / 升级"\n`, rule: "banned-term", lang: "zh-CN", hit: "安装 / 升级", term: "zh-playbook-install-entry" },
 		{ text: `pb:\n  x: "升级到 v{n}"\n`, rule: "banned-term", lang: "zh-CN", hit: "升级到 v{n}", term: "zh-playbook-upgrade-to" },
 		{ text: `release:\n  x: "升级这个安装"\n`, rule: "banned-term", lang: "zh-CN", hit: "升级这个安装", term: "zh-playbook-upgrade-this" },
@@ -889,6 +909,10 @@ const SELF_TEST = {
 		{ text: `src:\n  x: "Run now"\n`, lang: "en" },
 		{ text: `nodes:\n  x: "Only busy=false on a valid slot means idle"\n`, lang: "en" },
 		{ text: `pb:\n  x: "卸载这次安装"\n`, lang: "ja" },
+		{ text: `pb:\n  x: "6 组参数 · 3 份生效安装"\n`, lang: "zh-CN" },
+		{ text: `pb:\n  x: "Installations · 3 param sets"\n`, lang: "en" },
+		{ text: `pb:\n  x: "インストール · パラメータセット"\n`, lang: "ja" },
+		{ text: `pb:\n  x: "Instalaciones · conjuntos de parámetros"\n`, lang: "es" },
 		{ text: `pb:\n  x: "安装 / 升级安装 · 升级安装到 v2"\n`, lang: "zh-CN" },
 		{ text: `pb:\n  x: "Install / upgrade installation · Upgrade installation to v2"\n`, lang: "en" },
 		{ text: `pb:\n  x: "インストール / アップグレードインストール · v2 にアップグレードインストール"\n`, lang: "ja" },
@@ -1134,6 +1158,8 @@ export function selfTest(log = console.log) {
 	expect(bannedTermHit("zh-CN", "pb.raw", "实例", allowTable) === null, "allowKeys 里的精确 key 该放行");
 	expect(bannedTermHit("zh-CN", "pb.other", "实例", allowTable)?.hit === "实例", "allowKeys 只放行登记的那个 key");
 	expect(bannedPageHit("<p>Trace UID</p>")?.hit === "Trace UID", "页面侧禁用词未命中 Trace UID");
+	expect(bannedTermHit("zh-CN", "release.params_full", "参数摘要", BANNED_TERMS)?.hit === "参数摘要", "release.params_full 不再豁免参数摘要");
+	expect(bannedTermHit("zh-CN", "pb.v4.values", "参数摘要", BANNED_TERMS)?.hit === "参数摘要", "豁免只放行登记的键，其它键仍须命中");
 	for (const term of BANNED_TERMS)
 		expect(
 			term.why.length > 6 && (term.allowKeys ?? []).every((a) => a.key && !/[*?]/.test(a.key) && a.why.length > 6),

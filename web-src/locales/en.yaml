@@ -1764,8 +1764,8 @@ nodes:
     name: 'Node name'
     name_ph: 'e.g. my-mbp'
     name_hint: 'Lowercase letters, digits, dot (.), underscore (_) or hyphen (-) — 1–63 characters, starting with a letter or digit'
-    instances: "Installations (release)"
-    instances_hint: "One row per installation: the list aggregates by release (a release installed with several value sets shows \"N groups\"), and opening a row shows its objects, receipt, YAML and uninstall."
+    instances: "Installations"
+    instances_hint: "One row per installation: an installation installed with several value sets is merged into one row showing how many parameter sets it has; open it for objects, receipt, YAML and uninstall."
     submit: 'Register'
     cancel: 'Cancel'
     submitting: 'Registering…'
@@ -2573,20 +2573,20 @@ pb:
     search_scope: "Search only matches the {n} loaded items"
     duplicate_files: "Duplicate paths; choose a directory that preserves relative paths."
     checkup: "Checkup: conditions / items"
-    values: "Install values"
-    release: "Installation name (release)"
-    release_hint: "One playbook can be installed several times; each name keeps its own values. Leave empty to use the playbook name."
-    values_json: "Complete values JSON input"
-    values_json_hint: "Sends the same values object as the form (not a second protocol); used only after selecting Apply."
+    values: "Install parameters"
+    release: "Installation name"
+    release_hint: "One playbook can be installed several times; each name keeps its own parameters. Leave empty to use the playbook name."
+    values_json: "Complete parameters JSON input"
+    values_json_hint: "Sends the same parameters object as the form; used only after selecting Apply."
     use_json: "Apply JSON values"
     render: "Render (pure preview)"
     dry_run: "Dry-run (conflict check, zero writes)"
     install: "Install (add only)"
     install_new: "Install (add only)"
     install_upgrade: "Upgrade installation to v{n}"
-    install_upgrade_hint: "This installation name already exists: installing again is an upgrade installation, not a rollback. It adds a new receipt; changed content creates a new resource version, different values add another param set, and existing param sets and receipts remain."
+    install_upgrade_hint: "This installation name is already active: installing again is an upgrade installation, not a rollback. It adds another receipt; changed content creates new resource versions, changed parameters add another parameter set, and earlier sets and receipts stay active."
     install_reinstall: "Reinstall"
-    install_reinstall_hint: "This release name was used before and is currently uninstalled: installing again recreates it with this version's values"
+    install_reinstall_hint: "This installation name was used before and is currently uninstalled: installing again recreates it from this version."
     release_installed_version: "Installed version v{n}"
     actions_hint: "Render does not read conflict state. Dry-run stores no receipt. Every normal install creates a new receipt. None auto-deploys."
     open_install: "Install / upgrade installation"
@@ -2597,10 +2597,10 @@ pb:
     checkup_incomplete: "Not everything is in place yet"
     checkup_attention: "{n} item(s) need attention"
     status_version: "Version v{n}"
-    status_instances: "{n} installation(s)"
+    status_instances: "{n} active installation(s)"
     versions_brief: "{n} version(s)"
-    instances: "Installations (release)"
-    instances_hint: "One row per installation: the list aggregates by release (a release installed with several value sets shows \"N groups\"), and opening a row shows its objects, receipt, YAML and uninstall."
+    instances: "Installations"
+    instances_hint: "One row per installation: an installation installed with several value sets is merged into one row showing how many parameter sets it has; open it for objects, receipt, YAML and uninstall."
     attempts_n: "{n} attempts"
     template: "Edit / export the original playbook"
     file_path: "Relative playbook path"
@@ -2616,20 +2616,20 @@ pb:
     delete_section: 'Delete this playbook'
     delete_hint: 'Not an uninstall: capabilities, sources and receipts remain. Deletion requires the current version token and confirmation.'
     unapplied: "Unapplied differences — NOT ready"
-    unapplied_hint: "Existing definitions are reused, not edited. Compare declared vs actual next / targets.params, then edit manually."
+    unapplied_hint: "Existing definitions are reused without changing their routing or parameters. Compare declared and actual settings, then edit manually."
     declared: "Declared by playbook"
     actual: "Actual stored value"
     omitted: 'Omitted (default)'
     schema_loaded: 'Values definition loaded from the raw root manifest.'
-    dry_receipt: "Dry-run receipt (not persisted)"
+    dry_receipt: "Dry-run receipt (not saved)"
     receipt: "Single install receipt"
     created: "Created"
-    skipped: "Reused (skipped)"
+    skipped: "Reused"
     none: "None"
     upgraded: "Content upgrades and impact"
     external: "Existing external references"
     pending: "Pending references"
-    notes: "Notes (stable codes)"
+    notes: "Notes"
     manual_deploy_hint: "Install does not deploy. Choose versions/nodes on the capabilities page and deploy manually."
     manual_deploy: "Open capabilities for manual deployment"
     deploy_hint: "Install does not deploy automatically; Deploy all sends each capability to all candidate nodes in sequence."
@@ -2649,8 +2649,8 @@ pb:
     next_source: "Create a source"
     next_trace: "View traces"
     rendered: "Rendered playbook (not dry-run)"
-    rendered_hint: "Playbook + values only; no conflict checks, resource writes or receipt."
-    dry_hint: "Dry-run complete: zero persistent writes, no stored install record."
+    rendered_hint: "Playbook + parameters only; no conflict checks, resource writes or receipt."
+    dry_hint: "Dry run complete: no state was written and no install record was saved."
     dry_conclusion: "Dry run: {a} objects added, {r} reused, nothing written"
     installed_hint: "Resources added/reused and a new receipt stored; not auto-deployed. Review unapplied and pending details."
     atomic_conflict: "Atomic playbook conflict: zero resource or receipt writes."
@@ -2658,8 +2658,8 @@ pb:
     release_conflict_owner: "Owned by {release} (install receipt {id})"
     dependency_missing: "Dependencies not satisfied: install these capabilities in this namespace first."
     invalid_installs: "Server did not return a valid grouped installs view."
-    group_count: "{n} install groups"
-    release_group: "{release} · {n} groups"
+    group_count: "{n} param sets"
+    release_group: "{release} · {n} param sets"
     single_receipt: "Read full single receipt"
     no_installs: "No installations yet. The first install creates one."
     no_active_installs: "Nothing is active right now; the history is below."
@@ -2670,8 +2670,8 @@ pb:
     release_uninstalled: "Uninstalled"
     release_uninstalled_at: "Uninstalled {at}"
     release_objects: "{c} capabilities / {s} sources"
-    release_last_install: "installed {at}"
-    restore_highlight: "New installation created by restoring from a snapshot"
+    release_last_install: "Last installed {at}"
+    restore_highlight: "New installation created by restoring from its install record"
     yaml_title: "Installation YAML"
     yaml_empty: "This installation has no objects to show"
     yaml_load_failed: "Failed to load YAML"
@@ -2689,10 +2689,10 @@ pb:
     replace_draft: "Replace the unsaved draft with the imported whole file map?"
     template_saved: "Whole template saved; existing resources unchanged and no install triggered."
     draft_kept: "400 / 409: draft retained exactly. Inspect the error or explicitly reload; no automatic overwrite retry."
-    reload_confirm: "Reloading discards unsaved files and values input. Continue?"
+    reload_confirm: "Reload the whole playbook and discard unsaved files and parameter input?"
     reloaded: 'Latest raw playbook and version token loaded.'
-    values_object: "values must be a JSON object."
-    json_selected: "The next action uses this complete values JSON."
+    values_object: "Parameters must be a JSON object."
+    json_selected: "The next action uses this complete parameters JSON."
     delete_confirm: "Delete only the manifest? Capabilities, sources, receipts and provenance remain. This is not an uninstall."
     deleted: "Manifest deleted; retained contents below."
     delete_stale: 'Version is stale. Refresh to get the current version; a second delete still requires confirmation.'
@@ -2715,6 +2715,19 @@ pb:
     version_empty: "No versions yet (the first save creates one)."
     version_load_failed: "Version history failed to load"
     version_unknown: "That version does not exist or is no longer current. Refresh and try again."
+    receipt_summary: "Added {a} · Reused {b} · Upgraded {c}"
+    developer_details: "Details (raw data)"
+    unapplied_routing: "Declared routing is not in effect"
+    unapplied_targets: "Declared targets and params are not in effect"
+    uninstalled_done: "Uninstalled \"{release}\""
+    uninstalled_no_undo: "Uninstalled \"{release}\"; this installation kept no restorable record"
+    undo_restored: "Restored \"{release}\" from its install record"
+    undo_restore_failed: "Restore failed: {msg}"
+    restore_already_installed: "This installation is already active; nothing to restore"
+    restore_no_snapshot: "This installation kept no restorable install record"
+    restore_pinned_gone: "A capability version in the install record was deleted; cannot restore"
+    restore_pin_missing_source: "A source in the install record cannot be rebuilt; create it first, then restore"
+    restore_conflict: "A capability with the same name and version exists with different content; cannot restore"
 
 node:
   artifacts:
@@ -3066,8 +3079,8 @@ release:
   back: Back to playbook
   loading: Loading…
   release_word: installation
-  params_full: Parameter summary
-  copy_digest: Copy parameter summary
+  params_full: Content fingerprint
+  copy_digest: Copy content fingerprint
   copy_install_id: Copy installation ID
   installed_at: Last installed
   current_badge: "Current"
