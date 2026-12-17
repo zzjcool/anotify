@@ -2424,10 +2424,12 @@
     scopeLevel: "deployment",
     title: t("security.title", "安全与登录"),
   });
-  loadPasskeys();
-  loadSessions();
-  loadPasswordStatus();
-  loadRecoveryStatus();
+  Promise.allSettled([
+    loadPasskeys(),
+    loadSessions(),
+    loadPasswordStatus(),
+    loadRecoveryStatus(),
+  ]).then(focusRecoveryDeepLink);
   maybeShowRecoveryNudge();
   focusRecoveryDeepLink();
   /* 下拉刷新：重新拉取 Passkey、会话、密码状态与恢复码状态 */

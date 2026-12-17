@@ -13046,6 +13046,41 @@ test("#1106 security 页：删除 Passkey / 吊销会话后焦点落在相邻行
 	);
 });
 
+test("security 深链：异步列表落地后重新对齐 #recovery-regen-btn，不是解析期只滚一次", async () => {
+	const dom = securityPageDom();
+	const btn = dom.doc.getElementById("recovery-regen-btn");
+	const scrolled = [];
+	btn.scrollIntoView = (opts) => scrolled.push(opts && opts.block);
+	const { A, ctx, sandbox, location } = loadAnotify({ document: dom.doc });
+	sandbox.URLSearchParams = URLSearchParams;
+	sandbox.URL = URL;
+	A.mountLayout = () => {};
+	A.mountPullRefresh = () => {};
+	A.api = async (path) => {
+		if (path === "/v1/auth/passkeys?limit=500") return { passkeys: [{ id: "pk-a", name: "key A" }] };
+		if (path === "/v1/auth/sessions?limit=500") return { sessions: [{ id: "ss-a", deviceName: "dev A" }] };
+		if (path === "/v1/auth/password") return { hasPassword: true, updatedAt: 0 };
+		if (path === "/v1/auth/recovery/status") return { unusedCount: 3, hasCodes: true };
+		return {};
+	};
+	location.hash = "#recovery-regen-btn";
+	const source = readFileSync(path.join(ROOT, "web-src/pages/security.html"), "utf8");
+	vm.runInContext(source.match(/<script>([\s\S]*?)<\/script>/)[1], ctx, {
+		filename: "web-src/pages/security.html",
+	});
+	assert.deepEqual(scrolled, ["center"], "解析期先对齐一次");
+	assert.equal(dom.doc.activeElement, btn, "深链按钮拿到焦点");
+	for (let i = 0; i < 8; i++) await new Promise(setImmediate);
+	assert.equal(dom.byId.get("passkey-list").children.length, 1, "Passkey 列表的数据真的落地了");
+	assert.equal(dom.byId.get("session-list").children.length, 1, "会话列表的数据真的落地了");
+	assert.deepEqual(
+		scrolled,
+		["center", "center"],
+		"异步列表落地后必须重新对齐一次：上方内容变高会把按钮推出视口",
+	);
+	assert.equal(dom.doc.activeElement, btn, "重新对齐后焦点仍在按钮上");
+});
+
 test("#1059 trace 的「N 次尝试」弹层走共享 modal：打开暂停自动刷新、关闭恢复、刷新不留旧数据", async () => {
 	const run = traceStartup({ graphs: true, readyState: "loading" });
 	await run.settle();
