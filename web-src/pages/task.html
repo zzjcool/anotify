@@ -259,11 +259,30 @@
     let rerunHasOptions = false;
 
     // value 可以是节点：时间字段传 <time datetime title>，只有节点才能带悬停信息
-    function field(label, value) {
+    function field(label, value, fieldName) {
       const dd = el("dd", { class: "mono b2-wrap" });
       if (value && value.nodeType) dd.append(value);
       else dd.textContent = String(value);
-      return el("div", {}, el("dt", { class: "card-sub", text: label }), dd);
+      const dt = el("dt", { class: "card-sub", text: label });
+      if (fieldName) dt.setAttribute("title", fieldName);
+      const wrap = el("div", fieldName ? { "data-field": fieldName } : {});
+      wrap.append(dt, dd);
+      return wrap;
+    }
+    function elapsedLabel(ms) {
+      return t("task.v4.elapsed_ms", { ms: String(Math.round(ms)) }, "耗时 {ms} ms");
+    }
+    function codeValue(kind, code, fallbackKind) {
+      const raw = code == null ? "" : String(code);
+      let text = A.codeLabel(kind, raw);
+      let title = A.codeTitle(kind, raw);
+      if (fallbackKind && text === raw) {
+        text = A.codeLabel(fallbackKind, raw);
+        title = A.codeTitle(fallbackKind, raw);
+      }
+      const value = el("span", { text });
+      if (title) value.setAttribute("title", title);
+      return value;
     }
     /* #379：参数值是**用户数据**（能力自己的 params），不是界面文案。
        按仓里既有约定用 data-raw-content 的纯文本 SPAN 标出来，多语言
@@ -413,7 +432,10 @@
       const dl = el("dl", { class: "grid b2-facts gap-4" });
       for (const [key, value] of entries) {
         const label = ERROR_LABEL[key] ? t(ERROR_LABEL[key]) : key;
-        dl.append(field(label, value == null ? "—" : typeof value === "string" ? value : JSON.stringify(value)));
+        const content = key === "reason" && typeof value === "string" && value
+          ? codeValue("taskReason", value)
+          : value == null ? "—" : typeof value === "string" ? value : JSON.stringify(value);
+        dl.append(field(label, content, key === "reason" ? "result.error.reason" : undefined));
       }
       return dl;
     }
@@ -623,19 +645,38 @@
     let diagnosisRequest = 0;
     function pendingDiagnosis() {
       const box = el("div", { class: "grid gap-4", id: "task-pending-diagnosis" });
-      const reason = el("p", { class: "card-sub", text: t("task.v4.pending_checking", "正在确认原因…") });
-      const link = el("a", {
-        class: "btn btn-ghost btn-sm",
-        href: "capability.html?namespace=" + encodeURIComponent(task.namespace) +
-          "&name=" + encodeURIComponent(task.capability.name),
-        text: t("task.v4.pending_next", "到能力详情查看并部署"),
-      });
+      const reason = el("p", { class: "card-sub" });
+      const capabilityHref = "capability.html?namespace=" + encodeURIComponent(task.namespace) +
+        "&name=" + encodeURIComponent(task.capability.name);
+      const waiting = task.waitingReason || "";
+      const next = waiting === "retry_backoff"
+        ? { href: "#task-logs", text: t("task.v4.pending_next_logs", "查看上一次执行日志") }
+        : (waiting === "waiting_for_slot" || waiting === "no_eligible_node")
+          ? { href: "nodes.html", text: t("task.v4.pending_next_nodes", "查看在线节点") }
+          : (waiting === "waiting_for_predecessor" && task.traceUID)
+            ? { href: "trace.html?namespace=" + encodeURIComponent(task.namespace) + "&traceUID=" + encodeURIComponent(task.traceUID), text: t("events.v4.trace", "查看链路") }
+            : { href: capabilityHref, text: t("task.v4.pending_next", "到能力详情查看并部署") };
+      const link = el("a", { class: "btn btn-ghost btn-sm", href: next.href, text: next.text });
+      const delayed = !!waiting || task.attempt > 0;
       box.append(
-        el("p", { class: "b2-wrap", id: "task-pending-title", text: t("task.v4.pending_title", "待执行 · 还没有派发出去") }),
+        el("p", { class: "b2-wrap", id: "task-pending-title",
+          text: delayed ? t("task.v4.pending_waiting_title", "待执行 · 正在等待") : t("task.v4.pending_title", "待执行 · 还没有派发出去") }),
         reason,
         el("div", { class: "flex flex-wrap gap-2" }, link),
-        el("p", { class: "card-sub", text: t("task.v4.pending_hint", "部署这个版本后，这条任务会在下一轮派发时被执行。") }),
+        el("p", { class: "card-sub", text: delayed
+          ? t("task.v4.pending_waiting_hint", "等待条件满足后会自动派发，不需要手动重试。")
+          : t("task.v4.pending_hint", "部署这个版本后，这条任务会在下一轮派发时被执行。") }),
       );
+      if (waiting) {
+        reason.append(el("span", { text: t("task.v4.pending_reason_label", "原因：") + A.codeLabel("waitingReason", waiting) }));
+        if (task.nextAttemptAt) {
+          reason.append(" · ", el("span", { "data-field": "nextAttemptAt" },
+            t("task.v4.next_attempt_label", "下次尝试") + " ",
+            A.fmt.time(task.nextAttemptAt, { mode: "absolute" })));
+        }
+        return box;
+      }
+      reason.textContent = t("task.v4.pending_checking", "正在确认原因…");
       const current = revision;
       const request = ++diagnosisRequest;
       api(nsPath("capabilities", task.capability.name))
@@ -702,28 +743,29 @@
       /* MSG-1：空值字段不占位。真实值进网格，空字段收成一行 11.5px 注脚
          （仍留在 #task-facts 的文本里：e2e 按字段名断言，不把「没有值」
          当成字段不存在）。 */
+      const timeValue = (value) => value ? A.fmt.time(value, { mode: "absolute" }) : null;
+      const parentValue = (value) => el("a", {
+        class: "mono",
+        href: "task.html?namespace=" + encodeURIComponent(task.namespace) + "&id=" + encodeURIComponent(value),
+        text: value,
+      });
       const entries = [
-        ["waitingReason", task.waitingReason],
-        ["nextAttemptAt", task.nextAttemptAt],
-        [t("task.v4.attempt"), terminal.has(task.phase) && task.idempotent === false
+        { key: "waitingReason", label: t("task.v4.waiting_reason_label", "等待原因"), value: task.waitingReason ? codeValue("waitingReason", task.waitingReason) : null },
+        { key: "nextAttemptAt", label: t("task.v4.next_attempt_label", "下次尝试"), value: timeValue(task.nextAttemptAt) },
+        { key: "attempt", label: t("task.v4.attempt"), value: terminal.has(task.phase) && task.idempotent === false
           ? (task.attempt > 0
             ? t("task.v4.no_retry_attempt", { n: String(task.attempt) }, "第 {n} 次执行 · 不会自动重试")
             : t("task.v4.no_retry_none", "不会自动重试"))
-          : task.attempt + "/" + task.maxAttempts],
-        ["nodeName", task.nodeName],
-        ["leaseExpiresAt", task.leaseExpiresAt],
-        ["parentTaskId", task.parentTaskId],
+          : task.attempt + "/" + task.maxAttempts },
+        { key: "nodeName", label: t("task.v4.node_label", "节点"), value: task.nodeName },
+        { key: "leaseExpiresAt", label: t("task.v4.lease_expires_label", "执行占用到期"), value: timeValue(task.leaseExpiresAt) },
+        { key: "parentTaskId", label: t("task.v4.parent_task_label", "父任务"), value: task.parentTaskId ? parentValue(task.parentTaskId) : null },
       ];
       const TIME_FIELD = { // 显示名 + i18n key 成对：key 写死，别拼字符串
         created: ["common.time.field.created", "创建"],
         started: ["common.time.field.started", "开始"],
         finished: ["common.time.field.finished", "结束"],
       };
-      const timeEntries = [
-        ["created", task.creationTimestamp, true],
-        ["started", task.startedAt, false],
-        ["finished", task.finishedAt, false],
-      ];
       const timeField = (key, value, withRelative) => {
         const box = el("span", {});
         box.append(A.fmt.time(value, { mode: "absolute" }));
@@ -731,11 +773,16 @@
         if (key === "finished" && task.startedAt) { // 耗时（wireframe「结束 … · 耗时 0 ms」）
           const spent = Date.parse(value) - Date.parse(task.startedAt);
           if (Number.isFinite(spent) && spent >= 0)
-            box.append(" · ", t("task.v4.elapsed_ms", { ms: String(Math.round(spent)) }, "耗时 {ms} ms"));
+            box.append(" · ", elapsedLabel(spent));
         }
         return box;
       };
       const timeLabel = (key) => t(TIME_FIELD[key][0], TIME_FIELD[key][1]);
+      const timeEntries = [
+        { key: "created", label: timeLabel("created"), value: task.creationTimestamp ? timeField("created", task.creationTimestamp, true) : null },
+        { key: "started", label: timeLabel("started"), value: task.startedAt ? timeField("started", task.startedAt, false) : null },
+        { key: "finished", label: timeLabel("finished"), value: task.finishedAt ? timeField("finished", task.finishedAt, false) : null },
+      ];
       /* #374：configRevision / namespaceVarsRevision / capability.digest / instanceId
          是协议内部字段（sha256 摘要、nins_* 实例号），移到开发者信息折叠；
          首屏只留人能直接用的等待/尝试/时间线。 */
@@ -748,17 +795,9 @@
         ["startedAt", task.startedAt],
         ["finishedAt", task.finishedAt],
       ];
-      const filled = entries
-        .filter(([, value]) => value != null && value !== "")
-        .concat(
-          timeEntries
-            .filter(([, value]) => value != null && value !== "")
-            .map(([key, value, withRelative]) => [timeLabel(key), timeField(key, value, withRelative)]),
-        );
-      const unset = entries
-        .filter(([, value]) => value == null || value === "")
-        .map(([label]) => label)
-        .concat(timeEntries.filter(([, value]) => value == null || value === "").map(([key]) => timeLabel(key)));
+      const all = entries.concat(timeEntries);
+      const filled = all.filter(x => x.value != null && x.value !== "");
+      const unset = all.filter(x => x.value == null || x.value === "");
       /* #379：相位徽章只说当前语言的一种话。原始协议 token 不丢：它仍在
          data-phase（机器读）上；title / aria-label 只放人话。 */
       const phaseLabel = A.codeLabel("phase", task.phase);
@@ -773,14 +812,17 @@
         badges.push(cancelBadge);
       }
       body.append(...badges,
-        el("dl", { class: "grid b2-facts gap-4" }, ...filled.map(([label, value]) => field(label, value))));
+        el("dl", { class: "grid b2-facts gap-4" }, ...filled.map(x => field(x.label, x.value, x.key))));
       if (unset.length) {
-        body.append(el("p", { class: "msg-unset" },
-          el("b", { text: t("task.unset", "未设置") + " " }),
-          el("span", { text: unset.join(" · ") })));
+        const row = el("p", { class: "msg-unset" }, el("b", { text: t("task.unset", "未设置") + " " }));
+        unset.forEach((x, index) => {
+          if (index) row.append(" · ");
+          row.append(el("span", { "data-field": x.key, title: x.key, text: x.label }));
+        });
+        body.append(row);
       }
       body.append(devFold(devEntries));
-      if (task.phase === "pending" && !task.attempt && !task.waitingReason) body.append(pendingDiagnosis());
+      if (task.phase === "pending") body.append(pendingDiagnosis());
       const actions = el("div", { class: "flex flex-wrap gap-2" });
       if (terminal.has(task.phase)) {
         const rerun = el("button", { id: "task-rerun", class: "btn", type: "button", text: t("task.v4.rerun") });
@@ -820,11 +862,13 @@
       slot.hidden = !task.attempts.length;
       if (!task.attempts.length) return;
       const attempts = section(t("task.v4.attempts"), "task-attempts", slot);
+      const attemptTime = (value) => value ? A.fmt.time(value, { mode: "absolute" }) : "—";
       const attemptDuration = (fact) => {
-        if (fact.durationSec != null) return fact.durationSec + "s";
+        const sec = fact.durationSec == null ? NaN : Number(fact.durationSec);
+        if (Number.isFinite(sec)) return elapsedLabel(sec * 1000);
         if (fact.startedAt && fact.finishedAt) {
           const ms = Date.parse(fact.finishedAt) - Date.parse(fact.startedAt);
-          if (Number.isFinite(ms) && ms >= 0) return Math.round(ms / 1000) + "s";
+          if (Number.isFinite(ms) && ms >= 0) return elapsedLabel(ms);
         }
         return t("task.v4.attempt_running");
       };
@@ -851,10 +895,10 @@
           logsButton);
         box.append(head, actions);
         const facts = el("dl", { class: "grid gap-4" },
-          field(t("task.v4.started_at_label"), fact.startedAt || "—"),
-          field(t("task.v4.finished_at_label"), fact.finishedAt || "—"),
-          field(t("task.v4.reclaim_label"), fact.reclaimReason || "—"),
-          field(t("task.v4.exit_code_label"), fact.exitCode == null ? "—" : fact.exitCode));
+          field(t("task.v4.started_at_label"), attemptTime(fact.startedAt), "attempt.startedAt"),
+          field(t("task.v4.finished_at_label"), attemptTime(fact.finishedAt), "attempt.finishedAt"),
+          field(t("task.v4.reclaim_label"), fact.reclaimReason ? codeValue("reclaimReason", fact.reclaimReason, "taskReason") : "—", "attempt.reclaimReason"),
+          field(t("task.v4.exit_code_label"), fact.exitCode == null ? "—" : fact.exitCode, "attempt.exitCode"));
         box.append(facts);
         if (fact.error) box.append(el("p", { class: "card-sub mono b2-wrap", text: fact.error }));
         const fold = el("details", { class: "devf" });
@@ -899,8 +943,8 @@
         el("option", { value: "false", text: t("task.v4.current") }),
         el("option", { value: "true", text: t("task.v4.previous") }));
       controls.append(el("label", { class: "field-label", text: t("task.v4.attempt") }, choice),
-        el("label", { class: "field-label", text: "tailLines" }, el("input", { id: "logs-tail", class: "input", type: "number", min: "0", value: "100" })),
-        el("label", { class: "field-label", text: "sinceSeconds" }, el("input", { id: "logs-since", class: "input", type: "number", min: "0" })),
+        el("label", { class: "field-label", "data-field": "tailLines", text: t("task.v4.tail_lines_label", "日志尾部行数") }, el("input", { id: "logs-tail", class: "input", type: "number", min: "0", value: "100" })),
+        el("label", { class: "field-label", "data-field": "sinceSeconds", text: t("task.v4.since_seconds_label", "最近秒数") }, el("input", { id: "logs-since", class: "input", type: "number", min: "0" })),
         el("button", { class: "btn btn-ghost", type: "submit", text: t("events.v4.refresh") }));
       if (followSupported) {
         const follow = el("button", { id: "logs-follow", class: "btn btn-ghost btn-sm", type: "button",

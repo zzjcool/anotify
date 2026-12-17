@@ -251,7 +251,12 @@ async function taskStates(d,lang) {
   assert.ok(waiting,'Nonempty real waiting Task fixture required');
   await d.goto('task','namespace=default&id='+encodeURIComponent(waiting.metadata.name),lang);
   await hasText(d,'#task-phase','task.v4.phase.'+waiting.status.phase);
-  assert.ok((await d.page.locator('#task-facts').innerText()).includes('waitingReason'));
+  const waitingReasonLabel=await d.page.evaluate(()=>window.AnotifyI18n?.['orphans.reason.retry_backoff']);
+  assert.ok(typeof waitingReasonLabel==='string'&&waitingReasonLabel.trim(),'Runtime dictionary must localize waitingReason');
+  const waitingReasonText=await d.page.locator('#task-facts [data-field="waitingReason"]').innerText();
+  assert.ok(waitingReasonText.includes(waitingReasonLabel),'waitingReason must render locale text: '+waitingReasonText);
+  assert.equal(waitingReasonText.includes('retry_backoff'),false,'waitingReason raw code must not be visible: '+waitingReasonText);
+  assert.equal(await d.page.locator('#task-facts [data-field="waitingReason"]').count(),1,'waitingReason field hook must exist');
   // 精确到「刷新」这个提交按钮：#378 在同一个日志区加了「复制」按钮，
   // `#task-logs button` 会匹配到两个（strict mode 直接报错），语义也从来只是「刷新」。
   await d.page.locator('#logs-previous').selectOption('true');await d.page.locator('#logs-form button[type=submit]').click();

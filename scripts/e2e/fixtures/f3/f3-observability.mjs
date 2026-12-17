@@ -297,7 +297,10 @@ export async function observability(d, mode) {
       await page.locator('#trace-tasks [data-task="tsk_mock_5"] a').click();
       await page.waitForURL('**/task.html?namespace=default&id=tsk_mock_5');
       await page.locator('#task-phase').waitFor();
-      assert.match(await page.locator('#task-facts').innerText(), /retry_backoff/);
+      const taskFactsDict = await page.evaluate(() => Object.assign({}, window.AnotifyI18n || {}));
+      const waitingText = await page.locator('#task-facts [data-field="waitingReason"]').innerText();
+      assert.ok(waitingText.includes(taskFactsDict['orphans.reason.retry_backoff']), 'waitingReason must render locale text: ' + waitingText);
+      assert.equal(waitingText.includes('retry_backoff'), false, 'waitingReason raw code must not be visible: ' + waitingText);
       check('Actual single Trace readmodel, nonempty v4 graph/pruned/attempt facts and Task deep link');
       await clean('trace-to-task');
       return;
@@ -356,9 +359,13 @@ export async function observability(d, mode) {
   if (mode === 'task') {
     if (d.mock) {
       await goto('task', 'namespace=default&id=tsk_mock_5');
-      assert.match(await page.locator('#task-facts').innerText(), /retry_backoff/);
+      const mockTaskDict = await page.evaluate(() => Object.assign({}, window.AnotifyI18n || {}));
+      const mockWaitingText = await page.locator('#task-facts [data-field="waitingReason"]').innerText();
+      assert.ok(mockWaitingText.includes(mockTaskDict['orphans.reason.retry_backoff']), 'waitingReason must render locale text: ' + mockWaitingText);
+      assert.equal(mockWaitingText.includes('retry_backoff'), false, 'waitingReason raw code must not be visible: ' + mockWaitingText);
       assert.match(await page.locator('#task-facts #task-dev').textContent(), /namespaceVarsRevision/);
-      assert.match(await page.locator('#task-facts').innerText(), /leaseExpiresAt/);
+      assert.equal(await page.locator('#task-facts [data-field="leaseExpiresAt"]').count(), 1, 'unset leaseExpiresAt keeps its field hook');
+      assert.equal((await page.locator('#task-facts').innerText()).includes('leaseExpiresAt'), false, 'raw leaseExpiresAt label must not be visible');
       await page.locator('#logs-previous').selectOption('true');
       await page.waitForFunction(() => document.querySelector('#logs-output').textContent.includes('infra_transient'));
       assert.match(await page.locator('#logs-status').innerText(), /Truncated/);
@@ -423,8 +430,10 @@ export async function observability(d, mode) {
     assert.equal(running.body.status.phase, 'running');
     await goto('task', 'namespace=default&id=' + runningTask);
     const factsText = await page.locator('#task-facts').innerText();
-    assert.match(factsText, /waitingReason/);
-    assert.match(factsText, /leaseExpiresAt/);
+    assert.equal(await page.locator('#task-facts [data-field="waitingReason"]').count(), 1, 'unset waitingReason keeps its field hook');
+    assert.equal(await page.locator('#task-facts [data-field="leaseExpiresAt"]').count(), 1, 'running leaseExpiresAt keeps its field hook');
+    assert.equal(factsText.includes('waitingReason'), false, 'raw waitingReason label must not be visible: ' + factsText);
+    assert.equal(factsText.includes('leaseExpiresAt'), false, 'raw leaseExpiresAt label must not be visible: ' + factsText);
     assert.match(factsText, new RegExp(running.body.status.attempt + '/' + running.body.status.maxAttempts));
     // 任务行的真实配置版本（不是 mock 的固定 7/12）。
     // #374：revision 字段收进「开发者信息」折叠 —— 断言改读折叠区

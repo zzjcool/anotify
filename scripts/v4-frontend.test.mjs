@@ -5691,6 +5691,103 @@ test("F2b2 task controller: diagnostics mask env, actual previous logs/emission 
   assert.match(b2Text(expired.get('task-result')), /task.v4.artifact_expired/);
 });
 
+test('#1282 task/trace: protocol labels and codes render in human language with local times and pending diagnosis', async () => {
+  const dict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const fieldNode = (root, name) => b2Find(root, n => n.getAttribute && n.getAttribute('data-field') === name);
+  const failed = await b2Page('task', '?namespace=default&id=tsk_mock_4', ({ Mock, sandbox }) => {
+    sandbox.AnotifyI18n = { ...dict };
+    Mock.state.tasks.find(t => t.name === 'tsk_mock_4').attempts[0].reclaimReason = 'result';
+  });
+  const failedFacts = failed.get('task-facts');
+  const resultReason = fieldNode(failed.get('task-result'), 'result.error.reason')[0];
+  assert.ok(resultReason, 'result.error.reason must be a structured field');
+  assert.ok(b2Text(resultReason).includes(dict['code.task_reason.max_attempts_exceeded']));
+  assert.equal(b2Text(resultReason).includes('max_attempts_exceeded'), false);
+  const unsetWaiting = fieldNode(failedFacts, 'waitingReason')[0];
+  assert.ok(unsetWaiting, 'unset waitingReason keeps its field hook');
+  assert.equal(b2Text(unsetWaiting), dict['task.v4.waiting_reason_label']);
+  assert.equal(unsetWaiting.getAttribute('title'), 'waitingReason');
+  const attempt = b2Find(failed.get('task-attempts-slot'), n => n.getAttribute && n.getAttribute('data-attempt') === '1')[0];
+  assert.ok(attempt, 'attempt 1 row must exist');
+  assert.ok(b2Text(attempt).includes(dict['task.v4.elapsed_ms'].replace('{ms}', '8000')));
+  const reclaim = fieldNode(attempt, 'attempt.reclaimReason')[0];
+  assert.ok(reclaim && b2Text(reclaim).includes(dict['code.reclaim_reason.result']));
+  assert.equal(b2Text(reclaim).includes('result'), false);
+  const attemptTimes = b2Find(attempt, n => n.tagName === 'TIME');
+  assert.equal(attemptTimes.length, 2, 'attempt start/finish render as time elements');
+  for (const node of attemptTimes) {
+    assert.match(node.textContent, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+    assert.match(node.getAttribute('datetime'), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+  }
+  const logsForm = failed.get('logs-form');
+  assert.ok(b2Text(logsForm).includes(dict['task.v4.tail_lines_label']));
+  assert.ok(b2Text(logsForm).includes(dict['task.v4.since_seconds_label']));
+  assert.equal(b2Text(logsForm).includes('tailLines'), false);
+  assert.equal(b2Text(logsForm).includes('sinceSeconds'), false);
+
+  const pending = await b2Page('task', '?namespace=default&id=tsk_mock_5', ({ sandbox }) => {
+    sandbox.AnotifyI18n = { ...dict };
+  });
+  const diag = pending.get('task-pending-diagnosis');
+  assert.ok(diag, 'pending task with waitingReason must still show diagnosis');
+  assert.ok(b2Text(diag).includes(dict['orphans.reason.retry_backoff']));
+  assert.equal(b2Text(diag).includes('retry_backoff'), false);
+  assert.ok(b2Text(diag).includes(dict['task.v4.pending_waiting_hint']));
+  const diagLink = b2Find(diag, n => n.tagName === 'A')[0];
+  assert.equal(diagLink.getAttribute('href'), '#task-logs');
+  assert.equal(b2Text(diagLink), dict['task.v4.pending_next_logs']);
+  const diagNext = fieldNode(diag, 'nextAttemptAt')[0];
+  assert.ok(diagNext && b2Find(diagNext, n => n.tagName === 'TIME').length === 1);
+  const pendingFacts = pending.get('task-facts');
+  const waiting = fieldNode(pendingFacts, 'waitingReason')[0];
+  assert.ok(waiting && b2Text(waiting).includes(dict['orphans.reason.retry_backoff']));
+  assert.equal(b2Text(waiting).includes('retry_backoff'), false);
+  const nextAttempt = fieldNode(pendingFacts, 'nextAttemptAt')[0];
+  assert.ok(nextAttempt && b2Find(nextAttempt, n => n.tagName === 'TIME').length === 1);
+  assert.equal(b2Text(nextAttempt).includes('T'), false);
+  const parent = fieldNode(pendingFacts, 'parentTaskId')[0];
+  assert.ok(parent && b2Text(parent).includes(dict['task.v4.parent_task_label']));
+  assert.equal(b2Text(parent).includes('parentTaskId'), false);
+  const parentLink = b2Find(parent, n => n.tagName === 'A')[0];
+  assert.equal(parentLink.getAttribute('href'), 'task.html?namespace=default&id=tsk_mock_2');
+
+  const slotPending = await b2Page('task', '?namespace=default&id=tsk_mock_7', ({ sandbox }) => {
+    sandbox.AnotifyI18n = { ...dict };
+  });
+  const slotDiag = slotPending.get('task-pending-diagnosis');
+  assert.ok(slotDiag && b2Text(slotDiag).includes(dict['orphans.reason.waiting_for_slot']));
+  assert.equal(b2Find(slotDiag, n => n.tagName === 'A')[0].getAttribute('href'), 'nodes.html');
+
+  const plainPending = await b2Page('task', '?namespace=default&id=tsk_mock_7', ({ Mock, sandbox }) => {
+    sandbox.AnotifyI18n = { ...dict };
+    const task = Mock.state.tasks.find(t => t.name === 'tsk_mock_7');
+    task.waitingReason = null;
+    task.attempt = 0;
+  });
+  const plainDiag = plainPending.get('task-pending-diagnosis');
+  assert.equal(b2Text(plainPending.get('task-pending-title')), dict['task.v4.pending_title']);
+  assert.ok(b2Find(plainDiag, n => n.tagName === 'A')[0].getAttribute('href').startsWith('capability.html?namespace=default&name=notify'));
+
+  const trace = await b2Page('trace', '?namespace=default&traceUID=trace_mock_t1', ({ sandbox }) => {
+    sandbox.AnotifyI18n = { ...dict };
+  });
+  const row = b2Find(trace.get('trace-tasks'), n => n.getAttribute && n.getAttribute('data-task') === 'tsk_mock_5')[0];
+  assert.ok(row, 'trace task row must exist');
+  assert.ok(b2Text(row).includes(dict['orphans.reason.retry_backoff']));
+  assert.equal(b2Text(row).includes('retry_backoff'), false);
+  assert.equal(b2Text(row).includes('parentTaskId:'), false);
+  assert.equal(b2Text(row).includes('nextAttemptAt:'), false);
+  const rowParent = fieldNode(row, 'parentTaskId')[0];
+  assert.ok(rowParent && b2Text(rowParent).includes(dict['task.v4.parent_task_label']));
+  assert.equal(b2Find(rowParent, n => n.tagName === 'A')[0].getAttribute('href'), 'task.html?namespace=default&id=tsk_mock_2');
+  const rowNext = fieldNode(row, 'nextAttemptAt')[0];
+  assert.ok(rowNext && b2Find(rowNext, n => n.tagName === 'TIME').length === 1);
+  assert.equal(b2Text(rowNext).includes('T'), false);
+});
+
 test('#862 message rerun dialog really shows the declared resume policy (no hidden class/attribute mixup)', async () => {
   const run = await b2Page('task', '?namespace=default&id=tsk_mock_5', (page) => {
     const { Mock } = page;

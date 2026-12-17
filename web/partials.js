@@ -55,11 +55,17 @@
 		itemState: "code.item_state.",
 		deployState: "code.deploy_state.",
 		sourceHealth: "code.source_health.",
+		waitingReason: "orphans.reason.",
+		reclaimReason: "code.reclaim_reason.",
+		taskReason: "code.task_reason.",
 	};
 	function codeLabel(kind, code) {
 		const raw = code == null ? "" : String(code);
+		if (!raw) return raw;
+		if (kind === "reclaimReason") return t("code.reclaim_reason." + raw, raw);
+		if (kind === "taskReason") return t("code.task_reason." + raw, raw);
 		const prefix = CODE_PREFIX[kind];
-		return prefix && raw ? t(prefix + raw, raw) : raw;
+		return prefix ? t(prefix + raw, raw) : raw;
 	}
 	function codeTitle(kind, code) {
 		const raw = code == null ? "" : String(code);

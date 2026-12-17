@@ -407,6 +407,17 @@ task:
     pending_unknown: "中枢暂时找不到能执行这个版本的节点。"
     pending_next: "到能力详情查看并部署"
     pending_hint: "部署这个版本后，这条任务会在下一轮派发时被执行。"
+    pending_waiting_title: "待执行 · 正在等待"
+    pending_next_nodes: "查看在线节点"
+    pending_next_logs: "查看上一次执行日志"
+    pending_waiting_hint: "等待条件满足后会自动派发，不需要手动重试。"
+    waiting_reason_label: "等待原因"
+    next_attempt_label: "下次尝试"
+    lease_expires_label: "执行占用到期"
+    node_label: "节点"
+    parent_task_label: "父任务"
+    tail_lines_label: "日志尾部行数"
+    since_seconds_label: "最近秒数"
     elapsed_ms: "耗时 {ms} ms"
     attempt: "尝试 / 上限"
     facts_stale: "连接中断，显示的是上一次取到的状态"
@@ -1583,6 +1594,37 @@ code:
     ok: 正常
     blocked: 受阻
     disabled: 已停用
+  reclaim_reason:
+    result: 任务已回传结果
+    cancel_ack: 取消确认已回收进程
+    node_instance_idle: 节点已空闲
+    node_report: 节点上报已回收
+    lease_abandon: 执行占用超时回收
+    sweep_converge: 巡检收敛回收
+    node_lost_execution: 节点已丢失该执行
+    node_slot_accept: 节点槽位被重新接受
+    superseded_result: 旧尝试结果已取代
+    manual_reclaim: 运维手工回收
+  task_reason:
+    timeout: 执行超时
+    no_progress: 长时间无进展
+    script_failed: 脚本执行失败
+    files_escape: 文件越出工作目录
+    workdir_unavailable: 工作目录不可用
+    home_unavailable: 主目录不可用
+    missing_requirement: 缺少运行条件
+    artifact_export_invalid: 产物导出目录不合法
+    max_attempts_exceeded: 重试次数已用尽
+    lease_expired: 执行占用超时
+    infra_transient: 基础设施短暂故障
+    downstream_missing: 下游能力不存在
+    cancelled_by_user: 用户已取消
+    abandoned_by_user: 用户已放弃
+    stale_config: 节点配置过期
+    slot_unavailable: 节点槽位不可用
+    dispatch_unreachable: 无法派发到节点
+    resume_precheck_failed: 续跑前置检查未通过
+    artifact_upload_failed: 产物上传失败
 prune:
   no_target: 源没有目标
   event_schema: 事件载荷不符合源声明的载荷契约
