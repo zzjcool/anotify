@@ -200,10 +200,13 @@ async function retained(d,lang) {
   await dialogClick(d,button,'keys.confirm.revoke',{name:enabled.name});
   assert.ok(!(await d.calls()).some(c=>c.method==='POST'&&c.url.endsWith('/revoke')),'Dismissed confirmation sends zero revoke');
   await d.page.locator('#btn-create').click();await hasText(d,'#kx-title-create','keys.create.title');
-  await d.page.locator('#new-key-name').fill('locale-retained-draft');
-  await d.page.locator('input[name="key-scope"]:checked').uncheck();
-  await d.page.locator('#kxf-generate').click();await hasText(d,'#create-error','keys.error.no_scope');
-  assert.equal(await d.page.inputValue('#new-key-name'),'locale-retained-draft');
+  const scopeText=await d.page.locator('.kx-scope-readonly').innerText();
+  assert.ok(scopeText.includes(await t(d,'keys.scope.send')),'Readonly scope shows exact localized label');
+  assert.equal(await d.page.locator('input[name="key-scope"]').count(),0,'Single scope has no checkbox');
+  const longDraft='locale-retained-draft-'+'x'.repeat(60);
+  await d.page.locator('#new-key-name').fill(longDraft);
+  await d.page.locator('#kxf-generate').click();await hasText(d,'#create-error','keys.error.name_too_long',{n:[...longDraft].length});
+  assert.equal(await d.page.inputValue('#new-key-name'),longDraft);
   d.check('Retained key real validation exact localized error + draft, zero network write');
   await scan(d,lang,f);
 }

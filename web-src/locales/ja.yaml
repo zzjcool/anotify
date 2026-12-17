@@ -618,12 +618,13 @@ keys:
     my_keys: マイ API Keys
   create:
     title: 新しい API Key
-    subtitle: 名前を付けてスコープを選択
+    subtitle: 名前を付けます。スコープは送信に固定されます。
     name_label: 名前
     name_placeholder: 例：ローカル開発 / CI パイプライン / 本番 Agent
     scope_label: スコープ
     scope_send_label: 送信
     scope_send_desc: Agent / CI がイベントの POST に使用。プレフィックス ant_send_
+    scope_fixed: この Key は常に送信スコープを持ちます（選択不要）。
     scope_hint: この Key はイベントの上報のみ可能で、コンソールのデータは読めません。
     cancel: キャンセル
     generate: Key を生成
@@ -637,14 +638,19 @@ keys:
     done: 保存しました
   scope:
     send: 送信
+    receive_retired: ノード受信（廃止）
+    retired_hint: このスコープは廃止済みで、この Key は利用できません。失効して notify:send を含む新しい Key を作成してください。
+    retired_mixed_hint: このスコープは廃止済みですが、他のスコープでは引き続き利用できます。
   unnamed: 名前なし
   unnamed_key: 名前なし Key
   summary: '{total} 個の Key · {active} 有効'
+  summary_filtered: '{total} 個の Key · {active} 有効 · 読み込み済み {loaded} 件を絞り込み、{matched} 件一致'
   empty: キーを作成して、Agent の報告を始めましょう。
   created_at: 作成日 {date}
   status:
     enabled: 有効
     disabled: 失効済み
+    retired: 廃止
   action:
     revoke: 失効
   confirm:
@@ -658,7 +664,6 @@ keys:
     revoke_failed: 失効に失敗：{msg}
     created: Key を作成しました
   error:
-    no_scope: 少なくとも1つのスコープを選択してください
     name_required: '後で無効化できるよう、このキーに名前を付けてください'
     name_too_long: '名前は 64 文字までです（現在 {n} 文字）'
     no_plaintext: サーバーが Key の平文を返しませんでした
