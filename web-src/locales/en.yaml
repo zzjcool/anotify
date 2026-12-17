@@ -343,15 +343,15 @@ scope:
   new_ns_create: "Create"
   new_ns_taken: "A namespace named {name} already exists."
   new_ns_created: "Namespace {name} created"
-  deployment_wide: "Deployment-wide"
+  deployment_wide: "Global"
   all_namespaces: "All namespaces"
   all_sub: "Summed over every namespace"
-  deployment_scope: "Deployment-wide"
-  no_namespace_here: "This page isn't scoped to a namespace"
+  deployment_scope: "Global"
+  no_namespace_here: "This page does not change when you switch namespaces"
   healed: "The namespace you were in was deleted; switched to {ns}"
   shared_note: "Namespaces in this deployment are shared by all members"
   sync_deferred: "Another tab switched namespace. This page has unsaved changes — save or discard them, then reload to sync."
-  deployment_wide_hint: "This page is the same across the whole deployment — it does not change with the namespace"
+  deployment_wide_hint: "This page does not change when you switch namespaces"
 graph:
   zoom_in: Zoom in
   replay: Replay the animation
@@ -1190,7 +1190,7 @@ admin:
     load_messages: Failed to load events
     load_sessions: Failed to load sessions
     network: Network error
-  scopeChip: 'Deployment'
+  scopeChip: 'Global'
   usersEmptySub: 'No users have signed up yet'
   messagesEmptySub: 'Events from your sources appear here, newest first'
   sessionsEmptySub: 'No active login sessions'
@@ -1861,7 +1861,8 @@ nodes:
     context: 'Namespace context of the effective values'
     effective_vars: 'Effective vars (local override > node default, source per key)'
     machine_vars: 'vars in effect on this node (namespace defaults excluded)'
-    vars_table_title: "Variables at a glance (value / source / who needs it)"
+    vars_table_title: "Variables in the current namespace (value / source / who needs it)"
+    vars_ns: "{ns}: variables in the current namespace (value / source / who needs it)"
     vars_truncated_basis: "Required/optional is judged on the first {n} capabilities only; any beyond that are not counted"
     vars_col_name: "Name"
     vars_col_value: "Value"
@@ -1903,7 +1904,7 @@ nodes:
     vars_locked_local: "The machine snapshot (anode.yaml) comes from the node itself; the hub cannot change it."
     vars_shadowed: "The effective value comes from {source}; a namespace default will not change it."
     vars_other_layer: "The effective value comes from {source}; editing adds a node default instead of changing that layer."
-    vars_no_context: "No namespace context: pick a namespace to evaluate capability requirements and gaps."
+    vars_no_context: "No namespace context: pick a namespace in the sidebar to evaluate capability requirements and gaps."
     vars_missing_summary: "{n} required variables have no effective value."
     vars_name_hint: "Name: start with a letter or underscore, then letters / digits / underscores; the server requires an uppercase first letter and at most 64 characters."
     source: "Source"
@@ -1968,7 +1969,7 @@ nodes:
     back: "Back to Nodes"
     tasks: 'Recent tasks in the current namespace'
     tasks_all: 'Show all {n}'
-    artifacts: "Reported capability deployments"
+    artifacts: "Capability deployments in the current namespace"
     deployments_ns: "{ns}: deployments reported by this node"
     tasks_ns: "{ns}: tasks that ran on this node"
     batch_hint: "Edit configurations individually. The batch API is atomic per node and permits partial success."

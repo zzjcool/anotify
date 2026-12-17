@@ -1416,7 +1416,7 @@
 		});
 	}
 
-	/* 集群级页面（节点 / 命名空间 / API Keys / 安全 / 管理）的侧栏槽位（#573）——**全站约定就在这一处**：内容不随 ns 变的页面只给静态徽标 + 「新建命名空间」，不给点了只 reload 的切换器。 */
+	/* 全局页面（节点列表 / 命名空间 / API Keys / 安全 / 管理）的侧栏槽位（#573）——**全站约定就在这一处**：内容不随 ns 变的页面只给静态徽标 + 「新建命名空间」，不给点了只 reload 的切换器。 */
 	function mountDeploymentScope(box, slot) {
 		const skel = slot ? slot.querySelector(".scope-skel") : null;
 		if (skel) skel.remove();
@@ -1438,7 +1438,7 @@
 			{
 				class: "scope-trigger scope-trigger--static",
 				"aria-disabled": "true",
-				title: t("scope.no_namespace_here", "这一页不分命名空间"),
+				title: t("scope.no_namespace_here", "此页不随命名空间切换变化"),
 			},
 			el("span", { class: "scope-hash", text: "✦" }), // 折叠态只剩它（.scope-text 折叠时隐藏）⇒ 不能是 #（会读成真的有一个 ns）
 			el(
@@ -1446,7 +1446,7 @@
 				{ class: "scope-text" },
 				el("span", {
 					class: "scope-ns",
-					text: t("scope.deployment_scope", "全部署"),
+					text: t("scope.deployment_scope", "全局"),
 				}),
 			),
 		);
@@ -1474,9 +1474,9 @@
 				title: "",
 				/* #611：首帧不许出现具体人名 —— 账号名只来自 /v1/auth/me。 */
 				username: "",
-				// "deployment" = 这一页确实不随命名空间切换（今天是密钥 / 安全 / 管理
-				// 三页；能力与节点已随命名空间）。页面必须标出来，否则用户切了
-				// 命名空间发现列表没变，只会以为功能坏了。
+				// "deployment" = 这一页不随命名空间切换（节点列表 / 命名空间 / API Keys /
+				// 安全 / 管理）；节点详情的变量、部署与任务按当前命名空间读取，不能用
+				// 这枚全局徽标。页面必须标出来，否则用户切了命名空间发现列表没变，只会以为功能坏了。
 				scopeLevel: "",
 				/* 「全部命名空间」是一等视图，**只有**声明了 scopeAll 的页面（index / events /
 				 * orphans）才有：侧栏选择器多第一项，面包屑写「全部命名空间」。
@@ -1533,7 +1533,7 @@
 		function paintScopeCrumb() {
 			if (!scopeCrumbEl) return;
 			/* 全部模式：面包屑说「全部命名空间」，**不是** scopeLevel:"deployment"
-			 * 那枚「全部署通用」徽标（那是「本页不随 ns 变化」的另一种语义，
+			 * 那枚「全局」徽标（那是「本页不随 ns 变化」的另一种语义，
 			 * 首页恰恰是随 ns 变化的，只是当前选了「全部」）。 */
 			if (scopeAllMode) {
 				scopeCrumbEl.textContent = t("scope.all_namespaces");
@@ -2100,9 +2100,9 @@
 									class: "scope-badge",
 									title: t(
 										"scope.deployment_wide_hint",
-										"这一页的内容不随命名空间切换变化",
+										"此页不随命名空间切换变化",
 									),
-									text: t("scope.deployment_wide", "全部署通用"),
+									text: t("scope.deployment_wide", "全局"),
 								}),
 							);
 						} else {

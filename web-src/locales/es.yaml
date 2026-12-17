@@ -343,15 +343,15 @@ scope:
   new_ns_create: "Crear"
   new_ns_taken: "Ya existe un espacio de nombres llamado {name}."
   new_ns_created: "Espacio de nombres {name} creado"
-  deployment_wide: "Todo el despliegue"
+  deployment_wide: "Global"
   all_namespaces: "Todos los espacios de nombres"
   all_sub: "Suma de todos los espacios de nombres"
-  deployment_scope: "Todo el despliegue"
-  no_namespace_here: "Esta página no depende del espacio de nombres"
+  deployment_scope: "Global"
+  no_namespace_here: "Esta página no cambia al cambiar de espacio de nombres"
   healed: "El espacio de nombres en el que estabas se eliminó; se cambió a {ns}"
   shared_note: "Los espacios de nombres de este despliegue son compartidos por todos los miembros"
   sync_deferred: "Otra pestaña cambió de espacio de nombres. Esta página tiene cambios sin guardar: guárdalos o descártalos y recarga para sincronizar"
-  deployment_wide_hint: "Esta página es común a todo el despliegue y no cambia al cambiar de espacio de nombres"
+  deployment_wide_hint: "Esta página no cambia al cambiar de espacio de nombres"
 graph:
   zoom_in: Acercar
   replay: Repetir la animación
@@ -1190,7 +1190,7 @@ admin:
     load_messages: Error al cargar eventos
     load_sessions: Error al cargar sesiones
     network: Error de red
-  scopeChip: 'Todo el despliegue'
+  scopeChip: 'Global'
   usersEmptySub: 'Aún no hay usuarios registrados'
   messagesEmptySub: 'Los eventos de tus fuentes aparecen aquí, del más reciente al más antiguo'
   sessionsEmptySub: 'No hay sesiones de acceso activas'
@@ -1861,7 +1861,8 @@ nodes:
     context: 'Contexto de espacio de nombres de los valores efectivos'
     effective_vars: 'vars efectivos (anulación local > valor predeterminado del nodo, origen por clave)'
     machine_vars: 'vars vigentes en este nodo (sin los valores predeterminados del espacio de nombres)'
-    vars_table_title: "Variables de un vistazo (valor / origen / quién lo necesita)"
+    vars_table_title: "Variables del espacio de nombres actual (valor / origen / quién lo necesita)"
+    vars_ns: "{ns}: variables del espacio de nombres actual (valor / origen / quién lo necesita)"
     vars_truncated_basis: "La marca de obligatorio se basa solo en las primeras {n} capacidades; el resto no se cuenta"
     vars_col_name: "Nombre"
     vars_col_value: "Valor"
@@ -1903,7 +1904,7 @@ nodes:
     vars_locked_local: "La instantánea de la máquina (anode.yaml) la aporta el propio nodo; el hub no puede cambiarla."
     vars_shadowed: "El valor efectivo viene de {source}; un valor por defecto del espacio de nombres no lo cambiará."
     vars_other_layer: "El valor efectivo viene de {source}; editar añade un valor por defecto del nodo en lugar de cambiar esa capa."
-    vars_no_context: "Sin contexto de espacio de nombres: elige uno para evaluar requisitos y faltantes."
+    vars_no_context: "Sin contexto de espacio de nombres: elige uno en la barra lateral para evaluar requisitos y faltantes."
     vars_missing_summary: "{n} variables obligatorias no tienen valor efectivo."
     vars_name_hint: "Nombre: empieza con letra o guion bajo, luego letras / dígitos / guiones bajos; el servidor exige mayúscula inicial y 64 caracteres como máximo."
     source: "Origen"
@@ -1968,7 +1969,7 @@ nodes:
     back: "Volver a nodos"
     tasks: 'Tareas recientes del espacio de nombres actual'
     tasks_all: 'Ver los {n}'
-    artifacts: "Estado real de despliegues de capacidades"
+    artifacts: "Despliegues de capacidades en el espacio de nombres actual"
     deployments_ns: "{ns}: despliegues reportados por este nodo"
     tasks_ns: "{ns}: tareas ejecutadas en este nodo"
     batch_hint: "Edite cada nodo. El API por lotes es atómico por nodo y permite éxito parcial."
