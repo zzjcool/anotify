@@ -6041,7 +6041,13 @@ function traceStartup(options = {}) {
     vm.runInContext(
       `window.FlowGraph = { mount: function (host, spec) {
         host._mountSpec = spec;
-        return { fit: function () {}, replay: function () {}, _debug: { animated: function () { return false; } } };
+        return { fit: function () {}, replay: function () {}, _debug: {
+          animated: function () { return false; },
+          attemptRows: function (cap) {
+            const n = (spec.nodes || []).find(function (x) { return x.id === cap || x.cap === cap; });
+            return n && n.attemptRows ? n.attemptRows : [];
+          }
+        } };
       } };`,
       run.ctx,
     );
@@ -15136,6 +15142,109 @@ test("#1059 trace 的「N 次尝试」弹层走共享 modal：打开暂停自动
 		/document\.querySelector\("\.modal-backdrop:not\(\.hidden\)"\)/,
 		"#1058 的 Esc 返回只在真打开弹层时让路（隐藏的弹层不算）",
 	);
+});
+
+test("#1284 trace 自动刷新保留已展开的原始 JSON，收起/展开状态跟随后续渲染", async () => {
+	const run = traceStartup({ graphs: true, readyState: "loading" });
+	run.loadGraphs();
+	await run.fireDomReady();
+	await run.settle();
+	const clock = fakeClock(run);
+	run.sandbox.document.visibilityState = "visible";
+	const details = () => b2Find(run.get("trace-events"), (n) => n.tagName === "DETAILS");
+	const initial = details();
+	assert.ok(initial.length >= 2, "事件流有多个可展开的原始 JSON 块");
+	const firstKey = initial[0].getAttribute("data-details-key");
+	const secondKey = initial[1].getAttribute("data-details-key");
+	assert.ok(firstKey && secondKey && firstKey !== secondKey, "每个原始 JSON 块按事件 uid 标识");
+	initial[0].setAttribute("open", "");
+	initial[0].open = true;
+	initial[1].setAttribute("open", "");
+	await initial[1].fire("toggle");
+	initial[1].removeAttribute("open");
+	initial[1].open = false;
+	await initial[1].fire("toggle");
+	await run.get("trace-refresh").fire("click");
+	await run.settle();
+	const byKey = (root) => (key) => b2Find(root, (n) => n.tagName === "DETAILS" && n.getAttribute("data-details-key") === key)[0];
+	const manual = byKey(run.get("trace-events"));
+	assert.equal(manual(firstKey)?.getAttribute("open"), "", "手动刷新重建后，原来展开的原始 JSON 仍然展开");
+	assert.equal(manual(firstKey)?.open, true, "展开态同步到 details.open");
+	assert.equal(manual(secondKey)?.hasAttribute("open"), false, "刷新前已收起的原始 JSON 不重新展开");
+	assert.deepEqual(clock.scheduled().slice(-1), [5000], "活跃链路按 5 秒排下一次自动刷新");
+	const opened = manual(firstKey);
+	opened.removeAttribute("open");
+	opened.open = false;
+	await opened.fire("toggle");
+	const closed = manual(secondKey);
+	closed.setAttribute("open", "");
+	closed.open = true;
+	await closed.fire("toggle");
+	clock.next();
+	await run.settle();
+	const auto = byKey(run.get("trace-events"));
+	assert.equal(auto(firstKey)?.hasAttribute("open"), false, "自动刷新后，用户收起的原始 JSON 保持收起");
+	assert.equal(auto(secondKey)?.getAttribute("open"), "", "自动刷新后，用户展开的原始 JSON 保持展开");
+});
+
+test("#1284 trace 刷新不关闭已打开的尝试弹层，且弹层数据跟着新结果更新", async () => {
+	const run = traceStartup({ graphs: true, readyState: "loading" });
+	const tasks = run.Mock.state.tasks;
+	const second = tasks.find((t) => t.name === "tsk_mock_5");
+	second.rerunOf = "tsk_mock_4";
+	second.attemptIndex = 2;
+	await run.fireDomReady();
+	await run.settle();
+	fakeClock(run);
+	run.sandbox.document.visibilityState = "visible";
+	const host = run.get("trace-graph");
+	host._mountSpec.onToggleAttempts("run-tests");
+	const backdrop = run.sandbox.document.body.children.find((n) => n && n.getAttribute("id") === "trace-attempts");
+	const list = () => run.nodes.get("trace-attempts-list");
+	const attemptIds = () => list().children.map((row) => row.getAttribute("data-attempt"));
+	assert.ok(backdrop && run.A.topOpenModal() === backdrop, "尝试弹层已经打开");
+	assert.equal(run.nodes.get("trace-attempts-title").textContent, "run-tests", "弹层标题是能力名");
+	assert.equal(run.nodes.get("trace-attempts-sub").textContent, "2 次尝试", "刷新前是两次尝试");
+	assert.deepEqual(attemptIds(), ["tsk_mock_4", "tsk_mock_5"], "刷新前按尝试顺序列出两次尝试");
+	assert.equal(list().children[0].children[2].textContent, "failed", "刷新前第 1 行相位是 failed");
+	assert.equal(run.get("trace-auto").hidden, true, "弹层打开时自动刷新暂停");
+	tasks.find((t) => t.name === "tsk_mock_4").phase = "succeeded";
+	tasks.push({
+		...tasks.find((t) => t.name === "tsk_mock_5"),
+		name: "tsk_mock_run3",
+		attempt: 3,
+		attemptIndex: 3,
+		rerunOf: "tsk_mock_4",
+		phase: "cancelled",
+	});
+	await run.get("trace-refresh").fire("click");
+	await run.settle();
+	assert.equal(run.A.topOpenModal(), backdrop, "刷新不关闭已打开的尝试弹层");
+	assert.equal(backdrop.classList.contains("hidden"), false, "弹层仍在屏幕上");
+	assert.equal(run.nodes.get("trace-attempts-title").textContent, "run-tests", "弹层标题保留");
+	assert.equal(run.nodes.get("trace-attempts-sub").textContent, "3 次尝试", "弹层次数跟着新结果更新");
+	assert.deepEqual(attemptIds(), ["tsk_mock_4", "tsk_mock_5", "tsk_mock_run3"], "弹层行用刷新后的尝试列表重画");
+	assert.equal(list().children[0].children[2].textContent, "succeeded", "刷新后第 1 行相位更新");
+	assert.equal(list().children[2].children[2].textContent, "cancelled", "刷新后追加的一行相位正确");
+	assert.equal(run.get("trace-auto").hidden, true, "弹层仍开着时刷新后不重新排自动刷新");
+	run.Mock.state.tasks = tasks.filter((t) => t.capability !== "run-tests");
+	await run.get("trace-refresh").fire("click");
+	await run.settle();
+	assert.equal(run.A.topOpenModal(), null, "新图里该能力已不存在时关闭尝试弹层");
+	assert.equal(backdrop.classList.contains("is-closing"), true, "旧弹层被关闭，不保留旧尝试行");
+	assert.equal(run.get("trace-auto").hidden, false, "弹层关闭后自动刷新恢复");
+	run.Mock.state.tasks = tasks;
+	await run.get("trace-refresh").fire("click");
+	await run.settle();
+	run.get("trace-graph")._mountSpec.onToggleAttempts("run-tests");
+	const reopened = run.get("trace-attempts");
+	assert.ok(reopened && run.A.topOpenModal() === reopened, "恢复任务后可以再次打开尝试弹层");
+	assert.notEqual(reopened, backdrop, "重新打开时新建弹层，旧尝试行不会残留");
+	run.Mock.state.tasks = [];
+	await run.get("trace-refresh").fire("click");
+	await run.settle();
+	assert.equal(run.A.topOpenModal(), null, "新结果里没有任务（result=null）时关闭尝试弹层");
+	assert.equal(reopened.classList.contains("is-closing"), true, "任务清空后旧弹层关闭");
 });
 
 test("#1101 playbook detail: the template draft blocks reload exactly while it differs from the server baseline", async () => {
