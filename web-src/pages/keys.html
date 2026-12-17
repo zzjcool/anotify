@@ -660,7 +660,7 @@
       // 这里渲染成空串，绝不把字面量印给用户（locale 修正句见 keys.fixes.json，模板侧只是兜底）。
       function summaryLine() {
         const total = keyList.items.length;
-        const active = keyList.items.filter((k) => k.enabled).length;
+        const active = keyList.items.filter((k) => k.enabled && !isRetiredOnly(k)).length;
         if (KEYS_QUERY.trim()) {
           const matched = visibleKeys().length;
           return t(
@@ -705,13 +705,17 @@
         return !!(SCOPE_META[s] && SCOPE_META[s].retired);
       }
 
+      function isRetiredOnly(k) {
+        return k.scopes.length > 0 && k.scopes.every(isRetiredScope);
+      }
+
       function stampSentence(key, fallback, value) { // 「创建于 {date}」：{date} 换成 <time>，语序不动
         const parts = t(key, fallback).split("{date}");
         return el("span", {}, parts[0], fmt.time(value, { mode: "date" }), parts[1] || "");
       }
 
       function keyRow(k) {
-        const retiredOnly = k.scopes.length > 0 && k.scopes.every(isRetiredScope);
+        const retiredOnly = isRetiredOnly(k);
         const hasRetired = k.scopes.some(isRetiredScope);
         return el(
           "tr",
@@ -739,10 +743,15 @@
             hasRetired
               ? el("div", {
                   class: "kx-cell-sub kx-retired-hint",
-                  text: t(
-                    "keys.scope.retired_hint",
-                    "此权限已下线，Key 无法再调用；请吊销后改用含 notify:send 的新 Key。",
-                  ),
+                  text: retiredOnly
+                    ? t(
+                        "keys.scope.retired_hint",
+                        "此权限已下线，Key 无法再调用；请吊销后改用含 notify:send 的新 Key。",
+                      )
+                    : t(
+                        "keys.scope.retired_mixed_hint",
+                        "此权限已下线，Key 仍可通过其他权限调用。",
+                      ),
                 })
               : null,
           ),

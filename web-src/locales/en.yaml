@@ -640,6 +640,7 @@ keys:
     send: Send
     receive_retired: Node receive (retired)
     retired_hint: 'This scope is retired and the key no longer works. Revoke it and create a new key with notify:send.'
+    retired_mixed_hint: 'This scope is retired; the key can still be used through its other scopes.'
   unnamed: Unnamed
   unnamed_key: Unnamed Key
   summary: '{total} Keys · {active} active'

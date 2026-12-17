@@ -640,6 +640,7 @@ keys:
     send: 送信
     receive_retired: ノード受信（廃止）
     retired_hint: このスコープは廃止済みで、この Key は利用できません。失効して notify:send を含む新しい Key を作成してください。
+    retired_mixed_hint: このスコープは廃止済みですが、他のスコープでは引き続き利用できます。
   unnamed: 名前なし
   unnamed_key: 名前なし Key
   summary: '{total} 個の Key · {active} 有効'

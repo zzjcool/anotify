@@ -640,6 +640,7 @@ keys:
     send: Enviar
     receive_retired: Recepción de nodos (retirada)
     retired_hint: 'Este permiso está retirado y la clave ya no se puede usar. Revócala y crea una nueva con notify:send.'
+    retired_mixed_hint: 'Este permiso está retirado, pero la clave sigue funcionando con sus otros permisos.'
   unnamed: Sin nombre
   unnamed_key: Key sin nombre
   summary: '{total} Keys · {active} activos'

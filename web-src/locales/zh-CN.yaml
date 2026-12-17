@@ -641,6 +641,7 @@ keys:
     send: 上报
     receive_retired: 节点接收（已下线）
     retired_hint: 此权限已下线，Key 无法再调用；请吊销后改用含 notify:send 的新 Key。
+    retired_mixed_hint: 此权限已下线，Key 仍可通过其他权限调用。
   unnamed: 未命名
   unnamed_key: 未命名 Key
   summary: '{total} 个 Key · {active} 启用'

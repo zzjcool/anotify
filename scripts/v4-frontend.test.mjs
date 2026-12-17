@@ -5090,6 +5090,32 @@ test("#1272 keys controller: 退役 notify:receive 显示本地化释义与已�
   assert.ok(revoke && revoke.getAttribute('disabled') == null, '退役 Key 仍保留可点的吊销按钮');
   assert.match(b2Text(active), /上报/);
   assert.equal(b2Text(active.children.find(n => n.getAttribute && n.getAttribute('data-label') === '状态')).trim(), '启用');
+  assert.equal(run.get('keys-summary').textContent, '2 个 Key · 1 启用', '全退役 scope 的 Key 不计入启用数');
+});
+
+test("#1272 keys controller: 混合 scope 的 Key 仍启用且提示只说明该权限已下线", async () => {
+  const run = await b2Page('keys', '', ({ sandbox, Mock }) => {
+    sandbox.AnotifyI18n = {
+      'keys.scope.send': '上报',
+      'keys.scope.receive_retired': '节点接收（已下线）',
+      'keys.scope.retired_mixed_hint': '此权限已下线，Key 仍可通过其他权限调用。',
+      'keys.status.enabled': '启用',
+    };
+    Mock.state.keys = [
+      { id: 'k_mixed', name: 'mixed-key', scopes: ['notify:send', 'notify:receive'], prefix: 'ant_mix_x', createdAt: 1, lastUsedAt: null, enabled: true },
+    ];
+  });
+  const row = b2Find(run.get('keys-body'), n => n.tagName === 'TR' && n.getAttribute && n.getAttribute('data-uid') === 'k_mixed')[0];
+  assert.ok(row, '混合 scope 的 Key 应渲染');
+  const scopeCell = row.children.find(n => n.getAttribute && n.getAttribute('data-label') === '权限');
+  const statusCell = row.children.find(n => n.getAttribute && n.getAttribute('data-label') === '状态');
+  const scopeText = b2Text(scopeCell);
+  assert.match(scopeText, /上报/, '有效 scope 仍有释义');
+  assert.match(scopeText, /此权限已下线，Key 仍可通过其他权限调用/, '混合 scope 只说明该权限已下线');
+  assert.doesNotMatch(scopeText, /无法再调用|吊销/, '不诱导吊销仍可用的 Key');
+  assert.equal(b2Text(statusCell).trim(), '启用');
+  assert.equal(statusCell.children[0].className, 'status-badge status-on');
+  assert.equal(run.get('keys-summary').textContent, '1 个 Key · 1 启用', '混合 scope 的 Key 仍计入启用数');
 });
 
 test("#1272 keys controller: 单合法 scope 不再复选，创建直接提交 notify:send", async () => {
@@ -5151,8 +5177,10 @@ test("#1272 keys controller: 上报接口跟随当前命名空间并支持复制
   await btn.fire('click', { currentTarget: btn });
   await run.settle();
   assert.deepEqual(copied, ['POST /v1/namespaces/prod/events'], '复制按钮写入当前接口地址');
-  const fallback = await b2Page('keys', '');
-  assert.equal(fallback.get('keys-endpoint').textContent, 'POST /v1/namespaces/default/events', '未存 scope 时按引导结果落到 default');
+  const bootstrap = await b2Page('keys', '', ({ Mock }) => {
+    Mock.state.namespaces = Mock.state.namespaces.filter(n => n.name !== 'default');
+  });
+  assert.equal(bootstrap.get('keys-endpoint').textContent, 'POST /v1/namespaces/prod/events', '未存 scope 时按引导结果刷新为默认命名空间 prod');
 });
 
 test("#938 admin controller: 提权走危险确认，禁用/启用直接执行 + 撤销条（同一处理器四分支）", async () => {
