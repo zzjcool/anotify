@@ -159,6 +159,7 @@ function fakeNode(tag = "div") {
 			return child;
 		},
 		remove() {},
+		before() {},
 		setAttribute(k, v) {
 			attrs.set(k, String(v));
 		},
@@ -16057,4 +16058,169 @@ test("#1223 行线不再当分组手段：列表行与卡片内 hairline 删除�
   assert.equal(cssPropOf(cssRuleOf("web-src/pages/404.html", ".nf-entries"), "border-top"), "1px solid var(--line)", "404 两组不同动作之间的线是真实分组，保留");
   assert.match(cssPropOf(cssRuleOf("web-src/pages/docs.html", ".param-table th"), "border-bottom"), /^1px solid/);
   assert.match(cssPropOf(cssRuleOf("web-src/pages/sources.html", ".src-yaml-sample .code-body"), "border-top"), /^1px solid/);
+});
+
+test('#1286 playbook: 实例行显示安装时版本，已卸载同名 release 走重新安装，升级只看生效中', async () => {
+  const zh = () => Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const files = playbookFiles();
+  const page = await b2Page('playbook', '?namespace=default&id=project-chain', async run => {
+    run.sandbox.AnotifyI18n = zh();
+    const created = await pbCreate(run.req, files);
+    assert.equal((await pbAction(run.req, 'install', { project: 'blue' }, { release: 'blue' })).status, 200);
+    assert.equal((await pbAction(run.req, 'install', { project: 'old' }, { release: 'old' })).status, 200);
+    const nextFiles = pbRawEdit(files, docs => { docs['playbook.yaml'].metadata.version = 2; });
+    assert.equal((await pbReplace(run.req, created, nextFiles)).status, 200);
+    const original = run.A.api;
+    run.A.api = async (url, opts) => {
+      const result = await original(url, opts);
+      if (String(url).includes('/installs?include=uninstalled')) {
+        result.installs = result.installs.map(group => group.release === 'old'
+          ? Object.assign({}, group, { uninstalledAt: '2026-01-02T00:00:00Z' })
+          : group);
+      }
+      return result;
+    };
+  });
+  const rowOf = release => b2Find(page.get('pb-installs'), node =>
+    node && node.getAttribute && node.getAttribute('data-release') === release)[0];
+  const versionOf = row => b2Find(row, node =>
+    node && node.getAttribute && node.getAttribute('data-release-version') !== null)[0];
+  const blueRow = rowOf('blue');
+  const oldRow = rowOf('old');
+  assert.ok(blueRow, '生效中行必须渲染');
+  assert.ok(oldRow, '已卸载行必须渲染');
+  assert.equal(versionOf(blueRow).hidden, false, '实例行显示安装时版本');
+  assert.match(b2Text(versionOf(blueRow)), /安装时版本 v1/, '安装时版本取自回执（v1），不是当前版本 v2');
+  assert.match(b2Text(versionOf(oldRow)), /安装时版本 v1/);
+
+  await page.get('pb-install-open').fire('click');
+  const releaseInput = page.get('pb-release');
+  const button = page.get('btn-install');
+  releaseInput.value = 'blue';
+  await releaseInput.fire('input');
+  assert.equal(button.textContent, '升级到 v2', '生效中同名 release 仍判升级');
+  releaseInput.value = 'old';
+  await releaseInput.fire('input');
+  assert.equal(button.textContent, '重新安装', '已卸载同名 release 不再判「升级到 vN」');
+  assert.equal(button.title, zh()['pb.v4.install_reinstall_hint'], '已卸载同名 release 的提示换成重新安装');
+  releaseInput.value = 'fresh';
+  await releaseInput.fire('input');
+  assert.equal(button.textContent, '安装（只新增）', '全新 release 仍是普通安装');
+  assert.equal(button.title, zh()['pb.v4.install'], '全新 release 沿用安装提示');
+});
+
+test('#1286 playbook: 升级深链预填 release 并只开一次安装抽屉', async () => {
+  const zh = () => Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const writes = [];
+  const page = await b2Page('playbook', '?namespace=default&id=project-chain&release=old&install=1', async run => {
+    run.sandbox.AnotifyI18n = zh();
+    run.sandbox.history = { replaceState: (_state, _title, url) => { writes.push(String(url)); } };
+    await pbCreate(run.req, playbookFiles());
+    assert.equal((await pbAction(run.req, 'install', { project: 'old' }, { release: 'old' })).status, 200);
+    const original = run.A.api;
+    run.A.api = async (url, opts) => {
+      const result = await original(url, opts);
+      if (String(url).includes('/installs?include=uninstalled')) {
+        result.installs = result.installs.map(group => Object.assign({}, group, { uninstalledAt: '2026-01-02T00:00:00Z' }));
+      }
+      return result;
+    };
+  }, { pathname: '/playbook.html' });
+  assert.equal(page.get('pb-release').value, 'old', '深链把 release 预填进安装抽屉');
+  assert.equal(page.get('pb-install-drawer').classList.contains('hidden'), false, '深链打开安装抽屉');
+  assert.equal(page.get('btn-install').textContent, '重新安装', '预填的已卸载 release 显示重新安装');
+  assert.equal(writes.length, 1, '一次性 install 参数消费后改写地址');
+  assert.match(writes[0], /^\/playbook\.html\?/);
+  assert.match(writes[0], /release=old/);
+  assert.equal(/[?&]install=1/.test(writes[0]), false, '刷新不再重放安装抽屉');
+});
+
+test('#1286 release: 当前版本标当前、安装时版本来自回执、升级入口预填 release 且已卸载不出现', async () => {
+  const zh = () => Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const detail = (uninstalled) => ({
+    playbook: { name: 'project-chain', version: 2 },
+    release: 'blue',
+    valuesDigest: 'sha256:abc',
+    installedAt: '2026-01-01T00:00:00Z',
+    lastInstallId: 'ins_blue',
+    params: { digest: 'sha256:abc', groups: 1 },
+    objects: uninstalled ? { capabilities: [], sources: [] } : { capabilities: [{ name: 'blue-review', version: 1, digest: 'sha256:def' }], sources: [] },
+    dependencies: [],
+    groups: [{
+      valuesDigest: 'sha256:abc',
+      values: {},
+      attempts: 1,
+      installedAt: '2026-01-01T00:00:00Z',
+      lastInstallId: 'ins_blue',
+      objects: uninstalled ? { capabilities: [], sources: [] } : { capabilities: [{ name: 'blue-review', version: 1, digest: 'sha256:def' }], sources: [] },
+      dependencies: [],
+    }],
+    ...(uninstalled ? { objectsGone: true, uninstalledAt: '2026-01-03T00:00:00Z', pinned: [] } : {}),
+  });
+  const receipt = {
+    apiVersion: 'anotify/v1',
+    kind: 'InstallReceipt',
+    playbook: { name: 'project-chain', version: 1, filesDigest: 'sha256:pb1' },
+    install: { id: 'ins_blue', at: '2026-01-01T00:00:00Z', dryRun: false, release: 'blue' },
+    namespace: 'default',
+    values: {},
+    valuesDigest: 'sha256:abc',
+    created: { capabilities: ['blue-review@1'], sources: [] },
+    skipped: { capabilities: [], sources: [] },
+    upgraded: [],
+    unapplied: [],
+    external: [],
+    pending: [],
+    notes: [],
+    dependencies: [],
+  };
+  const make = async (uninstalled, failReceipt = false) => {
+    const page = await b2Page('release', '?namespace=default&id=project-chain&release=blue', ({ A, sandbox }) => {
+      sandbox.AnotifyI18n = zh();
+      const original = A.api;
+      A.api = async (url, opts) => {
+        const target = String(url);
+        if (target.includes('/releases/blue?include=uninstalled')) return JSON.parse(JSON.stringify(detail(uninstalled)));
+        if (target.includes('/installs/ins_blue')) {
+          if (failReceipt) throw Object.assign(new Error('receipt unavailable'), { status: 500 });
+          return JSON.parse(JSON.stringify(receipt));
+        }
+        return original(url, opts);
+      };
+    });
+    return page;
+  };
+  const page = await make(false);
+  const factOf = (run, key) => b2Find(run.get('rd-summary'), node =>
+    node && node.dataset && node.dataset.fact === key)[0];
+  const installedText = run => factOf(run, 'installed-version').children[0].textContent;
+  assert.match(b2Text(factOf(page, 'playbook')), /project-chain@v2/, '当前版本仍是 name@vN');
+  assert.match(b2Text(factOf(page, 'playbook')), /当前/, '当前版本单独标「当前」');
+  assert.match(installedText(page), /安装时版本 v1/, '安装时版本取自回执 playbook.version');
+  assert.match(page.get('rd-identity').textContent, /当前/, '身份行标出当前版本');
+  assert.match(page.get('rd-identity').textContent, /project-chain@v2/);
+  const receiptVersion = b2Find(page.get('rd-receipt'), node =>
+    node && node.dataset && node.dataset.receiptAxis === 'playbook')[0];
+  assert.ok(receiptVersion, '回执视图渲染回执版本');
+  assert.match(b2Text(receiptVersion), /project-chain@v1/, '回执版本显示 receipt.playbook.version');
+  const upgrade = page.get('rd-upgrade');
+  assert.equal(upgrade.hidden, false, '生效中实例显示升级入口');
+  assert.equal(upgrade.href, 'playbook.html?namespace=default&id=project-chain&release=blue&install=1', '升级入口预填 release 并打开安装抽屉');
+
+  const uninstalled = await make(true);
+  assert.equal(uninstalled.get('rd-upgrade').hidden, true, '已卸载实例不显示升级入口');
+  assert.match(installedText(uninstalled), /安装时版本 v1/, '已卸载详情仍显示安装时版本');
+
+  const failed = await make(false, true);
+  assert.equal(installedText(failed), '—', '回执读取失败时版本落回占位，不卡在加载态');
+  assert.match(b2Text(failed.get('rd-receipt-state')), /receipt unavailable/, '回执读取失败显示错误与重试入口');
 });
