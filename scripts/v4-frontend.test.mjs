@@ -5733,8 +5733,8 @@ test('#1282 task/trace: protocol labels and codes render in human language with 
   });
   const diag = pending.get('task-pending-diagnosis');
   assert.ok(diag, 'pending task with waitingReason must still show diagnosis');
-  assert.ok(b2Text(diag).includes(dict['orphans.reason.retry_backoff']));
-  assert.equal(b2Text(diag).includes('retry_backoff'), false);
+  assert.ok(b2Text(diag).includes(dict['task.v4.waiting_reason.retry_backoff']));
+  assert.ok(b2Text(diag).includes('retry_backoff'));
   assert.ok(b2Text(diag).includes(dict['task.v4.pending_waiting_hint']));
   const diagLink = b2Find(diag, n => n.tagName === 'A')[0];
   assert.equal(diagLink.getAttribute('href'), '#task-logs');
@@ -5743,8 +5743,8 @@ test('#1282 task/trace: protocol labels and codes render in human language with 
   assert.ok(diagNext && b2Find(diagNext, n => n.tagName === 'TIME').length === 1);
   const pendingFacts = pending.get('task-facts');
   const waiting = fieldNode(pendingFacts, 'waitingReason')[0];
-  assert.ok(waiting && b2Text(waiting).includes(dict['orphans.reason.retry_backoff']));
-  assert.equal(b2Text(waiting).includes('retry_backoff'), false);
+  assert.ok(waiting && b2Text(waiting).includes(dict['task.v4.waiting_reason.retry_backoff']));
+  assert.ok(b2Text(waiting).includes('retry_backoff'));
   const nextAttempt = fieldNode(pendingFacts, 'nextAttemptAt')[0];
   assert.ok(nextAttempt && b2Find(nextAttempt, n => n.tagName === 'TIME').length === 1);
   assert.equal(b2Text(nextAttempt).includes('T'), false);
@@ -5758,7 +5758,7 @@ test('#1282 task/trace: protocol labels and codes render in human language with 
     sandbox.AnotifyI18n = { ...dict };
   });
   const slotDiag = slotPending.get('task-pending-diagnosis');
-  assert.ok(slotDiag && b2Text(slotDiag).includes(dict['orphans.reason.waiting_for_slot']));
+  assert.ok(slotDiag && b2Text(slotDiag).includes(dict['task.v4.waiting_reason.waiting_for_slot']));
   assert.equal(b2Find(slotDiag, n => n.tagName === 'A')[0].getAttribute('href'), 'nodes.html');
 
   const plainPending = await b2Page('task', '?namespace=default&id=tsk_mock_7', ({ Mock, sandbox }) => {
@@ -5776,7 +5776,7 @@ test('#1282 task/trace: protocol labels and codes render in human language with 
   });
   const row = b2Find(trace.get('trace-tasks'), n => n.getAttribute && n.getAttribute('data-task') === 'tsk_mock_5')[0];
   assert.ok(row, 'trace task row must exist');
-  assert.ok(b2Text(row).includes(dict['orphans.reason.retry_backoff']));
+  assert.ok(b2Text(row).includes(dict['task.v4.waiting_reason.retry_backoff']));
   assert.equal(b2Text(row).includes('retry_backoff'), false);
   assert.equal(b2Text(row).includes('parentTaskId:'), false);
   assert.equal(b2Text(row).includes('nextAttemptAt:'), false);

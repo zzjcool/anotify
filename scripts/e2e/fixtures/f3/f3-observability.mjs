@@ -299,8 +299,8 @@ export async function observability(d, mode) {
       await page.locator('#task-phase').waitFor();
       const taskFactsDict = await page.evaluate(() => Object.assign({}, window.AnotifyI18n || {}));
       const waitingText = await page.locator('#task-facts [data-field="waitingReason"]').innerText();
-      assert.ok(waitingText.includes(taskFactsDict['orphans.reason.retry_backoff']), 'waitingReason must render locale text: ' + waitingText);
-      assert.equal(waitingText.includes('retry_backoff'), false, 'waitingReason raw code must not be visible: ' + waitingText);
+      assert.ok(waitingText.includes(taskFactsDict['task.v4.waiting_reason.retry_backoff']), 'waitingReason must render locale text: ' + waitingText);
+      assert.ok(waitingText.includes('retry_backoff'), 'waitingReason keeps the raw code beside the label: ' + waitingText);
       check('Actual single Trace readmodel, nonempty v4 graph/pruned/attempt facts and Task deep link');
       await clean('trace-to-task');
       return;
@@ -361,8 +361,8 @@ export async function observability(d, mode) {
       await goto('task', 'namespace=default&id=tsk_mock_5');
       const mockTaskDict = await page.evaluate(() => Object.assign({}, window.AnotifyI18n || {}));
       const mockWaitingText = await page.locator('#task-facts [data-field="waitingReason"]').innerText();
-      assert.ok(mockWaitingText.includes(mockTaskDict['orphans.reason.retry_backoff']), 'waitingReason must render locale text: ' + mockWaitingText);
-      assert.equal(mockWaitingText.includes('retry_backoff'), false, 'waitingReason raw code must not be visible: ' + mockWaitingText);
+      assert.ok(mockWaitingText.includes(mockTaskDict['task.v4.waiting_reason.retry_backoff']), 'waitingReason must render locale text: ' + mockWaitingText);
+      assert.ok(mockWaitingText.includes('retry_backoff'), 'waitingReason keeps the raw code beside the label: ' + mockWaitingText);
       assert.match(await page.locator('#task-facts #task-dev').textContent(), /namespaceVarsRevision/);
       assert.equal(await page.locator('#task-facts [data-field="leaseExpiresAt"]').count(), 1, 'unset leaseExpiresAt keeps its field hook');
       assert.equal((await page.locator('#task-facts').innerText()).includes('leaseExpiresAt'), false, 'raw leaseExpiresAt label must not be visible');

@@ -55,7 +55,7 @@
 		itemState: "code.item_state.",
 		deployState: "code.deploy_state.",
 		sourceHealth: "code.source_health.",
-		waitingReason: "orphans.reason.",
+		waitingReason: "task.v4.waiting_reason.",
 		reclaimReason: "code.reclaim_reason.",
 		taskReason: "code.task_reason.",
 	};
