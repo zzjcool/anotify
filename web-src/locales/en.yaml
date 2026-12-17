@@ -406,6 +406,17 @@ task:
     pending_unknown: "No node can run this version right now."
     pending_next: "Open the capability to deploy"
     pending_hint: "Once this version is deployed, the task is dispatched on the next round."
+    pending_waiting_title: "Pending · waiting"
+    pending_next_nodes: "See online nodes"
+    pending_next_logs: "See the previous attempt's logs"
+    pending_waiting_hint: "It is dispatched automatically once the condition clears; no manual retry is needed."
+    waiting_reason_label: "Waiting reason"
+    next_attempt_label: "Next attempt"
+    lease_expires_label: "Lease expires"
+    node_label: "Node"
+    parent_task_label: "Parent task"
+    tail_lines_label: "Tail lines"
+    since_seconds_label: "Since (seconds)"
     waiting_reason:
       waiting_for_slot: No free slot on any eligible node
       retry_backoff: Backing off after the previous failure
@@ -1592,6 +1603,37 @@ code:
     ok: Normal
     blocked: Blocked
     disabled: Disabled
+  reclaim_reason:
+    result: Result reported by the task
+    cancel_ack: Cancellation confirmed the process was reaped
+    node_instance_idle: Node instance reported idle
+    node_report: Node reported the attempt reaped
+    lease_abandon: Reclaimed after the lease expired
+    sweep_converge: Reclaimed by ledger convergence sweep
+    node_lost_execution: Node no longer holds this execution
+    node_slot_accept: Node accepted the slot for a new execution
+    superseded_result: Superseded by a newer attempt's result
+    manual_reclaim: Manually reclaimed by an operator
+  task_reason:
+    timeout: Execution timed out
+    no_progress: No progress for too long
+    script_failed: Script exited with a failure
+    files_escape: Files escaped the working directory
+    workdir_unavailable: Working directory unavailable
+    home_unavailable: Home directory unavailable
+    missing_requirement: A runtime requirement is missing
+    artifact_export_invalid: Artifact export directory is invalid
+    max_attempts_exceeded: Retry attempts exhausted
+    lease_expired: Lease expired
+    infra_transient: Transient infrastructure failure
+    downstream_missing: Downstream capability is missing
+    cancelled_by_user: Cancelled by the user
+    abandoned_by_user: Abandoned by the user
+    stale_config: Node configuration is stale
+    slot_unavailable: Node slot unavailable
+    dispatch_unreachable: Could not dispatch to a node
+    resume_precheck_failed: Resume pre-check failed
+    artifact_upload_failed: Artifact upload failed
 prune:
   no_target: 'The source has no targets'
   event_schema: 'The event payload does not match the payload contract the source declares'
@@ -2496,7 +2538,6 @@ pb:
     open_install: "Install / upgrade"
     drawer_title: "Install this playbook"
     version_pick: "Version to install"
-    advanced: "Advanced: preview and dry run"
     checkup_ok: "Checkup passed"
     checkup_incomplete: "Not everything is in place yet"
     checkup_attention: "{n} item(s) need attention"

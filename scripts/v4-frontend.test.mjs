@@ -5692,6 +5692,103 @@ test("F2b2 task controller: diagnostics mask env, actual previous logs/emission 
   assert.match(b2Text(expired.get('task-result')), /task.v4.artifact_expired/);
 });
 
+test('#1282 task/trace: protocol labels and codes render in human language with local times and pending diagnosis', async () => {
+  const dict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const fieldNode = (root, name) => b2Find(root, n => n.getAttribute && n.getAttribute('data-field') === name);
+  const failed = await b2Page('task', '?namespace=default&id=tsk_mock_4', ({ Mock, sandbox }) => {
+    sandbox.AnotifyI18n = { ...dict };
+    Mock.state.tasks.find(t => t.name === 'tsk_mock_4').attempts[0].reclaimReason = 'result';
+  });
+  const failedFacts = failed.get('task-facts');
+  const resultReason = fieldNode(failed.get('task-result'), 'result.error.reason')[0];
+  assert.ok(resultReason, 'result.error.reason must be a structured field');
+  assert.ok(b2Text(resultReason).includes(dict['code.task_reason.max_attempts_exceeded']));
+  assert.equal(b2Text(resultReason).includes('max_attempts_exceeded'), false);
+  const unsetWaiting = fieldNode(failedFacts, 'waitingReason')[0];
+  assert.ok(unsetWaiting, 'unset waitingReason keeps its field hook');
+  assert.equal(b2Text(unsetWaiting), dict['task.v4.waiting_reason_label']);
+  assert.equal(unsetWaiting.getAttribute('title'), 'waitingReason');
+  const attempt = b2Find(failed.get('task-attempts-slot'), n => n.getAttribute && n.getAttribute('data-attempt') === '1')[0];
+  assert.ok(attempt, 'attempt 1 row must exist');
+  assert.ok(b2Text(attempt).includes(dict['task.v4.elapsed_ms'].replace('{ms}', '8000')));
+  const reclaim = fieldNode(attempt, 'attempt.reclaimReason')[0];
+  assert.ok(reclaim && b2Text(reclaim).includes(dict['code.reclaim_reason.result']));
+  assert.equal(b2Text(reclaim).includes('result'), false);
+  const attemptTimes = b2Find(attempt, n => n.tagName === 'TIME');
+  assert.equal(attemptTimes.length, 2, 'attempt start/finish render as time elements');
+  for (const node of attemptTimes) {
+    assert.match(node.textContent, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+    assert.match(node.getAttribute('datetime'), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+  }
+  const logsForm = failed.get('logs-form');
+  assert.ok(b2Text(logsForm).includes(dict['task.v4.logs_tail_label']));
+  assert.ok(b2Text(logsForm).includes(dict['task.v4.logs_since_label']));
+  assert.equal(b2Text(logsForm).includes('tailLines'), false);
+  assert.equal(b2Text(logsForm).includes('sinceSeconds'), false);
+
+  const pending = await b2Page('task', '?namespace=default&id=tsk_mock_5', ({ sandbox }) => {
+    sandbox.AnotifyI18n = { ...dict };
+  });
+  const diag = pending.get('task-pending-diagnosis');
+  assert.ok(diag, 'pending task with waitingReason must still show diagnosis');
+  assert.ok(b2Text(diag).includes(dict['task.v4.waiting_reason.retry_backoff']));
+  assert.ok(b2Text(diag).includes('retry_backoff'));
+  assert.ok(b2Text(diag).includes(dict['task.v4.pending_waiting_hint']));
+  const diagLink = b2Find(diag, n => n.tagName === 'A')[0];
+  assert.equal(diagLink.getAttribute('href'), '#task-logs');
+  assert.equal(b2Text(diagLink), dict['task.v4.pending_next_logs']);
+  const diagNext = fieldNode(diag, 'nextAttemptAt')[0];
+  assert.ok(diagNext && b2Find(diagNext, n => n.tagName === 'TIME').length === 1);
+  const pendingFacts = pending.get('task-facts');
+  const waiting = fieldNode(pendingFacts, 'waitingReason')[0];
+  assert.ok(waiting && b2Text(waiting).includes(dict['task.v4.waiting_reason.retry_backoff']));
+  assert.ok(b2Text(waiting).includes('retry_backoff'));
+  const nextAttempt = fieldNode(pendingFacts, 'nextAttemptAt')[0];
+  assert.ok(nextAttempt && b2Find(nextAttempt, n => n.tagName === 'TIME').length === 1);
+  assert.equal(b2Text(nextAttempt).includes('T'), false);
+  const parent = fieldNode(pendingFacts, 'parentTaskId')[0];
+  assert.ok(parent && b2Text(parent).includes(dict['task.v4.parent_task_label']));
+  assert.equal(b2Text(parent).includes('parentTaskId'), false);
+  const parentLink = b2Find(parent, n => n.tagName === 'A')[0];
+  assert.equal(parentLink.getAttribute('href'), 'task.html?namespace=default&id=tsk_mock_2');
+
+  const slotPending = await b2Page('task', '?namespace=default&id=tsk_mock_7', ({ sandbox }) => {
+    sandbox.AnotifyI18n = { ...dict };
+  });
+  const slotDiag = slotPending.get('task-pending-diagnosis');
+  assert.ok(slotDiag && b2Text(slotDiag).includes(dict['task.v4.waiting_reason.waiting_for_slot']));
+  assert.equal(b2Find(slotDiag, n => n.tagName === 'A')[0].getAttribute('href'), 'nodes.html');
+
+  const plainPending = await b2Page('task', '?namespace=default&id=tsk_mock_7', ({ Mock, sandbox }) => {
+    sandbox.AnotifyI18n = { ...dict };
+    const task = Mock.state.tasks.find(t => t.name === 'tsk_mock_7');
+    task.waitingReason = null;
+    task.attempt = 0;
+  });
+  const plainDiag = plainPending.get('task-pending-diagnosis');
+  assert.equal(b2Text(plainPending.get('task-pending-title')), dict['task.v4.pending_title']);
+  assert.ok(b2Find(plainDiag, n => n.tagName === 'A')[0].getAttribute('href').startsWith('capability.html?namespace=default&name=notify'));
+
+  const trace = await b2Page('trace', '?namespace=default&traceUID=trace_mock_t1', ({ sandbox }) => {
+    sandbox.AnotifyI18n = { ...dict };
+  });
+  const row = b2Find(trace.get('trace-tasks'), n => n.getAttribute && n.getAttribute('data-task') === 'tsk_mock_5')[0];
+  assert.ok(row, 'trace task row must exist');
+  assert.ok(b2Text(row).includes(dict['task.v4.waiting_reason.retry_backoff']));
+  assert.equal(b2Text(row).includes('retry_backoff'), false);
+  assert.equal(b2Text(row).includes('parentTaskId:'), false);
+  assert.equal(b2Text(row).includes('nextAttemptAt:'), false);
+  const rowParent = fieldNode(row, 'parentTaskId')[0];
+  assert.ok(rowParent && b2Text(rowParent).includes(dict['task.v4.parent_task_label']));
+  assert.equal(b2Find(rowParent, n => n.tagName === 'A')[0].getAttribute('href'), 'task.html?namespace=default&id=tsk_mock_2');
+  const rowNext = fieldNode(row, 'nextAttemptAt')[0];
+  assert.ok(rowNext && b2Find(rowNext, n => n.tagName === 'TIME').length === 1);
+  assert.equal(b2Text(rowNext).includes('T'), false);
+});
+
 test('#1283 task logs/emissions: human labels, distinct reload, aligned tail default, 20 per emissions page', async () => {
   const zh = () => Object.fromEntries(
     [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
@@ -9447,6 +9544,51 @@ test("R1 namespace deep link: empty storage + ?namespace=prod reads/renders/inst
   assert.equal(page.Mock.state.playbooks.some(p => p.ns === 'prod'), false);
   assert.ok(page.Mock.state.playbooks.some(p => p.ns === 'default'), 'the default package survives');
   assert.equal(stored().namespace, 'prod');
+});
+
+test("#1285 playbook drawer shows render/dry results and errors inside the drawer and clears stale feedback", async () => {
+  const page = await b2Page('playbook', '?namespace=default&id=project-chain', async run => {
+    await pbCreate(run.req, playbookFiles(), 'default');
+  });
+  const source = readFileSync(path.join(ROOT, 'web-src/pages/playbook.html'), 'utf8');
+  const drawerStart = source.indexOf('id="pb-install-drawer"');
+  const drawerMarkup = source.slice(drawerStart, source.indexOf('{{end}}', drawerStart));
+  const renderAt = drawerMarkup.indexOf('id="btn-render"');
+  assert.ok(renderAt > 0, 'render button belongs to the install drawer');
+  assert.ok(drawerMarkup.slice(0, renderAt).lastIndexOf('<details') < drawerMarkup.slice(0, renderAt).lastIndexOf('</details>'), 'render button is not hidden inside a collapsed details block');
+  assert.equal(drawerMarkup.includes('pb.v4.advanced'), false, 'advanced fold has been removed');
+  assert.ok(drawerMarkup.includes('id="pb-drawer-result"'), 'drawer owns an independent result area');
+  assert.ok(drawerMarkup.includes('id="pb-drawer-action-state"'));
+  assert.ok(drawerMarkup.includes('id="pb-drawer-preview"'));
+  assert.ok(drawerMarkup.includes('id="pb-drawer-receipt"'));
+
+  await page.get('btn-render').fire('click'); await page.settle();
+  assert.equal(page.get('pb-drawer-result').hidden, false, 'drawer result area opens on failure');
+  assert.ok(b2Find(page.get('pb-drawer-action-state'), n => n && n.getAttribute && n.getAttribute('data-raw-content') != null).length >= 1, 'drawer shows the error detail');
+  assert.ok(b2Text(page.get('pb-action-state')).trim().length > 0, 'page result keeps the error');
+
+  page.get('pb-values-json').value = JSON.stringify({ project: 'a' });
+  await page.get('pb-use-json').fire('click');
+  await page.get('btn-render').fire('click'); await page.settle();
+  assert.match(b2Text(page.get('pb-drawer-preview')), /a-review/, 'drawer shows the render result');
+  assert.match(b2Text(page.get('pb-preview')), /a-review/, 'page result keeps the render result');
+  assert.equal(b2Find(page.get('pb-drawer-action-state'), n => n && n.getAttribute && n.getAttribute('data-raw-content') != null).length, 0, 'previous error cleared on success');
+  assert.ok(b2Text(page.get('pb-drawer-action-state')).trim().length > 0, 'drawer shows the render hint');
+
+  await page.get('btn-dry-run').fire('click'); await page.settle();
+  assert.equal(page.get('pb-dry-summary').hidden, false, 'dry conclusion is visible');
+  assert.ok(b2Text(page.get('pb-dry-summary')).trim().length > 0);
+  assert.match(b2Text(page.get('pb-drawer-receipt')), /a-review/, 'drawer shows the dry receipt');
+  assert.ok(b2Find(page.get('pb-drawer-receipt'), n => n && n.dataset && n.dataset.receiptAxis === 'created').length >= 1, 'drawer receipt renders axis sections');
+
+  page.get('pb-values-json').value = '{}';
+  await page.get('pb-use-json').fire('click');
+  await page.get('btn-render').fire('click'); await page.settle();
+  assert.equal(page.get('pb-dry-summary').hidden, true, 'stale dry conclusion is hidden after failure');
+  assert.equal(page.get('pb-dry-summary').textContent, '', 'stale dry conclusion is cleared after failure');
+  assert.equal(b2Text(page.get('pb-drawer-receipt')).trim(), '', 'stale drawer receipt is cleared after failure');
+  assert.ok(b2Find(page.get('pb-drawer-action-state'), n => n && n.getAttribute && n.getAttribute('data-raw-content') != null).length >= 1, 'new failure lands in the drawer');
+  assert.equal(page.get('btn-render').disabled, false, 'render button is re-enabled after failure');
 });
 
 test("R1 namespace deep link: playbooks list and capabilities actions bind the URL namespace (empty storage)", async () => {

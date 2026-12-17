@@ -406,6 +406,17 @@ task:
     pending_unknown: "Ahora ningún nodo puede ejecutar esta versión."
     pending_next: "Abrir la capacidad para desplegar"
     pending_hint: "Cuando esta versión esté desplegada, la tarea se despachará en la siguiente ronda."
+    pending_waiting_title: "Pendiente · en espera"
+    pending_next_nodes: "Ver nodos en línea"
+    pending_next_logs: "Ver los registros del intento anterior"
+    pending_waiting_hint: "Se despachará automáticamente cuando se cumpla la condición; no hace falta reintentar a mano."
+    waiting_reason_label: "Motivo de espera"
+    next_attempt_label: "Próximo intento"
+    lease_expires_label: "Vence el lease"
+    node_label: "Nodo"
+    parent_task_label: "Tarea padre"
+    tail_lines_label: "Líneas finales"
+    since_seconds_label: "Segundos recientes"
     waiting_reason:
       waiting_for_slot: Ningún nodo elegible tiene ranura libre
       retry_backoff: En espera tras el fallo anterior
@@ -1592,6 +1603,37 @@ code:
     ok: Normal
     blocked: Bloqueado
     disabled: Desactivado
+  reclaim_reason:
+    result: La tarea reportó su resultado
+    cancel_ack: La cancelación confirmó la liberación del proceso
+    node_instance_idle: La instancia del nodo quedó libre
+    node_report: El nodo reportó la recolección
+    lease_abandon: Recolectada al vencer el lease
+    sweep_converge: Recolectada por la convergencia periódica
+    node_lost_execution: El nodo ya no tiene esta ejecución
+    node_slot_accept: El nodo aceptó la ranura para una nueva ejecución
+    superseded_result: Reemplazada por el resultado de un intento nuevo
+    manual_reclaim: Recolectada manualmente por un operador
+  task_reason:
+    timeout: La ejecución agotó el tiempo
+    no_progress: Sin progreso durante demasiado tiempo
+    script_failed: El script terminó con error
+    files_escape: Archivos fuera del directorio de trabajo
+    workdir_unavailable: Directorio de trabajo no disponible
+    home_unavailable: Directorio home no disponible
+    missing_requirement: Falta un requisito de ejecución
+    artifact_export_invalid: Directorio de exportación de artefactos inválido
+    max_attempts_exceeded: Se agotaron los reintentos
+    lease_expired: El lease venció
+    infra_transient: Falla transitoria de infraestructura
+    downstream_missing: La capacidad destino no existe
+    cancelled_by_user: Cancelada por el usuario
+    abandoned_by_user: Abandonada por el usuario
+    stale_config: La configuración del nodo está desactualizada
+    slot_unavailable: Ranura del nodo no disponible
+    dispatch_unreachable: No se pudo despachar a un nodo
+    resume_precheck_failed: Falló la comprobación previa de reanudación
+    artifact_upload_failed: Falló la subida del artefacto
 prune:
   no_target: 'La fuente no tiene destinos'
   event_schema: 'El payload del evento no cumple el contrato que declara el origen'
@@ -2496,7 +2538,6 @@ pb:
     open_install: "Instalar / actualizar"
     drawer_title: "Instalar este playbook"
     version_pick: "Versión a instalar"
-    advanced: "Avanzado: previsualizar y simular"
     checkup_ok: "Comprobación superada"
     checkup_incomplete: "Aún faltan elementos por encajar"
     checkup_attention: "{n} elemento(s) requieren atención"
