@@ -5678,10 +5678,10 @@ test("F2b2 task controller: diagnostics mask env, actual previous logs/emission 
   const emitted = await b2Page('task', '?namespace=default&id=tsk_mock_2', ({ Mock }) => {
     Mock.state.tasks.find(t => t.name === 'tsk_mock_2').result.artifacts.push({ path: '../private', sha256: 'b'.repeat(64) });
   });
-  assert.equal(emitted.get('emissions-list').children.length, 2);
-  await emitted.get('emissions-more').fire('click'); await emitted.settle();
+  const emissionRequests = emitted.calls.filter(c => /\/emissions(\?|$)/.test(String(c.url)));
+  assert.match(emissionRequests.at(-1).url, /[?&]limit=20(&|$)/);
   assert.equal(emitted.get('emissions-list').children.length, 3);
-  assert.match(emitted.calls.at(-1).url, /continue=/);
+  assert.equal(emitted.get('emissions-more').disabled, true);
   const links = b2Find(emitted.get('task-result'), n => n.tagName === 'A');
   assert.equal(links.length, 1, 'invalid path is display-only and cannot produce a link');
   assert.match(links[0].getAttribute('href'), /^\/v1\/namespaces\/default\/tasks\/tsk_mock_2\/artifacts\/[a-f0-9]{64}$/);
@@ -5723,8 +5723,8 @@ test('#1282 task/trace: protocol labels and codes render in human language with 
     assert.match(node.getAttribute('datetime'), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
   }
   const logsForm = failed.get('logs-form');
-  assert.ok(b2Text(logsForm).includes(dict['task.v4.tail_lines_label']));
-  assert.ok(b2Text(logsForm).includes(dict['task.v4.since_seconds_label']));
+  assert.ok(b2Text(logsForm).includes(dict['task.v4.logs_tail_label']));
+  assert.ok(b2Text(logsForm).includes(dict['task.v4.logs_since_label']));
   assert.equal(b2Text(logsForm).includes('tailLines'), false);
   assert.equal(b2Text(logsForm).includes('sinceSeconds'), false);
 
@@ -5786,6 +5786,59 @@ test('#1282 task/trace: protocol labels and codes render in human language with 
   const rowNext = fieldNode(row, 'nextAttemptAt')[0];
   assert.ok(rowNext && b2Find(rowNext, n => n.tagName === 'TIME').length === 1);
   assert.equal(b2Text(rowNext).includes('T'), false);
+});
+
+test('#1283 task logs/emissions: human labels, distinct reload, aligned tail default, 20 per emissions page', async () => {
+  const zh = () => Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const run = await b2Page('task', '?namespace=default&id=tsk_mock_2', ({ sandbox }) => { sandbox.AnotifyI18n = zh(); });
+  const form = run.get('logs-form');
+  const labels = b2Find(form, n => n.tagName === 'LABEL').map(n => b2Text(n));
+  assert.ok(labels.some(text => text.includes('最后 N 行（0–5000）')), 'tail label must explain range: ' + labels.join(' | '));
+  assert.ok(labels.some(text => text.includes('最近 N 秒（空=全部）')), 'since label must explain unit/empty: ' + labels.join(' | '));
+  assert.equal(labels.some(text => /tailLines|sinceSeconds/.test(text)), false, 'labels must not expose raw query names: ' + labels.join(' | '));
+  const submit = b2Find(form, n => n.tagName === 'BUTTON' && n.getAttribute('type') === 'submit')[0];
+  assert.ok(submit, 'logs form still has a submit button');
+  assert.equal(b2Text(submit).trim(), '重新读取日志');
+  assert.notEqual(b2Text(submit).trim(), zh()['events.v4.refresh'], 'log refresh must not share the page refresh label');
+  assert.equal(run.get('logs-tail').value, '200');
+  assert.equal(run.get('logs-tail').getAttribute('max'), '5000');
+  assert.equal(run.get('logs-since').value, '');
+  const manual = run.calls.filter(c => /\/logs(\?|$)/.test(String(c.url))).at(-1);
+  assert.match(manual.url, /[?&]tailLines=200(&|$)/, 'manual first read must use the aligned tail default');
+  assert.equal(/tailLines=100/.test(manual.url), false);
+
+  const live = await b2Page('task', '?namespace=default&id=tsk_mock_6', (setup) => { stubEventSource(setup); });
+  assert.match(live.sources.at(-1).url, /[?&]tailLines=200(&|$)/, 'live follow first frame must use the same tail default');
+
+  const emitted = await b2Page('task', '?namespace=default&id=tsk_mock_2', ({ Mock }) => {
+    for (let i = 0; i < 19; i += 1) {
+      Mock.state.emissions.push({
+        ns: 'default', task: 'tsk_mock_2', eventId: 'evt_mock_page_' + i, to: 'run-tests', version: 3,
+        taskId: 'tsk_mock_page_' + i, id: 'page-' + i, pruned: null, fields: ['suite'], at: '2026-11-24T22:' + String(i).padStart(2, '0') + ':00Z',
+      });
+    }
+  });
+  const firstEmissions = emitted.calls.filter(c => /\/emissions(\?|$)/.test(String(c.url))).at(-1);
+  assert.match(firstEmissions.url, /[?&]limit=20(&|$)/, 'emissions first page asks for 20, not the old limit=2');
+  assert.equal(emitted.get('emissions-list').children.length, 20, '22 total facts => first page shows 20');
+  assert.equal(emitted.get('emissions-more').disabled, false, 'continuation enables load more');
+  await emitted.get('emissions-more').fire('click'); await emitted.settle();
+  assert.equal(emitted.get('emissions-list').children.length, 22, 'load more appends the next 20-size page');
+  assert.match(emitted.calls.at(-1).url, /[?&]continue=/);
+  assert.match(emitted.calls.at(-1).url, /[?&]limit=20(&|$)/);
+  assert.equal(emitted.get('emissions-more').disabled, true, 'no continuation disables load more');
+
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+    for (const key of ['task.v4.logs_tail_label', 'task.v4.logs_since_label', 'task.v4.logs_reload']) {
+      const entry = entries.get(key);
+      assert.ok(entry && typeof entry.value === 'string' && entry.value.trim().length > 0, `${lang} 缺 ${key}`);
+    }
+    assert.notEqual(entries.get('task.v4.logs_reload').value, entries.get('events.v4.refresh').value, `${lang} 的日志刷新文案不得与页头刷新同名`);
+  }
 });
 
 test('#862 message rerun dialog really shows the declared resume policy (no hidden class/attribute mixup)', async () => {

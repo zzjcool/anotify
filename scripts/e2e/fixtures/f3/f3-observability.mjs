@@ -381,9 +381,11 @@ export async function observability(d, mode) {
       await page.waitForFunction(() => document.querySelector('#task-phase').dataset.phase === 'abandoned');
       check('Actual running-task confirmed abandon terminal state, real unavailable log state');
       await goto('task', 'namespace=default&id=tsk_mock_2');
-      assert.equal(await count('#emissions-list [data-event-id]'), 2);
-      await page.locator('#emissions-more').click();
       await page.waitForFunction(() => document.querySelectorAll('#emissions-list [data-event-id]').length === 3);
+      assert.equal(await count('#emissions-list [data-event-id]'), 3);
+      assert.equal(await page.locator('#emissions-more').isDisabled(), true);
+      const emissionsCall = (await calls()).findLast(call => /\/emissions(\?|$)/.test(call.url));
+      assert.match(emissionsCall.url, /limit=20/);
       const emissionsText = await page.locator('#emissions-list').innerText();
       assert.match(emissionsText, /params do not satisfy the target contract/);
       assert.ok(!emissionsText.includes('param_schema'), '页面文案不出现实现术语（原因码只在 API/标题里）');
@@ -408,7 +410,7 @@ export async function observability(d, mode) {
       assert.equal(download.suggestedFilename(), 'report.md');
       const data = await readFile(await download.path());
       assert.equal(createHash('sha256').update(data).digest('hex'), href.split('/').at(-1));
-      check('Actual emissions continue pagination and managed artifact download hash, env names only');
+      check('Actual emissions first page shows all 3 at 20 per page and managed artifact download hash, env names only');
       await shot('emissions-env-managed-artifact');
       await goto('task', 'namespace=default&id=tsk_mock_4');
       await page.locator('#task-result a').click();
@@ -421,7 +423,7 @@ export async function observability(d, mode) {
      *   · 在跑任务：真实 lease（leaseExpiresAt/attempt 都是产品写的行）；
      *     日志档案由执行它的节点回答 logs_request（truncated=true）；
      *   · pending 任务：真取消 → cancelled 终态（不乐观上屏）；
-     *   · 成功任务：3 条真实 emission（2 条建子任务 + 1 条 param_schema 剪枝，分页 2+1）
+     *   · 成功任务：3 条真实 emission（2 条建子任务 + 1 条 param_schema 剪枝，每页 20 首屏全部展示）
      *     + 一条**真实上传**的产物（下载字节的 sha256 就是路径里的 sha256）；
      *   · 产物副本被保留期清掉的任务：下载必须 410 artifact_expired。 */
     const runningTask = d.fx('runningTask');
@@ -473,12 +475,14 @@ export async function observability(d, mode) {
     await page.waitForFunction(() => document.querySelector('#task-phase').dataset.phase === 'abandoned');
     assert.equal((await d.api('/v1/namespaces/default/tasks/' + runningTask)).body.status.phase, 'abandoned');
     check('Actual running-task confirmed abandon terminal state, real unavailable log state');
-    // 成功任务：emission 分页 + 真实产物下载。
+    // 成功任务：emission 首屏 + 真实产物下载。
     const messageTask = d.fx('messageTask');
     await goto('task', 'namespace=default&id=' + messageTask);
-    assert.equal(await count('#emissions-list [data-event-id]'), 2);
-    await page.locator('#emissions-more').click();
     await page.waitForFunction(() => document.querySelectorAll('#emissions-list [data-event-id]').length === 3);
+    assert.equal(await count('#emissions-list [data-event-id]'), 3);
+    assert.equal(await page.locator('#emissions-more').isDisabled(), true);
+    const firstEmissionsCall = (await calls()).findLast(call => /\/emissions(\?|$)/.test(call.url));
+    assert.match(firstEmissionsCall.url, /limit=20/);
     const pagedEmissionsText = await page.locator('#emissions-list').innerText();
     assert.match(pagedEmissionsText, /params do not satisfy the target contract/);
     assert.ok(!pagedEmissionsText.includes('param_schema'), '页面文案不出现实现术语（原因码只在 API/标题里）');
@@ -501,7 +505,7 @@ export async function observability(d, mode) {
     assert.equal(download.suggestedFilename(), 'report.md');
     const data = await readFile(await download.path());
     assert.equal(createHash('sha256').update(data).digest('hex'), href.split('/').at(-1));
-    check('Actual emissions continue pagination and managed artifact download hash, env names only');
+    check('Actual emissions first page shows all 3 at 20 per page and managed artifact download hash, env names only');
     await shot('emissions-env-managed-artifact');
     // 产物与日志档案被保留期清掉：元数据在、副本不在 → 410 artifact_expired；跑过的任务档案不在 → 410 no_local_archive。
     await goto('task', 'namespace=default&id=' + d.fx('expiredTask'));

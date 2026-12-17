@@ -453,7 +453,7 @@ async function chainScenario(server, fixtures) {
 
 // messageScenario 造“任务详情页”的全部真实事实：
 //
-//   1. 成功任务：2 条下游 emit + 1 条被剪枝的 emit（共 3 条 emission，分页 2+1）
+//   1. 成功任务：2 条下游 emit + 1 条被剪枝的 emit（共 3 条 emission，每页 20 首屏全部展示）
 //      + 一条**真实上传**的产物（下载字节的 sha256 就是路径里的 sha256）
 //   2. 在跑任务：持有真实 lease（页面显示真 leaseExpiresAt/attempt），日志档案由
 //      节点回答 logs_request（truncated=true）
