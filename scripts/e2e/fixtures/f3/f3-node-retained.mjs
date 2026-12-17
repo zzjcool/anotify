@@ -452,6 +452,9 @@ export async function nodeRetained(d,mode){
     assert.match(await page.locator('#node-slots').innerText(), /Unknown/i);
     }
     if(d.mock){
+    await page.evaluate(() => { MockApi.state.nodes.find(n => n.name === 'anode-1').facts.agentVersion = '1.4.9'; });
+    await page.locator('#node-refresh').click();
+    await page.waitForFunction(() => !document.getElementById('node-upgrade').disabled);
     await page.evaluate(() => { MockApi.noAgentBinary(); });
     await acceptDialog(page, () => page.locator('#node-upgrade').click()); await actionStateIs('upgrade_no_binary');
     await page.evaluate(() => { MockApi.noAgentBinary(false); MockApi.failUpgrade('checksum_mismatch'); });
