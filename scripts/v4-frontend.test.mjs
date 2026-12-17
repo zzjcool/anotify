@@ -13607,14 +13607,16 @@ async function bootSecurityPage1270(opts = {}) {
 		passkeys: opts.passkeys || [],
 		pwd: opts.pwd || { hasPassword: true, updatedAt: 1700000000, bootstrapOnly: false },
 		recovery: opts.recovery || { unusedCount: 4, hasCodes: true },
-		failPwd: false,
-		failPasskeys: false,
+		failPwd: !!opts.failPwd,
+		failPasskeys: !!opts.failPasskeys,
 	};
 	const dom = securityPageDom();
 	const { A, ctx, sandbox } = loadAnotify({ document: dom.doc });
 	sandbox.URLSearchParams = URLSearchParams;
 	sandbox.URL = URL;
 	let refresh = null;
+	let releaseGate = null;
+	const gate = opts.deferPasskeys ? new Promise((resolve) => { releaseGate = resolve; }) : null;
 	A.mountLayout = () => {};
 	A.mountPullRefresh = (fn) => { refresh = fn; };
 	A.toast = () => {};
@@ -13627,7 +13629,17 @@ async function bootSecurityPage1270(opts = {}) {
 			state.passkeys = state.passkeys.filter((x) => x.id !== id);
 			return {};
 		}
+		if (p.includes("/auth/passkeys/register/options")) {
+			return { publicKey: { challenge: "AQID", user: { id: "AQID" } } };
+		}
+		if (p.includes("/auth/passkeys/register")) {
+			const raw = p.split("name=")[1] || "";
+			const name = decodeURIComponent(raw);
+			state.passkeys = [...state.passkeys, { id: "pk-" + (state.passkeys.length + 1), name, type: "passkey" }];
+			return {};
+		}
 		if (p.includes("/auth/passkeys")) {
+			if (gate) await gate;
 			if (state.failPasskeys) throw Object.assign(new Error("boom"), { status: 500 });
 			return { passkeys: state.passkeys };
 		}
@@ -13646,8 +13658,9 @@ async function bootSecurityPage1270(opts = {}) {
 	const settle = async () => { for (let i = 0; i < 8; i++) await new Promise(setImmediate); };
 	await settle();
 	return {
-		dom, A, state, settle, source,
+		dom, A, ctx, sandbox, state, settle, source,
 		refresh: async () => { await refresh(); await settle(); },
+		releasePasskeys: async () => { if (releaseGate) releaseGate(); await settle(); },
 		removeBtn: () => dom.byId.get("password-remove-btn"),
 		removeHint: () => dom.byId.get("password-remove-hint"),
 	};
@@ -13670,7 +13683,7 @@ test("#1270 security 页：恢复码规则默认不展示，Passkey 行不再挂
 	assert.equal(page.removeHint().classList.contains("hidden"), true);
 });
 
-test("#1270 security 页：锁定态只用平实文案，状态读取失败会清掉旧锁定态", async () => {
+test("#1270 security 页：锁定态只用平实文案，状态读取失败保持锁定禁用与说明", async () => {
 	const page = await bootSecurityPage1270({
 		passkeys: [],
 		pwd: { hasPassword: true, updatedAt: 1700000000, bootstrapOnly: true },
@@ -13682,14 +13695,90 @@ test("#1270 security 页：锁定态只用平实文案，状态读取失败会�
 	for (const id of ["passkey-add-btn", "enroll-entry-btn", "recovery-regen-btn"]) {
 		assert.equal(page.dom.byId.get(id).disabled, true, id + " 在锁定态被禁用");
 	}
+	const emptyAdd = () => b2Find(page.dom.byId.get("passkey-list"), (n) => n.getAttribute && n.getAttribute("id") === "passkey-add-empty")[0];
+	await page.refresh();
+	assert.ok(emptyAdd(), "空态添加按钮已渲染");
+	assert.equal(emptyAdd().hasAttribute("disabled"), true, "passkey-add-empty 在锁定态被禁用");
 	page.state.failPwd = true;
 	await page.refresh();
-	assert.equal(hint.classList.contains("hidden"), true, "状态读取失败后不保留上一轮锁定提示");
-	assert.equal(page.dom.byId.get("recovery-regen-btn").disabled, false, "状态读取失败后不残留旧锁定禁用");
+	assert.equal(hint.classList.contains("hidden"), false, "状态读取失败后保留上一轮锁定说明");
+	assert.match(hint.textContent, /不能重新生成恢复码/);
+	for (const id of ["passkey-add-btn", "enroll-entry-btn", "recovery-regen-btn"]) {
+		assert.equal(page.dom.byId.get(id).disabled, true, id + " 在状态读取失败后保持禁用");
+	}
+	assert.equal(emptyAdd().hasAttribute("disabled"), true, "状态读取失败后 passkey-add-empty 保持禁用");
 	page.state.failPwd = false;
 	await page.refresh();
 	assert.equal(hint.classList.contains("hidden"), false, "恢复成功后重新显示锁定提示");
 	assert.equal(page.dom.byId.get("recovery-regen-btn").disabled, true);
+});
+
+test("#1270 security 页：bootstrapOnly 纯密码账号不显示矛盾的「先添加 Passkey」移除指引", async () => {
+	const page = await bootSecurityPage1270({
+		passkeys: [],
+		pwd: { hasPassword: true, updatedAt: 1700000000, bootstrapOnly: true },
+	});
+	const hint = page.dom.byId.get("recovery-stepup-hint");
+	assert.match(hint.textContent, /不能重新生成恢复码/);
+	assert.equal(page.dom.byId.get("passkey-add-btn").disabled, true);
+	assert.equal(page.removeBtn().classList.contains("hidden"), true, "bootstrapOnly 无 Passkey 时隐藏移除密码入口");
+	assert.equal(page.removeBtn().disabled, true);
+	assert.equal(page.removeHint().classList.contains("hidden"), true);
+	assert.doesNotMatch(page.removeHint().textContent || "", /先添加 Passkey/);
+});
+
+test("#1270 security 页：Passkey 首轮结果落地前不显示「先添加 Passkey」判定", async () => {
+	const page = await bootSecurityPage1270({ passkeys: [], deferPasskeys: true });
+	assert.equal(page.removeBtn().classList.contains("hidden"), true, "Passkey 尚未返回时不展示移除入口");
+	assert.equal(page.removeHint().classList.contains("hidden"), true);
+	assert.doesNotMatch(page.removeHint().textContent || "", /先添加 Passkey/);
+	await page.releasePasskeys();
+	assert.equal(page.removeBtn().classList.contains("hidden"), false);
+	assert.equal(page.removeBtn().disabled, true);
+	assert.match(page.removeHint().textContent, /先添加 Passkey 才能移除密码/);
+});
+
+test("#1270 security 页：Passkey 加载失败禁用移除密码并提示离线，恢复后重算", async () => {
+	const page = await bootSecurityPage1270({
+		passkeys: [{ id: "pk-a", name: "Key A", type: "passkey" }],
+		failPasskeys: true,
+	});
+	assert.equal(page.removeBtn().classList.contains("hidden"), false);
+	assert.equal(page.removeBtn().disabled, true, "Passkey 加载失败时禁用移除密码");
+	assert.equal(page.removeHint().classList.contains("hidden"), false);
+	assert.match(page.removeHint().textContent, /连不上服务端/);
+	assert.equal(page.removeBtn().title, page.removeHint().textContent);
+	page.state.failPasskeys = false;
+	await page.refresh();
+	assert.equal(page.removeBtn().disabled, false, "Passkey 恢复后重新计算为可移除");
+	assert.equal(page.removeHint().classList.contains("hidden"), true);
+});
+
+test("#1270 security 页：新增 Passkey 后移除密码从禁用恢复可用", async () => {
+	const page = await bootSecurityPage1270({ passkeys: [] });
+	assert.equal(page.removeBtn().disabled, true);
+	assert.match(page.removeHint().textContent, /先添加 Passkey 才能移除密码/);
+	page.sandbox.atob = (s) => Buffer.from(s, "base64").toString("binary");
+	page.sandbox.btoa = (s) => Buffer.from(s, "binary").toString("base64");
+	page.sandbox.PublicKeyCredential = function () {};
+	page.sandbox.navigator.credentials = {
+		create: async () => ({
+			id: "cred-new",
+			rawId: new Uint8Array([1, 2, 3]).buffer,
+			type: "public-key",
+			response: {
+				clientDataJSON: new Uint8Array([1, 2, 3]).buffer,
+				attestationObject: new Uint8Array([1, 2, 3]).buffer,
+			},
+		}),
+	};
+	const answers = ["New Key", "Password123"];
+	page.A.promptInput = async () => answers.shift();
+	await vm.runInContext("addPasskey()", page.ctx);
+	await page.settle();
+	assert.equal(page.state.passkeys.length, 1, "注册请求把新 Passkey 写入服务端状态");
+	assert.equal(page.removeBtn().disabled, false, "新增 Passkey 后移除密码恢复可用");
+	assert.equal(page.removeHint().classList.contains("hidden"), true);
 });
 
 test("#1270 security 页：无 Passkey 时移除密码从入口就禁用并给行内说明，删光 Passkey 后同步", async () => {

@@ -1245,6 +1245,8 @@
   const SESSION_BUSY = new Set();
   let SESSION_BULK_BUSY = false;
   let loadFailed = { passkeys: false, sessions: false };
+  let passkeysReady = false;
+  let stepUpLocked = false;
 
   const fmt = window.Anotify.fmt; // 展示层唯一时间实现；模型里存原始时间
 
@@ -1378,6 +1380,7 @@
   async function loadPasskeys() {
     const { data, error } = await loadJson(API + "/auth/passkeys?limit=" + LIST_LIMIT);
     loadError.passkeys = error;
+    passkeysReady = true;
     if (data) {
       PASSKEYS = (data.passkeys || data || []).map((p, i) => ({
         id: p.id || String(i),
@@ -1473,7 +1476,6 @@
     if (PASSKEYS.length === 0) {
       // 空态落在 #passkey-list **内部**（ux_regression #22 读它的 innerText）。
       // #1127：空态自带主按钮（与页头同一个 addPasskey）。
-      const stepUpLocked = !!(PWD && PWD.bootstrapOnly);
       const stepUpReason =
         document.getElementById("recovery-stepup-hint")?.textContent || "";
       const box = el("div", { class: "empty sec-empty" });
@@ -1651,7 +1653,7 @@
 
   async function addPasskey() {
     // 已标记的零因子账号补建 Passkey 必然 403（#890）：先给解释，不把按钮的点击变成一条无出路的报错。
-    if (PWD && PWD.bootstrapOnly) {
+    if (stepUpLocked || (PWD && PWD.bootstrapOnly)) {
       toast(
         t(
           "security.recovery.stepup_requirement_bootstrapped",
@@ -2044,17 +2046,17 @@
 
   function renderStepUpRequirement() {
     const el = document.getElementById("recovery-stepup-hint");
-    const locked = !!(PWD && PWD.bootstrapOnly);
+    if (!el || PWD === null) return;
+    const locked = !!PWD.bootstrapOnly;
+    stepUpLocked = locked;
     const msg = locked
       ? t(
           "security.recovery.stepup_requirement_bootstrapped",
           "此账号目前不能重新生成恢复码、添加 Passkey 或授权新设备。请妥善保存现有恢复码。",
         )
       : "";
-    if (el) {
-      el.textContent = msg;
-      el.classList.toggle("hidden", !msg);
-    }
+    el.textContent = msg;
+    el.classList.toggle("hidden", !msg);
     for (const id of [
       "passkey-add-btn",
       "passkey-add-empty",
@@ -2223,7 +2225,7 @@
       );
     } finally {
       if (btn) {
-        btn.disabled = !!(PWD && PWD.bootstrapOnly);
+        btn.disabled = stepUpLocked;
         btn.textContent = prev || t("security.recovery.regenerate", "重新生成");
       }
     }
@@ -2272,7 +2274,12 @@
     const removeBtn = document.getElementById("password-remove-btn");
     const hint = document.getElementById("password-remove-hint");
     if (!removeBtn) return;
-    if (!PWD || !PWD.hasPassword) {
+    if (
+      !PWD ||
+      !PWD.hasPassword ||
+      !passkeysReady ||
+      (PWD.bootstrapOnly && !loadFailed.passkeys && PASSKEYS.length === 0)
+    ) {
       removeBtn.classList.add("hidden");
       removeBtn.disabled = true;
       removeBtn.removeAttribute("title");
