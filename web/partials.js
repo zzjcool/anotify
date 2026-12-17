@@ -144,6 +144,7 @@
 			"M14 9v6",
 		],
 		api: ["M16 18l6-6-6-6", "M8 6l-6 6 6 6"],
+		search: ["M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z", "m21 21-4.3-4.3"],
 		security: ["M3 11h18v11H3z", "M7 11V7a5 5 0 0 1 10 0v4"],
 		home: ["M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"],
 		sources: ["M13 2L3 14h8l-1 8 10-12h-8z"],
@@ -1958,6 +1959,24 @@
 		else if (typeof mobileMQ.addListener === "function")
 			mobileMQ.addListener(syncDrawerRole);
 
+		const paletteLabel = t("palette.shortcut.palette", "打开命令面板");
+		const paletteBtn = el(
+			"button",
+			{
+				id: "palette-open",
+				type: "button",
+				class: "app-icon-btn",
+				"aria-label": paletteLabel,
+				"aria-keyshortcuts": "Meta+K Control+K",
+				title: paletteLabel + " (⌘K / Ctrl K)",
+				onclick: () => {
+					if (window.AnotifyPalette && typeof window.AnotifyPalette.open === "function")
+						window.AnotifyPalette.open();
+				},
+			},
+			icon(ICONS.search, "h-5 w-5"),
+		);
+
 		/* 主题三态按钮：图标/文案由 paintThemeToggle 画（依赖当前 mode，不是 resolved） */
 		const themeBtn = el("button", {
 			id: "theme-toggle",
@@ -2103,6 +2122,7 @@
 			el(
 				"div",
 				{ class: "relative flex items-center gap-2" },
+				paletteBtn,
 				themeBtn,
 				bellBtn,
 				avatarBtn,

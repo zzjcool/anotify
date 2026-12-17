@@ -6,7 +6,7 @@
 	const SEARCH_SELECTOR = 'input[type="search"], [data-palette-search]';
 	const REFRESH_SELECTOR = "[data-palette-refresh]";
 	const CREATE_SELECTOR = "[data-palette-create]";
-	const IDENTITY_KEYS = ["id", "traceUID", "name", "namespace"];
+	const IDENTITY_KEYS = ["release", "id", "traceUID", "name", "namespace"];
 	const HELP_ROWS = [
 		{ keys: "⌘K / Ctrl K", text: t("palette.shortcut.palette", "打开命令面板") },
 		{ keys: "/", text: t("palette.shortcut.search", "聚焦本页搜索") },
