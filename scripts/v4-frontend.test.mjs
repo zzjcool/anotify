@@ -14047,6 +14047,41 @@ test("#1057 palette: ⌘K 打开面板、Esc/关闭归还焦点，输入框内�
 	run.P.closeHelp();
 });
 
+test("#1287 palette: release 页复制当前标识取安装 release，不再取预案 id", () => {
+	const run = loadPalette({ pathname: "/release.html", search: "?namespace=default&id=pb_probe&release=rel_probe" });
+	const copy = run.P.commands().find((cmd) => cmd.id === "page:copy");
+	assert.ok(copy, "release 页应出现复制当前标识命令");
+	assert.equal(copy.value, "rel_probe", "复制的值必须是当前安装而不是预案名");
+	assert.equal(copy.hint, "rel_probe", "命令提示里展示的也必须是当前安装");
+});
+
+test("#1287 顶栏命令面板入口：移动端保留，点击打开命令面板，提示快捷键", async () => {
+	const h = await layoutHarness();
+	try {
+		h.run.A.mountLayout({ active: "index", title: "总览" });
+		const btn = h.ids.get("palette-open");
+		assert.ok(btn, "顶栏必须有命令面板入口按钮");
+		assert.equal(btn.tagName, "BUTTON", "入口必须是真的按钮");
+		const cls = String(btn.className || "").split(/\s+/);
+		assert.ok(cls.includes("app-icon-btn"), "入口复用顶栏图标按钮样式");
+		assert.equal(cls.includes("hidden") || cls.includes("lg:hidden"), false, "移动端也必须保留入口");
+		assert.equal(btn.style.display, undefined, "入口不能被内联 display:none 藏掉");
+		const label = String(btn.getAttribute("aria-label") || "").trim();
+		assert.ok(label, "入口必须有 aria-label");
+		assert.match(String(btn.getAttribute("title") || ""), /⌘K \/ Ctrl K/, "标题提示快捷键");
+		assert.equal(btn.getAttribute("aria-keyshortcuts"), "Meta+K Control+K");
+		vm.runInContext(PALETTE_SRC, h.run.ctx, { filename: "web/palette.js" });
+		const backdrop = () => h.doc.body.children.find((n) => n && n.getAttribute && n.getAttribute("id") === "anotify-palette");
+		assert.equal(backdrop(), undefined, "点击前面板是懒建的");
+		btn.click();
+		const panel = backdrop();
+		assert.ok(panel, "点击入口后命令面板挂进 DOM");
+		assert.equal(panel.classList.contains("hidden"), false, "点击入口后面板打开");
+	} finally {
+		for (const id of h.timers) clearInterval(id);
+	}
+});
+
 test("#1057 palette: / 聚焦当前页搜索，Esc 先清空再把焦点还回去", () => {
 	const run = loadPalette({ pathname: "/sources.html" });
 	const { doc } = run.dom;
@@ -14098,6 +14133,8 @@ test("#1057 palette: 命令集来自侧栏 NAV + 本页动作，过滤与标识�
 	const copy = all.find((cmd) => cmd.value);
 	assert.equal(copy.value, "node-a", "复制当前标识取 URL 上的标识（id 优先）");
 	assert.equal(run.P.identityOf("?namespace=prod&name=src-a"), "src-a", "name 先于 namespace");
+	assert.equal(run.P.identityOf("?namespace=default&id=pb_probe&release=rel_probe"), "rel_probe", "release 页的当前标识是安装，不是预案名");
+	assert.equal(run.P.identityOf("?namespace=default&id=pb_probe&release="), "pb_probe", "release 为空时回落到预案 id");
 	assert.equal(run.P.identityOf(""), "", "没有参数就没有可复制的标识");
 	assert.deepEqual({ ...run.P.paramsOf("?a=1&b=x%20y&a=9") }, { a: "1", b: "x y" }, "参数解析不进原型、首个值生效");
 
