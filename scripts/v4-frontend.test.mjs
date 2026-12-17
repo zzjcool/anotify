@@ -2800,11 +2800,11 @@ test("#1109 capabilities 列表：首屏载入后回滚一次，?name= 置顶时
 	const pinned = await boot("?namespace=default&name=fixer", 640);
 	await new Promise((r) => setTimeout(r, 10));
 	assert.equal(
-		b2Find(pinned.get("caps-list"), (n) => n.getAttribute && n.getAttribute("data-target") === "1").length,
-		1,
-		"置顶行仍在（跳过回滚不等于跳过置顶）",
+		pinned.sandbox.location.href,
+		"capability.html?namespace=default&name=fixer",
+		"#1294：?name= 直接打开能力详情，不再停在列表置顶",
 	);
-	assert.deepEqual(plain(pinned.moves), [], "#1109：带 ?name= 时置顶定位优先，不和恢复滚动冲突");
+	assert.deepEqual(plain(pinned.moves), [], "#1294：深链跳详情不触发列表滚动恢复");
 });
 
 test("#1058 listBackHref：记忆条目带 scrollY 也照旧取 url（hash 由调用侧拼）", () => {
@@ -6647,32 +6647,21 @@ test('#1293 首条事件：首页、接入文档与复制 prompt 统一为五步
   }
 });
 
-test('#1063 capabilities: 空态带命名空间名、?name= 置顶高亮并预填搜索', async () => {
+test('#1063 capabilities: 空态带命名空间名、?name= 直接打开能力详情', async () => {
   const caps = await b2Page('capabilities', '?namespace=default&name=fixer');
-  assert.equal(caps.get('caps-search').value, 'fixer', '?name= 必须预填搜索框');
-  const target = () => b2Find(caps.get('caps-list'), n => n.getAttribute && n.getAttribute('data-cap') === 'fixer')[0];
-  assert.ok(target(), '命中的能力必须在列表里');
-  assert.equal(target().getAttribute('data-target'), '1', '命中行必须被标记（高亮）');
-  assert.match(String(target().className), /is-target/);
-  const shown = b2Find(caps.get('caps-list'), n => n.getAttribute && n.getAttribute('data-cap')).map(n => n.getAttribute('data-cap'));
-  assert.equal(shown[0], 'fixer', '命中行必须置顶（不是只靠搜索过滤）');
+  assert.equal(caps.sandbox.location.href, 'capability.html?namespace=default&name=fixer', '?name= 必须按同一跳转契约打开能力详情');
+  const scoped = await b2Page('capabilities', '?name=fixer', ({ sandbox }) => {
+    sandbox.localStorage.setItem('anotify.scope', JSON.stringify({ namespace: 'default' }));
+  });
+  assert.equal(scoped.sandbox.location.href, 'capability.html?namespace=default&name=fixer', '缺 namespace 时带回持久化范围，深链不丢命名空间');
+  const missing = await b2Page('capabilities', '?namespace=default&name=no-such-cap-zz');
+  assert.equal(missing.sandbox.location.href, 'capability.html?namespace=default&name=no-such-cap-zz', '不存在的能力也走详情页的找不到态');
 
   const emptied = await b2Page('capabilities', '?namespace=default', ({ Mock }) => {
     Mock.state.capabilities = Mock.state.capabilities.filter(c => c.ns !== 'default');
   });
   assert.match(b2Text(emptied.get('caps-empty-text')), /default/, '空态必须写出是哪个命名空间');
   assert.equal(b2Text(emptied.get('caps-empty-text')).includes('这个命名空间'), false, '空态不得只说「这个命名空间」');
-
-  const missing = await b2Page('capabilities', '?namespace=default&name=no-such-cap-zz', run => {
-    const get = run.sandbox.document.getElementById;
-    run.sandbox.document.getElementById = id => {
-      const node = get(id);
-      if (id === 'cap-no-match-tpl' && !node.content) node.content = { cloneNode: () => fakeNode('span') };
-      return node;
-    };
-  });
-  assert.match(b2Text(missing.get('caps-list')), /no-such-cap-zz/, '链到不存在的能力要说出是哪个名字');
-  assert.match(b2Text(missing.get('caps-list')), /default/, '…以及是哪个命名空间');
 });
 
 test('#1143 capabilities: 截断时计数带 +，即使同名多版本被归并成更少的行', async () => {
@@ -9729,6 +9718,198 @@ test("#1285 playbook drawer shows render/dry results and errors inside the drawe
   assert.equal(b2Text(page.get('pb-drawer-receipt')).trim(), '', 'stale drawer receipt is cleared after failure');
   assert.ok(b2Find(page.get('pb-drawer-action-state'), n => n && n.getAttribute && n.getAttribute('data-raw-content') != null).length >= 1, 'new failure lands in the drawer');
   assert.equal(page.get('btn-render').disabled, false, 'render button is re-enabled after failure');
+});
+
+test("#1294 playbook receipt/deploy-all: 回执与详情都给部署全部按钮，顺序部署逐能力反馈、失败可重试", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const deployCalls = [];
+  let failFixer = true;
+  const page = await b2Page("playbook", "?namespace=default&id=project-chain", async run => {
+    await pbCreate(run.req);
+    run.sandbox.AnotifyI18n = zh;
+    const inner = run.A.api;
+    run.A.api = async (url, opts) => {
+      const u = String(url);
+      const m = /\/capabilities\/([^/]+)\/deploy$/.exec(u);
+      if (m) {
+        const name = decodeURIComponent(m[1]);
+        deployCalls.push({ name, body: opts && opts.body ? JSON.parse(opts.body) : null });
+        if (name === "a-fixer" && failFixer) {
+          failFixer = false;
+          throw new Error("boom-fixer");
+        }
+      }
+      return inner(url, opts);
+    };
+  });
+  page.get("pb-values-json").value = JSON.stringify({ project: "a" });
+  await page.get("pb-use-json").fire("click");
+  await page.get("btn-install").fire("click");
+  await page.settle();
+  assert.equal(deployCalls.length, 0, "安装不自动部署");
+  const detailBtn = b2Find(page.get("pb-next"), n => n.getAttribute && n.getAttribute("data-pb-deploy-all") != null)[0];
+  assert.ok(detailBtn, "详情必须提供部署全部按钮");
+  assert.match(b2Text(detailBtn), /部署全部 2 个能力/);
+
+  const receipt = page.get("pb-receipt");
+  const receiptBtn = b2Find(receipt, n => n.getAttribute && n.getAttribute("data-pb-deploy-all") != null)[0];
+  assert.ok(receiptBtn, "安装回执必须提供部署全部按钮");
+  assert.match(b2Text(receiptBtn), /部署全部 2 个能力/);
+  const hrefOf = n => String(n.href || n.getAttribute("href") || "");
+  const capLinks = b2Find(receipt, n => n.tagName === "A" && /^capabilities\.html\?namespace=default&name=a-/.test(hrefOf(n)));
+  assert.equal(capLinks.length, 2, "回执里的能力链接必须带 ?name= 直达能力");
+  const receiptAnchors = b2Find(receipt, n => n.tagName === "A");
+  assert.equal(hrefOf(receiptAnchors.at(-1)), "capabilities.html?namespace=default", "回执保留人工部署入口（e2e 契约）");
+
+  await receiptBtn.fire("click");
+  await page.settle();
+  await page.settle();
+  assert.deepEqual(deployCalls.map(c => c.name), ["a-review", "a-fixer"], "按顺序逐个部署能力");
+  assert.ok(deployCalls.every(c => c.body && Object.keys(c.body).length === 0), "默认 latest + 全部候选：不传 version/nodes");
+  let rows = b2Find(receipt, n => n.dataset && n.dataset.deployCap);
+  assert.equal(rows.length, 2, "逐能力展示部署反馈");
+  assert.equal(rows.find(r => r.dataset.deployCap === "a-review").dataset.deployState, "ok");
+  assert.equal(rows.find(r => r.dataset.deployCap === "a-fixer").dataset.deployState, "failed");
+  const retry = b2Find(receipt, n => n.getAttribute && n.getAttribute("data-pb-deploy-retry") != null)[0];
+  assert.ok(retry, "失败后必须提供重试入口");
+  assert.equal(receiptBtn.disabled, false, "失败路径必须收掉 busy，按钮可再点");
+  assert.match(b2Text(receiptBtn), /部署全部 2 个能力/);
+
+  await retry.fire("click");
+  await page.settle();
+  await page.settle();
+  assert.deepEqual(deployCalls.map(c => c.name), ["a-review", "a-fixer", "a-fixer"], "重试只重跑失败的能力");
+  rows = b2Find(receipt, n => n.dataset && n.dataset.deployCap);
+  assert.ok(rows.every(r => r.dataset.deployState === "ok"), "重试成功后逐能力状态都收敛");
+  assert.equal(b2Find(receipt, n => n.getAttribute && n.getAttribute("data-pb-deploy-retry") != null).length, 0, "全部成功后重试入口消失");
+  assert.ok(page.Mock.state.deployments.some(d => d.ns === "default" && d.capability === "a-review"), "部署事实落到节点");
+  assert.ok(page.Mock.state.deployments.some(d => d.ns === "default" && d.capability === "a-fixer"));
+  const nextBox = b2Find(page.get("pb-next"), n => n.dataset && n.dataset.pbNext === "deployed")[0];
+  assert.ok(nextBox, "部署完成后详情的下一步切到已部署动作");
+  assert.equal(b2Find(page.get("pb-next"), n => n.dataset && n.dataset.pbNext === "deploy").length, 0, "部署完成后未部署分支消失");
+  const actions = b2Find(nextBox, n => n.tagName === "A").map(n => b2Text(n).trim());
+  assert.ok(actions.includes("试跑") && actions.includes("创建触发源") && actions.includes("查看链路"), "已部署后给试跑 / 创建触发源 / 查看链路");
+});
+
+test("#1294 playbook detail deploy-all: 详情按钮直接顺序部署全部能力并解锁下一步", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const deployCalls = [];
+  const page = await b2Page("playbook", "?namespace=default&id=project-chain", async run => {
+    await pbCreate(run.req);
+    assert.equal((await pbAction(run.req, "install")).status, 200);
+    run.sandbox.AnotifyI18n = zh;
+    const inner = run.A.api;
+    run.A.api = async (url, opts) => {
+      const m = /\/capabilities\/([^/]+)\/deploy$/.exec(String(url));
+      if (m) deployCalls.push(decodeURIComponent(m[1]));
+      return inner(url, opts);
+    };
+  });
+  const btn = b2Find(page.get("pb-next"), n => n.getAttribute && n.getAttribute("data-pb-deploy-all") != null)[0];
+  assert.ok(btn, "详情必须给部署全部按钮");
+  await btn.fire("click");
+  await page.settle();
+  await page.settle();
+  assert.deepEqual(deployCalls, ["a-review", "a-fixer"], "详情按钮按顺序部署全部能力");
+  const currentBtn = b2Find(page.get("pb-next"), n => n.getAttribute && n.getAttribute("data-pb-deploy-all") != null)[0];
+  assert.ok(currentBtn);
+  assert.equal(currentBtn.disabled, false, "成功路径同样收掉 busy");
+  assert.equal(b2Find(page.get("pb-next"), n => n.dataset && n.dataset.pbNext === "deployed").length, 1, "部署成功后下一步动作出现");
+});
+
+test("#1294 playbook deploy-all: 未部署下一步、0 节点失败、刷新失败与重试清错", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const deployCalls = [];
+  let emptyReview = true;
+  let failFixer = true;
+  let failRefresh = false;
+  const page = await b2Page("playbook", "?namespace=default&id=project-chain", async run => {
+    await pbCreate(run.req);
+    assert.equal((await pbAction(run.req, "install")).status, 200);
+    run.sandbox.AnotifyI18n = zh;
+    const inner = run.A.api;
+    run.A.api = async (url, opts) => {
+      const u = String(url);
+      if (failRefresh && /\/playbooks\/project-chain$/.test(u) && (!opts || !opts.method || opts.method === "GET")) {
+        throw new Error("refresh-boom");
+      }
+      const m = /\/capabilities\/([^/]+)\/deploy$/.exec(u);
+      if (m) {
+        const name = decodeURIComponent(m[1]);
+        deployCalls.push(name);
+        if (name === "a-review" && emptyReview) {
+          emptyReview = false;
+          return { deployed: [], version: 1 };
+        }
+        if (name === "a-fixer" && failFixer) {
+          failFixer = false;
+          throw new Error("boom-fixer");
+        }
+      }
+      return inner(url, opts);
+    };
+  });
+  const deployBranch = () => b2Find(page.get("pb-next"), n => n.dataset && n.dataset.pbNext === "deploy")[0];
+  assert.ok(deployBranch(), "未部署时下一步给出 deploy 分支");
+  assert.match(b2Text(deployBranch()), /尚未部署/);
+  assert.equal(b2Find(page.get("pb-next"), n => n.dataset && n.dataset.pbNext === "deployed").length, 0, "未部署时不得提前给已部署动作");
+  failRefresh = true;
+  const btn = b2Find(page.get("pb-next"), n => n.getAttribute && n.getAttribute("data-pb-deploy-all") != null)[0];
+  await btn.fire("click");
+  await page.settle();
+  await page.settle();
+  assert.deepEqual(deployCalls, ["a-review", "a-fixer"], "0 节点失败后仍继续顺序部署下一个能力");
+  let rows = b2Find(page.get("pb-next"), n => n.dataset && n.dataset.deployCap);
+  const reviewRow = rows.find(r => r.dataset.deployCap === "a-review");
+  assert.equal(reviewRow.dataset.deployState, "failed", "空 deployed 响应判失败");
+  assert.match(b2Text(reviewRow), /没有可部署的节点（0 台）/);
+  assert.equal(rows.find(r => r.dataset.deployCap === "a-fixer").dataset.deployState, "failed", "部署异常判失败");
+  assert.match(b2Text(page.get("pb-next")), /部署结果已返回，但刷新详情失败：refresh-boom/);
+  const retry = b2Find(page.get("pb-next"), n => n.getAttribute && n.getAttribute("data-pb-deploy-retry") != null)[0];
+  assert.ok(retry, "存在失败项时给重试入口");
+  failRefresh = false;
+  await retry.fire("click");
+  await page.settle();
+  await page.settle();
+  assert.deepEqual(deployCalls, ["a-review", "a-fixer", "a-review", "a-fixer"], "重试重跑全部失败项");
+  rows = b2Find(page.get("pb-next"), n => n.dataset && n.dataset.deployCap);
+  assert.ok(rows.every(r => r.dataset.deployState === "ok"), "重试成功逐能力收敛");
+  assert.equal(b2Text(page.get("pb-next")).includes("刷新详情失败"), false, "重试成功后上次刷新失败提示不得残留");
+  assert.equal(b2Find(page.get("pb-next"), n => n.getAttribute && n.getAttribute("data-pb-deploy-retry") != null).length, 0);
+  assert.equal(b2Find(page.get("pb-next"), n => n.dataset && n.dataset.pbNext === "deployed").length, 1, "部署成功后切到已部署下一步");
+  assert.equal(deployBranch(), undefined, "部署后未部署分支消失");
+});
+
+test("#1294 playbook dry-run receipt: 只给人工部署入口，不出现部署全部按钮或文案", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const page = await b2Page("playbook", "?namespace=default&id=project-chain", async run => {
+    await pbCreate(run.req);
+    run.sandbox.AnotifyI18n = zh;
+  });
+  page.get("pb-values-json").value = JSON.stringify({ project: "a" });
+  await page.get("pb-use-json").fire("click");
+  await page.get("btn-dry-run").fire("click");
+  await page.settle();
+  await page.settle();
+  const receipt = page.get("pb-receipt");
+  assert.equal(b2Find(receipt, n => n.getAttribute && n.getAttribute("data-pb-deploy-all") != null).length, 0, "试装回执没有部署全部按钮");
+  assert.match(b2Text(receipt), /请到能力页选版本与节点，人工部署/);
+  assert.equal(b2Text(receipt).includes("部署全部"), false, "试装回执的提示不得指向不存在的部署全部按钮");
+  const anchors = b2Find(receipt, n => n.tagName === "A");
+  const last = anchors.at(-1);
+  assert.equal(String(last.href || last.getAttribute("href") || ""), "capabilities.html?namespace=default", "试装回执保留人工部署入口");
 });
 
 test("#1289 local errors use a dedicated kind with no request id, retry or admin routing", () => {
