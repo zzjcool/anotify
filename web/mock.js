@@ -220,7 +220,7 @@
 		};
 	})();
 
-	for (const n of state.namespaces) state.nsConfig[n.name] = { rv: "ns-config-" + n.name, revision: "1" };
+	for (const n of state.namespaces) state.nsConfig[n.name] = { revision: "1" };
 
 	// ---------- 种子：节点（cluster-scoped）----------
 	//
@@ -3382,19 +3382,20 @@
 		return json({ items });
 	});
 	function namespaceConfig(name) {
-		const row = state.nsConfig[name] ||= { rv: "ns-config-" + name, revision: "1" };
-		return { metadata: { resourceVersion: row.rv }, vars: clone(state.nsVars[name] || {}), namespaceVarsRevision: row.revision };
+		const ns = nsRow(name);
+		const row = state.nsConfig[name] ||= { revision: "1" };
+		return { metadata: { resourceVersion: String(ns.rv) }, vars: clone(state.nsVars[name] || {}), namespaceVarsRevision: row.revision };
 	}
 	on("GET", /^\/v1\/namespaces\/([^/]+)\/config$/, ctx => {
 		const name = decodeURIComponent(ctx.m[1]); return nsMissing(name) || json(namespaceConfig(name));
 	});
 	on("PUT", /^\/v1\/namespaces\/([^/]+)\/config$/, ctx => {
 		const name = decodeURIComponent(ctx.m[1]); if (nsMissing(name)) return nsMissing(name);
-		namespaceConfig(name); const row = state.nsConfig[name];
-		const invalid = configFields(ctx.body, ["metadata", "vars"]) || checkCas(ctx.body, row) || validateNodeConfig(ctx.body);
+		const ns = nsRow(name); const row = state.nsConfig[name] ||= { revision: "1" };
+		const invalid = configFields(ctx.body, ["metadata", "vars"]) || checkCas(ctx.body, ns) || validateNodeConfig(ctx.body);
 		if (invalid) return invalid;
 		if (ctx.body.vars != null) state.nsVars[name] = clone(ctx.body.vars);
-		row.rv = nextRV(); if (row.rv === ctx.body.metadata.resourceVersion) row.rv = nextRV(); row.revision = String(Number(row.revision) + 1);
+		ns.rv = nextRV(); if (ns.rv === ctx.body.metadata.resourceVersion) ns.rv = nextRV(); row.revision = String(Number(row.revision) + 1);
 		return json(namespaceConfig(name));
 	});
 	/* Namespace 文档：`{yaml}` 全文。与真服务端同形状（apiVersion / kind / metadata / spec.vars）。 */
@@ -3412,11 +3413,11 @@
 	});
 	on("PUT", /^\/v1\/namespaces\/([^/]+)\/yaml$/, ctx => {
 		const name = decodeURIComponent(ctx.m[1]); const missing = nsMissing(name); if (missing) return missing;
-		const row = state.nsConfig[name] ||= { rv: "ns-config-" + name, revision: "1" };
-		const parsed = varsYAMLWrite(ctx, { kind: "Namespace", name, currentRV: () => row.rv });
+		const ns = nsRow(name); const row = state.nsConfig[name] ||= { revision: "1" };
+		const parsed = varsYAMLWrite(ctx, { kind: "Namespace", name, currentRV: () => ns.rv });
 		if (parsed.err) return parsed.err;
 		state.nsVars[name] = clone(parsed.vars);
-		row.rv = nextRV(); if (row.rv === ctx.body.metadata?.resourceVersion) row.rv = nextRV();
+		ns.rv = nextRV(); if (ns.rv === ctx.body.metadata?.resourceVersion) ns.rv = nextRV();
 		row.revision = String(Number(row.revision) + 1);
 		return json({ yaml: namespaceDocText(name) });
 	});

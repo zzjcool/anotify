@@ -102,6 +102,7 @@ test("renameBody：只提交 displayName，保留 slug 与 CAS 令牌并去空�
 		apiVersion: "anotify/v1",
 		kind: "Namespace",
 		metadata: { name: "team a", resourceVersion: "rv-7", displayName: "新名字" },
+		spec: {},
 	});
 	assert.equal(resource.metadata.displayName, "旧名字", "构造请求体不改输入资源");
 	assert.equal(plain(renameBody(resource, "   ")).metadata.displayName, "", "纯空白原样保留为空串，由页面/服务端拒绝");

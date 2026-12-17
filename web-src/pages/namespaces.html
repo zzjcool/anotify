@@ -92,7 +92,7 @@
     return Number.isInteger(n) ? String(n) : unk();
   };
   const nsPath = name => '/v1/namespaces/' + encodeURIComponent(name);
-  let NAMES = [], DELETE = null, RENAME = null, RENAME_SEQ = 0;
+  let NAMES = [], DELETE = null, RENAME = null, RENAME_SEQ = 0, RENAME_SESSION = 0;
   const scopeName = () => (A.readScope() || {}).namespace || '';
   /* displayName 是**用户数据**，不是界面文案：用 data-raw-content 标记成
      只能包文本的 SPAN —— i18n 矩阵据此豁免它（并仍禁止拿标记包 UI 容器）。 */
@@ -186,7 +186,7 @@
       refresh.disabled = false;
     }
   }
-  function closeRename() { A.closeModal($('ns-rename-modal')); RENAME = null; }
+  function closeRename() { A.closeModal($('ns-rename-modal')); RENAME = null; RENAME_SESSION = 0; }
   function showRenameError(e) {
     const box = $('ns-rename-error');
     box.hidden = false;
@@ -195,7 +195,7 @@
   }
   function openRename(resource) {
     RENAME = resource;
-    RENAME_SEQ++;
+    RENAME_SESSION = ++RENAME_SEQ;
     const name = resource.metadata.name;
     $('ns-rename-title').textContent = t('rename_title', { name });
     $('ns-rename-label').textContent = t('rename_label');
@@ -212,7 +212,7 @@
     if (!RENAME) return;
     const ok = $('ns-rename-ok');
     if (ok.disabled) return;
-    const resource = RENAME, name = resource.metadata.name;
+    const resource = RENAME, session = RENAME_SESSION, name = resource.metadata.name;
     const value = $('ns-rename-input').value.trim();
     const current = String(resource.metadata.displayName || '').trim();
     if (!value) {
@@ -232,12 +232,12 @@
         throw new Error(A.t('common.request_failed'));
       }
       NAMES = NAMES.map(item => ((item.metadata || {}).name === name ? updated : item));
-      if (RENAME === resource) closeRename();
+      if (RENAME === resource && RENAME_SESSION === session) closeRename();
       paint(NAMES);
       await reconcile();
       A.toast(t('renamed', { name: updated.metadata.displayName || value }));
     } catch (e) {
-      if (RENAME === resource) showRenameError(e);
+      if (RENAME === resource && RENAME_SESSION === session) showRenameError(e);
       else A.toast(NL.errorText(e, A.t), 'error');
     } finally {
       if (seq === RENAME_SEQ) {

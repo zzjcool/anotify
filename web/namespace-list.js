@@ -72,6 +72,7 @@
 				resourceVersion: meta.resourceVersion || '',
 				displayName: String(displayName == null ? '' : displayName).trim(),
 			},
+			spec: {},
 		};
 	}
 

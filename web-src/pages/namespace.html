@@ -129,7 +129,7 @@
   // scopeParam: 'name' —— 本页范围由 `?name=` 表达；顶栏切 ns 必须跳 `namespace.html?name=<新ns>`，否则顶栏显示 B、表单还在写 A（#455）。
   A.mountLayout({ active: 'namespaces', title: t('title'), scopeParam: 'name' });
   let selectedNamespace = new URLSearchParams(location.search).get('name') || '';
-  let nsConfig = null, nsOriginal = '', nsLoaded = '', nsResource = null, RENAME = null, RENAME_SEQ = 0;
+  let nsConfig = null, nsOriginal = '', nsLoaded = '', nsResource = null, RENAME = null, RENAME_SEQ = 0, RENAME_SESSION = 0;
   // 命名空间配置的「当前编辑器身份」：请求代号 + 真正加载进来的范围（与节点页同一套
   // ABA 判据：并发切 ns 不能让「最后返回的响应」决定显示，也不能拿当前选择拼保存路径）。
   let nsLoadSeq = 0, nsEditEpoch = 0;
@@ -169,6 +169,21 @@
     return value;
   }
 
+  function syncNamespaceToken(scope, resourceVersion) {
+    if (scope !== selectedNamespace) return;
+    if (nsConfig && nsLoaded === scope) {
+      nsConfig.metadata.resourceVersion = resourceVersion;
+      $('namespace-revisions').textContent = 'resourceVersion=' + resourceVersion + ' · namespaceVarsRevision=' + nsConfig.namespaceVarsRevision;
+    }
+    if (nsDocScope === scope && nsDocText) {
+      const res = YD.edit('Namespace', nsDocText, { metadata: { resourceVersion: resourceVersion } });
+      if (!res.problems.length) {
+        nsDocText = res.text;
+        $('namespace-yaml-text').textContent = res.text;
+      }
+    }
+  }
+
   /* #576：不存在的命名空间名不得进 h1 / document.title —— 以前 `?name=nope` 会把
      「nope」当成标题显示，读起来就像「这个 ns 存在，只是没数据」。 */
   let nsMissing = '';
@@ -184,7 +199,7 @@
     el.textContent = display;
     el.hidden = !display;
   }
-  function closeRename() { A.closeModal($('ns-rename-modal')); RENAME = null; }
+  function closeRename() { A.closeModal($('ns-rename-modal')); RENAME = null; RENAME_SESSION = 0; }
   function showRenameError(e) {
     const box = $('ns-rename-error');
     box.hidden = false;
@@ -194,7 +209,7 @@
   function openRename() {
     if (!nsResource) return;
     RENAME = nsResource;
-    RENAME_SEQ++;
+    RENAME_SESSION = ++RENAME_SEQ;
     const name = RENAME.metadata.name;
     $('ns-rename-title').textContent = t('rename_title', { name });
     $('ns-rename-label').textContent = t('rename_label');
@@ -211,7 +226,7 @@
     if (!RENAME) return;
     const ok = $('ns-rename-ok');
     if (ok.disabled) return;
-    const resource = RENAME, name = resource.metadata.name;
+    const resource = RENAME, session = RENAME_SESSION, name = resource.metadata.name;
     const value = $('ns-rename-input').value.trim();
     const current = String(resource.metadata.displayName || '').trim();
     if (!value) {
@@ -230,11 +245,15 @@
       if (!updated || !updated.metadata || updated.metadata.name !== name || typeof updated.metadata.resourceVersion !== 'string' || !updated.metadata.resourceVersion) {
         throw new Error(A.t('common.request_failed'));
       }
-      if (selectedNamespace === name) { nsResource = updated; paintDisplayName(); }
-      if (RENAME === resource) closeRename();
+      if (selectedNamespace === name) {
+        nsResource = updated; paintDisplayName();
+        syncNamespaceToken(name, updated.metadata.resourceVersion);
+        A.refreshNamespaceSwitcher();
+      }
+      if (RENAME === resource && RENAME_SESSION === session) closeRename();
       A.toast(t('renamed', { name: updated.metadata.displayName || value }));
     } catch (e) {
-      if (RENAME === resource) showRenameError(e);
+      if (RENAME === resource && RENAME_SESSION === session) showRenameError(e);
       else A.toast(NL.errorText(e, A.t), 'error');
     } finally {
       if (seq === RENAME_SEQ) {
@@ -287,6 +306,7 @@
       if (seq !== nsLoadSeq || scope !== selectedNamespace || editEpoch !== nsEditEpoch) return { ok: false, stale: true };
       if (!value.metadata?.resourceVersion || !value.vars || value.namespaceVarsRevision == null) throw new Error('Invalid namespace config wrapper');
       nsConfig = value; nsLoaded = scope; nsOriginal = JSON.stringify(value.vars, null, 2); $('namespace-vars').value = nsOriginal; $('namespace-vars').disabled = false;
+      if (nsResource && nsResource.metadata && nsResource.metadata.name === scope) nsResource.metadata.resourceVersion = value.metadata.resourceVersion;
       $('namespace-revisions').textContent = 'resourceVersion=' + value.metadata.resourceVersion + ' · namespaceVarsRevision=' + value.namespaceVarsRevision;
       msg('namespace-state', n('loaded')); $('namespace-save').disabled = false;
       return { ok: true };
