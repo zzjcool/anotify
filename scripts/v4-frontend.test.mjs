@@ -16047,7 +16047,8 @@ test("#1289 local playbook parse and validation errors render field hints instea
   );
   const assertHint = (host, pattern, label) => {
     assert.equal(host.children.length, 1, `${label} 只留一条提示`);
-    assert.equal(host.children[0].className, "field-hint", `${label} 走普通 field-hint`);
+    assert.equal(host.children[0].className, "field-error", `${label} 走字段级 field-error`);
+    assert.equal(host.children[0].getAttribute("role"), "alert", `${label} 提示带 role=alert`);
     const text = b2Text(host.children[0]);
     assert.match(text, pattern, label);
     assert.doesNotMatch(text, /载入失败|请求失败|请求 ID|管理员|<code>/, `${label} 不得复用服务端故障 UI 或显示 HTML 标签`);
@@ -16062,12 +16063,12 @@ test("#1289 local playbook parse and validation errors render field hints instea
   list.get("pb-upload-files").files = [{ name: "broken.json", text: async () => "{" }];
   await list.get("pb-upload-files").fire("change");
   await list.settle();
-  assertHint(list.get("pb-import-result"), /不是合法的 JSON/, "读取损坏 JSON 文件");
+  assertHint(list.get("pb-import-result"), /不是合法.*JSON/, "读取损坏 JSON 文件");
   list.get("pb-input-kind").value = "files";
   list.get("pb-input-files").value = "{";
   await list.get("pb-import-form").fire("submit");
   await list.settle();
-  assertHint(list.get("pb-import-result"), /不是合法的 JSON/, "提交时解析文件集 JSON");
+  assertHint(list.get("pb-import-result"), /不是合法.*JSON/, "提交时解析文件集 JSON");
   assert.equal(list.get("pb-create").disabled, false, "本地解析失败后保存按钮恢复可用");
 
   const detail = await b2Page("playbook", "?namespace=default&id=project-chain", async run => {
@@ -16078,14 +16079,14 @@ test("#1289 local playbook parse and validation errors render field hints instea
   importMap.files = [{ text: async () => "{" }];
   await importMap.fire("change", { target: importMap });
   await detail.settle();
-  assertHint(detail.get("pb-template-state"), /不是合法的 JSON/, "导入损坏的模板 JSON");
+  assertHint(detail.get("pb-template-state"), /不是合法.*JSON/, "导入损坏的模板 JSON");
   importMap.files = [{ text: async () => JSON.stringify({ "other.yaml": "x" }) }];
   await importMap.fire("change", { target: importMap });
   await detail.settle();
-  assertHint(detail.get("pb-template-state"), /缺少原始.*playbook\.yaml/, "导入 map 缺少 playbook.yaml");
+  assertHint(detail.get("pb-template-state"), /缺少 playbook\.yaml/, "导入 map 缺少 playbook.yaml");
   detail.get("pb-values-json").value = "{";
   await detail.get("pb-use-json").fire("click");
-  assertHint(detail.get("pb-schema-state"), /不是合法的 JSON/, "采用损坏的 values JSON");
+  assertHint(detail.get("pb-schema-state"), /不是合法.*JSON/, "采用损坏的 values JSON");
   detail.get("pb-values-json").value = "[]";
   await detail.get("pb-use-json").fire("click");
   assertHint(detail.get("pb-schema-state"), /values 必须是 JSON 对象/, "采用非对象 values JSON");
