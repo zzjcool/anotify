@@ -196,6 +196,46 @@
         flex: none;
         margin-top: 2px;
       }
+      .entry-cmd-lead {
+        font-size: 12px;
+        line-height: 1.6;
+        color: var(--muted);
+      }
+      .entry-cmd {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        margin-top: 8px;
+        padding: 8px 10px;
+        border: 1px solid var(--line);
+        border-radius: var(--r-sm);
+        background: var(--surface-2);
+      }
+      .entry-cmd-text {
+        flex: 1 1 auto;
+        min-width: 0;
+        font-size: 12px;
+        line-height: 1.6;
+        color: var(--text);
+        overflow-wrap: anywhere;
+        word-break: break-word;
+      }
+      .entry-cmd-copy {
+        flex: none;
+      }
+      .entry-step {
+        margin-top: 18px;
+        font-size: 12px;
+        font-weight: 500;
+        line-height: 1.6;
+        color: var(--muted);
+      }
+      .done-cmd {
+        width: 100%;
+        max-width: 36ch;
+        margin-top: 4px;
+        text-align: left;
+      }
 
       /* ---------- confirm 态：设备卡 / 身份条 / 权限勾选 ---------- */
       .device-row {
@@ -432,6 +472,23 @@
           </div>
 
           <div class="card state-card">
+            <p class="entry-cmd-lead">{{t "cliauth.entry.login_first"}}</p>
+            <div class="entry-cmd">
+              <code class="mono entry-cmd-text"
+                ><span id="entry-login-cmd"
+                  >{{t "index.quickstart.cmd_install"}}</span
+                ></code
+              >
+              <button
+                id="entry-login-copy"
+                type="button"
+                class="copy-btn entry-cmd-copy"
+                data-copy-text="{{t "index.quickstart.cmd_install"}}"
+              >
+                {{t "index.quickstart.copy"}}
+              </button>
+            </div>
+            <p class="entry-step">{{t "cliauth.entry.already_ran"}}</p>
             <input
               id="code-input"
               type="text"
@@ -680,6 +737,21 @@
               {{t "cliauth.done.expired_title"}}
             </h2>
             <p class="state-desc">{{t "cliauth.done.expired_desc"}}</p>
+            <div class="entry-cmd done-cmd">
+              <code class="mono entry-cmd-text"
+                ><span id="expired-login-cmd"
+                  >{{t "index.quickstart.cmd_install"}}</span
+                ></code
+              >
+              <button
+                id="expired-login-copy"
+                type="button"
+                class="copy-btn entry-cmd-copy"
+                data-copy-text="{{t "index.quickstart.cmd_install"}}"
+              >
+                {{t "index.quickstart.copy"}}
+              </button>
+            </div>
             <div class="state-actions">
               <button
                 type="button"
@@ -718,6 +790,21 @@
               {{t "cliauth.done.notfound_title"}}
             </h2>
             <p class="state-desc">{{t "cliauth.done.notfound_desc"}}</p>
+            <div class="entry-cmd done-cmd">
+              <code class="mono entry-cmd-text"
+                ><span id="notfound-login-cmd"
+                  >{{t "index.quickstart.cmd_install"}}</span
+                ></code
+              >
+              <button
+                id="notfound-login-copy"
+                type="button"
+                class="copy-btn entry-cmd-copy"
+                data-copy-text="{{t "index.quickstart.cmd_install"}}"
+              >
+                {{t "index.quickstart.copy"}}
+              </button>
+            </div>
             <div class="state-actions">
               <button
                 type="button"
@@ -814,6 +901,7 @@
         const api = A.api || (async () => { throw new Error("HTTP 0"); });
         const toast = A.toast || function () {};
         const loadMe = A.loadMe || (async () => null);
+        const copyText = typeof A.copyText === "function" ? A.copyText : function () {};
 
         /* ---------- 常量 ---------- */
         const API = "/v1";
@@ -850,6 +938,29 @@
           }
           const focusEl = document.querySelector("#" + target + " .state-title");
           if (focusEl) focusEl.focus({ preventScroll: true });
+        }
+
+        function fillLoginCommands() {
+          const canFill = /^https?:$/.test(location.protocol);
+          const fill = (s) =>
+            canFill
+              ? String(s == null ? "" : s).split("{base}").join(location.origin)
+              : String(s == null ? "" : s);
+          const rows = [
+            ["entry-login-cmd", "entry-login-copy"],
+            ["expired-login-cmd", "expired-login-copy"],
+            ["notfound-login-cmd", "notfound-login-copy"],
+          ];
+          for (const [textId, copyId] of rows) {
+            const textEl = document.getElementById(textId);
+            if (textEl) textEl.textContent = fill(textEl.textContent);
+            const btn = document.getElementById(copyId);
+            if (!btn) continue;
+            btn.dataset.copyText = fill(btn.dataset.copyText || "");
+            btn.addEventListener("click", () => {
+              copyText(btn, () => btn.dataset.copyText || "");
+            });
+          }
         }
 
         /* ---------- 模式 A：?s=<id> 直达 ---------- */
@@ -1127,6 +1238,7 @@
 
         /* ---------- 入口绑定 ---------- */
         function init() {
+          fillLoginCommands();
           const input = document.getElementById("code-input");
           const continueBtn = document.getElementById("entry-continue");
 

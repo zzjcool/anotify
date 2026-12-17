@@ -940,6 +940,8 @@ cliauth:
     code_label: Código de autorización de 10 caracteres que aparece en tu terminal
     placeholder: XXXXX-XXXXX
     hint: Válido durante 10 minutos · No distingue mayúsculas · Sin caracteres ambiguos como 0/O o 1/I
+    login_first: '¿Aún no tienes código? Ejecuta primero este comando de inicio de sesión en tu terminal:'
+    already_ran: ¿Ya ejecutaste el script en tu terminal? Introduce abajo el código que muestra
     continue: Continuar
     busy: Buscando la sesión…
     not_found: No se encontró ninguna sesión de autorización para este código. Compruébalo e inténtalo de nuevo.
@@ -969,11 +971,11 @@ cliauth:
     denied_desc: La terminal recibirá el resultado. Si no has sido tú, comprueba si alguien está intentando acceder a tu cuenta.
     expired_badge: Caducado
     expired_title: La sesión ha caducado
-    expired_desc: Las sesiones de autorización son válidas durante 10 minutos. Vuelve a ejecutar el script en tu terminal para obtener un nuevo enlace o código.
+    expired_desc: Las sesiones de autorización son válidas durante 10 minutos. Vuelve a ejecutar el comando de inicio de sesión de abajo en tu terminal para obtener un nuevo enlace o código.
     expired_action: Introducir un código nuevo
     notfound_badge: No encontrado
     notfound_title: La sesión no existe o el código es incorrecto
-    notfound_desc: Comprueba el código que aparece en tu terminal e inténtalo de nuevo, o vuelve a ejecutar el script.
+    notfound_desc: Comprueba el código que aparece en tu terminal e inténtalo de nuevo, o vuelve a ejecutar el comando de inicio de sesión de abajo.
     notfound_action: Reintentar
     consumed_badge: Ya utilizado
     consumed_title: Esta sesión ya fue autorizada
