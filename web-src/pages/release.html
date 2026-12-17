@@ -29,6 +29,9 @@
     max-width: min(520px, 100%);
     height: 100dvh;
     max-height: 100dvh;
+    box-sizing: border-box;
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
     border-radius: 0;
     border-block: 0;
     border-right: 0;
@@ -56,6 +59,7 @@
       </div>
       <div class="page-actions">
         <a id="rd-back" href="playbooks.html" class="btn btn-ghost">{{t "release.back"}}</a>
+        <a id="rd-docs" href="docs.html#playbooks" class="btn btn-ghost">{{t "pb.v4.docs_link"}}</a>
         <a id="rd-upgrade" class="btn btn-primary" href="playbook.html" data-palette-skip="升级要回安装抽屉重填参数，不给单键快捷键" hidden>{{t "release.upgrade"}}</a>
         <button id="rd-yaml" type="button" class="btn btn-ghost">{{t "pb.v4.view_yaml"}}</button>
         {{/* #561：按快照重装只对「已卸载 + 安装时留了快照（pinned）」的实例出现，默认 hidden；
@@ -220,15 +224,17 @@
       host.hidden = (detail.groups || []).length < 2;
       if (host.hidden) return;
       for (const [index, group] of detail.groups.entries()) {
-        const button = el("button", "btn btn-ghost btn-sm", shortDigest(group.valuesDigest));
-        button.type = "button";
-        button.dataset.groupDigest = group.valuesDigest;
-        button.title = [
+        const readable = [
           t("release.group_current", { n: String(index + 1) }),
           t("release.attempts", { n: String(group.attempts) }),
           fmtText(group.installedAt),
-        ].join(" · ");
-        if (group.valuesDigest === current().valuesDigest) button.className = "btn btn-sm";
+        ].filter(Boolean).join(" · ");
+        const active = group.valuesDigest === current().valuesDigest;
+        const button = el("button", active ? "btn btn-sm" : "btn btn-ghost btn-sm", readable);
+        button.type = "button";
+        button.dataset.groupDigest = group.valuesDigest;
+        button.title = readable + " · " + group.valuesDigest;
+        button.setAttribute("aria-pressed", active ? "true" : "false");
         button.addEventListener("click", () => select(group.valuesDigest));
         host.append(button);
       }

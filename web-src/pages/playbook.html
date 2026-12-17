@@ -99,6 +99,9 @@
     max-width: min(520px, 100%);
     height: 100dvh;
     max-height: 100dvh;
+    box-sizing: border-box;
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
     border-radius: 0;
     border-block: 0;
     border-right: 0;
@@ -123,6 +126,7 @@
       </div>
       <div class="page-actions">
         <a id="pb-back" href="playbooks.html" class="btn btn-ghost">{{t "pb.back"}}</a>
+        <a id="pb-docs-link" href="docs.html#playbooks" class="btn btn-ghost">{{t "pb.v4.docs_link"}}</a>
         <button id="btn-rescan" type="button" class="btn btn-ghost" data-palette-refresh>{{t "pb.rescan"}}</button>
         {{/* #521：一页只有一个主操作。它只负责开抽屉；真正的提交按钮在抽屉里
              （#btn-install，id 不变，e2e 仍按 id 点）。 */}}
@@ -198,7 +202,7 @@
             <button id="pb-export" type="button" class="btn btn-ghost btn-sm">{{t "pb.v4.export"}}</button>
           </div>
           <div class="field">
-            <span id="pb-import-map-label" class="field-label">{{t "pb.v4.import_map"}}</span>
+            <label id="pb-import-map-label" for="pb-import-map" class="field-label">{{t "pb.v4.import_map"}}</label>
             <div class="pb-file">
               <span class="pb-file-icon" aria-hidden="true">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -215,6 +219,7 @@
           <div class="page-actions">
             <button id="pb-save-template" type="button" class="btn">{{t "pb.v4.save_template"}}</button>
             <button id="pb-reload-template" type="button" class="btn btn-ghost">{{t "pb.v4.reload_template"}}</button>
+            <a id="pb-template-docs" href="docs.html#playbooks" class="btn btn-ghost">{{t "pb.v4.docs_link"}}</a>
           </div>
         </div>
         <p id="pb-template-rv" class="mono field-hint"></p>

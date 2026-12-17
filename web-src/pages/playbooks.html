@@ -49,8 +49,8 @@
 
   /* ---------- condition chips（PB-3）----------
      4 行的 `Implemented · False · NotInstalled`（英文 key + 重复信息）换成一行
-     chip：彩点表示 True/False，文字是本地化短名，原始 `type · status · reason`
-     完整保留在 title / aria-label 里（读屏与悬停都拿得到原始 key）。 */
+     chip：彩点表示 True/False，状态另给可见文字；完整 `type · status · reason`
+     保留在 title / aria-label 里（读屏与悬停都拿得到原始 key）。 */
   .pb-conds {
     display: flex;
     flex-wrap: wrap;
@@ -80,6 +80,9 @@
     border-color: color-mix(in srgb, var(--warn) 32%, transparent);
     background: var(--warn-soft);
     color: var(--pill-warn-fg);
+  }
+  .pb-cond-status {
+    font-weight: 600;
   }
   .pb-dot {
     width: 6px;
@@ -245,6 +248,46 @@
     opacity: 0;
     cursor: pointer;
   }
+  .pb-sample {
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm);
+    background: var(--surface-2);
+    min-width: 0;
+  }
+  .pb-sample > summary {
+    padding: 6px 10px;
+    font-size: 11px;
+    color: var(--muted);
+    cursor: pointer;
+    list-style: none;
+  }
+  .pb-sample > summary::-webkit-details-marker {
+    display: none;
+  }
+  .pb-sample > summary::before {
+    content: "▸";
+    margin-right: 6px;
+    color: var(--faint);
+  }
+  .pb-sample[open] > summary::before {
+    content: "▾";
+  }
+  .pb-sample > summary:hover {
+    color: var(--text);
+  }
+  .pb-sample .code-body {
+    margin: 0;
+    max-height: 16rem;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    border-top: 1px solid var(--line);
+  }
+  .pb-sample .btn {
+    margin: 8px 10px 10px;
+  }
+  .pb-sample .field {
+    padding: 10px;
+  }
 
   .pb-upload { display: grid; gap: 16px; }
   .pb-wrap { overflow-wrap: anywhere; min-width: 0; }
@@ -273,6 +316,7 @@
       </div>
       <div class="page-actions">
         <button id="btn-refresh" type="button" class="btn btn-ghost" data-palette-refresh>{{t "pb.rescan"}}</button>
+        <a id="pb-list-docs" href="docs.html#playbooks" class="btn btn-ghost">{{t "pb.v4.docs_link"}}</a>
         {{/* #376：入口从 `#pb-import` 锚点改成就地弹层（旧行为只把页面滚下去）。 */}}
         <button id="btn-import" type="button" class="btn btn-primary" data-palette-create>{{t "pb.v4.import"}}</button>
       </div>
@@ -344,11 +388,12 @@
         </div>
         <div class="field">
           <label for="pb-input-name" class="field-label">{{t "pb.v4.slug"}}</label>
-          <input id="pb-input-name" class="input mono" required pattern="[a-z0-9]+(-[a-z0-9]+)*" maxlength="64" autocomplete="off" />
+          <input id="pb-input-name" class="input mono" required pattern="[a-z0-9]+(-[a-z0-9]+)*" maxlength="64" autocomplete="off" placeholder="my-playbook" aria-describedby="pb-input-name-hint" />
+          <p id="pb-input-name-hint" class="field-hint">{{t "pb.v4.slug_hint"}}</p>
         </div>
         <div id="pb-files-input" class="pb-upload">
           <div class="field">
-            <span id="pb-upload-files-label" class="field-label">{{t "pb.v4.upload_files"}}</span>
+            <label id="pb-upload-files-label" for="pb-upload-files" class="field-label">{{t "pb.v4.upload_files"}}</label>
             <div class="pb-file">
               <span class="pb-file-icon" aria-hidden="true">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -361,7 +406,7 @@
               </span>
               <input id="pb-upload-files" type="file" multiple class="pb-file-input" aria-labelledby="pb-upload-files-label" />
             </div>
-            <span id="pb-upload-directory-label" class="field-label">{{t "pb.v4.upload_directory"}}</span>
+            <label id="pb-upload-directory-label" for="pb-upload-directory" class="field-label">{{t "pb.v4.upload_directory"}}</label>
             <div class="pb-file">
               <span class="pb-file-icon" aria-hidden="true">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -376,10 +421,32 @@
             </div>
             <p class="field-hint">{{t "pb.v4.upload_hint"}}</p>
           </div>
-          <div class="field">
-            <label for="pb-input-files" class="field-label">{{t "pb.v4.file_map"}}</label>
-            <textarea id="pb-input-files" class="textarea mono" rows="10" spellcheck="false">{}</textarea>
-          </div>
+          <details class="pb-sample" id="pb-import-advanced">
+            <summary>{{t "pb.v4.file_map_summary"}}</summary>
+            <div class="field">
+              <label for="pb-input-files" class="field-label">{{t "pb.v4.file_map"}}</label>
+              <textarea id="pb-input-files" class="textarea mono" rows="10" spellcheck="false" placeholder="{}"></textarea>
+            </div>
+          </details>
+          <details class="pb-sample" id="pb-import-sample">
+            <summary>{{t "pb.v4.sample_title"}}</summary>
+            <pre id="pb-import-sample-body" class="code-body mono">apiVersion: anotify/v1
+kind: Playbook
+metadata:
+  name: hello-playbook
+  displayName: Hello playbook
+  version: 1
+spec:
+  values:
+    type: object
+    properties:
+      message:
+        type: string
+        default: hello
+  capabilities: []
+  sources: []</pre>
+            <button type="button" id="pb-import-sample-fill" class="btn btn-ghost btn-sm">{{t "pb.v4.sample_fill"}}</button>
+          </details>
         </div>
         <div id="pb-source-input" class="field" hidden>
           <label for="pb-input-source" class="field-label">{{t "pb.v4.oci"}}</label>
@@ -388,6 +455,7 @@
         </div>
         <div class="page-actions">
           <button id="pb-create" type="submit" class="btn">{{t "pb.v4.store"}}</button>
+          <a id="pb-import-docs" href="docs.html#playbooks" class="btn btn-ghost">{{t "pb.v4.docs_link"}}</a>
         </div>
       </form>
           <div id="pb-import-result" class="pb-result pb-wrap" aria-live="polite"></div>
@@ -475,12 +543,15 @@
       for (const condition of pb.status.conditions) {
         const ok = condition.status === "True";
         // 界面上只给人话；wire 上的 type 留在 data-cond（稳定锚点），title 也只放人话。
-        const human = [condLabel(condition.type), Anotify.codeLabel("condStatus", condition.status), Anotify.codeLabel("condReason", condition.reason)]
+        const name = condLabel(condition.type);
+        const statusLabel = Anotify.codeLabel("condStatus", condition.status);
+        const human = [name, statusLabel, Anotify.codeLabel("condReason", condition.reason)]
           .filter(Boolean).join(" · ");
         const chip = el("span", "pb-cond " + (ok ? "pb-cond-ok" : "pb-cond-bad"));
         chip.append(
           el("span", "pb-dot " + (ok ? "pb-dot-ok" : "pb-dot-bad")),
-          el("span", null, condLabel(condition.type)),
+          el("span", null, name),
+          el("span", "pb-cond-status", statusLabel),
         );
         chip.dataset.cond = condition.type;
         chip.setAttribute("title", human);
@@ -565,15 +636,21 @@
       const box = el("div", "empty");
       const tpl = $("pb-empty-tpl");
       // 本地 el(tag, cls, text) 的第二个参数是**类名字符串**（不是 attrs 对象）
+      const actions = el("div", "empty-actions");
       const cta = el("button", "btn", t("work.pb_empty_cta"));
       cta.type = "button";
       cta.id = "pb-empty-cta";
       cta.addEventListener("click", () => openImport());
+      const docs = el("a", "btn btn-ghost", t("pb.v4.docs_link"));
+      docs.id = "pb-empty-docs";
+      docs.href = "docs.html#playbooks";
+      actions.append(cta, docs);
       box.append(
-        ...(tpl ? [tpl.content.cloneNode(true)] : []),
+        ...(tpl && tpl.content ? [tpl.content.cloneNode(true)] : []),
         el("p", "pb-empty-title", t("pb.empty_title", "还没有预案")),
+        el("p", "pb-empty-hint", t("pb.subtitle")),
         el("p", "pb-empty-hint", t("pb.empty")),
-        cta,
+        actions,
       );
       return box;
     }
@@ -692,6 +769,7 @@
             const parsed = validateFilesMap(parseLocalJson(await file.text()));
             $("pb-input-files").value = JSON.stringify(parsed, null, 2);
             $("pb-input-name").value = model.playbook.parseDocument(parsed["playbook.yaml"]).metadata.name;
+            $("pb-import-result").replaceChildren();
             return;
           }
           entries.push([path, await file.text()]);
@@ -700,6 +778,7 @@
         const files = Object.fromEntries(entries);
         $("pb-input-files").value = JSON.stringify(files, null, 2);
         if (files["playbook.yaml"]) $("pb-input-name").value = model.playbook.parseDocument(files["playbook.yaml"]).metadata.name;
+        $("pb-import-result").replaceChildren();
       } catch (error) {
         showImportLocalError(error, field);
         if (!directory && input.files && input.files.length === 1 && input.files[0].name.endsWith(".json")) {
@@ -712,6 +791,15 @@
     $("pb-upload-files").addEventListener("change", () => upload($("pb-upload-files"), false));
     $("pb-upload-directory").addEventListener("change", () => upload($("pb-upload-directory"), true));
     for (const id of ["pb-input-files", "pb-input-source", "pb-input-name"]) $(id).addEventListener("input", clearImportError);
+    $("pb-import-sample-fill").addEventListener("click", () => {
+      clearImportResult();
+      try {
+        const yaml = String($("pb-import-sample-body").textContent || "").trim() + "\n";
+        $("pb-input-files").value = JSON.stringify({ "playbook.yaml": yaml }, null, 2);
+        $("pb-input-name").value = model.playbook.parseDocument(yaml).metadata.name;
+        $("pb-import-result").replaceChildren();
+      } catch (error) { showImportLocalError(error, $("pb-input-files")); }
+    });
     $("pb-input-kind").addEventListener("change", () => {
       const files = $("pb-input-kind").value === "files";
       $("pb-files-input").hidden = !files; $("pb-source-input").hidden = files;
@@ -721,16 +809,19 @@
       event.preventDefault(); $("pb-create").disabled = true;
       clearImportMarks();
       $("pb-import-result").textContent = t("pb.v4.saving");
+      let spec;
+      try {
+        spec = $("pb-input-kind").value === "files"
+          ? { files: validateFilesMap(parseLocalJson($("pb-input-files").value)) }
+          : { source: $("pb-input-source").value.trim() };
+      } catch (error) {
+        showImportLocalError(error, $("pb-input-kind").value === "files" ? $("pb-input-files") : $("pb-input-source"));
+        $("pb-create").disabled = false;
+        return;
+      }
       try {
         await ready();
         const name = $("pb-input-name").value.trim();
-        let spec;
-        if ($("pb-input-kind").value === "files") {
-          const files = validateFilesMap(parseLocalJson($("pb-input-files").value));
-          spec = { files };
-        } else {
-          spec = { source: $("pb-input-source").value.trim() };
-        }
         const response = await api(nsPath("playbooks"), { method: "POST", body: JSON.stringify({ apiVersion: "anotify/v1", kind: "Playbook", metadata: { name, namespace: getScope().namespace }, spec }) });
         const open = el("a", "btn btn-sm", t("pb.v4.open")); open.href = link(response.metadata.name);
         $("pb-import-result").replaceChildren(el("p", "field-hint", t("pb.v4.stored")), open);
