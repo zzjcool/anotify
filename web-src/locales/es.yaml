@@ -406,6 +406,13 @@ task:
     pending_unknown: "Ahora ningún nodo puede ejecutar esta versión."
     pending_next: "Abrir la capacidad para desplegar"
     pending_hint: "Cuando esta versión esté desplegada, la tarea se despachará en la siguiente ronda."
+    waiting_reason:
+      waiting_for_slot: Ningún nodo elegible tiene ranura libre
+      retry_backoff: En espera tras el fallo anterior
+      waiting_for_config: La configuración del nodo no aplicó esta revisión
+      not_deployed: Esta versión no está desplegada en ningún nodo
+      no_eligible_node: Ningún nodo cumple los criterios de despacho
+      waiting_for_predecessor: La tarea anterior con la misma clave sigue en ejecución
     elapsed_ms: "Duró {ms} ms"
     attempt: "Intento / máximo"
     facts_stale: "Conexión interrumpida: se muestra el último estado obtenido"
@@ -2993,38 +3000,36 @@ site:
     entries: Páginas frecuentes
 orphans:
   title: Tareas atascadas
-  window: Ventana
-  win_2m: Últimos 2 minutos
-  win_10m: Últimos 10 minutos
-  win_1h: Última hora
-  win_24h: Últimas 24 horas
+  window: Tiempo atascado
+  win_2m: Atascada más de 2 minutos
+  win_10m: Atascada más de 10 minutos
+  win_1h: Atascada más de 1 hora
+  win_24h: Atascada más de 24 horas
   refresh: Actualizar
   loading: Cargando…
-  count: "{n} atascadas en la ventana"
-  empty_title: No hay tareas atascadas en esta ventana
-  truncated: Solo se muestran las primeras {n}; reduce la ventana para verlas todas
+  count: "{n} atascadas más de ese tiempo"
+  empty_title: No hay tareas atascadas más de ese tiempo
+  truncated: Solo se muestran las primeras {n}; reduce el tiempo para verlas todas
   copy_id: Copiar ID de tarea
   empty_hint: Cuando una tarea no sale de pendiente, aquí aparece el motivo exacto del nodo.
   idle_label: Esperando
-  idle_min: hace {n} min
-  idle_hour: hace {n} h
+  idle_min: "{n} min"
+  idle_hour: "{n} h"
   reason_label: No cumple
   node_reason_label: Lado del nodo
   fix_deploy: Desplegar esta versión
   fix_vars: Completar variables
   fix_nodes: Ver nodos en línea
   fix_capability: Abrir lista de capacidades
+  fix_config: Aplicar la configuración en la página del espacio de nombres
   reason:
-    waiting_for_slot: Ningún nodo elegible tiene ranura libre
-    retry_backoff: En espera tras el fallo anterior
-    waiting_for_config: La configuración del nodo no aplicó esta revisión
-    not_deployed: Esta versión no está desplegada en ningún nodo
-    no_eligible_node: Ningún nodo cumple los criterios de despacho
-    waiting_for_predecessor: La tarea anterior con la misma clave sigue en ejecución
+    no_capability: La capacidad ya no existe
+    no_online_node: No hay ningún nodo disponible
   node_reason:
     NotDeployed: Este nodo no tiene la versión
     CommandMissing: Este nodo no tiene el comando de entrada
     ValueMissing: Falta un valor de variable
+    ConfigPending: La configuración del nodo aún no está aplicada
     NodeOffline: El nodo está desconectado
     NoMatchingNode: Ningún nodo coincide
     NamespaceUnauthorized: Este nodo no está autorizado para el espacio de nombres
