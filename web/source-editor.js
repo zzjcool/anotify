@@ -218,8 +218,7 @@ ${A.t("source_detail.poll_env_payload")}
 <div class="src-group-head"><span class="src-group-title">${A.t("sources.v4.sender")}</span><span class="src-group-hint">${A.t("sources.v4.sender_hint")}</span></div>
 <div id="f-sender" class="source-hints" role="radiogroup" aria-label="${A.t("sources.v4.sender")}">
 <label class="field-label"><input id="f-sender-github" type="radio" name="src-sender" value="github" /> ${A.t("sources.v4.sender_github")}</label>
-<label class="field-label"><input id="f-sender-envelope" type="radio" name="src-sender" value="envelope" /> ${A.t("sources.v4.sender_envelope")}</label>
-<label class="field-label"><input id="f-sender-custom" type="radio" name="src-sender" value="custom" /> ${A.t("sources.v4.sender_custom")}</label>
+<label class="field-label"><input id="f-sender-envelope" type="radio" name="src-sender" value="custom" /> ${A.t("sources.v4.sender_envelope")}</label>
 </div>
 <div id="f-gh-wrap" class="hidden">
 <div class="field">
@@ -244,18 +243,38 @@ ${A.t("sources.v4.gh_events_hint")}
 <p class="field-hint">
 ${A.t("sources.v4.sender_custom_hint")}
 </p>
-<pre id="f-custom-raw" class="source-json mono">
-</pre>
+</div>
+<div id="f-envelope-advanced" class="hidden">
+<details id="f-envelope-details" class="src-advanced">
+<summary>${A.t("sources.v4.advanced_title")}</summary>
+<p class="field-hint">${A.t("sources.v4.advanced_hint")}</p>
+<div class="src-cols">
+<div class="field">
+<label class="field-label" for="f-envelope-json">${A.t("sources.v4.advanced_envelope")}</label>
+<textarea id="f-envelope-json" class="textarea mono" rows="4" spellcheck="false">
+</textarea>
+<p id="f-envelope-json-error" class="field-error hidden" role="alert"></p>
+</div>
+<div class="field">
+<label class="field-label" for="f-signature-json">${A.t("sources.v4.advanced_signature")}</label>
+<textarea id="f-signature-json" class="textarea mono" rows="4" spellcheck="false">
+</textarea>
+<p id="f-signature-json-error" class="field-error hidden" role="alert"></p>
+</div>
+</div>
+</details>
 </div>
 </div>
 <div class="src-group">
-<div class="src-group-head"><span class="src-group-title">${A.t("res.sources.group_credentials")}</span><span class="src-group-hint">${A.t("sources.v4.blank_credentials")}</span></div>
+<div class="src-group-head"><span class="src-group-title">${A.t("res.sources.group_credentials")}</span><span id="f-cred-hint" class="src-group-hint">${A.t("sources.v4.blank_credentials")}</span></div>
 <div class="src-cols">
 <div class="field">
 <label class="field-label" for="f-token">
 ${A.t("sources.v4.token")}
 </label>
 <input id="f-token" class="input" type="password" autocomplete="new-password" />
+<p id="f-token-hint" class="field-hint hidden">
+</p>
 </div>
 <div class="field">
 <label class="field-label" for="f-secret">
@@ -400,6 +419,7 @@ ${A.t("sources.v4.done_finish")}
   let KIND = null;
   let GUARD = null;
   let SENDER_AT_OPEN = "github";
+  let ENVELOPE_AT_OPEN = false;
   let GH_TYPES_DIRTY = false;
   const POLL_HEADER_MAX = 10;
   const POLL_TIMEOUT_DEFAULT = 10000;
@@ -510,8 +530,21 @@ const CAUSE_FIELDS={
   "config.tz":"f-tz",
   targets:"f-targets",
 };
+function causeFields(kind){
+  if(kind!=="webhook")return CAUSE_FIELDS;
+  return Object.assign({
+  },CAUSE_FIELDS,{
+  "config.envelope":"f-envelope-json","config.signature":"f-signature-json"
+  });
+}
 function error(box, err, action){
-  const res=A.applyCauses($("src-modal-body"),err,CAUSE_FIELDS);
+  const map=causeFields($("f-kind").value);
+  for(const cause of (err&&err.details&&err.details.causes)||[]){
+    const input=cause&&map[cause.field] ? $(map[cause.field]) : null;
+    const details=input&&input.closest ? input.closest("details") : null;
+    if(details)details.open=true;
+  }
+  const res=A.applyCauses($("src-modal-body"),err,map);
   if(res.causes.length){
     box.replaceChildren(A.causeReport(err,res,{action}));
     return;
@@ -569,6 +602,8 @@ async function openEditor(src){
   const m=src ? A.model.source(src) : null;
   const cfg=m?.config||{
   };
+  const rawCfg=src&&src.spec&&src.spec.config&&typeof src.spec.config==="object"&&!Array.isArray(src.spec.config) ? src.spec.config : {
+  };
   $("modal-title").textContent=t(src?"edit":"new");
   $("f-name").value=m?.name||"";
   $("f-name").disabled=!!src;
@@ -584,12 +619,15 @@ async function openEditor(src){
   $("dry-payload").value="";
   $("f-secret").type="password";
   renderGithubEvents(targetEventTypes(m?.targets));
-  SENDER_AT_OPEN=senderOf(m?.kind==="webhook" ? cfg : null,!!m);
+  SENDER_AT_OPEN=senderOf(m?.kind==="webhook" ? rawCfg : null,!!m);
+  ENVELOPE_AT_OPEN=!!(m?.kind==="webhook"&&(rawCfg.envelope||rawCfg.signature));
   GH_TYPES_DIRTY=false;
+  $("f-envelope-json").value=rawCfg.envelope ? JSON.stringify(rawCfg.envelope,null,2) : "";
+  $("f-signature-json").value=rawCfg.signature ? JSON.stringify(rawCfg.signature,null,2) : "";
+  flagField("f-envelope-json","");
+  flagField("f-signature-json","");
+  $("f-envelope-details").open=false;
   setSender(SENDER_AT_OPEN);
-  $("f-custom-raw").textContent=JSON.stringify({
-  envelope:cfg.envelope||null,signature:cfg.signature||null
-  },null,2);
   resetDoneView();
   KIND=null;
   POLLCFG=null;
@@ -693,18 +731,44 @@ function senderOf(cfg,editing){
   if(ref.envelope&&Object.keys(ref.envelope).length)return "custom";
   return editing ? "custom" : "github";
 }
+function advancedVisible(sender,senderAtOpen,hasEnvelope){
+  return sender==="custom"&&senderAtOpen==="custom"&&!!hasEnvelope;
+}
+function applyCustomEnvelope(cfg,opts){
+  const o=opts||{
+  };
+  if(o.keepStored){
+    setOrDrop(cfg,"envelope",o.envelope);
+    setOrDrop(cfg,"signature",o.signature);
+  }else{
+    delete cfg.envelope;
+    delete cfg.signature;
+  }
+  return cfg;
+}
+function credentialsHintKeys(editing,sender,secretSet){
+  const custom=sender!=="github";
+  return {
+    credentials:editing ? "blank_credentials" : custom ? "new_credentials_custom" : "new_credentials_github",
+    secret:custom ? ["hmac"] : secretSet ? ["gh_secret_hint","gh_secret_keep"] : ["gh_secret_hint","gh_secret_required"],
+    token:editing ? null : "token_new_hint",
+  };
+}
 function syncSender(){
   if(!$("f-sender"))return;
   const sender=senderNow();
   $("f-gh-wrap").classList.toggle("hidden",sender!=="github");
   $("f-custom-wrap").classList.toggle("hidden",sender!=="custom");
-  $("f-secret-hint").textContent=secretHint(sender);
+  $("f-envelope-advanced").classList.toggle("hidden",!advancedVisible(sender,SENDER_AT_OPEN,ENVELOPE_AT_OPEN));
+  syncCredentialsHint(sender);
   syncGithubTypesHint();
 }
-/* 读投影不回显 secret（internal/server/resource_source.go 的 srcReadConfig）：编辑已有源时留空 = 保留存储那份。 */
-function secretHint(sender){
-  if(sender!=="github")return t("hmac");
-  return EDITING?.spec?.config?.secretSet ? t("gh_secret_hint")+" "+t("gh_secret_keep") : t("gh_secret_hint");
+function syncCredentialsHint(sender){
+  const keys=credentialsHintKeys(!!EDITING,sender,!!EDITING?.spec?.config?.secretSet);
+  $("f-cred-hint").textContent=t(keys.credentials);
+  $("f-secret-hint").textContent=keys.secret.map(key=>t(key)).join(" ");
+  $("f-token-hint").textContent=keys.token ? t(keys.token) : "";
+  $("f-token-hint").classList.toggle("hidden",!keys.token);
 }
 function setSender(value){
   for(const input of $("f-sender").querySelectorAll("input"))input.checked=input.value===value;
@@ -981,12 +1045,26 @@ function configBase(){ /* 基底 = 存储的那份 config（同 #540 的 poll，
 function syncKept(){ /* 表单不认识但会被原样保留的 config 键必须说出来：否则用户以为「表单里没有 = 没配」 */
   const stored=EDITING?.spec?.config||{
   };
-  const own=FORM_OWNS[$("f-kind").value]||[];
+  const kind=$("f-kind").value;
+  const sender=senderNow();
+  const advancedOwned=kind==="webhook"&&(sender==="custom"||SENDER_AT_OPEN==="custom");
+  const own=[...(FORM_OWNS[kind]||[]),...(advancedOwned ? ["envelope","signature"] : [])];
   const keys=Object.keys(stored).filter(k=>!own.includes(k)&&k!=="hookUrl"&&k!=="secretSet").sort();
   const box=$("f-kept");
   if(!box)return;
   box.textContent=keys.length ? t("kept_config", { keys: keys.join(" · ") }) : "";
   box.classList.toggle("hidden",!keys.length);
+}
+function advancedJson(id,key){
+  const raw=$(id).value.trim();
+  if(!raw)return undefined;
+  try{
+    const value=A.parseJSON(raw,t(key));
+    if(!value||typeof value!=="object"||Array.isArray(value))throw new Error(t("object_required"));
+    return value;
+  }catch(err){
+    throw failField(id,err.message);
+  }
 }
 function writeSource(){
   const kind=$("f-kind").value;
@@ -1014,9 +1092,13 @@ function writeSource(){
         types:checkedTypes(),
         typesDirty:GH_TYPES_DIRTY,
       });
-      else if(sender==="envelope"){
-        delete config.envelope;
-        delete config.signature;
+      else{
+        const keepStored=advancedVisible(sender,SENDER_AT_OPEN,ENVELOPE_AT_OPEN);
+        applyCustomEnvelope(config,{
+          keepStored,
+          envelope:keepStored ? advancedJson("f-envelope-json","advanced_envelope") : undefined,
+          signature:keepStored ? advancedJson("f-signature-json","advanced_signature") : undefined,
+        });
       }
     }else config.payload=json($("f-payload")); /* cron 与 manual 共用这个 else：cron 的 payload 也是表单控件（#f-payload-wrap 只对 webhook 隐藏），摘掉它 = 在表单里改 cron 的 payload 保存后静默不生效（review r1 BLOCKER） */
   }
@@ -1135,6 +1217,8 @@ function flagField(id,message){
     box.classList.toggle("hidden",!message);
   }
   if(message){
+    const details=input.closest ? input.closest("details") : null;
+    if(details)details.open=true;
     input.focus();
     if(typeof input.scrollIntoView==="function")input.scrollIntoView({
       block:"center"
@@ -1320,6 +1404,11 @@ function watchPing(name,watermark){
     $("f-token").value="";
     $("f-secret").value="";
     $("f-poll-secret").value="";
+    $("f-envelope-json").value="";
+    $("f-signature-json").value="";
+    flagField("f-envelope-json","");
+    flagField("f-signature-json","");
+    ENVELOPE_AT_OPEN=false;
     POLLCFG=null;
     POLLERR=null;
     syncEditorLocks();
@@ -1431,6 +1520,9 @@ function syncScrollHint(){
       typesDiffer,
       withMatchTypes,
       applyGithubPreset,
+      applyCustomEnvelope,
+      advancedVisible,
+      credentialsHintKeys,
       envelope: GITHUB_ENVELOPE,
       signature: GITHUB_SIGNATURE,
       defaultTypes: GH_DEFAULT_TYPES,

@@ -32,6 +32,7 @@ function loadEditor() {
 }
 
 const preset = loadEditor();
+const SOURCE_EDITOR_SRC = readFileSync(path.join(ROOT, "web/source-editor.js"), "utf8");
 const plain = (value) => JSON.parse(JSON.stringify(value));
 const KEPT_ENVELOPE = {
 	type: { header: "x-github-event", joinFrom: "action" },
@@ -179,4 +180,108 @@ test("#627 写回 match 时只覆盖 types，其它条件与无事件两种边�
 	const cleared = [{ capability: "c", match: { types: ["pull_request.opened"] } }];
 	preset.withMatchTypes(cleared, []);
 	assert.equal(cleared[0].match, undefined, "取消全部事件 = 不按类型过滤，而不是留一个空 match");
+});
+
+test("#1297 发送方只暴露 GitHub / 自定义 HTTP 请求两种，原始 envelope/signature JSON 进高级区且按需显示", () => {
+	const group = SOURCE_EDITOR_SRC.match(/<div id="f-sender"[\s\S]*?<\/div>/)[0];
+	const radios = [...group.matchAll(/<input[^>]*type="radio"[^>]*>/g)].map((m) => m[0]);
+	assert.equal(radios.length, 2, "普通 webhook 只暴露两种发送方");
+	assert.match(radios[0], /id="f-sender-github"[^>]*value="github"/);
+	assert.match(radios[1], /id="f-sender-envelope"[^>]*value="custom"/, "Anotify 包装体并入自定义 HTTP 请求，id 保持 e2e 契约");
+	assert.doesNotMatch(group, /f-sender-custom|value="envelope"/, "第三选项（高级保留现有信封）必须删掉");
+	assert.equal(preset.advancedVisible("custom", "custom", true), true, "已有自定义信封时显示可编辑高级区");
+	assert.equal(preset.advancedVisible("custom", "custom", false), false, "没有自定义信封的源不渲染高级区那两行");
+	assert.equal(preset.advancedVisible("github", "custom", true), false, "GitHub 发送方不显示信封/签名高级区");
+	assert.equal(preset.advancedVisible("custom", "github", true), false, "从 GitHub 切到自定义时按默认信封重写，不显示旧值");
+	assert.equal(preset.advancedVisible("custom", "github", false), false);
+	assert.match(SOURCE_EDITOR_SRC, /classList\.toggle\("hidden",!advancedVisible\(sender,SENDER_AT_OPEN,ENVELOPE_AT_OPEN\)\)/, "高级区显隐必须走这个判据");
+	assert.match(SOURCE_EDITOR_SRC, /ENVELOPE_AT_OPEN=!!\(m\?\.kind==="webhook"&&\(rawCfg\.envelope\|\|rawCfg\.signature\)\)/, "打开时从存储的原始 config 读回信封/签名");
+	assert.doesNotMatch(SOURCE_EDITOR_SRC, /f-custom-raw/, "不再把 envelope/signature 原始 JSON 常驻摊在表单里");
+	assert.match(SOURCE_EDITOR_SRC, /id="f-envelope-json"/);
+	assert.match(SOURCE_EDITOR_SRC, /id="f-signature-json"/);
+});
+
+test("#1297 自定义 HTTP 请求的信封/签名真实写入：留空回落默认，编辑已有自定义值原样往返", () => {
+	const withGithub = { payload: { a: 1 }, envelope: plain(preset.envelope), signature: plain(preset.signature) };
+	const switched = preset.applyCustomEnvelope(withGithub, { keepStored: false });
+	assert.equal("envelope" in switched, false, "切到自定义 HTTP 请求 = 回到 Anotify 默认信封");
+	assert.equal("signature" in switched, false, "签名头也回默认");
+	assert.deepEqual(plain(switched.payload), { a: 1 }, "其它配置不动");
+
+	const stored = { type: { header: "x-custom-event" }, payload: { whole: true } };
+	const storedSig = { scheme: "anotify-sha256" };
+	const kept = preset.applyCustomEnvelope(
+		{ envelope: plain(stored), signature: plain(storedSig) },
+		{ keepStored: true, envelope: plain(stored), signature: plain(storedSig) },
+	);
+	assert.deepEqual(plain(kept.envelope), stored, "高级区没改就原样保存");
+	assert.deepEqual(plain(kept.signature), storedSig);
+
+	const edited = preset.applyCustomEnvelope(
+		{ envelope: plain(stored), signature: plain(storedSig) },
+		{ keepStored: true, envelope: { type: { pointer: "$.event" } }, signature: undefined },
+	);
+	assert.deepEqual(plain(edited.envelope), { type: { pointer: "$.event" } }, "高级区里的编辑必须真的写进去");
+	assert.equal("signature" in edited, false, "清空 signature 就是省略该键");
+
+	const cleared = preset.applyCustomEnvelope(
+		{ envelope: plain(stored), signature: plain(storedSig) },
+		{ keepStored: true, envelope: undefined, signature: undefined },
+	);
+	assert.equal("envelope" in cleared, false, "两个框都清空保存就回到默认信封");
+	assert.equal("signature" in cleared, false);
+
+	assert.match(SOURCE_EDITOR_SRC, /applyCustomEnvelope\(config,\{/, "写入路径必须调用这份判据");
+	assert.match(SOURCE_EDITOR_SRC, /advancedJson\("f-envelope-json","advanced_envelope"\)/);
+	assert.match(SOURCE_EDITOR_SRC, /advancedJson\("f-signature-json","advanced_signature"\)/);
+});
+
+test("#1297 新建按发送方说明凭据真实行为：token 留空自动生成、GitHub secret 必填、自定义可选", () => {
+	const editingGithub = preset.credentialsHintKeys(true, "github", true);
+	assert.equal(editingGithub.credentials, "blank_credentials");
+	assert.deepEqual(plain(editingGithub.secret), ["gh_secret_hint", "gh_secret_keep"]);
+	assert.equal(editingGithub.token, null);
+
+	const editingGithubNoSecret = preset.credentialsHintKeys(true, "github", false);
+	assert.deepEqual(plain(editingGithubNoSecret.secret), ["gh_secret_hint", "gh_secret_required"], "编辑没存过 secret 的 GitHub 源仍要说明必填");
+
+	const newGithub = preset.credentialsHintKeys(false, "github", false);
+	assert.equal(newGithub.credentials, "new_credentials_github");
+	assert.ok(newGithub.secret.includes("gh_secret_required"), "新建 GitHub 源前置说明 secret 必填");
+	assert.equal(newGithub.token, "token_new_hint");
+
+	const newCustom = preset.credentialsHintKeys(false, "custom", false);
+	assert.equal(newCustom.credentials, "new_credentials_custom");
+	assert.deepEqual(plain(newCustom.secret), ["hmac"]);
+	assert.equal(newCustom.token, "token_new_hint");
+
+	const editingCustom = preset.credentialsHintKeys(true, "custom", true);
+	assert.equal(editingCustom.credentials, "blank_credentials");
+	assert.equal(editingCustom.token, null);
+
+	assert.match(SOURCE_EDITOR_SRC, /id="f-cred-hint"/);
+	assert.match(SOURCE_EDITOR_SRC, /id="f-token-hint"/);
+	assert.match(SOURCE_EDITOR_SRC, /syncCredentialsHint\(sender\)/);
+});
+
+test("#1297 四语言补齐新文案并删掉「要改请用原始 YAML」的误导句", () => {
+	for (const lang of ["zh-CN", "en", "ja", "es"]) {
+		const yaml = readFileSync(path.join(ROOT, "web-src/locales", lang + ".yaml"), "utf8");
+		const block = yaml.split("sources:\n  v4:\n")[1].split(/\n  [^ ]/)[0];
+		for (const key of [
+			"new_credentials_github",
+			"new_credentials_custom",
+			"token_new_hint",
+			"advanced_title",
+			"advanced_hint",
+			"advanced_envelope",
+			"advanced_signature",
+		]) {
+			assert.match(block, new RegExp("^    " + key + ":", "m"), lang + " 缺键 " + key);
+		}
+		assert.doesNotMatch(block, /^    sender_custom:/m, lang + " 不应保留第三个发送方选项键");
+		const customHint = block.match(/^    sender_custom_hint:.*$/m);
+		assert.ok(customHint, lang + " 要有自定义 HTTP 请求的说明");
+		assert.doesNotMatch(customHint[0], /YAML|原始|生の|要改请用/i, lang + " 误导文案必须删掉");
+	}
 });

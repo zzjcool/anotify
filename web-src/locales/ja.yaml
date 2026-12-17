@@ -2038,6 +2038,9 @@ sources:
     secret: "新しい HMAC secret（書き込み専用）"
     sample: 'ヒント用の例（配信には使用しない）'
     blank_credentials: '編集時にトークン／シークレットを空のままにすると変更されず、既存の資格情報が残ります。画面に表示されるのは hook の URL と「署名あり」だけです。'
+    new_credentials_github: '新規作成：token を空にすると自動生成されます。GitHub webhook には Secret が必須です（GitHub 側にも同じ値を入力）。'
+    new_credentials_custom: '新規作成：token を空にすると自動生成されます。Secret は任意です（設定すると署名ヘッダーを検証します）。'
+    token_new_hint: '空のままにすると自動生成されます。保存後は hook の URL だけが表示され、token は再表示されません。'
     hmac: "外部 POST は {type?, id?, payload?}。secret 設定時は本文の生バイトを HMAC-SHA256 で署名し X-Anotify-Signature: sha256=<hex> を付けます。不正な署名は401、イベントは生成されません。"
     payload: '静的ペイロード（JSON オブジェクト）'
     schema: 'ペイロード契約（任意）'
@@ -2072,7 +2075,7 @@ sources:
     more: "その他の操作"
     saved_dry_hint: "プレビューのみ（イベントを作成しません）。「今すぐ実行」はイベントを作成して配送します"
     yaml: "元の YAML"
-    yaml_hint: '保存された定義から再構築。認証情報は書き込み専用。マスク済み config を含みます'
+    yaml_hint: '読み取り専用：保存された定義から再構築。認証情報は書き込み専用。マスク済み config を含みます'
     yaml_loading: "YAML を生成中…"
     yaml_error: "元の YAML を読み込めませんでした"
     yaml_create:
@@ -2112,10 +2115,13 @@ sources:
     draft_dry: "下書きをプレビュー（保存不要）"
     sender: "送信元"
     sender_hint: "外部システムの送り方と、こちらの読み取り方"
-    sender_github: "GitHub"
-    sender_envelope: "Anotify エンベロープ（スクリプト・curl）"
-    sender_custom: "その他（上級：既存のエンベロープを保持）"
-    sender_custom_hint: "この源の既存 envelope / signature をそのまま使います。変更は「生の YAML」で行ってください。"
+    sender_github: "GitHub webhook"
+    sender_envelope: "カスタム HTTP リクエスト（スクリプト・curl）"
+    sender_custom_hint: "Anotify エンベロープで JSON リクエストを受け付けます（HMAC 署名は任意）。"
+    advanced_title: "上級：エンベロープと署名（JSON）"
+    advanced_hint: "このソースには独自の envelope / signature があります。ここで直接編集でき、空のまま保存すると Anotify 既定のエンベロープに戻ります。"
+    advanced_envelope: "envelope（JSON オブジェクト）"
+    advanced_signature: "signature（JSON オブジェクト）"
     gh_events: "処理するイベント"
     gh_events_hint: "各ターゲットの match.types に書き込みます。他のイベントは記録のみで、タスクは作られません。"
     gh_ev_opened: "PR 新規（opened）"
