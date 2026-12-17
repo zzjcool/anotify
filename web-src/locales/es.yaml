@@ -692,6 +692,7 @@ security:
     set_button: Configurar contraseña
     change_button: Cambiar contraseña
     remove_button: Eliminar contraseña
+    remove_needs_passkey: Añade un Passkey antes de eliminar la contraseña
     modal:
       set_title: Configurar una contraseña
       change_title: Cambiar la contraseña
@@ -712,7 +713,7 @@ security:
       removed: Contraseña eliminada
       failed: 'Error: {msg}'
     confirm:
-      remove: Si la eliminas solo podrás entrar con Passkey o con un código de recuperación. ¿Continuar?
+      remove: Si la eliminas solo podrás entrar con Passkey. ¿Continuar?
   session:
     title: Sesiones de acceso
     count: ' sesiones activas'
@@ -729,15 +730,13 @@ security:
     hint_plaintext: Copia y guarda ahora · al salir o actualizar solo verás la cantidad restante
     confirm_regen: Regenerar anula de inmediato todos los códigos antiguos. ¿Continuar?
     stepup_password_title: 'Confirma que eres tú'
-    stepup_password_body: 'Regenerar invalida todos los códigos anteriores. Introduce tu contraseña actual para continuar.'
+    stepup_password_body: 'Regenerar requiere verificar tu identidad primero. Introduce tu contraseña actual; todos los códigos anteriores dejarán de funcionar.'
     stepup_continue: 'Continuar'
     stepup_no_passkey: 'Este navegador no admite Passkey, así que no se puede verificar tu identidad otra vez. Configura antes una contraseña.'
     stepup_no_passkey_setting: 'Este navegador no admite Passkey y la cuenta ya tiene una Passkey, así que no se puede verificar tu identidad para configurar la contraseña. Usa un navegador compatible con Passkey o el dispositivo donde está registrada.'
     stepup_failed: 'No se pudo verificar tu identidad: {msg}'
-    stepup_requirement: 'Regenerar pide verificar de nuevo (contraseña actual o Passkey), y esa credencial debe ser anterior a este inicio de sesión: una contraseña puesta o una Passkey añadida en esta sesión no cuenta, así que cierra sesión y vuelve a entrar. Una cuenta sin ninguna de las dos no puede regenerar: poner ahora una contraseña solo te deja entrar más adelante, no restaura la regeneración (ese autoarranque marca la cuenta). Guarda ya tus códigos actuales en un lugar seguro: si se agotan, no podrás volver a entrar.'
-    stepup_requirement_have: 'Regenerar pide verificar de nuevo tu identidad (contraseña actual o Passkey). Esa credencial debe ser anterior a este inicio de sesión, así que si la pusiste o añadiste en esta sesión, cierra sesión y vuelve a entrar.'
-    stepup_requirement_bootstrapped: 'La credencial de acceso de esta cuenta se creó solo a partir de la sesión (antes no tenía contraseña ni Passkey): no se pueden regenerar los códigos de recuperación, y añadir una Passkey o aprobar un dispositivo nuevo también se rechaza; volver a iniciar sesión no lo cambia. Guarda los códigos que tengas: para recuperar estas acciones, un operador debe borrar la marca de autoarranque de la cuenta (users.bootstrap_only).'
-    stepup_no_credential: 'Esta cuenta no tiene contraseña ni Passkey, así que los códigos no se pueden regenerar. Inicia sesión con un código de recuperación y configura una contraseña para poder entrar cuando los códigos se agoten; esto no restaura la regeneración: un operador debe borrar la marca de autoarranque.'
+    stepup_requirement_bootstrapped: 'Esta cuenta no puede regenerar códigos de recuperación, añadir un Passkey ni aprobar un dispositivo nuevo en este momento. Guarda tus códigos actuales en un lugar seguro.'
+    stepup_no_credential: 'Esta cuenta no tiene contraseña ni Passkey, así que no se pueden regenerar los códigos de recuperación. Inicia sesión con un código existente y configura una contraseña para poder entrar cuando se agoten.'
     toast_regen: Nuevos códigos generados — guárdalos ahora
     toast_regen_failed: No se pudo generar. Inténtalo de nuevo.
     toast_status_failed: No se pudo cargar el estado de los códigos
@@ -752,7 +751,6 @@ security:
     nudge_dismiss: Entendido
   unnamed_passkey: Passkey sin nombre
   unknown_device: Dispositivo desconocido
-  credential: Credencial
   current_session: Sesión actual
   revoke_others: Cerrar sesión en otros dispositivos
   revoking_others: Cerrando sesión…
@@ -1546,7 +1544,9 @@ caps:
   yaml:
     open: 'Crear desde YAML'
     title: 'Crear capacidad desde YAML'
-    hint: 'Pega un documento de capacidad; el estado y el token de versión los gestiona el servidor, no los escribas.'
+    hint: 'Pega un documento de capacidad; el estado y el token de versión los gestiona el servidor, no los escribas. <code>spec.run.entrypoint</code> y <code>spec.run.files</code> son obligatorios.'
+    example: 'Ejemplo mínimo de capacidad'
+    example_fill: 'Insertar ejemplo'
     submit: 'Crear'
     cancel: 'Cancelar'
     created: 'Capacidad creada desde YAML'
@@ -1578,6 +1578,10 @@ code:
     applied: Desplegada
     pending: Desplegando
     failed: Despliegue fallido
+  source_health:
+    ok: Normal
+    blocked: Bloqueado
+    disabled: Desactivado
 prune:
   no_target: 'La fuente no tiene destinos'
   event_schema: 'El payload del evento no cumple el contrato que declara el origen'
@@ -2054,7 +2058,6 @@ sources:
     last_fire: "Última ejecución"
     next_fire: "Próxima ejecución"
     last_error: "Último error"
-    installed: 'Instalado desde'
     config: "Configuración y estado"
     edges: "Referencias de destino de solo lectura"
     graph: "Configuración posterior"
@@ -2776,7 +2779,6 @@ source_detail:
   resolved_yes: 'targets resueltos'
   resolved_no: 'targets sin resolver'
   created: 'Creado'
-  updated: 'Actualizado'
   last_poll: 'Último sondeo'
   consecutive_failures: 'Fallos consecutivos'
   poll_config: 'Configuración del sondeo'

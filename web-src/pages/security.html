@@ -672,9 +672,8 @@
             </svg>
           </span>
           <div class="list-main">
-            <!-- 状态文字由 JS 填：已设置 / 未设置（+ 上次更新时间）。
-                 初值是纯占位符，不带任何“未设置”字样，避免闪烁时误报状态。 -->
             <div id="password-status" class="sec-pwd-status">—</div>
+            <p id="password-remove-hint" class="field-hint hidden"></p>
           </div>
           <div class="sec-pwd-acts">
             <!-- 未载入完成前禁用：不让用户对着未知状态直接开改 -->
@@ -821,9 +820,7 @@
           {{t "security.recovery.status_loading"}}
         </p>
       </div>
-      <p id="recovery-stepup-hint" class="field-hint">
-        {{t "security.recovery.stepup_requirement_have"}}
-      </p>
+      <p id="recovery-stepup-hint" class="field-hint hidden"></p>
     </section>
   </div>
 </div>
@@ -1248,6 +1245,8 @@
   const SESSION_BUSY = new Set();
   let SESSION_BULK_BUSY = false;
   let loadFailed = { passkeys: false, sessions: false };
+  let passkeysReady = false;
+  let stepUpLocked = false;
 
   const fmt = window.Anotify.fmt; // 展示层唯一时间实现；模型里存原始时间
 
@@ -1381,11 +1380,11 @@
   async function loadPasskeys() {
     const { data, error } = await loadJson(API + "/auth/passkeys?limit=" + LIST_LIMIT);
     loadError.passkeys = error;
+    passkeysReady = true;
     if (data) {
       PASSKEYS = (data.passkeys || data || []).map((p, i) => ({
         id: p.id || String(i),
         name: p.name || t("security.unnamed_passkey", "未命名 Passkey"),
-        type: p.type || t("security.credential", "凭证"),
         icon: platformKind(p.devices || p.name),
         devices: p.devices || "",
         createdAt: p.createdAt || null,
@@ -1455,6 +1454,7 @@
   // 不再「一行一张 .card」（同页两种列表语言是 REVIEW-2 的 P0）。
   function renderPasskeys() {
     const list = document.getElementById("passkey-list");
+    syncPasswordRemoveButton();
     dropSkeleton("passkey-skel");
     // 骨架走了，aria-busy 必须同时走（同一同步块）
     list.removeAttribute("aria-busy");
@@ -1475,8 +1475,7 @@
 
     if (PASSKEYS.length === 0) {
       // 空态落在 #passkey-list **内部**（ux_regression #22 读它的 innerText）。
-      // #1127：空态自带主按钮（与页头同一个 addPasskey）；#890 的自举标记锁在创建时就生效。
-      const stepUpLocked = !!(PWD && PWD.bootstrapOnly);
+      // #1127：空态自带主按钮（与页头同一个 addPasskey）。
       const stepUpReason =
         document.getElementById("recovery-stepup-hint")?.textContent || "";
       const box = el("div", { class: "empty sec-empty" });
@@ -1527,7 +1526,6 @@
               "div",
               { class: "sec-row-head" },
               el("span", { class: "sec-row-title", text: p.name }),
-              el("span", { class: "badge badge-neutral", text: p.type }),
               // #587：不渲染「本机在用」——会话不记录是哪个凭证签进来的，
               // 服务端的 Passkey.current 永远 false（api/auth.yaml 自己写了）。
               // 拿它当真只会让每一行都没有标识，反而更贵。
@@ -1655,11 +1653,11 @@
 
   async function addPasskey() {
     // 已标记的零因子账号补建 Passkey 必然 403（#890）：先给解释，不把按钮的点击变成一条无出路的报错。
-    if (PWD && PWD.bootstrapOnly) {
+    if (stepUpLocked || (PWD && PWD.bootstrapOnly)) {
       toast(
         t(
           "security.recovery.stepup_requirement_bootstrapped",
-          "这个账号的登录凭据是仅凭会话自举出来的（此前既没有密码也没有 Passkey）：重签恢复码不可用，补建 Passkey 与批准新设备同样被拒，重新登录也不会恢复。请保管好现有恢复码；要恢复这些能力，需由运维清除该账号的自举标记（users.bootstrap_only）。",
+          "此账号目前不能重新生成恢复码、添加 Passkey 或授权新设备。请妥善保存现有恢复码。",
         ),
         "error",
       );
@@ -2046,27 +2044,19 @@
     renderRecovery();
   }
 
-  // 三态：没标记且已有因子 / 没标记且零因子 / 已标记（#890）。第三态的账号重签、补建 Passkey、
-  // 批准新设备都是 403，且重新登录不会恢复 —— 这里把三个入口一并锁住并说明由谁清标记。
   function renderStepUpRequirement() {
     const el = document.getElementById("recovery-stepup-hint");
     if (!el || PWD === null) return;
-    const hasFactor = PWD.hasPassword || PASSKEYS.length > 0;
     const locked = !!PWD.bootstrapOnly;
-    el.textContent = locked
+    stepUpLocked = locked;
+    const msg = locked
       ? t(
           "security.recovery.stepup_requirement_bootstrapped",
-          "这个账号的登录凭据是仅凭会话自举出来的（此前既没有密码也没有 Passkey）：重签恢复码不可用，补建 Passkey 与批准新设备同样被拒，重新登录也不会恢复。请保管好现有恢复码；要恢复这些能力，需由运维清除该账号的自举标记（users.bootstrap_only）。",
+          "此账号目前不能重新生成恢复码、添加 Passkey 或授权新设备。请妥善保存现有恢复码。",
         )
-      : hasFactor
-        ? t(
-            "security.recovery.stepup_requirement_have",
-            "重签前会再验证一次身份（当前密码或 Passkey）。凭据需是本次登录之前就有的 —— 登录后刚设的凭据请退出重登再试。",
-          )
-        : t(
-            "security.recovery.stepup_requirement",
-            "重签要先验证一次身份（当前密码或 Passkey），且这个凭据必须是本次登录之前就有的。既没有密码也没有 Passkey 的账户无法重签 —— 现在设置密码只解决「以后还能登录」，不会恢复重签能力（这次自举会标记账号）。请立即把现有恢复码保存到安全的地方：用尽就再也进不来。",
-          );
+      : "";
+    el.textContent = msg;
+    el.classList.toggle("hidden", !msg);
     for (const id of [
       "passkey-add-btn",
       "passkey-add-empty",
@@ -2076,7 +2066,7 @@
       const btn = document.getElementById(id);
       if (!btn) continue;
       btn.disabled = locked;
-      if (locked) btn.title = el.textContent;
+      if (locked && msg) btn.title = msg;
       else btn.removeAttribute("title");
     }
   }
@@ -2235,7 +2225,7 @@
       );
     } finally {
       if (btn) {
-        btn.disabled = false;
+        btn.disabled = stepUpLocked;
         btn.textContent = prev || t("security.recovery.regenerate", "重新生成");
       }
     }
@@ -2280,6 +2270,44 @@
     return fmt.text(ts, "date", "");
   }
 
+  function syncPasswordRemoveButton() {
+    const removeBtn = document.getElementById("password-remove-btn");
+    const hint = document.getElementById("password-remove-hint");
+    if (!removeBtn) return;
+    if (
+      !PWD ||
+      !PWD.hasPassword ||
+      !passkeysReady ||
+      (PWD.bootstrapOnly && !loadFailed.passkeys && PASSKEYS.length === 0)
+    ) {
+      removeBtn.classList.add("hidden");
+      removeBtn.disabled = true;
+      removeBtn.removeAttribute("title");
+      if (hint) {
+        hint.textContent = "";
+        hint.classList.add("hidden");
+      }
+      return;
+    }
+    removeBtn.classList.remove("hidden");
+    let reason = "";
+    if (loadFailed.passkeys) {
+      reason = t("common.backend_offline", "连不上服务端");
+    } else if (PASSKEYS.length === 0) {
+      reason = t(
+        "security.password.remove_needs_passkey",
+        "先添加 Passkey 才能移除密码",
+      );
+    }
+    removeBtn.disabled = !!reason;
+    if (reason) removeBtn.title = reason;
+    else removeBtn.removeAttribute("title");
+    if (hint) {
+      hint.textContent = reason;
+      hint.classList.toggle("hidden", !reason);
+    }
+  }
+
   function renderPasswordStatus() {
     const statusEl = document.getElementById("password-status");
     const editBtn = document.getElementById("password-edit-btn");
@@ -2295,7 +2323,7 @@
       );
       editBtn.disabled = true;
       editBtn.classList.add("hidden");
-      removeBtn.classList.add("hidden");
+      syncPasswordRemoveButton();
       return;
     }
 
@@ -2327,8 +2355,7 @@
     editBtn.textContent = PWD.hasPassword
       ? t("security.password.change_button", "修改密码")
       : t("security.password.set_button", "设置密码");
-    removeBtn.classList.toggle("hidden", !PWD.hasPassword);
-    removeBtn.disabled = !PWD.hasPassword;
+    syncPasswordRemoveButton();
   }
 
   async function loadPasswordStatus() {
@@ -2362,6 +2389,11 @@
   function openPasswordModal(mode) {
     const modal = passwordModalEl();
     if (!modal) return;
+    if (
+      mode === "remove" &&
+      (!PWD || !PWD.hasPassword || loadFailed.passkeys || PASSKEYS.length === 0)
+    )
+      return;
     pwdMode = mode;
     const needCurrent = mode === "change" || mode === "remove";
     const needNew = mode !== "remove";
@@ -2409,7 +2441,7 @@
         mode === "remove"
           ? t(
               "security.password.confirm.remove",
-              "移除后只能用 Passkey 或恢复码登录。确定继续？",
+              "移除后将只能用 Passkey 登录。确定继续？",
             )
           : "";
       note.classList.toggle("hidden", mode !== "remove");
@@ -2536,7 +2568,16 @@
   });
   document
     .getElementById("password-remove-btn")
-    .addEventListener("click", () => openPasswordModal("remove"));
+    .addEventListener("click", () => {
+      if (
+        !PWD ||
+        !PWD.hasPassword ||
+        loadFailed.passkeys ||
+        PASSKEYS.length === 0
+      )
+        return;
+      openPasswordModal("remove");
+    });
   document
     .getElementById("password-modal-cancel")
     .addEventListener("click", () => closePasswordModal());

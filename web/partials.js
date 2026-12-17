@@ -54,6 +54,7 @@
 		condReason: "code.cond_reason.",
 		itemState: "code.item_state.",
 		deployState: "code.deploy_state.",
+		sourceHealth: "code.source_health.",
 	};
 	function codeLabel(kind, code) {
 		const raw = code == null ? "" : String(code);
@@ -2784,7 +2785,8 @@
 	function apiError(status, body, requestId) {
 		const st = body && typeof body === "object" ? body : null;
 		const isStatus = !!st && (st.kind === "Status" || typeof st.reason === "string");
-		const message = st ? statusText(st.message != null ? st.message : st.error) : "";
+		const rawMessage = st ? statusText(st.message != null ? st.message : st.error) : "";
+		const message = rawMessage.replace(/^auth:\s*/, "");
 		const err = new Error(message || "HTTP " + status);
 		err.status = status;
 		err.detail = message;

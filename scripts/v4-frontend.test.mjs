@@ -1378,6 +1378,8 @@ test("api 错误文案（#587/#611）：Status.message 优先、扁平 error 原
 		[{ kind: "Status", status: "Failure", code: 400, reason: "bad_request", message: "当前密码不正确" }, 400, "当前密码不正确"],
 		[{ message: "Status 的话", error: "扁平的话" }, 400, "Status 的话"],
 		[{ error: "至少保留一种登录方式：请先设置密码，再删除最后一个 Passkey。" }, 409, "至少保留一种登录方式：请先设置密码，再删除最后一个 Passkey。"],
+		[{ error: "auth: 至少保留一种登录方式：请先添加 Passkey 再移除密码" }, 409, "至少保留一种登录方式：请先添加 Passkey 再移除密码"],
+		[{ kind: "Status", status: "Failure", code: 403, reason: "Forbidden", message: "auth: 这个凭据是本次登录后新设的，请退出后重新登录再试" }, 403, "这个凭据是本次登录后新设的，请退出后重新登录再试"],
 		[{ error: { code: "upstream", message: "bad gateway from proxy" } }, 502, "bad gateway from proxy"],
 		[{ message: "", error: "" }, 400, "HTTP 400"],
 	];
@@ -9643,6 +9645,91 @@ test('R1 A2d source detail: 读路径 warnings 有则可见、无则零占位，
   assert.match(b2Text(box), /maxBodyBytes 生效 4194304/, '原始 YAML 视图同样看得到告警');
 });
 
+test('#1277 source pages: kind-scoped config, localized health badges, version token label, no dead provenance row', async () => {
+  const zh = () => Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const en = () => Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/en.yaml'), 'utf8'), 'en').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const secOf = (page, id, sec) => b2Find(page.get(id), n => n.getAttribute && n.getAttribute('data-sec') === sec)[0];
+  const badgesOf = root => b2Find(root, n => /\bbadge\b/.test(String(n.className || ''))).map(n => b2Text(n).trim());
+
+  const hookDetail = await b2Page('source-detail', '?namespace=default&name=deploy-hook', ({ sandbox }) => { sandbox.AnotifyI18n = zh(); });
+  const hookBasic = secOf(hookDetail, 'src-detail-body', 'basic');
+  const hookBasicText = b2Text(hookBasic);
+  assert.match(hookBasicText, /版本令牌/, '资源版本号以版本令牌出现');
+  const rvPair = b2Find(hookBasic, n => /\bsd-pair\b/.test(String(n.className || '')) && b2Text(n).includes('版本令牌'))[0];
+  assert.ok(rvPair, '版本令牌行必须存在');
+  assert.match(b2Text(rvPair), /31/, '版本令牌值仍可见');
+  assert.equal(hookBasicText.includes('更新时间'), false, '不得再把 resourceVersion 标成更新时间');
+  assert.ok(badgesOf(hookBasic).includes('正常'), '详情健康徽章显示本地化正常');
+  assert.equal(badgesOf(hookBasic).includes('ok'), false, '详情健康徽章不再漏出协议值');
+  const hookConfigText = b2Text(secOf(hookDetail, 'src-detail-body', 'config'));
+  assert.equal(hookConfigText.includes('Cron 表达式'), false, 'webhook 不显示 cron 行');
+  assert.equal(hookConfigText.includes('IANA 时区'), false, 'webhook 不显示时区行');
+  assert.equal(hookConfigText.includes('静态载荷'), false, 'webhook 不显示静态载荷行');
+  assert.match(hookConfigText, /提示样例/);
+
+  const hookPayloadDetail = await b2Page('source-detail', '?namespace=default&name=deploy-hook', ({ sandbox, Mock }) => {
+    sandbox.AnotifyI18n = zh();
+    Mock.state.sources.find(s => s.ns === 'default' && s.name === 'deploy-hook').config.payload = { repo: 'acme/api', release: 'r42' };
+  });
+  const hookPayloadConfigText = b2Text(secOf(hookPayloadDetail, 'src-detail-body', 'config'));
+  assert.match(hookPayloadConfigText, /静态载荷/, '配置了 payload 的 webhook 必须显示静态载荷行');
+  assert.match(hookPayloadConfigText, /r42/, 'webhook 已配置的 payload 值必须可见');
+
+  const cronDetail = await b2Page('source-detail', '?namespace=default&name=nightly', ({ sandbox }) => { sandbox.AnotifyI18n = zh(); });
+  const cronConfigText = b2Text(secOf(cronDetail, 'src-detail-body', 'config'));
+  assert.match(cronConfigText, /Cron 表达式/);
+  assert.match(cronConfigText, /IANA 时区/);
+  assert.match(cronConfigText, /静态载荷/);
+  assert.match(cronConfigText, /0 3 \* \* \*/);
+  assert.match(cronConfigText, /UTC/);
+  assert.match(cronConfigText, /e2e/);
+
+  const manualDetail = await b2Page('source-detail', '?namespace=default&name=manual-smoke', ({ sandbox }) => { sandbox.AnotifyI18n = zh(); });
+  const manualConfigText = b2Text(secOf(manualDetail, 'src-detail-body', 'config'));
+  assert.equal(manualConfigText.includes('Cron 表达式'), false);
+  assert.equal(manualConfigText.includes('IANA 时区'), false);
+  assert.match(manualConfigText, /静态载荷/);
+
+  const list = await b2Page('sources', '?namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = zh(); });
+  const rowOf = (page, name) => b2Find(page.get('src-list'), n => n && n.dataset && n.dataset.name === name)[0];
+  const hookRow = rowOf(list, 'deploy-hook');
+  assert.ok(hookRow, 'deploy-hook 行存在');
+  assert.ok(badgesOf(hookRow).includes('正常'), '列表健康徽章显示正常');
+  assert.equal(badgesOf(hookRow).includes('ok'), false, '列表健康徽章不再漏出协议值');
+  assert.equal(b2Text(hookRow).includes('安装来源'), false, '列表不再渲染永远为 — 的安装来源');
+  assert.equal(b2Text(hookRow).includes('sources.v4.installed'), false, '安装来源词条已删除');
+  const pausedRow = rowOf(list, 'paused-hook');
+  assert.ok(pausedRow, 'paused-hook 行存在');
+  assert.ok(badgesOf(pausedRow).includes('已停用'), 'disabled 健康值显示已停用');
+  assert.equal(badgesOf(pausedRow).includes('disabled'), false, 'disabled 不以协议值显示');
+  assert.equal(badgesOf(pausedRow).filter(b => b === '已停用').length, 1, 'disabled 源列表只显示一枚已停用徽章');
+
+  const pausedDetail = await b2Page('source-detail', '?namespace=default&name=paused-hook', ({ sandbox }) => { sandbox.AnotifyI18n = zh(); });
+  const pausedDetailBadges = badgesOf(secOf(pausedDetail, 'src-detail-body', 'basic'));
+  assert.equal(pausedDetailBadges.filter(b => b === '已停用').length, 1, 'disabled 源详情只显示一枚已停用徽章');
+  assert.equal(pausedDetailBadges.includes('disabled'), false, '详情 disabled 不以协议值显示');
+
+  const listEn = await b2Page('sources', '?namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = en(); });
+  assert.equal(badgesOf(rowOf(listEn, 'paused-hook')).filter(b => b === 'Disabled').length, 1, 'en disabled 源只渲染一枚 Disabled 徽章');
+
+  const prodList = await b2Page('sources', '?namespace=prod', ({ sandbox }) => { sandbox.AnotifyI18n = zh(); });
+  const blockedRow = rowOf(prodList, 'prod-noop');
+  assert.ok(blockedRow, 'prod-noop 行存在');
+  assert.ok(badgesOf(blockedRow).includes('受阻'), 'blocked 健康值显示受阻');
+  assert.equal(badgesOf(blockedRow).includes('blocked'), false, 'blocked 不以协议值显示');
+
+  const blockedDetail = await b2Page('source-detail', '?namespace=prod&name=prod-noop', ({ sandbox }) => { sandbox.AnotifyI18n = zh(); });
+  const blockedDetailBadges = badgesOf(secOf(blockedDetail, 'src-detail-body', 'basic'));
+  assert.ok(blockedDetailBadges.includes('受阻'), '详情 blocked 健康值显示受阻');
+  assert.equal(blockedDetailBadges.includes('blocked'), false, '详情 blocked 不以协议值显示');
+});
+
 
 // R1b: deferred-write regressions（#436/#476：编辑器在 namespace.html，写入口 PUT …/yaml，「ABA」用 reload）。
 const NS_PAGE = ['namespace', '?name=default'];
@@ -11619,7 +11706,7 @@ test('L1D AUTH1 postJSON keeps exact identity error and status without resource 
   const source=readFileSync(path.join(ROOT,'web-src/pages/login.html'),'utf8');
   const start=source.indexOf('async function postJSON(');
   const fn=source.slice(start,source.indexOf('// 登录成功后跳回'));
-  for(const [status,body,message] of [[401,{error:'raw identity error'},'raw identity error'],[429,{error:'retry identity'},'retry identity'],[400,{kind:'Status',message:'wrong-domain'},'HTTP 400']]) {
+  for(const [status,body,message] of [[401,{error:'raw identity error'},'raw identity error'],[429,{error:'retry identity'},'retry identity'],[400,{kind:'Status',message:'wrong-domain'},'HTTP 400'],[400,{error:'auth: 内部前缀错误'},'内部前缀错误']]) {
     const {ctx}=loadAnotify({pathname:'/login.html',fetch:async()=>jsonResponse(body,status)});
     vm.runInContext(fn,ctx);
     await assert.rejects(vm.runInContext("postJSON('/v1/auth/password/login',{})",ctx),e=>e.message===message&&e.status===status);
@@ -14401,6 +14488,230 @@ test("security 深链：异步列表落地后重新对齐 #recovery-regen-btn，
 	assert.equal(dom.doc.activeElement, btn, "重新对齐后焦点仍在按钮上");
 });
 
+async function bootSecurityPage1270(opts = {}) {
+	const state = {
+		passkeys: opts.passkeys || [],
+		pwd: opts.pwd || { hasPassword: true, updatedAt: 1700000000, bootstrapOnly: false },
+		recovery: opts.recovery || { unusedCount: 4, hasCodes: true },
+		failPwd: !!opts.failPwd,
+		failPasskeys: !!opts.failPasskeys,
+	};
+	const dom = securityPageDom();
+	const { A, ctx, sandbox } = loadAnotify({ document: dom.doc });
+	sandbox.URLSearchParams = URLSearchParams;
+	sandbox.URL = URL;
+	let refresh = null;
+	let releaseGate = null;
+	const gate = opts.deferPasskeys ? new Promise((resolve) => { releaseGate = resolve; }) : null;
+	A.mountLayout = () => {};
+	A.mountPullRefresh = (fn) => { refresh = fn; };
+	A.toast = () => {};
+	A.confirmDanger = async () => true;
+	A.promptInput = async () => null;
+	A.api = async (path, init = {}) => {
+		const p = String(path);
+		if (init.method === "DELETE" && p.includes("/auth/passkeys/")) {
+			const id = decodeURIComponent(p.slice(p.lastIndexOf("/") + 1));
+			state.passkeys = state.passkeys.filter((x) => x.id !== id);
+			return {};
+		}
+		if (p.includes("/auth/passkeys/register/options")) {
+			return { publicKey: { challenge: "AQID", user: { id: "AQID" } } };
+		}
+		if (p.includes("/auth/passkeys/register")) {
+			const raw = p.split("name=")[1] || "";
+			const name = decodeURIComponent(raw);
+			state.passkeys = [...state.passkeys, { id: "pk-" + (state.passkeys.length + 1), name, type: "passkey" }];
+			return {};
+		}
+		if (p.includes("/auth/passkeys")) {
+			if (gate) await gate;
+			if (state.failPasskeys) throw Object.assign(new Error("boom"), { status: 500 });
+			return { passkeys: state.passkeys };
+		}
+		if (p.includes("/auth/sessions")) return { sessions: [] };
+		if (p.includes("/auth/recovery/status")) return state.recovery;
+		if (p.includes("/auth/")) {
+			if (state.failPwd) throw Object.assign(new Error("boom"), { status: 500 });
+			return state.pwd;
+		}
+		return {};
+	};
+	const source = readFileSync(path.join(ROOT, "web-src/pages/security.html"), "utf8");
+	vm.runInContext(source.match(/<script>([\s\S]*?)<\/script>/)[1], ctx, {
+		filename: "web-src/pages/security.html",
+	});
+	const settle = async () => { for (let i = 0; i < 8; i++) await new Promise(setImmediate); };
+	await settle();
+	return {
+		dom, A, ctx, sandbox, state, settle, source,
+		refresh: async () => { await refresh(); await settle(); },
+		releasePasskeys: async () => { if (releaseGate) releaseGate(); await settle(); },
+		removeBtn: () => dom.byId.get("password-remove-btn"),
+		removeHint: () => dom.byId.get("password-remove-hint"),
+	};
+}
+
+test("#1270 security 页：恢复码规则默认不展示，Passkey 行不再挂恒为 passkey 的徽章", async () => {
+	const page = await bootSecurityPage1270({
+		passkeys: [{ id: "pk-a", name: "Key A", type: "passkey", devices: "Chrome · Linux" }],
+	});
+	const hint = page.dom.byId.get("recovery-stepup-hint");
+	assert.equal(hint.classList.contains("hidden"), true, "正常账号的恢复码区块不常驻规则说明");
+	assert.equal((hint.textContent || "").trim(), "");
+	assert.match(page.source.split("<script>")[0], /id="recovery-stepup-hint" class="field-hint hidden"><\/p>/, "静态标记默认隐藏且不带规则文案");
+	const rows = page.dom.byId.get("passkey-list").children;
+	assert.equal(rows.length, 1);
+	const badges = b2Find(rows[0], (n) => /(?:^|\s)badge(?:\s|$)/.test(String(n.getAttribute?.("class") || n.className || "")));
+	assert.deepEqual(badges, [], "每行不再渲染服务端恒为 passkey 的英文徽章");
+	assert.doesNotMatch(b2Text(rows[0]), /passkey/i, "type:passkey 不得再漏到行文本");
+	assert.equal(page.removeBtn().disabled, false, "账号有 Passkey 时移除密码可用");
+	assert.equal(page.removeHint().classList.contains("hidden"), true);
+});
+
+test("#1270 security 页：锁定态只用平实文案，状态读取失败保持锁定禁用与说明", async () => {
+	const page = await bootSecurityPage1270({
+		passkeys: [],
+		pwd: { hasPassword: true, updatedAt: 1700000000, bootstrapOnly: true },
+	});
+	const hint = page.dom.byId.get("recovery-stepup-hint");
+	assert.equal(hint.classList.contains("hidden"), false);
+	assert.match(hint.textContent, /不能重新生成恢复码/);
+	assert.doesNotMatch(hint.textContent, /重签|自举|运维|bootstrap_only/);
+	for (const id of ["passkey-add-btn", "enroll-entry-btn", "recovery-regen-btn"]) {
+		assert.equal(page.dom.byId.get(id).disabled, true, id + " 在锁定态被禁用");
+	}
+	const emptyAdd = () => b2Find(page.dom.byId.get("passkey-list"), (n) => n.getAttribute && n.getAttribute("id") === "passkey-add-empty")[0];
+	await page.refresh();
+	assert.ok(emptyAdd(), "空态添加按钮已渲染");
+	assert.equal(emptyAdd().hasAttribute("disabled"), true, "passkey-add-empty 在锁定态被禁用");
+	page.state.failPwd = true;
+	await page.refresh();
+	assert.equal(hint.classList.contains("hidden"), false, "状态读取失败后保留上一轮锁定说明");
+	assert.match(hint.textContent, /不能重新生成恢复码/);
+	for (const id of ["passkey-add-btn", "enroll-entry-btn", "recovery-regen-btn"]) {
+		assert.equal(page.dom.byId.get(id).disabled, true, id + " 在状态读取失败后保持禁用");
+	}
+	assert.equal(emptyAdd().hasAttribute("disabled"), true, "状态读取失败后 passkey-add-empty 保持禁用");
+	page.state.failPwd = false;
+	await page.refresh();
+	assert.equal(hint.classList.contains("hidden"), false, "恢复成功后重新显示锁定提示");
+	assert.equal(page.dom.byId.get("recovery-regen-btn").disabled, true);
+});
+
+test("#1270 security 页：bootstrapOnly 纯密码账号不显示矛盾的「先添加 Passkey」移除指引", async () => {
+	const page = await bootSecurityPage1270({
+		passkeys: [],
+		pwd: { hasPassword: true, updatedAt: 1700000000, bootstrapOnly: true },
+	});
+	const hint = page.dom.byId.get("recovery-stepup-hint");
+	assert.match(hint.textContent, /不能重新生成恢复码/);
+	assert.equal(page.dom.byId.get("passkey-add-btn").disabled, true);
+	assert.equal(page.removeBtn().classList.contains("hidden"), true, "bootstrapOnly 无 Passkey 时隐藏移除密码入口");
+	assert.equal(page.removeBtn().disabled, true);
+	assert.equal(page.removeHint().classList.contains("hidden"), true);
+	assert.doesNotMatch(page.removeHint().textContent || "", /先添加 Passkey/);
+});
+
+test("#1270 security 页：Passkey 首轮结果落地前不显示「先添加 Passkey」判定", async () => {
+	const page = await bootSecurityPage1270({ passkeys: [], deferPasskeys: true });
+	assert.equal(page.removeBtn().classList.contains("hidden"), true, "Passkey 尚未返回时不展示移除入口");
+	assert.equal(page.removeHint().classList.contains("hidden"), true);
+	assert.doesNotMatch(page.removeHint().textContent || "", /先添加 Passkey/);
+	await page.releasePasskeys();
+	assert.equal(page.removeBtn().classList.contains("hidden"), false);
+	assert.equal(page.removeBtn().disabled, true);
+	assert.match(page.removeHint().textContent, /先添加 Passkey 才能移除密码/);
+});
+
+test("#1270 security 页：Passkey 加载失败禁用移除密码并提示离线，恢复后重算", async () => {
+	const page = await bootSecurityPage1270({
+		passkeys: [{ id: "pk-a", name: "Key A", type: "passkey" }],
+		failPasskeys: true,
+	});
+	assert.equal(page.removeBtn().classList.contains("hidden"), false);
+	assert.equal(page.removeBtn().disabled, true, "Passkey 加载失败时禁用移除密码");
+	assert.equal(page.removeHint().classList.contains("hidden"), false);
+	assert.match(page.removeHint().textContent, /连不上服务端/);
+	assert.equal(page.removeBtn().title, page.removeHint().textContent);
+	page.state.failPasskeys = false;
+	await page.refresh();
+	assert.equal(page.removeBtn().disabled, false, "Passkey 恢复后重新计算为可移除");
+	assert.equal(page.removeHint().classList.contains("hidden"), true);
+});
+
+test("#1270 security 页：新增 Passkey 后移除密码从禁用恢复可用", async () => {
+	const page = await bootSecurityPage1270({ passkeys: [] });
+	assert.equal(page.removeBtn().disabled, true);
+	assert.match(page.removeHint().textContent, /先添加 Passkey 才能移除密码/);
+	page.sandbox.atob = (s) => Buffer.from(s, "base64").toString("binary");
+	page.sandbox.btoa = (s) => Buffer.from(s, "binary").toString("base64");
+	page.sandbox.PublicKeyCredential = function () {};
+	page.sandbox.navigator.credentials = {
+		create: async () => ({
+			id: "cred-new",
+			rawId: new Uint8Array([1, 2, 3]).buffer,
+			type: "public-key",
+			response: {
+				clientDataJSON: new Uint8Array([1, 2, 3]).buffer,
+				attestationObject: new Uint8Array([1, 2, 3]).buffer,
+			},
+		}),
+	};
+	const answers = ["New Key", "Password123"];
+	page.A.promptInput = async () => answers.shift();
+	await vm.runInContext("addPasskey()", page.ctx);
+	await page.settle();
+	assert.equal(page.state.passkeys.length, 1, "注册请求把新 Passkey 写入服务端状态");
+	assert.equal(page.removeBtn().disabled, false, "新增 Passkey 后移除密码恢复可用");
+	assert.equal(page.removeHint().classList.contains("hidden"), true);
+});
+
+test("#1270 security 页：无 Passkey 时移除密码从入口就禁用并给行内说明，删光 Passkey 后同步", async () => {
+	const empty = await bootSecurityPage1270({ passkeys: [] });
+	assert.equal(empty.removeBtn().classList.contains("hidden"), false, "有密码时展示移除密码入口");
+	assert.equal(empty.removeBtn().disabled, true, "0 Passkey 时移除密码从入口即禁用");
+	assert.equal(empty.removeHint().classList.contains("hidden"), false);
+	assert.match(empty.removeHint().textContent, /先添加 Passkey 才能移除密码/);
+	assert.equal(empty.removeBtn().title, empty.removeHint().textContent);
+	let opened = 0;
+	empty.A.openModal = () => { opened += 1; };
+	await empty.removeBtn().fire("click");
+	assert.equal(opened, 0, "被禁用的移除密码按钮点不开弹层");
+
+	const one = await bootSecurityPage1270({
+		passkeys: [{ id: "pk-only", name: "Only", type: "passkey" }],
+	});
+	assert.equal(one.removeBtn().disabled, false, "有 Passkey 时可移除密码");
+	const del = b2Find(one.dom.byId.get("passkey-list").children[0], (n) => n.getAttribute && n.getAttribute("data-act") === "delete")[0];
+	assert.ok(del, "行内有删除按钮");
+	await del.fire("click");
+	await one.settle();
+	assert.equal(b2Find(one.dom.byId.get("passkey-list"), (n) => n.getAttribute && n.getAttribute("data-uid")).length, 0);
+	assert.equal(one.removeBtn().disabled, true, "删掉最后一个 Passkey 后移除密码同步禁用");
+	assert.equal(one.removeHint().classList.contains("hidden"), false);
+	assert.match(one.removeHint().textContent, /先添加 Passkey 才能移除密码/);
+});
+
+test("#1270 四语言安全页文案去掉内部术语，恢复码规则文案已删除", () => {
+	const banned = /重签|自举|运维|users\.bootstrap_only|bootstrap flag|autoarranque|自己ブートストラップ|運用担当|operator/i;
+	for (const lang of LANGS) {
+		const file = path.join(ROOT, "web-src/locales", lang + ".yaml");
+		const { entries } = parseLocale(readFileSync(file, "utf8"), file);
+		assert.equal(entries.has("security.recovery.stepup_requirement"), false, lang + ": 常驻规则文案已删除");
+		assert.equal(entries.has("security.recovery.stepup_requirement_have"), false, lang + ": 常驻规则文案已删除");
+		assert.equal(entries.has("security.credential"), false, lang + ": 恒为 passkey 徽章的文案已删除");
+		const need = entries.get("security.password.remove_needs_passkey");
+		assert.ok(need && need.value.trim(), lang + ": 移除密码需要 Passkey 的行内说明必须存在");
+		const confirm = entries.get("security.password.confirm.remove");
+		assert.ok(confirm && !/恢复码|recovery code|リカバリーコード|código de recuperación/i.test(confirm.value), lang + ": 移除密码确认不再承诺恢复码可用");
+		for (const [key, entry] of entries) {
+			if (!key.startsWith("security.recovery.") && !key.startsWith("security.password.")) continue;
+			assert.doesNotMatch(entry.value, banned, lang + " " + key + ": " + entry.value);
+		}
+	}
+});
+
 test("#1059 trace 的「N 次尝试」弹层走共享 modal：打开暂停自动刷新、关闭恢复、刷新不留旧数据", async () => {
 	const run = traceStartup({ graphs: true, readyState: "loading" });
 	await run.settle();
@@ -14547,6 +14858,54 @@ test("#1101 capabilities / sources YAML create: the draft kept after the modal c
   assert.ok(sources.calls.some(c => String(c.url).endsWith('/sources/yaml') && c.opts.method === 'POST'), '创建必须真的发一次 YAML POST');
   assert.equal(srcInput.value, '', '创建成功后清空草稿');
   assert.equal(unloadWarns(sources), false, '创建成功后刷新不拦');
+});
+
+test("#1279 capability YAML modal ships an insertable minimal example and a hint naming the required run fields", async () => {
+  const html = readFileSync(path.join(ROOT, "web-src/pages/capabilities.html"), "utf8");
+  assert.match(html, /id="cap-yaml-sample"/, "弹层必须带可展开示例块");
+  assert.match(html, /id="cap-yaml-sample-fill"/, "示例块必须带填入按钮");
+  assert.match(html, /\{\{t "caps\.yaml\.example"\}\}/);
+  assert.match(html, /\{\{t "caps\.yaml\.example_fill"\}\}/);
+  assert.match(html, /\{\{tHTML "caps\.yaml\.hint"\}\}/, "hint 带 <code> 内联标记，必须走 {{tHTML}} 渲染");
+  assert.doesNotMatch(html, /\{\{t "caps\.yaml\.hint"\}\}/, "hint 不能走会转义标记的 {{t}}");
+  const sampleMatch = /<pre id="cap-yaml-sample-body"[^>]*>([\s\S]*?)<\/pre>/.exec(html);
+  assert.ok(sampleMatch, "示例正文必须真的在页面里");
+  const sample = sampleMatch[1].trim();
+  assert.match(sample, /^apiVersion: anotify\/v1$/m);
+  assert.match(sample, /^kind: Capability$/m);
+  assert.match(sample, /^metadata:\n  name: \S+/m);
+  assert.match(sample, /^  run:\n    entrypoint: \S+\n    files:\n      \S+: \|\n        #!\/bin\/sh$/m);
+
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), "utf8"), lang).entries;
+    const hint = entries.get("caps.yaml.hint");
+    assert.ok(hint && hint.value.includes("<code>spec.run.entrypoint</code>") && hint.value.includes("<code>spec.run.files</code>"), `${lang} 的 hint 必须用 <code> 点名两个必填字段`);
+    for (const key of ["caps.yaml.example", "caps.yaml.example_fill"]) {
+      const entry = entries.get(key);
+      assert.ok(entry && entry.value.trim().length > 0, `${lang} 缺 ${key}`);
+    }
+    const pagePath = lang === "zh-CN" ? "web/capabilities.html" : `web/${lang}/capabilities.html`;
+    const rendered = readFileSync(path.join(ROOT, pagePath), "utf8");
+    assert.ok(rendered.includes("<p class=\"field-hint\">") && rendered.includes("<code>spec.run.entrypoint</code>") && rendered.includes("<code>spec.run.files</code>"), `${lang} 生成页必须把 hint 的 <code> 渲染成标记`);
+    assert.ok(!rendered.includes("&lt;code&gt;spec.run."), `${lang} 生成页不得把 hint 的 <code> 转义成裸标签`);
+  }
+
+  const run = await b2Page("capabilities", "?namespace=default");
+  await run.get("caps-yaml").fire("click");
+  await run.get("cap-yaml-submit").fire("click");
+  assert.equal(run.get("cap-yaml-msg").children.length, 1, "空文档提交先留下错误提示");
+  run.get("cap-yaml-sample-body").textContent = sample;
+  await run.get("cap-yaml-sample-fill").fire("click");
+  const input = run.get("cap-yaml-input");
+  assert.equal(input.value, sample + "\n", "填入示例把折叠块正文原样抄进 textarea");
+  assert.equal(run.get("cap-yaml-msg").children.length, 0, "填入示例清掉上一条错误提示");
+  await run.get("cap-yaml-submit").fire("click");
+  await run.settle();
+  const post = run.calls.find((c) => String(c.url).endsWith("/capabilities/yaml") && c.opts && c.opts.method === "POST");
+  assert.ok(post, "填入的示例必须能提交到 YAML 创建端点");
+  assert.equal(JSON.parse(post.opts.body).yaml, sample + "\n", "提交的正是示例原文");
+  assert.equal(input.value, "", "创建成功后清空草稿");
+  assert.equal(unloadWarns(run), false, "创建成功后刷新不拦");
 });
 
 const SUBTITLE_ALLOW = {

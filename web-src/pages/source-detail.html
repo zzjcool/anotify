@@ -858,7 +858,7 @@ function render(res) {
   const badges = el("div", { class: "sd-badges" });
   badges.append(badge(sourceKindLabel(m.kind), "badge-neutral"));
   badges.append(m.enabled ? badge(t("sources.v4.enabled", "已启用"), "badge-success") : badge(t("sources.v4.disabled", "已停用"), "badge-neutral"));
-  badges.append(badge(m.health || "—", healthTone(m.health)));
+  if (m.enabled || m.health !== "disabled") badges.append(badge(m.health ? A.codeLabel("sourceHealth", m.health) : "—", healthTone(m.health)));
   basic.append(badges);
   const kv = el("dl", { class: "sd-kv" });
   const resolved = m.targetsResolved
@@ -871,9 +871,7 @@ function render(res) {
     pair(t("source_detail.created", "创建时间"), fmtNode(res && res.metadata ? res.metadata.creationTimestamp : null), {
       muted: !(res && res.metadata && res.metadata.creationTimestamp),
     }),
-    /* v4 没有「更新时间」这个落库事实（ObjectMeta 只有 creationTimestamp）：
-       该字段展示写入序号，不编一个时间。 */
-    pair(t("source_detail.updated", "更新时间"), m.resourceVersion, { mono: true, muted: !m.resourceVersion }),
+    pair(t("sources.v4.rv", "版本令牌"), m.resourceVersion, { mono: true, muted: !m.resourceVersion }),
   );
   basic.append(kv);
   body.append(basic);
@@ -883,18 +881,22 @@ function render(res) {
   const cfgSec = section(t("source_detail.definition", "定义与字段"), "config");
   const cfg = m.config || {};
   const cfgKv = el("dl", { class: "sd-kv" });
-  cfgKv.append(
-    pair(t("sources.v4.expr", "Cron 表达式"), cfg.expr, { muted: !cfg.expr }),
-    pair(t("sources.v4.tz", "时区"), cfg.tz, { muted: !cfg.tz }),
-    pair(t("sources.v4.payload", "静态载荷"), cfg.payload ? JSON.stringify(cfg.payload) : "—", { muted: !cfg.payload }),
-    pair(t("sources.v4.sample", "提示样例"), cfg.sample ? JSON.stringify(cfg.sample) : "—", { muted: !cfg.sample }),
-  );
-  if (m.kind === "webhook") {
+  if (m.kind === "cron") {
     cfgKv.append(
-      pair(t("source_detail.max_body_bytes", "投递体上限"), cfg.maxBodyBytes == null ? null : cfg.maxBodyBytes + " B", { muted: cfg.maxBodyBytes == null }),
+      pair(t("sources.v4.expr", "Cron 表达式"), cfg.expr, { muted: !cfg.expr }),
+      pair(t("sources.v4.tz", "时区"), cfg.tz, { muted: !cfg.tz }),
     );
   }
-  cfgSec.append(cfgKv);
+  if (m.kind !== "webhook" || cfg.payload) {
+    cfgKv.append(pair(t("sources.v4.payload", "静态载荷"), cfg.payload ? JSON.stringify(cfg.payload) : "—", { muted: !cfg.payload }));
+  }
+  if (cfg.sample) {
+    cfgKv.append(pair(t("sources.v4.sample", "提示样例"), JSON.stringify(cfg.sample)));
+  }
+  if (m.kind === "webhook" && cfg.maxBodyBytes != null) {
+    cfgKv.append(pair(t("source_detail.max_body_bytes", "投递体上限"), cfg.maxBodyBytes + " B"));
+  }
+  if (cfgKv.children.length) cfgSec.append(cfgKv);
   if (m.kind === "webhook") {
     cfgSec.append(codeBlock(t("source_detail.hook_url", "Hook URL"), absoluteUrl(cfg.hookUrl) || "—"));
     cfgSec.append(txt("p", "field-hint", cfg.secretSet ? t("source_detail.secret_set_yes", "HMAC 签名已设置（只写不读）") : t("source_detail.secret_set_no", "没有 HMAC 签名")));
