@@ -75,6 +75,7 @@
   .yd-errors { margin: 10px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; }
   .yd-error { display: grid; gap: 2px; padding: 2px 0 2px 10px; border-left: 2px solid var(--error); font-size: 12px; line-height: 1.5; color: var(--pill-error-fg); overflow-wrap: anywhere; }
   .yd-error-field { font-family: var(--font-mono); color: var(--text); }
+  .nd-vars-link { margin-left: 6px; color: var(--accent); text-decoration: underline; }
 </style>
 {{end}}
 {{define "content"}}
@@ -129,8 +130,10 @@
     </div>
     <section class="card card-pad" id="node-vars-card">
       <div class="card-title" id="node-vars-title">{{t "nodes.v4.vars_table_title"}}</div>
+      <p class="c2-note" id="node-vars-local"><span>{{t "nodes.v4.vars_local_note"}}</span><a class="nd-vars-link" id="node-vars-local-link" href="nodes.html">{{t "nodes.v4.vars_local_link"}}</a></p>
       <p id="node-vars-paused" class="vars-paused" role="status" hidden>{{t "nodes.v4.vars_refresh_paused"}}</p>
       <p id="node-vars-truncated" class="field-hint" hidden></p>
+      <div id="node-vars-layers" class="c2-note"></div>
       <div id="node-vars-table"></div>
       <p id="node-vars-missing" class="c2-note" role="status" hidden></p>
       <div class="c2-actions">
@@ -220,7 +223,11 @@
     markDirty: varsMarkDirty,
     setState: varsSetState,
   };
-  function renderVarsTable() { window.AnotifyVarsView.render(varsView); }
+  function renderVarsTable() {
+    window.AnotifyVarsView.render(varsView);
+    const counts = VT.layerCounts(varsRows);
+    $('node-vars-layers').textContent = varsRows.length ? t('vars_layers_line', { local: String(counts.local), node: String(counts.node), namespace: String(counts.namespace) }) : '';
+  }
   async function refreshVars(force = false) {
     if (!force && varsDraft()) return varsPaused(true);
     varsPaused(false);
