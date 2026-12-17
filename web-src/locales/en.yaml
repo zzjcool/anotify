@@ -2531,6 +2531,9 @@ pb:
     install_new: "Install (add only)"
     install_upgrade: "Upgrade to v{n}"
     install_upgrade_hint: "This release name is already installed: installing again replaces its values with this version"
+    install_reinstall: "Reinstall"
+    install_reinstall_hint: "This release name was used before and is currently uninstalled: installing again recreates it with this version's values"
+    release_installed_version: "Installed version v{n}"
     actions_hint: "Render does not read conflict state. Dry-run stores no receipt. Every normal install creates a new receipt. None auto-deploys."
     open_install: "Install / upgrade"
     drawer_title: "Install this playbook"
@@ -2990,6 +2993,10 @@ release:
   copy_digest: Copy full params
   copy_install_id: Copy install ID
   installed_at: Last installed
+  current_badge: "Current"
+  installed_version: "Installed version v{n}"
+  receipt_playbook: "Installed version"
+  upgrade: "Upgrade this installation"
   objects: Installed objects
   capabilities: Capabilities
   sources: Sources
