@@ -1188,9 +1188,9 @@ admin:
     load_sessions: Error al cargar sesiones
     network: Error de red
   scopeChip: 'Todo el despliegue'
-  usersEmptySub: 'Los usuarios aparecerán aquí cuando se registren'
+  usersEmptySub: 'Aún no hay usuarios registrados'
   messagesEmptySub: 'Los eventos de tus fuentes aparecen aquí, del más reciente al más antiguo'
-  sessionsEmptySub: 'Las conexiones activas de dispositivos aparecen aquí'
+  sessionsEmptySub: 'No hay sesiones de acceso activas'
 events:
   load_failed_hint: 'Error al cargar: no se puede conectar al servidor, reintenta.'
   load_failed: 'Error al cargar: no se puede conectar al servidor, reintenta'

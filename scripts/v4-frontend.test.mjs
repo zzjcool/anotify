@@ -16462,6 +16462,37 @@ test("#1288 docs 域名占位四语言统一为 ASCII 示例域名并保留替�
   }
 });
 
+test("ADMIN empty-state copy (#1291): users and sessions state verifiable facts, not nonexistent invite or device-connection mechanisms", () => {
+  const expected = {
+    "zh-CN": { users: "还没有用户注册", sessions: "没有活跃的登录会话" },
+    en: { users: "No users have signed up yet", sessions: "No active login sessions" },
+    ja: { users: "まだユーザーは登録されていません", sessions: "アクティブなログインセッションはありません" },
+    es: { users: "Aún no hay usuarios registrados", sessions: "No hay sesiones de acceso activas" },
+  };
+  const forbidden = /邀请|invit|long-lived|live device|device connections?|长连接|保持长连接|常時接続|conexiones activas de dispositivos/i;
+  for (const lang of LANGS) {
+    const file = path.join(ROOT, `web-src/locales/${lang}.yaml`);
+    const { entries } = parseLocale(readFileSync(file, "utf8"), lang);
+    const users = entries.get("admin.usersEmptySub");
+    const sessions = entries.get("admin.sessionsEmptySub");
+    assert.ok(users && sessions, `${lang}: admin.usersEmptySub / admin.sessionsEmptySub must exist`);
+    assert.equal(users.value, expected[lang].users, `${lang}: 用户空态必须说明还没有用户注册`);
+    assert.equal(sessions.value, expected[lang].sessions, `${lang}: 会话空态必须说明没有活跃的登录会话`);
+    assert.doesNotMatch(users.value, forbidden, `${lang}: 用户空态不得描述邀请机制`);
+    assert.doesNotMatch(sessions.value, forbidden, `${lang}: 会话空态不得描述设备长连接机制`);
+  }
+  const page = readFileSync(path.join(ROOT, "web-src/pages/admin.html"), "utf8");
+  for (const [id, key] of [["users-empty", "admin.usersEmptySub"], ["sessions-empty", "admin.sessionsEmptySub"]]) {
+    const start = page.indexOf(`id="${id}"`);
+    assert.notEqual(start, -1, `admin.html 缺少 #${id}`);
+    const end = page.indexOf("</section>", start);
+    assert.notEqual(end, -1, `admin.html 的 #${id} 缺少结束锚点`);
+    const block = page.slice(start, end);
+    assert.ok(block.includes(`{{t "${key}"}}`), `#${id} 必须渲染 ${key}`);
+    assert.doesNotMatch(block, forbidden, `#${id} 不得硬编码不存在的机制描述`);
+  }
+});
+
 test('#1286 playbook: 实例行显示安装时版本，已卸载同名 release 走重新安装，升级只看生效中', async () => {
   const zh = () => Object.fromEntries(
     [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]

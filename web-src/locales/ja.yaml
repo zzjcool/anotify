@@ -1188,9 +1188,9 @@ admin:
     load_sessions: セッションの読み込みに失敗
     network: ネットワークエラー
   scopeChip: 'デプロイ全体'
-  usersEmptySub: 'ユーザーが登録されるとここに表示されます'
+  usersEmptySub: 'まだユーザーは登録されていません'
   messagesEmptySub: 'ソースが受け取ったイベントがここに並びます'
-  sessionsEmptySub: 'デバイスが常時接続するとここに表示されます'
+  sessionsEmptySub: 'アクティブなログインセッションはありません'
 events:
   load_failed_hint: '読み込みに失敗：サーバーに接続できません。再試行してください。'
   load_failed: '読み込みに失敗：サーバーに接続できません。再試行してください'
