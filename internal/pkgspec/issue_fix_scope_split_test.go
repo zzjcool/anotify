@@ -235,12 +235,22 @@ func TestIssueFixImplementScopeBranchAndPRRef(t *testing.T) {
 const recordJoinGhStub = `#!/bin/sh
 printf '%s\n' "$*" >> "$GH_LOG"
 case "$1 $2" in
-  'pr view') printf '%s\n' "${GH_PR_STATE:-OPEN}" ;;
+  'pr view')
+    num=$3
+    var="GH_PR_STATE_$num"
+    eval "st=\${$var:-}"
+    [ -n "$st" ] || st=${GH_PR_STATE:-OPEN}
+    printf '%s\n' "$st"
+    ;;
 esac
 exit 0
 `
 
 func runIssueFixRecordScript(t *testing.T, params map[string]string) (int, string, string) {
+	return runIssueFixRecordScriptEnv(t, params, nil)
+}
+
+func runIssueFixRecordScriptEnv(t *testing.T, params map[string]string, extra map[string]string) (int, string, string) {
 	t.Helper()
 	shell := openShell(t)
 	res := loadExample(t, "../../examples/playbooks/issue-fix")
@@ -279,6 +289,9 @@ func runIssueFixRecordScript(t *testing.T, params map[string]string) (int, strin
 	for _, key := range sortedKeys(params) {
 		cmd.Env = append(cmd.Env, protocol.ParamEnvName(key)+"="+params[key])
 	}
+	for _, key := range sortedKeys(extra) {
+		cmd.Env = append(cmd.Env, key+"="+extra[key])
+	}
 	out, err := runStrict(t, shell, capability.Metadata.Name, cmd)
 	exit := 0
 	if err != nil {
@@ -299,24 +312,68 @@ func runIssueFixRecordJoin(t *testing.T, join string) (int, string, string) {
 	return runIssueFixRecordScript(t, map[string]string{"join": join})
 }
 
-func TestIssueFixRecordJoinAggregateCommentsAndCloses(t *testing.T) {
+func TestIssueFixRecordJoinAggregateWaitsForMergedBeforeClosing(t *testing.T) {
 	join := `{"count":3,"policy":"all_settled","descendants":{"total":9,"succeeded":9,"failed":0,"cancelled":0,"abandoned":0},"members":[` +
 		`{"phase":"succeeded","artifacts":[{"path":"artifacts/00-issue-1224.txt"},{"path":"artifacts/01-pr-1231.txt"}]},` +
 		`{"phase":"succeeded","artifacts":[{"path":"artifacts/00-issue-1224.txt"},{"path":"artifacts/01-pr-1232.txt"}]},` +
 		`{"phase":"succeeded","artifacts":[{"path":"artifacts/00-issue-1224.txt"},{"path":"artifacts/01-pr-1233.txt"}]}]}`
 	exit, output, ghCalls := runIssueFixRecordJoin(t, join)
 	if exit != 0 {
-		t.Fatalf("全成功聚合 record 退出 %d\n%s", exit, output)
+		t.Fatalf("全成功但 PR 仍 OPEN 的聚合 record 退出 %d\n%s", exit, output)
 	}
-	for _, want := range []string{"issue comment 1224", "issue close 1224", "PR #1231", "PR #1232", "PR #1233", "Refs #1224"} {
+	for _, want := range []string{"issue comment 1224", "PR #1231", "PR #1232", "PR #1233", "Refs #1224", "PR 尚未全部 MERGED"} {
 		if !strings.Contains(ghCalls, want) {
 			t.Fatalf("聚合 record 的 gh 调用缺 %q：%s", want, ghCalls)
 		}
+	}
+	if strings.Contains(ghCalls, "issue close 1224") || strings.Contains(ghCalls, "全部分支成功且各 PR 已合并") {
+		t.Fatalf("PR 还 OPEN 时不许关 issue 或宣称全合并：%s", ghCalls)
 	}
 	for _, line := range strings.Split(ghCalls, "\n") {
 		if strings.Contains(line, "PR #1231") && strings.Contains(line, "PR #1232") {
 			t.Fatalf("多条 PR 被粘在同一行（命令替换吃掉了换行）：%s", ghCalls)
 		}
+	}
+}
+
+func TestIssueFixRecordJoinAggregateClosesAfterAllMerged(t *testing.T) {
+	join := `{"count":3,"policy":"all_settled","descendants":{"total":9,"succeeded":9,"failed":0,"cancelled":0,"abandoned":0},"members":[` +
+		`{"phase":"succeeded","artifacts":[{"path":"artifacts/00-issue-1224.txt"},{"path":"artifacts/01-pr-1231.txt"}]},` +
+		`{"phase":"succeeded","artifacts":[{"path":"artifacts/00-issue-1224.txt"},{"path":"artifacts/01-pr-1232.txt"}]},` +
+		`{"phase":"succeeded","artifacts":[{"path":"artifacts/00-issue-1224.txt"},{"path":"artifacts/01-pr-1233.txt"}]}]}`
+	exit, output, ghCalls := runIssueFixRecordScriptEnv(t, map[string]string{"join": join}, map[string]string{"GH_PR_STATE": "MERGED"})
+	if exit != 0 {
+		t.Fatalf("全成功且全部 MERGED 的聚合 record 退出 %d\n%s", exit, output)
+	}
+	for _, want := range []string{"issue comment 1224", "issue close 1224", "PR #1231：MERGED", "PR #1232：MERGED", "PR #1233：MERGED", "全部分支成功且各 PR 已合并"} {
+		if !strings.Contains(ghCalls, want) {
+			t.Fatalf("聚合 record 的 gh 调用缺 %q：%s", want, ghCalls)
+		}
+	}
+}
+
+func TestIssueFixRecordJoinAggregatePartialMergeKeepsIssueOpen(t *testing.T) {
+	join := `{"count":2,"policy":"all_settled","descendants":{"total":6,"succeeded":6,"failed":0,"cancelled":0,"abandoned":0},"members":[` +
+		`{"phase":"succeeded","artifacts":[{"path":"artifacts/00-issue-1224.txt"},{"path":"artifacts/01-pr-1231.txt"}]},` +
+		`{"phase":"succeeded","artifacts":[{"path":"artifacts/00-issue-1224.txt"},{"path":"artifacts/01-pr-1232.txt"}]}]}`
+	for _, other := range []string{"OPEN", "CLOSED", "UNKNOWN"} {
+		t.Run(other, func(t *testing.T) {
+			exit, output, ghCalls := runIssueFixRecordScriptEnv(t, map[string]string{"join": join}, map[string]string{
+				"GH_PR_STATE_1231": "MERGED",
+				"GH_PR_STATE_1232": other,
+			})
+			if exit != 0 {
+				t.Fatalf("部分 PR 未合并的聚合 record 退出 %d\n%s", exit, output)
+			}
+			for _, want := range []string{"issue comment 1224", "PR #1231：MERGED", "PR #1232：" + other, "PR 尚未全部 MERGED"} {
+				if !strings.Contains(ghCalls, want) {
+					t.Fatalf("聚合 record 的 gh 调用缺 %q：%s", want, ghCalls)
+				}
+			}
+			if strings.Contains(ghCalls, "issue close 1224") {
+				t.Fatalf("有 PR 状态为 %s 时不许关 issue：%s", other, ghCalls)
+			}
+		})
 	}
 }
 

@@ -58,6 +58,7 @@ const handwritten = [
 	"review",
 	"fix",
 	"record",
+	"merge",
 	"nightly-check",
 	"nightly-fix",
 	"nightly-review",

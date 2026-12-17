@@ -20,7 +20,10 @@ case "$1 $2" in
   'issue comment') exit 0 ;;
   'pr comment') exit 0 ;;
   'pr merge') exit "${GH_MERGE_EXIT:-0}" ;;
-  'pr checks') printf '%s\n' "${GH_PR_CHECKS:-[]}" ;;
+  'pr checks')
+    printf '%s\n' "${GH_PR_CHECKS-[]}"
+    [ "${GH_CHECKS_EXIT:-0}" -eq 0 ] || exit "${GH_CHECKS_EXIT}"
+    ;;
   'pr update-branch') exit "${GH_UPDATE_BRANCH_EXIT:-1}" ;;
   'pr view')
     case "$*" in
@@ -188,9 +191,9 @@ func setupConflictRecordFlow(t *testing.T) *issueFlow {
 	return f
 }
 
-func TestIssueFixRecordSyncConflictEmitsFixWithConflictDetails(t *testing.T) {
+func TestIssueFixMergeSyncConflictEmitsFixWithConflictDetails(t *testing.T) {
 	f := setupConflictRecordFlow(t)
-	run := f.run("anotify-record", recordWatchParams("feature-branch", "1"), map[string]string{
+	run := f.run("anotify-merge", mergeParams("1"), map[string]string{
 		"PI_MODE":               "record-sync",
 		"GH_UPDATE_BRANCH_EXIT": "1",
 		"ROUND_LIMIT":           "3",
@@ -202,8 +205,8 @@ func TestIssueFixRecordSyncConflictEmitsFixWithConflictDetails(t *testing.T) {
 		t.Fatalf("应 emit 1 条 fix，实际 %+v\n%s", run.emits, run.output)
 	}
 	emit := run.emits[0]
-	if emit.target != "anotify-fix" || emit.id != "record-sync-fix-1" {
-		t.Fatalf("emit = %q（id=%q），期望 anotify-fix（id=record-sync-fix-1）", emit.target, emit.id)
+	if emit.target != "anotify-fix" || emit.id != "merge-sync-fix-1" {
+		t.Fatalf("emit = %q（id=%q），期望 anotify-fix（id=merge-sync-fix-1）", emit.target, emit.id)
 	}
 	if got, _ := emit.data["round"].(float64); got != 1 {
 		t.Fatalf("回 fix 的 round=%v，期望保持当前轮次 1", emit.data["round"])
@@ -235,11 +238,11 @@ func TestIssueFixRecordSyncConflictEmitsFixWithConflictDetails(t *testing.T) {
 		t.Fatalf("已回 fix 时不该留 review-rejected marker：\n%s", calls)
 	}
 	if strings.Contains(calls, "pr merge 1231") {
-		t.Fatalf("sync 失败时不该开自动合并：\n%s", calls)
+		t.Fatalf("sync 失败时不该合并：\n%s", calls)
 	}
 }
 
-func TestIssueFixRecordStuckConflictEmitsFix(t *testing.T) {
+func TestIssueFixRecordStuckConflictNoLongerSyncs(t *testing.T) {
 	f := setupConflictRecordFlow(t)
 	params := recordWatchParams("feature-branch", "1")
 	params["outcome"] = "stuck"
@@ -249,42 +252,69 @@ func TestIssueFixRecordStuckConflictEmitsFix(t *testing.T) {
 		"GH_UPDATE_BRANCH_EXIT": "1",
 		"ROUND_LIMIT":           "3",
 	})
-	if run.exit != 0 {
-		t.Fatalf("stuck+合并冲突同步失败应回 fix 并退出 0，实际 %d\n%s", run.exit, run.output)
+	if run.exit != 1 {
+		t.Fatalf("record(stuck) 应记作分支未成功并退出 1，实际 %d\n%s", run.exit, run.output)
 	}
-	if len(run.emits) != 1 || run.emits[0].target != "anotify-fix" || run.emits[0].id != "record-sync-fix-1" {
-		t.Fatalf("stuck+合并冲突应 emit fix，实际 %+v\n%s", run.emits, run.output)
+	if len(run.emits) != 0 {
+		t.Fatalf("record 不再做合并段同步，stuck 不应 emit fix/merge，实际 %+v\n%s", run.emits, run.output)
 	}
-	findings, _ := run.emits[0].data["findings"].(string)
-	if !strings.Contains(findings, "冲突文件") || !strings.Contains(findings, "conflict.txt") || !strings.Contains(findings, "git status") {
-		t.Fatalf("stuck+合并冲突的 findings=%q 缺冲突文件或 git status", findings)
+	raw, _ := os.ReadFile(f.ghLog)
+	calls := string(raw)
+	if !strings.Contains(calls, "issue comment 1228") || !strings.Contains(calls, "执行体没能完成") {
+		t.Fatalf("record(stuck) 应在 issue 留评论：\n%s", calls)
+	}
+	if !strings.Contains(calls, "anotify:review-rejected") {
+		t.Fatalf("record(stuck) 应在 PR 留 review-rejected marker：\n%s", calls)
+	}
+	if strings.Contains(calls, "pr merge") {
+		t.Fatalf("record 不应再合并：\n%s", calls)
 	}
 }
 
-func TestIssueFixRecordSyncConflictAtRoundLimitEscalates(t *testing.T) {
+func TestIssueFixMergeSyncConflictAtRoundLimitEscalates(t *testing.T) {
 	f := setupConflictRecordFlow(t)
-	run := f.run("anotify-record", recordWatchParams("feature-branch", "3"), map[string]string{
+	run := f.run("anotify-merge", mergeParams("3"), map[string]string{
 		"PI_MODE":               "record-sync",
 		"GH_UPDATE_BRANCH_EXIT": "1",
 		"ROUND_LIMIT":           "3",
 	})
-	if run.exit != 1 {
-		t.Fatalf("round 到上限的同步失败应判失败并退出 1，实际 %d\n%s", run.exit, run.output)
+	if run.exit != 0 {
+		t.Fatalf("轮数用尽的同步冲突应升级 record(escalate) 并成功退出 merge，实际 %d\n%s", run.exit, run.output)
 	}
-	if len(run.emits) != 0 {
-		t.Fatalf("round 到上限不该再 emit fix，实际 %+v\n%s", run.emits, run.output)
+	if len(run.emits) != 1 {
+		t.Fatalf("应 emit 1 条 record(escalate)，实际 %+v\n%s", run.emits, run.output)
+	}
+	emit := run.emits[0]
+	if emit.target != "anotify-record" || emit.id != "merge-sync-escalate-3" {
+		t.Fatalf("emit = %q（id=%q），期望 anotify-record（id=merge-sync-escalate-3）", emit.target, emit.id)
+	}
+	if outcome, _ := emit.data["outcome"].(string); outcome != "merge_escalate" {
+		t.Fatalf("outcome=%q，期望 merge_escalate", outcome)
+	}
+	findings, _ := emit.data["findings"].(string)
+	for _, want := range []string{"没有开启合并", "review 轮数已到上限", "需要人接手", "conflict.txt"} {
+		if !strings.Contains(findings, want) {
+			t.Fatalf("findings=%q 缺 %q", findings, want)
+		}
+	}
+	recordRun := f.run("anotify-record", emitParams(emit), map[string]string{"GH_HEAD": "feature-branch"})
+	if recordRun.exit != 1 {
+		t.Fatalf("record(merge_escalate) 应退出 1，实际 %d\n%s", recordRun.exit, recordRun.output)
 	}
 	raw, _ := os.ReadFile(f.ghLog)
 	calls := string(raw)
-	for _, want := range []string{"需要人接手", "没有开启自动合并", "anotify:review-rejected"} {
+	for _, want := range []string{"需要人接手", "没有开启合并", "review 已通过", "anotify:merge-blocked"} {
 		if !strings.Contains(calls, want) {
 			t.Fatalf("交回人的评论缺 %q：\n%s", want, calls)
 		}
 	}
-	if strings.Contains(calls, "pr merge 1231") {
-		t.Fatalf("同步失败时不该开自动合并：\n%s", calls)
+	if strings.Contains(calls, "anotify:review-rejected") || strings.Contains(calls, "第 3 轮 review 仍未通过") {
+		t.Fatalf("review 已通过的合并升级不该写 review-rejected 或误报 review 未通过：\n%s", calls)
 	}
-	recordRaw, err := os.ReadFile(filepath.Join(run.artDir, "record.json"))
+	if strings.Contains(calls, "pr merge 1231") {
+		t.Fatalf("同步失败时不该合并：\n%s", calls)
+	}
+	recordRaw, err := os.ReadFile(filepath.Join(recordRun.artDir, "record.json"))
 	if err != nil {
 		t.Fatalf("读 record.json: %v", err)
 	}
@@ -295,8 +325,8 @@ func TestIssueFixRecordSyncConflictAtRoundLimitEscalates(t *testing.T) {
 	if err := json.Unmarshal(recordRaw, &record); err != nil {
 		t.Fatalf("解析 record.json: %v\n%s", err, recordRaw)
 	}
-	if record.Outcome != "escalate" || !strings.Contains(record.Line, "需要人接手") {
-		t.Fatalf("record.json=%+v，期望 outcome=escalate 且 line 写清需要人接手", record)
+	if record.Outcome != "merge_escalate" || !strings.Contains(record.Line, "需要人接手") || !strings.Contains(record.Line, "review 已通过") {
+		t.Fatalf("record.json=%+v，期望 outcome=merge_escalate 且 line 写清 review 已通过但合并未完成", record)
 	}
 }
 
@@ -341,7 +371,7 @@ func writeFlowStub(t *testing.T, f *issueFlow, name, body string) {
 	}
 }
 
-func TestIssueFixRecordSyncNonConflictFailureEscalates(t *testing.T) {
+func TestIssueFixMergeSyncNonConflictFailureEscalates(t *testing.T) {
 	cases := []struct {
 		name   string
 		extras map[string]string
@@ -372,6 +402,7 @@ esac`)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := setupConflictRecordFlow(t)
+			writeFlowStub(t, f, "sleep", "#!/bin/sh\nexit 0\n")
 			extras := map[string]string{
 				"PI_MODE":               "record-sync",
 				"GH_UPDATE_BRANCH_EXIT": "1",
@@ -385,27 +416,50 @@ esac`)
 					extras[k] = v
 				}
 			}
-			run := f.run("anotify-record", recordWatchParams("feature-branch", "1"), extras)
-			if run.exit != 1 {
-				t.Fatalf("非冲突同步失败应判失败并退出 1，实际 %d\n%s", run.exit, run.output)
+			run := f.run("anotify-merge", mergeParams("1"), extras)
+			if run.exit != 0 {
+				t.Fatalf("非冲突同步失败应升级 record(escalate) 并退出 0，实际 %d\n%s", run.exit, run.output)
 			}
-			if len(run.emits) != 0 {
-				t.Fatalf("非冲突同步失败不该 emit fix，实际 %+v\n%s", run.emits, run.output)
+			if len(run.emits) != 1 {
+				t.Fatalf("非冲突同步失败应 emit 1 条 record(escalate)，实际 %+v\n%s", run.emits, run.output)
+			}
+			emit := run.emits[0]
+			if emit.target != "anotify-record" || emit.id != "merge-sync-escalate-1" {
+				t.Fatalf("emit = %q（id=%q），期望 anotify-record（id=merge-sync-escalate-1）", emit.target, emit.id)
+			}
+			if outcome, _ := emit.data["outcome"].(string); outcome != "merge_escalate" {
+				t.Fatalf("outcome=%q，期望 merge_escalate", outcome)
+			}
+			findings, _ := emit.data["findings"].(string)
+			for _, want := range []string{tc.want, "不是合并冲突", "需要人接手"} {
+				if !strings.Contains(findings, want) {
+					t.Fatalf("findings=%q 缺 %q", findings, want)
+				}
+			}
+			if strings.Contains(findings, "review 轮数已到上限") {
+				t.Fatalf("非冲突失败不该写轮数上限文案：%q", findings)
+			}
+			recordRun := f.run("anotify-record", emitParams(emit), map[string]string{"GH_HEAD": "feature-branch"})
+			if recordRun.exit != 1 {
+				t.Fatalf("record(merge_escalate) 应退出 1，实际 %d\n%s", recordRun.exit, recordRun.output)
 			}
 			raw, _ := os.ReadFile(f.ghLog)
 			calls := string(raw)
-			for _, want := range []string{"issue comment 1228", "pr comment 1231", "anotify:review-rejected", tc.want, "不是合并冲突"} {
+			for _, want := range []string{"issue comment 1228", "pr comment 1231", "review 已通过", "anotify:merge-blocked", tc.want, "不是合并冲突"} {
 				if !strings.Contains(calls, want) {
 					t.Fatalf("交回人的评论/标记缺 %q：\n%s", want, calls)
 				}
+			}
+			if strings.Contains(calls, "anotify:review-rejected") || strings.Contains(calls, "第 3 轮 review 仍未通过") {
+				t.Fatalf("review 已通过的合并升级不该写 review-rejected 或误报 review 未通过：\n%s", calls)
 			}
 			if strings.Contains(calls, "review 轮数已到上限") {
 				t.Fatalf("非冲突失败不该写轮数上限文案：\n%s", calls)
 			}
 			if strings.Contains(calls, "pr merge 1231") {
-				t.Fatalf("同步失败不该开启自动合并：\n%s", calls)
+				t.Fatalf("同步失败不该合并：\n%s", calls)
 			}
-			recordRaw, err := os.ReadFile(filepath.Join(run.artDir, "record.json"))
+			recordRaw, err := os.ReadFile(filepath.Join(recordRun.artDir, "record.json"))
 			if err != nil {
 				t.Fatalf("读 record.json: %v", err)
 			}
@@ -416,37 +470,57 @@ esac`)
 			if err := json.Unmarshal(recordRaw, &record); err != nil {
 				t.Fatalf("解析 record.json: %v\n%s", err, recordRaw)
 			}
-			if record.Outcome != "escalate" || !strings.Contains(record.Line, "不是合并冲突") || !strings.Contains(record.Line, "需要人接手") {
-				t.Fatalf("record.json=%+v，期望 outcome=escalate 且说明不是合并冲突", record)
+			if record.Outcome != "merge_escalate" || !strings.Contains(record.Line, "不是合并冲突") || !strings.Contains(record.Line, "需要人接手") {
+				t.Fatalf("record.json=%+v，期望 outcome=merge_escalate 且说明不是合并冲突", record)
 			}
 		})
 	}
 }
 
-func TestIssueFixRecordSyncConflictRoundLimitInvalidEscalates(t *testing.T) {
+func TestIssueFixMergeSyncConflictRoundLimitInvalidEscalates(t *testing.T) {
 	f := setupConflictRecordFlow(t)
-	run := f.run("anotify-record", recordWatchParams("feature-branch", "1"), map[string]string{
+	run := f.run("anotify-merge", mergeParams("1"), map[string]string{
 		"PI_MODE":               "record-sync",
 		"GH_UPDATE_BRANCH_EXIT": "1",
 		"ROUND_LIMIT":           "0",
 	})
-	if run.exit != 1 {
-		t.Fatalf("ROUND_LIMIT 无效的冲突同步失败应退出 1，实际 %d\n%s", run.exit, run.output)
+	if run.exit != 0 {
+		t.Fatalf("ROUND_LIMIT 无效的冲突应升级 record(merge_escalate) 并退出 0，实际 %d\n%s", run.exit, run.output)
 	}
-	if len(run.emits) != 0 {
-		t.Fatalf("ROUND_LIMIT 无效不该 emit fix，实际 %+v\n%s", run.emits, run.output)
+	if len(run.emits) != 1 || run.emits[0].target != "anotify-record" {
+		t.Fatalf("ROUND_LIMIT 无效应 emit record(merge_escalate)，实际 %+v\n%s", run.emits, run.output)
+	}
+	emit := run.emits[0]
+	if outcome, _ := emit.data["outcome"].(string); outcome != "merge_escalate" {
+		t.Fatalf("outcome=%q，期望 merge_escalate", outcome)
+	}
+	findings, _ := emit.data["findings"].(string)
+	for _, want := range []string{"ROUND_LIMIT=0", "配置无效", "需要人接手"} {
+		if !strings.Contains(findings, want) {
+			t.Fatalf("findings=%q 缺 %q", findings, want)
+		}
+	}
+	if strings.Contains(findings, "review 轮数已到上限") {
+		t.Fatalf("ROUND_LIMIT 无效不该误报轮数已到上限：%q", findings)
+	}
+	recordRun := f.run("anotify-record", emitParams(emit), map[string]string{"GH_HEAD": "feature-branch", "ROUND_LIMIT": "0"})
+	if recordRun.exit != 1 {
+		t.Fatalf("record(merge_escalate) 应退出 1，实际 %d\n%s", recordRun.exit, recordRun.output)
 	}
 	raw, _ := os.ReadFile(f.ghLog)
 	calls := string(raw)
-	for _, want := range []string{"ROUND_LIMIT=0", "配置无效", "anotify:review-rejected", "需要人接手"} {
+	for _, want := range []string{"ROUND_LIMIT=0", "配置无效", "anotify:merge-blocked", "需要人接手", "review 已通过"} {
 		if !strings.Contains(calls, want) {
 			t.Fatalf("ROUND_LIMIT 无效的评论/标记缺 %q：\n%s", want, calls)
 		}
 	}
+	if strings.Contains(calls, "anotify:review-rejected") {
+		t.Fatalf("review 已通过的合并升级不该写 review-rejected：\n%s", calls)
+	}
 	if strings.Contains(calls, "review 轮数已到上限") {
 		t.Fatalf("ROUND_LIMIT 无效不该误报轮数已到上限：\n%s", calls)
 	}
-	recordRaw, err := os.ReadFile(filepath.Join(run.artDir, "record.json"))
+	recordRaw, err := os.ReadFile(filepath.Join(recordRun.artDir, "record.json"))
 	if err != nil {
 		t.Fatalf("读 record.json: %v", err)
 	}
@@ -457,43 +531,96 @@ func TestIssueFixRecordSyncConflictRoundLimitInvalidEscalates(t *testing.T) {
 	if err := json.Unmarshal(recordRaw, &record); err != nil {
 		t.Fatalf("解析 record.json: %v\n%s", err, recordRaw)
 	}
-	if record.Outcome != "escalate" || !strings.Contains(record.Line, "配置无效") {
-		t.Fatalf("record.json=%+v，期望 outcome=escalate 且说明配置无效", record)
+	if record.Outcome != "merge_escalate" || !strings.Contains(record.Line, "配置无效") {
+		t.Fatalf("record.json=%+v，期望 outcome=merge_escalate 且说明配置无效", record)
 	}
 }
 
-func TestIssueFixRecordSyncConflictMissingBranchEscalates(t *testing.T) {
+func TestIssueFixMergeSyncConflictMissingBranchEscalates(t *testing.T) {
 	f := setupConflictRecordFlow(t)
-	run := f.run("anotify-record", recordWatchParams("feature-branch", "1"), map[string]string{
+	run := f.run("anotify-merge", mergeParams("1"), map[string]string{
 		"PI_MODE":               "record-sync",
 		"GH_UPDATE_BRANCH_EXIT": "1",
 		"ROUND_LIMIT":           "3",
 		"GH_HEAD":               "",
 	})
-	if run.exit != 1 {
-		t.Fatalf("读不到源分支的同步失败应退出 1，实际 %d\n%s", run.exit, run.output)
+	if run.exit != 0 {
+		t.Fatalf("读不到源分支应升级 record(merge_escalate) 并退出 0，实际 %d\n%s", run.exit, run.output)
 	}
-	if len(run.emits) != 0 {
-		t.Fatalf("读不到源分支不该 emit fix，实际 %+v\n%s", run.emits, run.output)
+	if len(run.emits) != 1 || run.emits[0].target != "anotify-record" {
+		t.Fatalf("读不到源分支应 emit record(merge_escalate)，实际 %+v\n%s", run.emits, run.output)
+	}
+	emit := run.emits[0]
+	if outcome, _ := emit.data["outcome"].(string); outcome != "merge_escalate" {
+		t.Fatalf("outcome=%q，期望 merge_escalate", outcome)
+	}
+	findings, _ := emit.data["findings"].(string)
+	for _, want := range []string{"读不到 PR 源分支", "需要人接手"} {
+		if !strings.Contains(findings, want) {
+			t.Fatalf("findings=%q 缺 %q", findings, want)
+		}
+	}
+	if strings.Contains(findings, "review 轮数已到上限") {
+		t.Fatalf("读不到源分支不该误报轮数已到上限：%q", findings)
+	}
+	recordRun := f.run("anotify-record", emitParams(emit), map[string]string{"GH_HEAD": ""})
+	if recordRun.exit != 1 {
+		t.Fatalf("record(merge_escalate) 应退出 1，实际 %d\n%s", recordRun.exit, recordRun.output)
 	}
 	raw, _ := os.ReadFile(f.ghLog)
 	calls := string(raw)
-	for _, want := range []string{"读不到 PR 源分支", "anotify:review-rejected", "需要人接手"} {
+	for _, want := range []string{"读不到 PR 源分支", "anotify:merge-blocked", "需要人接手", "review 已通过"} {
 		if !strings.Contains(calls, want) {
 			t.Fatalf("读不到源分支的评论/标记缺 %q：\n%s", want, calls)
 		}
+	}
+	if strings.Contains(calls, "anotify:review-rejected") {
+		t.Fatalf("review 已通过的合并升级不该写 review-rejected：\n%s", calls)
 	}
 	if strings.Contains(calls, "review 轮数已到上限") {
 		t.Fatalf("读不到源分支不该误报轮数已到上限：\n%s", calls)
 	}
 }
 
-func TestIssueFixRecordSyncFixEmitRetriesExit5(t *testing.T) {
+func TestIssueFixMergeSyncUsesUpdateBranchWhenSucceeded(t *testing.T) {
+	f := setupConflictRecordFlow(t)
+	writeFlowStub(t, f, "sleep", "#!/bin/sh\nexit 0\n")
+	run := f.run("anotify-merge", mergeParams("1"), map[string]string{
+		"GH_UPDATE_BRANCH_EXIT": "0",
+		"GH_PR_STATE":           "OPEN",
+		"GH_PR_CHECKS":          `[{"name":"pr-ready","state":"SUCCESS"}]`,
+		"GH_MERGE_STATE":        "CLEAN",
+		"WATCH_POLL_SEC":        "0",
+		"WATCH_MAX_POLLS":       "1",
+	})
+	if run.exit != 0 {
+		t.Fatalf("gh pr update-branch 成功应继续合并并退出 0，实际 %d\n%s", run.exit, run.output)
+	}
+	if len(run.emits) != 0 {
+		t.Fatalf("同步并合并成功不应派发下游，实际 %+v\n%s", run.emits, run.output)
+	}
+	if _, err := os.Stat(f.promptLog); err == nil {
+		t.Fatal("gh pr update-branch 成功时不该走本地 worktree+agent 解冲突")
+	}
+	raw, _ := os.ReadFile(f.ghLog)
+	calls := string(raw)
+	for _, want := range []string{
+		"pr update-branch 1231 --repo acme/repo",
+		"pr checks 1231 --repo acme/repo --json name,state",
+		"pr merge 1231 --repo acme/repo --squash --delete-branch",
+	} {
+		if !strings.Contains(calls, want) {
+			t.Fatalf("update-branch 成功路径的 gh 调用缺 %q：\n%s", want, calls)
+		}
+	}
+}
+
+func TestIssueFixMergeSyncFixEmitRetriesExit5(t *testing.T) {
 	f := setupConflictRecordFlow(t)
 	writeFlowStub(t, f, "anode", conflictAnodeStub)
 	writeFlowStub(t, f, "sleep", "#!/bin/sh\nexit 0\n")
 	log := filepath.Join(f.root, "anode.log")
-	run := f.run("anotify-record", recordWatchParams("feature-branch", "1"), map[string]string{
+	run := f.run("anotify-merge", mergeParams("1"), map[string]string{
 		"PI_MODE":               "record-sync",
 		"GH_UPDATE_BRANCH_EXIT": "1",
 		"ROUND_LIMIT":           "3",
@@ -503,7 +630,7 @@ func TestIssueFixRecordSyncFixEmitRetriesExit5(t *testing.T) {
 	if run.exit != 0 {
 		t.Fatalf("emit 首次 exit 5 后重试成功应退出 0，实际 %d\n%s", run.exit, run.output)
 	}
-	if len(run.emits) != 1 || run.emits[0].target != "anotify-fix" || run.emits[0].id != "record-sync-fix-1" {
+	if len(run.emits) != 1 || run.emits[0].target != "anotify-fix" || run.emits[0].id != "merge-sync-fix-1" {
 		t.Fatalf("重试后应只 emit 1 条 fix，实际 %+v\n%s", run.emits, run.output)
 	}
 	raw, err := os.ReadFile(log)
@@ -511,7 +638,7 @@ func TestIssueFixRecordSyncFixEmitRetriesExit5(t *testing.T) {
 		t.Fatalf("读 anode 日志: %v", err)
 	}
 	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
-	if len(lines) != 2 || lines[0] != "anotify-fix record-sync-fix-1" || lines[1] != lines[0] {
+	if len(lines) != 2 || lines[0] != "anotify-fix merge-sync-fix-1" || lines[1] != lines[0] {
 		t.Fatalf("exit 5 重发必须带同一个 id 且只成功一次，实际调用：\n%s", raw)
 	}
 	if !strings.Contains(run.output, "结果未知（第 1 次）") {
@@ -519,11 +646,11 @@ func TestIssueFixRecordSyncFixEmitRetriesExit5(t *testing.T) {
 	}
 }
 
-func TestIssueFixRecordSyncFixEmitPrunedEscalates(t *testing.T) {
+func TestIssueFixMergeSyncFixEmitPrunedEscalates(t *testing.T) {
 	f := setupConflictRecordFlow(t)
 	writeFlowStub(t, f, "anode", conflictAnodeStub)
 	log := filepath.Join(f.root, "anode.log")
-	run := f.run("anotify-record", recordWatchParams("feature-branch", "1"), map[string]string{
+	run := f.run("anotify-merge", mergeParams("1"), map[string]string{
 		"PI_MODE":               "record-sync",
 		"GH_UPDATE_BRANCH_EXIT": "1",
 		"ROUND_LIMIT":           "3",
@@ -531,101 +658,72 @@ func TestIssueFixRecordSyncFixEmitPrunedEscalates(t *testing.T) {
 		"ANODE_PRUNED":          `{"taskId":null,"eventId":"evt_1","to":"anotify-fix","pruned":{"reason":"max_hops"}}`,
 	})
 	if run.exit != 1 {
-		t.Fatalf("emit fix 被剪枝应改为交回人并退出 1，实际 %d\n%s", run.exit, run.output)
+		t.Fatalf("回 fix 与升级 record 都被剪枝时应退出 1，实际 %d\n%s", run.exit, run.output)
 	}
 	if len(run.emits) != 0 {
 		t.Fatalf("被剪枝的 emit 不该算成功派发，实际 %+v\n%s", run.emits, run.output)
 	}
-	if !strings.Contains(run.output, "emit 被剪枝（fix）") || !strings.Contains(run.output, "emit fix 失败：改为交回人") {
-		t.Fatalf("输出没说明 emit 被剪枝并改交回人：\n%s", run.output)
+	for _, want := range []string{"emit 被剪枝", "升级 record 派发失败"} {
+		if !strings.Contains(run.output, want) {
+			t.Fatalf("输出缺 %q：\n%s", want, run.output)
+		}
 	}
 	raw, _ := os.ReadFile(f.ghLog)
 	calls := string(raw)
-	for _, want := range []string{"issue comment 1228", "pr comment 1231", "anotify:review-rejected", "回 fix 派发失败"} {
+	for _, want := range []string{"issue comment 1228", "pr comment 1231", "anotify:merge-blocked", "review 已通过", "回 fix 派发失败"} {
 		if !strings.Contains(calls, want) {
 			t.Fatalf("emit 失败交回人缺 %q：\n%s", want, calls)
 		}
 	}
-	recordRaw, err := os.ReadFile(filepath.Join(run.artDir, "record.json"))
-	if err != nil {
-		t.Fatalf("读 record.json: %v", err)
-	}
-	var record struct {
-		Outcome string `json:"outcome"`
-		Line    string `json:"line"`
-	}
-	if err := json.Unmarshal(recordRaw, &record); err != nil {
-		t.Fatalf("解析 record.json: %v\n%s", err, recordRaw)
-	}
-	if record.Outcome != "escalate" || !strings.Contains(record.Line, "回 fix 派发失败") {
-		t.Fatalf("record.json=%+v，期望 outcome=escalate 且说明回 fix 派发失败", record)
+	if strings.Contains(calls, "anotify:review-rejected") {
+		t.Fatalf("review 已通过的合并升级不该写 review-rejected：\n%s", calls)
 	}
 }
 
-func TestIssueFixConflictBounceConsumesRoundUntilEscalate(t *testing.T) {
+func TestIssueFixMergeSyncConflictHonorsRoundLimit(t *testing.T) {
 	f := setupConflictRecordFlow(t)
-	record1 := f.run("anotify-record", recordWatchParams("feature-branch", "1"), map[string]string{
+	extras := map[string]string{
 		"PI_MODE":               "record-sync",
 		"GH_UPDATE_BRANCH_EXIT": "1",
 		"ROUND_LIMIT":           "3",
-	})
-	if record1.exit != 0 || len(record1.emits) != 1 || record1.emits[0].target != "anotify-fix" {
-		t.Fatalf("record 第 1 次冲突回弹异常：exit=%d emits=%+v\n%s", record1.exit, record1.emits, record1.output)
 	}
-	if got, _ := record1.emits[0].data["round"].(float64); got != 1 {
-		t.Fatalf("record 第 1 次回 fix 的 round=%v，期望 1", record1.emits[0].data["round"])
+	for _, round := range []string{"1", "2"} {
+		run := f.run("anotify-merge", mergeParams(round), extras)
+		if run.exit != 0 {
+			t.Fatalf("第 %s 轮冲突回 fix 应退出 0，实际 %d\n%s", round, run.exit, run.output)
+		}
+		if len(run.emits) != 1 || run.emits[0].target != "anotify-fix" || run.emits[0].id != "merge-sync-fix-"+round {
+			t.Fatalf("第 %s 轮冲突应 emit fix（id=merge-sync-fix-%s），实际 %+v\n%s", round, round, run.emits, run.output)
+		}
+		if got, _ := run.emits[0].data["round"].(float64); got != float64(round[0]-'0') {
+			t.Fatalf("第 %s 轮回 fix 的 round=%v", round, run.emits[0].data["round"])
+		}
 	}
-	fix1 := f.run("anotify-fix", emitParams(record1.emits[0]), map[string]string{
-		"PI_MODE": "fix", "FIX_BRANCH": "feature-branch",
-	})
-	if fix1.exit != 0 || len(fix1.emits) != 1 || fix1.emits[0].target != "anotify-record" || fix1.emits[0].id != "fix-stuck" {
-		t.Fatalf("fix 合并冲突失败应 emit record(stuck)，实际 exit=%d emits=%+v\n%s", fix1.exit, fix1.emits, fix1.output)
+	run3 := f.run("anotify-merge", mergeParams("3"), extras)
+	if run3.exit != 0 {
+		t.Fatalf("第 3 轮冲突应升级 record(merge_escalate) 并退出 0，实际 %d\n%s", run3.exit, run3.output)
 	}
-	if got, _ := fix1.emits[0].data["round"].(float64); got != 2 {
-		t.Fatalf("fix 合并冲突 stuck 的 round=%v，期望消耗一轮为 2", fix1.emits[0].data["round"])
+	if len(run3.emits) != 1 || run3.emits[0].target != "anotify-record" || run3.emits[0].id != "merge-sync-escalate-3" {
+		t.Fatalf("第 3 轮冲突应 emit record(merge_escalate)，实际 %+v\n%s", run3.emits, run3.output)
 	}
-	if findings, _ := fix1.emits[0].data["findings"].(string); !strings.Contains(findings, "合并冲突") {
-		t.Fatalf("fix stuck findings=%q 缺合并冲突", findings)
+	if outcome, _ := run3.emits[0].data["outcome"].(string); outcome != "merge_escalate" {
+		t.Fatalf("第 3 轮 outcome=%q，期望 merge_escalate", outcome)
 	}
-	record2 := f.run("anotify-record", emitParams(fix1.emits[0]), map[string]string{
-		"PI_MODE":               "record-sync",
-		"GH_UPDATE_BRANCH_EXIT": "1",
-		"ROUND_LIMIT":           "3",
-	})
-	if record2.exit != 0 || len(record2.emits) != 1 || record2.emits[0].target != "anotify-fix" || record2.emits[0].id != "record-sync-fix-2" {
-		t.Fatalf("record 第 2 次冲突回弹异常：exit=%d emits=%+v\n%s", record2.exit, record2.emits, record2.output)
-	}
-	if got, _ := record2.emits[0].data["round"].(float64); got != 2 {
-		t.Fatalf("record 第 2 次回 fix 的 round=%v，期望 2", record2.emits[0].data["round"])
-	}
-	fix2 := f.run("anotify-fix", emitParams(record2.emits[0]), map[string]string{
-		"PI_MODE": "fix", "FIX_BRANCH": "feature-branch",
-	})
-	if fix2.exit != 0 || len(fix2.emits) != 1 || fix2.emits[0].id != "fix-stuck" {
-		t.Fatalf("fix 第 2 次合并冲突失败应 emit record(stuck)，实际 exit=%d emits=%+v\n%s", fix2.exit, fix2.emits, fix2.output)
-	}
-	if got, _ := fix2.emits[0].data["round"].(float64); got != 3 {
-		t.Fatalf("fix 第 2 次合并冲突 stuck 的 round=%v，期望 3", fix2.emits[0].data["round"])
-	}
-	record3 := f.run("anotify-record", emitParams(fix2.emits[0]), map[string]string{
-		"PI_MODE":               "record-sync",
-		"GH_UPDATE_BRANCH_EXIT": "1",
-		"ROUND_LIMIT":           "3",
-	})
-	if record3.exit != 1 {
-		t.Fatalf("round 到上限的第 3 次 record 应退出 1，实际 %d\n%s", record3.exit, record3.output)
-	}
-	if len(record3.emits) != 0 {
-		t.Fatalf("round 到上限不该继续 emit fix（死循环），实际 %+v\n%s", record3.emits, record3.output)
+	recordRun := f.run("anotify-record", emitParams(run3.emits[0]), map[string]string{"GH_HEAD": "feature-branch"})
+	if recordRun.exit != 1 {
+		t.Fatalf("record(merge_escalate) 应退出 1，实际 %d\n%s", recordRun.exit, recordRun.output)
 	}
 	raw, _ := os.ReadFile(f.ghLog)
 	calls := string(raw)
-	for _, want := range []string{"review 轮数已到上限", "需要人接手", "anotify:review-rejected"} {
+	for _, want := range []string{"review 轮数已到上限", "需要人接手", "review 已通过", "anotify:merge-blocked"} {
 		if !strings.Contains(calls, want) {
 			t.Fatalf("终止时交回人的评论/标记缺 %q：\n%s", want, calls)
 		}
 	}
-	recordRaw, err := os.ReadFile(filepath.Join(record3.artDir, "record.json"))
+	if strings.Contains(calls, "anotify:review-rejected") {
+		t.Fatalf("review 已通过的合并升级不该写 review-rejected：\n%s", calls)
+	}
+	recordRaw, err := os.ReadFile(filepath.Join(recordRun.artDir, "record.json"))
 	if err != nil {
 		t.Fatalf("读 record.json: %v", err)
 	}
@@ -635,8 +733,8 @@ func TestIssueFixConflictBounceConsumesRoundUntilEscalate(t *testing.T) {
 	if err := json.Unmarshal(recordRaw, &record); err != nil {
 		t.Fatalf("解析 record.json: %v\n%s", err, recordRaw)
 	}
-	if record.Outcome != "escalate" {
-		t.Fatalf("终止 record outcome=%q，期望 escalate", record.Outcome)
+	if record.Outcome != "merge_escalate" {
+		t.Fatalf("终止 record outcome=%q，期望 merge_escalate", record.Outcome)
 	}
 }
 
