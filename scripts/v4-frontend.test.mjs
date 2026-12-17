@@ -34,6 +34,7 @@ const PALETTE_SRC = readFileSync(path.join(ROOT, "web/palette.js"), "utf8");
 const YAMLDOC_SRC = readFileSync(path.join(ROOT, "web/yamldoc.js"), "utf8");
 const VARS_SRC = readFileSync(path.join(ROOT, "web/vars-table.js"), "utf8");
 const VARS_VIEW_SRC = readFileSync(path.join(ROOT, "web/vars-view.js"), "utf8");
+const NAMESPACE_LIST_SRC = readFileSync(path.join(ROOT, "web/namespace-list.js"), "utf8");
 const MOCK_SRC = readFileSync(path.join(ROOT, "web/mock.js"), "utf8");
 const GRAPHS_SRC = readFileSync(path.join(ROOT, "web/graphs.js"), "utf8");
 const FLOGRAPH_SRC = readFileSync(path.join(ROOT, "web/flograph.js"), "utf8");
@@ -4888,6 +4889,7 @@ async function b2Page(pageName, search, setup = () => {}, options = {}) {
     };
   }
   const source = readFileSync(path.join(ROOT, 'web-src/pages/' + pageName + '.html'), 'utf8');
+  if (source.includes('src="/namespace-list.js"')) vm.runInContext(NAMESPACE_LIST_SRC, run.ctx, { filename: 'web/namespace-list.js' });
   /* 步骤分组/步骤条是静态标记（真浏览器由 HTML 解析器建），页面脚本只对它们 toggle class：
      按源码里真实的 data-cap-step 值造同构节点挂进 #cap-modal，「非当前步带 hidden」才可断言。 */
   const stepBodies = [];
@@ -5305,6 +5307,317 @@ test("#1060 namespaces controller: 删除成功后只拿掉那一行，不整表
   run.get('ns-refresh').onclick();
   assert.ok(skelRows().length > 0 && liveList().hasAttribute('aria-busy'), '同一对锚点在加载态确实会亮（上面三条不是空转）');
   await run.settle();
+});
+
+test("#1275 namespaces controller: 改名走 PATCH+CAS，成功后换新令牌可连续改，冲突保留弹层且不卡忙碌态", async () => {
+  const toasts = [];
+  const run = await b2Page('namespaces', '', ({ sandbox }) => {
+    sandbox.AnotifyI18n = Object.assign({}, sandbox.AnotifyI18n, {
+      'namespaces.v4.rename': '重命名',
+      'namespaces.v4.rename_title': '重命名命名空间 {name}',
+      'namespaces.v4.rename_label': '显示名',
+      'namespaces.v4.rename_empty': '显示名不能为空。',
+      'namespaces.v4.rename_save': '保存',
+      'namespaces.v4.renamed': '已更新显示名：{name}',
+      'namespaces.v4.stale': '这个命名空间刚在别处被改过，请刷新后重试。',
+      'common.request_failed': '请求失败',
+    });
+  });
+  run.A.toast = text => toasts.push(String(text));
+  const list = run.get('ns-list');
+  const rowOf = name => b2Find(list, n => n.dataset && n.dataset.nsName === name)[0];
+  const open = name => {
+    const row = rowOf(name);
+    const btn = b2Find(row, n => n.tagName === 'BUTTON' && n.dataset && n.dataset.act === 'ns-rename')[0];
+    assert.ok(btn && typeof btn.onclick === 'function', '行尾菜单必须有改名动作');
+    btn.onclick();
+  };
+  const modal = run.get('ns-rename-modal');
+  const input = run.get('ns-rename-input');
+  const ok = run.get('ns-rename-ok');
+  const err = run.get('ns-rename-error');
+  const closed = () => modal.classList.contains('hidden') || modal.classList.contains('is-closing');
+  const row = () => run.Mock.state.namespaces.find(n => n.name === 'default');
+  const rv0 = row().rv;
+  open('default');
+  assert.equal(modal.classList.contains('hidden'), false, '改名动作打开弹层');
+  assert.equal(input.value, '默认命名空间', '预填当前显示名');
+  assert.match(run.get('ns-rename-title').textContent, /default/, '标题点名要改的命名空间');
+  input.value = '   ';
+  await ok.fire('click');
+  assert.equal(err.hidden, false, '空白显示名就地报错');
+  assert.equal(err.textContent, '显示名不能为空。');
+  assert.equal(ok.disabled, false, '校验失败不锁按钮');
+  assert.equal(run.calls.filter(c => c.opts && c.opts.method === 'PATCH').length, 0, '空白不发 PATCH');
+
+  input.value = '  新名字  ';
+  await ok.fire('click');
+  await run.settle();
+  const patches = run.calls.filter(c => c.opts && c.opts.method === 'PATCH');
+  assert.equal(patches.length, 1);
+  assert.equal(patches[0].url, '/v1/namespaces/default');
+  const body = JSON.parse(patches[0].opts.body);
+  assert.deepEqual(body.metadata, { name: 'default', resourceVersion: rv0, displayName: '新名字' });
+  assert.equal(body.kind, 'Namespace');
+  assert.deepEqual(body.spec, {}, 'NamespaceWrite 必填 spec');
+  assert.equal(closed(), true, '成功后关闭弹层');
+  assert.equal(ok.hasAttribute('aria-busy'), false, '成功后清掉忙碌态');
+  assert.equal(ok.disabled, false);
+  assert.equal(rowOf('default').dataset.nsName, 'default', '改名不改 slug 行键');
+  assert.match(b2Text(rowOf('default')), /新名字/, '列表行显示新的 displayName');
+  assert.equal(row().displayName, '新名字');
+  assert.match(toasts.at(-1), /新名字/, '成功提示带新显示名');
+
+  const rv1 = row().rv;
+  assert.notEqual(rv1, rv0);
+  open('default');
+  assert.equal(input.value, '新名字', '再次打开预填最新显示名');
+  input.value = '第二次改名';
+  await ok.fire('click');
+  await run.settle();
+  const allPatches = run.calls.filter(c => c.opts && c.opts.method === 'PATCH');
+  assert.equal(allPatches.length, 2);
+  assert.equal(JSON.parse(allPatches[1].opts.body).metadata.resourceVersion, rv1, '第二次改名用第一次回执的新 CAS 令牌');
+  assert.equal(row().displayName, '第二次改名');
+
+  row().rv = 'stale-rv';
+  open('default');
+  input.value = '冲突改名';
+  await ok.fire('click');
+  await run.settle();
+  assert.equal(closed(), false, '409 冲突后弹层保持打开');
+  assert.equal(err.hidden, false);
+  assert.equal(err.textContent, '这个命名空间刚在别处被改过，请刷新后重试。');
+  assert.equal(ok.disabled, false, '失败路径也必须释放提交按钮');
+  assert.equal(ok.hasAttribute('aria-busy'), false, '失败路径清掉 aria-busy');
+  assert.equal(row().displayName, '第二次改名', '冲突不改服务端数据');
+});
+
+test("#1275 namespace controller: 详情页显示并改名 displayName，刷新后可用新令牌恢复，缺席时不给改名入口", async () => {
+  const toasts = [];
+  const run = await b2Page('namespace', '?name=default', ({ sandbox }) => {
+    sandbox.AnotifyI18n = Object.assign({}, sandbox.AnotifyI18n, {
+      'namespace.v4.rename': '重命名',
+      'namespace.v4.rename_title': '重命名命名空间 {name}',
+      'namespace.v4.rename_label': '显示名',
+      'namespace.v4.rename_empty': '显示名不能为空。',
+      'namespace.v4.rename_save': '保存',
+      'namespace.v4.renamed': '已更新显示名：{name}',
+      'namespaces.v4.stale': '这个命名空间刚在别处被改过，请刷新后重试。',
+      'common.request_failed': '请求失败',
+    });
+  });
+  run.A.toast = text => toasts.push(String(text));
+  const display = () => run.get('ns-display');
+  const renameBtn = () => run.get('ns-rename');
+  const modal = run.get('ns-rename-modal');
+  const input = run.get('ns-rename-input');
+  const ok = run.get('ns-rename-ok');
+  const err = run.get('ns-rename-error');
+  const closed = () => modal.classList.contains('hidden') || modal.classList.contains('is-closing');
+  const row = () => run.Mock.state.namespaces.find(n => n.name === 'default');
+  assert.equal(renameBtn().hidden, false, '加载到命名空间后显示改名入口');
+  assert.equal(display().textContent, '默认命名空间');
+  assert.equal(display().hasAttribute('data-raw-content'), true, 'displayName 是用户数据，带 raw 标记');
+  const rv0 = row().rv;
+  await renameBtn().fire('click');
+  assert.equal(modal.classList.contains('hidden'), false);
+  assert.equal(input.value, '默认命名空间');
+  input.value = '  详情新名  ';
+  await ok.fire('click');
+  await run.settle();
+  await run.settle();
+  const patches = run.calls.filter(c => c.opts && c.opts.method === 'PATCH');
+  assert.equal(patches.length, 1);
+  assert.equal(patches[0].url, '/v1/namespaces/default');
+  assert.deepEqual(JSON.parse(patches[0].opts.body).metadata, { name: 'default', resourceVersion: rv0, displayName: '详情新名' });
+  assert.deepEqual(JSON.parse(patches[0].opts.body).spec, {}, 'NamespaceWrite 必填 spec');
+  assert.equal(closed(), true);
+  assert.equal(display().textContent, '详情新名');
+  assert.equal(ok.disabled, false);
+  assert.equal(ok.hasAttribute('aria-busy'), false);
+  assert.match(toasts.at(-1), /详情新名/);
+
+  const rv1 = row().rv;
+  row().rv = 'stale-detail';
+  await renameBtn().fire('click');
+  input.value = '冲突名';
+  await ok.fire('click');
+  await run.settle();
+  assert.equal(closed(), false, '冲突时弹层保留');
+  assert.equal(err.hidden, false);
+  assert.equal(err.textContent, '这个命名空间刚在别处被改过，请刷新后重试。');
+  assert.equal(display().textContent, '详情新名', '失败不改页面显示');
+  assert.equal(ok.disabled, false, '失败后释放提交按钮');
+  assert.equal(ok.hasAttribute('aria-busy'), false, '失败后清掉 aria-busy');
+
+  await run.get('ns-rename-cancel').fire('click');
+  assert.equal(closed(), true);
+  row().rv = 'fresh-detail';
+  row().displayName = '别处改的名字';
+  await run.get('ns-refresh').fire('click');
+  await run.settle();
+  await run.settle();
+  assert.equal(display().textContent, '别处改的名字', '刷新重新取回服务端当前显示名与令牌');
+  await renameBtn().fire('click');
+  assert.equal(input.value, '别处改的名字');
+  input.value = '恢复后改名';
+  await ok.fire('click');
+  await run.settle();
+  await run.settle();
+  assert.equal(row().displayName, '恢复后改名');
+  assert.equal(display().textContent, '恢复后改名');
+  assert.equal(JSON.parse(run.calls.filter(c => c.opts && c.opts.method === 'PATCH').at(-1).opts.body).metadata.resourceVersion, 'fresh-detail');
+  assert.equal(ok.disabled, false);
+
+  const missing = await b2Page('namespace', '?name=not-there');
+  assert.equal(missing.get('ns-rename').hidden, true, '不存在的命名空间不显示改名入口');
+});
+
+test("#1275 namespace detail: 改名后同步命名空间配置 CAS 令牌，继续保存 vars/表格不报 409", async () => {
+  const run = await b2Page('namespace', '?name=default', ({ sandbox }) => {
+    sandbox.AnotifyI18n = Object.assign({}, sandbox.AnotifyI18n, {
+      'namespace.v4.rename': '重命名',
+      'namespace.v4.rename_title': '重命名命名空间 {name}',
+      'namespace.v4.rename_label': '显示名',
+      'namespace.v4.rename_empty': '显示名不能为空。',
+      'namespace.v4.rename_save': '保存',
+      'namespace.v4.renamed': '已更新显示名：{name}',
+      'namespaces.v4.stale': '这个命名空间刚在别处被改过，请刷新后重试。',
+    });
+  });
+  const row = () => run.Mock.state.namespaces.find(n => n.name === 'default');
+  const modal = run.get('ns-rename-modal');
+  const input = run.get('ns-rename-input');
+  const ok = run.get('ns-rename-ok');
+  const closed = () => modal.classList.contains('hidden') || modal.classList.contains('is-closing');
+  const rv0 = row().rv;
+  await run.get('ns-rename').fire('click');
+  input.value = '改名后保存';
+  await ok.fire('click');
+  await run.settle();
+  await run.settle();
+  assert.equal(closed(), true);
+  const rv1 = row().rv;
+  assert.notEqual(rv1, rv0, '改名推进命名空间 resource_version');
+  assert.match(run.get('namespace-revisions').textContent, new RegExp('resourceVersion=' + rv1));
+  assert.match(run.get('namespace-yaml-text').textContent, new RegExp('resourceVersion: "?' + rv1 + '"?'), 'YAML 文档令牌同步到改名后的值');
+
+  run.get('namespace-vars').value = JSON.stringify({ AFTER_RENAME: 'saved' });
+  await run.get('namespace-vars').fire('input');
+  const save = run.get('namespace-save');
+  await save.onclick();
+  await run.settle();
+  await run.settle();
+  const puts = run.calls.filter(c => c.opts && c.opts.method === 'PUT');
+  assert.equal(puts.length, 1, '改名后首次保存只发一次 PUT');
+  assert.equal(puts[0].url, '/v1/namespaces/default/yaml');
+  assert.match(JSON.parse(puts[0].opts.body).yaml, new RegExp('resourceVersion: "?' + rv1 + '"?'), '保存使用改名后的新 CAS 令牌');
+  assert.deepEqual(plain(run.Mock.state.nsVars.default), { AFTER_RENAME: 'saved' });
+  assert.match(b2Text(run.get('namespace-state')), /nodes\.v4\.saved/, '保存成功而不是 409 冲突');
+
+  const rv2 = row().rv;
+  await run.get('ns-rename').fire('click');
+  input.value = '再改名';
+  await ok.fire('click');
+  await run.settle();
+  await run.settle();
+  assert.notEqual(row().rv, rv2);
+  run.get('namespace-vars-add').onclick();
+  const editing = b2Find(run.get('namespace-effective-vars'), n => n && n.dataset && n.dataset.editing === 'true')[0];
+  assert.ok(editing, '表格新增行进入编辑态');
+  b2Find(editing, n => n && n.dataset && n.dataset.field === 'name')[0].value = 'TABLE_AFTER_RENAME';
+  b2Find(editing, n => n && n.dataset && n.dataset.field === 'value')[0].value = 'table-saved';
+  b2Find(editing, n => n && n.dataset && n.dataset.act === 'vars-apply')[0].onclick();
+  const tableSave = run.get('namespace-vars-save');
+  assert.equal(tableSave.disabled, false, '表格改动后可保存');
+  await tableSave.onclick();
+  await run.settle();
+  await run.settle();
+  assert.equal(run.Mock.state.nsVars.default.AFTER_RENAME, 'saved');
+  assert.equal(run.Mock.state.nsVars.default.TABLE_AFTER_RENAME, 'table-saved');
+  assert.equal(run.calls.filter(c => c.opts && c.opts.method === 'PUT').length, 2, '改名后表格保存成功发出第二次 PUT');
+});
+
+test("#1275 namespace rename detach: 取消后在途响应不关闭也不污染重新打开的弹层", async () => {
+  const run = await b2Page('namespace', '?name=default', ({ sandbox }) => {
+    sandbox.AnotifyI18n = Object.assign({}, sandbox.AnotifyI18n, {
+      'namespace.v4.rename': '重命名',
+      'namespace.v4.rename_title': '重命名命名空间 {name}',
+      'namespace.v4.rename_label': '显示名',
+      'namespace.v4.rename_empty': '显示名不能为空。',
+      'namespace.v4.rename_save': '保存',
+      'namespace.v4.renamed': '已更新显示名：{name}',
+      'namespaces.v4.stale': '这个命名空间刚在别处被改过，请刷新后重试。',
+    });
+  });
+  const modal = run.get('ns-rename-modal');
+  const input = run.get('ns-rename-input');
+  const ok = run.get('ns-rename-ok');
+  const err = run.get('ns-rename-error');
+  const closed = () => modal.classList.contains('hidden') || modal.classList.contains('is-closing');
+  const original = run.A.api;
+  const held = [];
+  run.A.api = async (url, opts) => {
+    if (opts && opts.method === 'PATCH' && String(url) === '/v1/namespaces/default') {
+      return new Promise(resolve => held.push(resolve));
+    }
+    return original(url, opts);
+  };
+  await run.get('ns-rename').fire('click');
+  input.value = '在途名字';
+  const pending1 = ok.onclick();
+  await run.settle();
+  assert.equal(held.length, 1, '改名请求已发出并挂起');
+  await run.get('ns-rename-cancel').fire('click');
+  assert.equal(closed(), true);
+  await run.get('ns-rename').fire('click');
+  assert.equal(closed(), false, '重新打开同一行的改名弹层');
+  input.value = '新会话草稿';
+  held[0]({ metadata: { name: 'default', resourceVersion: 'fresh-rv', displayName: '在途名字' } });
+  await pending1;
+  await run.settle();
+  assert.equal(closed(), false, '旧成功响应不得关掉新弹层');
+  assert.equal(err.hidden, true, '旧响应不得污染新弹层错误区');
+  held.length = 0;
+  const pending2 = ok.onclick();
+  await run.settle();
+  assert.equal(held.length, 1, '新弹层自己发出的请求独立在途');
+  await run.get('ns-rename-cancel').fire('click');
+  await run.get('ns-rename').fire('click');
+  held[0](Promise.reject(Object.assign(new Error('conflict'), { reason: 'resource_version_conflict' })));
+  await pending2;
+  await run.settle();
+  assert.equal(closed(), false, '旧失败响应不得关掉新弹层');
+  assert.equal(err.hidden, true, '旧错误不得写进新弹层');
+});
+
+test("#1275 命名空间改名词条四语言齐全且占位符一致", () => {
+  const keys = [
+    'namespaces.v4.rename',
+    'namespaces.v4.rename_title',
+    'namespaces.v4.rename_label',
+    'namespaces.v4.rename_empty',
+    'namespaces.v4.rename_save',
+    'namespaces.v4.renamed',
+    'namespace.v4.rename',
+    'namespace.v4.display_name',
+    'namespace.v4.rename_title',
+    'namespace.v4.rename_label',
+    'namespace.v4.rename_empty',
+    'namespace.v4.rename_save',
+    'namespace.v4.renamed',
+  ];
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+    for (const key of keys) {
+      const entry = entries.get(key);
+      assert.ok(entry && typeof entry.value === 'string' && entry.value.trim().length > 0, `${lang} 缺 ${key}`);
+    }
+    for (const key of ['namespaces.v4.rename_title', 'namespaces.v4.renamed', 'namespace.v4.rename_title', 'namespace.v4.renamed']) {
+      assert.match(entries.get(key).value, /\{name\}/, `${lang} 的 ${key} 必须带 {name} 占位符`);
+    }
+  }
 });
 
 test("#1128 namespace controller: 加载中改了 vars 走 stale 早退，保存按钮不能永久转圈", async () => {
@@ -6158,6 +6471,113 @@ test('#1232 node: 部署行不再逐行盖「已部署」胶囊，任务行成�
   const failed = taskRows.find(r => b2Text(r).includes('tsk_mock_4'));
   assert.ok(failed, '失败任务行必须存在');
   assert.match(b2Text(failed), /· 失败/, '失败态才写原因: ' + b2Text(failed));
+});
+
+test('#1276 node: YAML 草稿纳入离开守卫与刷新确认，取消保留草稿、确认后重读', async () => {
+  const dict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const page = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
+  let answer = false;
+  const asks = [];
+  page.A.confirmDanger = async opts => { asks.push(opts); return answer; };
+  assert.equal(unloadWarns(page), false, '刚载入无草稿：不拦刷新');
+  const input = page.get('node-yaml-input');
+  const source = page.get('node-yaml-text').textContent;
+  assert.ok(source.includes('apiVersion:'), 'YAML 读面必须先载入');
+  const draft = source + '\n# draft\n';
+  input.value = draft;
+  await input.fire('input');
+  assert.equal(page.get('node-yaml-state').textContent, dict['nodes.v4.yaml_dirty']);
+  assert.equal(unloadWarns(page), true, '只改 YAML 草稿不碰表格，也必须拦离开');
+  const before = page.calls.length;
+  await page.get('node-refresh').onclick();
+  assert.equal(asks.at(-1).body, dict['nodes.v4.vars_refresh_confirm'], '只改 YAML 也要先确认刷新');
+  assert.equal(input.value, draft, '取消刷新保留 YAML 草稿');
+  assert.equal(unloadWarns(page), true, '取消刷新后仍是草稿');
+  assert.equal(page.calls.length, before, '取消刷新不发任何请求');
+  answer = true;
+  await page.get('node-refresh').onclick();
+  await page.settle();
+  assert.equal(asks.at(-1).body, dict['nodes.v4.vars_refresh_confirm']);
+  assert.equal(page.get('node-yaml-input').value, page.get('node-yaml-text').textContent, '确认刷新后输入框回到服务端原文');
+  assert.equal(page.get('node-yaml-state').textContent, '', '确认刷新后 YAML 状态行清空');
+  assert.equal(unloadWarns(page), false, '确认刷新后 yamlDirty 清零');
+});
+
+test('#1276 node: 表格保存前确认覆盖 YAML 草稿，取消不写、确认写入并刷新', async () => {
+  const dict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const page = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
+  let answer = false;
+  const asks = [];
+  page.A.confirmDanger = async opts => { asks.push(opts); return answer; };
+  const input = page.get('node-yaml-input');
+  const draft = page.get('node-yaml-text').textContent + '\n# draft\n';
+  input.value = draft;
+  await input.fire('input');
+  await page.get('node-vars-add').onclick();
+  const editorInputs = b2Find(page.get('node-vars-table'), n => n.tagName === 'INPUT');
+  const nameInput = editorInputs.find(n => n.dataset.field === 'name');
+  const valueInput = editorInputs.find(n => n.dataset.field === 'value');
+  assert.ok(nameInput && valueInput, '新增行必须给出名字与值输入框');
+  nameInput.value = 'NEW_VAR';
+  valueInput.value = 'v2';
+  const apply = b2Find(page.get('node-vars-table'), n => n.tagName === 'BUTTON' && n.dataset.act === 'vars-apply')[0];
+  assert.ok(apply, '编辑行必须给出确定按钮');
+  await apply.fire('click');
+  assert.equal(page.get('node-vars-save').disabled, false, '表格改动后保存按钮启用');
+  const puts = () => page.calls.filter(c => c.opts && c.opts.method === 'PUT' && /\/v1\/nodes\/anode-1\/yaml$/.test(c.url));
+  await page.get('node-vars-save').onclick();
+  await page.settle();
+  assert.equal(asks.at(-1).body, dict['nodes.v4.vars_save_yaml_confirm'], '表格保存前必须先问覆盖 YAML 草稿');
+  assert.equal(puts().length, 0, '取消后不发 PUT …/yaml');
+  assert.equal(input.value, draft, '取消后 YAML 草稿逐字保留');
+  assert.equal(page.get('node-vars-save').disabled, false, '取消后表格保存入口仍在');
+  answer = true;
+  await page.get('node-vars-save').onclick();
+  await page.settle();
+  assert.equal(asks.at(-1).body, dict['nodes.v4.vars_save_yaml_confirm']);
+  assert.equal(puts().length, 1, '确认后发一次 PUT …/yaml');
+  assert.notEqual(input.value, draft, '确认后 YAML 输入改为生成的文档');
+  assert.match(input.value, /NEW_VAR/);
+  assert.equal(unloadWarns(page), false, '保存成功后两个草稿标记都清零');
+  assert.equal(page.get('node-vars-save').disabled, true);
+  const row = b2Find(page.get('node-vars-table'), n => n.tagName === 'TR' && n.dataset && n.dataset.key === 'NEW_VAR')[0];
+  assert.ok(row, '保存成功后表格按服务端值重建出新行');
+});
+
+test('#1276 node: YAML 保存后变量总览自动刷新；生效 vars/limits 来源列本地化', async () => {
+  const dict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const page = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
+  const cellText = (hostId, key, col) => {
+    const row = b2Find(page.get(hostId), n => n.tagName === 'TR' && n.dataset && n.dataset.key === key)[0];
+    assert.ok(row, hostId + ' 缺少行 ' + key);
+    return b2Find(row, n => n.tagName === 'TD')[col]?.textContent;
+  };
+  assert.equal(cellText('node-machine-vars', 'SOURCE_ROOT', 2), dict['nodes.v4.vars_source_local'], '本机来源显示译文，不是 wire 字面量 local');
+  assert.equal(cellText('node-machine-vars', 'TOOLCHAIN', 2), dict['nodes.v4.vars_source_node'], '节点来源显示译文，不是 wire 字面量 node');
+  assert.equal(cellText('node-machine-limits', 'total', 2), dict['nodes.v4.vars_source_node'], 'limits 来源列同样本地化');
+  const tableValue = () => {
+    const row = b2Find(page.get('node-vars-table'), n => n.tagName === 'TR' && n.dataset && n.dataset.key === 'TOOLCHAIN')[0];
+    return row ? b2Find(row, n => n.tagName === 'TD')[1]?.textContent : null;
+  };
+  assert.equal(tableValue(), '/opt/go1.25', '表格初始值来自服务端');
+  const input = page.get('node-yaml-input');
+  const draft = input.value.replace('/opt/go1.25', '/opt/go1.26');
+  assert.notEqual(draft, input.value, '夹具 YAML 必须含 TOOLCHAIN 值');
+  input.value = draft;
+  await input.fire('input');
+  await page.get('node-yaml-save').onclick();
+  await page.settle();
+  assert.equal(tableValue(), '/opt/go1.26', 'YAML 保存后变量总览按服务端值刷新');
+  assert.equal(unloadWarns(page), false, 'YAML 保存成功后草稿标记清零');
 });
 
 test('#1232 capability: 条件行不再同值两次——正常态只出现一次「正常」，异常态仍带不同依据', async () => {
@@ -8891,8 +9311,8 @@ test("R1 writeOnly masking: integer/boolean/object/array leaves stay secret in r
 test("R1 namespace config: 保存把 CAS 令牌绑在已加载的 RV 上、写 /yaml、不跨命名空间；刷新失败与 saved 同时可见", async () => {
   /* #436/#476：编辑器在 namespace.html(?name=)，/config 只剩 GET，写入口是 PUT …/yaml。 */
   const run = await b2Page('namespace', '?name=default', ({ sandbox, Mock }) => {
-    Mock.state.nsConfig.default.rv = 'shared-config-rv';
-    Mock.state.nsConfig.prod.rv = 'shared-config-rv';
+    Mock.state.namespaces.find(n => n.name === 'default').rv = 'shared-config-rv';
+    Mock.state.namespaces.find(n => n.name === 'prod').rv = 'shared-config-rv';
     const original = sandbox.fetch;
     let failDefaultRead = false;
     sandbox.fetch = (url, opts = {}) => {
@@ -9221,7 +9641,7 @@ for (const [journey, outcome] of [['ABA', 'success'], ['ABA', '409'], ['ABA', 'e
       const held = [];
       sandbox.fetch = async (url, opts = {}) => {
         if (String(url) === '/v1/namespaces/default/yaml' && opts.method === 'PUT') {
-          if (outcome === '409') Mock.state.nsConfig.default.rv = 'concurrent-rv';
+          if (outcome === '409') Mock.state.namespaces.find(n => n.name === 'default').rv = 'concurrent-rv';
           const response = await original(url, opts); // execute the real PUT before deferring its response
           return new Promise(resolve => held.push({ resolve, response }));
         }
@@ -9721,6 +10141,31 @@ test('F3 public API Node root/config share one opaque resourceVersion token', as
   assert.equal(root.body.metadata.resourceVersion, saved.body.metadata.resourceVersion);
   assert.notEqual(root.body.metadata.resourceVersion, initial.body.metadata.resourceVersion);
   assert.deepEqual(Object.keys(saved.body.metadata), ['resourceVersion']);
+});
+
+test('F3 public API Namespace root/config/rename share one opaque resourceVersion token', async () => {
+  const { req } = loadMock();
+  const root = await req('/v1/namespaces/default');
+  const config = await req('/v1/namespaces/default/config');
+  assert.equal(root.status, 200); assert.equal(config.status, 200);
+  assert.equal(config.body.metadata.resourceVersion, root.body.metadata.resourceVersion, 'config 与命名空间根资源同源令牌');
+  assert.deepEqual(Object.keys(config.body.metadata), ['resourceVersion'], 'config 不带额外 metadata 字段');
+  const renamed = await req('/v1/namespaces/default', jsonInit('PATCH', {
+    apiVersion: 'anotify/v1', kind: 'Namespace',
+    metadata: { name: 'default', resourceVersion: root.body.metadata.resourceVersion, displayName: '改名后' },
+    spec: {},
+  }));
+  assert.equal(renamed.status, 200);
+  const afterRename = await req('/v1/namespaces/default/config');
+  assert.equal(afterRename.body.metadata.resourceVersion, renamed.body.metadata.resourceVersion, '改名推进配置 CAS 令牌');
+  assert.notEqual(afterRename.body.metadata.resourceVersion, root.body.metadata.resourceVersion);
+  const saved = await req('/v1/namespaces/default/yaml', jsonInit('PUT', {
+    yaml: 'apiVersion: anotify/v1\nkind: Namespace\nmetadata:\n  name: default\n  resourceVersion: "' + afterRename.body.metadata.resourceVersion + '"\nspec:\n  vars:\n    F3_VAR: saved\n',
+  }));
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  const afterSave = await req('/v1/namespaces/default/config');
+  assert.notEqual(afterSave.body.metadata.resourceVersion, afterRename.body.metadata.resourceVersion, '配置写入推进命名空间令牌');
+  assert.equal((await req('/v1/namespaces/default')).body.metadata.resourceVersion, afterSave.body.metadata.resourceVersion, '根资源回读与新令牌一致');
 });
 
 for (const kind of ['Source', 'Playbook']) {

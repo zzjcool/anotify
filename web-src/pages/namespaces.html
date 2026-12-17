@@ -57,6 +57,25 @@
     </div>
   </div>
 </div>
+<div id="ns-rename-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ns-rename-title">
+  <div class="modal-panel">
+    <div class="modal-head">
+      <div class="modal-head-main"><div class="modal-title-wrap"><h2 id="ns-rename-title" class="modal-title"></h2></div></div>
+      <button id="ns-rename-close" class="modal-close" type="button" aria-label="{{t "common.close"}}">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="field">
+        <label id="ns-rename-label" class="field-label" for="ns-rename-input"></label>
+        <input id="ns-rename-input" class="input" type="text" autocomplete="off">
+      </div>
+      <p id="ns-rename-error" class="field-error" hidden></p>
+    </div>
+    <div class="modal-foot">
+      <button id="ns-rename-cancel" class="btn btn-ghost" type="button">{{t "common.dialog.cancel"}}</button>
+      <button id="ns-rename-ok" class="btn btn-primary" type="button"></button>
+    </div>
+  </div>
+</div>
 {{end}}
 {{define "script"}}
 <script src="/namespace-list.js"></script>
@@ -73,7 +92,7 @@
     return Number.isInteger(n) ? String(n) : unk();
   };
   const nsPath = name => '/v1/namespaces/' + encodeURIComponent(name);
-  let NAMES = [], DELETE = null;
+  let NAMES = [], DELETE = null, RENAME = null, RENAME_SEQ = 0, RENAME_SESSION = 0;
   const scopeName = () => (A.readScope() || {}).namespace || '';
   /* displayName 是**用户数据**，不是界面文案：用 data-raw-content 标记成
      只能包文本的 SPAN —— i18n 矩阵据此豁免它（并仍禁止拿标记包 UI 容器）。 */
@@ -104,7 +123,10 @@
       link.append(created);
     }
     const aside = make('div', 'nsl-aside');
-    aside.append(A.actionMenu([{ label: t('delete'), danger: true, act: 'ns-delete', run: () => removeNamespace(resource) }]));
+    aside.append(A.actionMenu([
+      { label: t('rename'), act: 'ns-rename', run: () => openRename(resource) },
+      { label: t('delete'), danger: true, act: 'ns-delete', run: () => removeNamespace(resource) },
+    ]));
     row.setAttribute('data-ns-name', meta.name || '');
     row.append(link, aside);
     return row;
@@ -162,6 +184,66 @@
       list.removeAttribute('aria-busy');
       refresh.removeAttribute('aria-busy');
       refresh.disabled = false;
+    }
+  }
+  function closeRename() { A.closeModal($('ns-rename-modal')); RENAME = null; RENAME_SESSION = 0; }
+  function showRenameError(e) {
+    const box = $('ns-rename-error');
+    box.hidden = false;
+    box.textContent = NL.errorText(e, A.t);
+    box.dataset.reason = String((e && e.reason) || '');
+  }
+  function openRename(resource) {
+    RENAME = resource;
+    RENAME_SESSION = ++RENAME_SEQ;
+    const name = resource.metadata.name;
+    $('ns-rename-title').textContent = t('rename_title', { name });
+    $('ns-rename-label').textContent = t('rename_label');
+    $('ns-rename-input').value = resource.metadata.displayName || '';
+    $('ns-rename-error').hidden = true;
+    $('ns-rename-error').dataset.reason = '';
+    $('ns-rename-ok').textContent = t('rename_save');
+    $('ns-rename-ok').disabled = false;
+    $('ns-rename-ok').removeAttribute('aria-busy');
+    A.openModal($('ns-rename-modal'));
+    try { $('ns-rename-input').focus({ preventScroll: true }); $('ns-rename-input').select(); } catch (e) {}
+  }
+  async function submitRename() {
+    if (!RENAME) return;
+    const ok = $('ns-rename-ok');
+    if (ok.disabled) return;
+    const resource = RENAME, session = RENAME_SESSION, name = resource.metadata.name;
+    const value = $('ns-rename-input').value.trim();
+    const current = String(resource.metadata.displayName || '').trim();
+    if (!value) {
+      $('ns-rename-error').hidden = false;
+      $('ns-rename-error').textContent = t('rename_empty');
+      $('ns-rename-error').dataset.reason = 'displayName_required';
+      return;
+    }
+    if (value === current) { closeRename(); return; }
+    const seq = ++RENAME_SEQ;
+    ok.disabled = true;
+    ok.setAttribute('aria-busy', 'true');
+    $('ns-rename-error').hidden = true;
+    try {
+      const updated = await A.api(nsPath(name), { method: 'PATCH', body: JSON.stringify(NL.renameBody(resource, value)) });
+      if (!updated || !updated.metadata || updated.metadata.name !== name || typeof updated.metadata.resourceVersion !== 'string' || !updated.metadata.resourceVersion) {
+        throw new Error(A.t('common.request_failed'));
+      }
+      NAMES = NAMES.map(item => ((item.metadata || {}).name === name ? updated : item));
+      if (RENAME === resource && RENAME_SESSION === session) closeRename();
+      paint(NAMES);
+      await reconcile();
+      A.toast(t('renamed', { name: updated.metadata.displayName || value }));
+    } catch (e) {
+      if (RENAME === resource && RENAME_SESSION === session) showRenameError(e);
+      else A.toast(NL.errorText(e, A.t), 'error');
+    } finally {
+      if (seq === RENAME_SEQ) {
+        ok.disabled = false;
+        ok.removeAttribute('aria-busy');
+      }
     }
   }
   function causesOf(err) {
@@ -262,6 +344,12 @@
       $('ns-delete-force').disabled = false;
     }
   };
+  $('ns-rename-ok').onclick = submitRename;
+  $('ns-rename-input').oninput = () => { $('ns-rename-error').hidden = true; $('ns-rename-error').dataset.reason = ''; };
+  $('ns-rename-input').addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); submitRename(); } });
+  for (const id of ['ns-rename-cancel', 'ns-rename-close']) $(id).onclick = closeRename;
+  $('ns-rename-modal').addEventListener('click', event => { if (event.target === $('ns-rename-modal')) closeRename(); });
+  $('ns-rename-modal').addEventListener('modal:dismiss', event => { event.preventDefault(); closeRename(); });
   for (const id of ['ns-delete-cancel', 'ns-delete-close']) $(id).onclick = closeDelete;
   $('ns-delete').addEventListener('click', event => { if (event.target === $('ns-delete')) closeDelete(); });
   $('ns-delete').addEventListener('modal:dismiss', event => { event.preventDefault(); closeDelete(); });
