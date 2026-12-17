@@ -856,10 +856,10 @@ docs:
       title: Referencia de campos
       name: '<code class="doc-code">metadata.name</code>: nombre del playbook (slug), solo letras minúsculas, dígitos y guiones simples, hasta 64 caracteres.'
       values: '<code class="doc-code">spec.values</code>: definición opcional de parámetros de instalación (tipo objeto con propiedades) usada para validar, dar valores por defecto y generar el formulario.'
-      capabilities: '<code class="doc-code">spec.capabilities</code>: rutas relativas de los archivos de capacidad del paquete (hasta 32); cada archivo referenciado debe existir y todo <code class="doc-code">.yaml</code> del paquete debe estar referenciado.'
+      capabilities: '<code class="doc-code">spec.capabilities</code>: rutas relativas de los archivos de capacidad del paquete (hasta 32); cada archivo referenciado debe existir y todo archivo <code class="doc-code">.yaml</code> / <code class="doc-code">.yml</code> del paquete salvo <code class="doc-code">playbook.yaml</code> debe estar referenciado.'
       sources: '<code class="doc-code">spec.sources</code>: rutas relativas de los archivos de origen del paquete (hasta 32); cada archivo referenciado debe existir y declarar <code class="doc-code">spec.kind</code>.'
       requires: '<code class="doc-code">spec.requires</code>: opcional, capacidades que deben existir ya en el espacio de nombres antes de instalar.'
-      files: 'No escriba <code class="doc-code">metadata.namespace</code>: el espacio de nombres lo decide dónde se instala; todo <code class="doc-code">.yaml</code> debe estar referenciado por <code class="doc-code">spec.capabilities</code> o <code class="doc-code">spec.sources</code>.'
+      files: 'No escriba <code class="doc-code">metadata.namespace</code>: el espacio de nombres lo decide dónde se instala; todo archivo <code class="doc-code">.yaml</code> / <code class="doc-code">.yml</code> del paquete salvo <code class="doc-code">playbook.yaml</code> debe estar referenciado por <code class="doc-code">spec.capabilities</code> o <code class="doc-code">spec.sources</code>.'
     open: 'Guarde la plantilla y luego abra la página de playbooks para importar un conjunto de archivos o un directorio; la vista previa, la simulación y la instalación se hacen después.'
   endpoints:
     title: Todos los endpoints
@@ -2516,8 +2516,10 @@ pb:
     sample_fill: "Rellenar ejemplo"
     upload_files: "Elegir archivos / mapa JSON exportado"
     upload_directory: "Elegir directorio autocontenido"
-    upload_hint: "Use un directorio para conservar rutas relativas, o pegue el mapa JSON completo."
-    file_map: "Mapa JSON completo (ruta → texto sin renderizar)"
+    upload_hint: "Use un directorio para conservar las rutas relativas de capabilities/ y sources/, o edite el JSON completo del conjunto de archivos en «Avanzado» abajo."
+    file_map: "JSON completo del conjunto de archivos"
+    file_map_summary: "Avanzado: editar directamente el JSON del conjunto de archivos"
+    invalid_json: "No es JSON válido: {msg}"
     oci_hint: 'El servidor descarga una vez y guarda la huella de contenido. OCI o archivos; credenciales privadas solo en el servidor.'
     store: "Guardar playbook"
     saving: "Guardando…"
@@ -2623,7 +2625,7 @@ pb:
     yaml_title: "YAML de la instalación"
     yaml_empty: "Esta instalación no tiene objetos que mostrar"
     yaml_load_failed: "No se pudo cargar el YAML"
-    raw_missing: 'Falta <code>spec.files</code> / <code>playbook.yaml</code> original; no se puede guardar el resumen como plantilla.'
+    raw_missing: 'Faltan los archivos originales del playbook (se requiere playbook.yaml); no se puede guardar el resumen como plantilla.'
     missing_id: "Falta el nombre del playbook."
     invalid_path: "Ruta inválida o duplicada; use una ruta relativa."
     entry_required: "playbook.yaml es la entrada obligatoria y no se puede quitar."

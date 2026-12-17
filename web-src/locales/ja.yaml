@@ -856,10 +856,10 @@ docs:
       title: フィールドの説明
       name: '<code class="doc-code">metadata.name</code>：プレイブック名（slug）。小文字・数字・単一のハイフンのみで、64 文字以内です。'
       values: '<code class="doc-code">spec.values</code>：任意のインストールパラメータ定義（オブジェクト型にプロパティを並べる）。入力検証・既定値・フォーム生成に使います。'
-      capabilities: '<code class="doc-code">spec.capabilities</code>：パッケージ内の能力ファイルの相対パス一覧（最大 32 件）。参照先のファイルが存在し、パッケージ内の <code class="doc-code">.yaml</code> はすべて参照されている必要があります。'
+      capabilities: '<code class="doc-code">spec.capabilities</code>：パッケージ内の能力ファイルの相対パス一覧（最大 32 件）。参照先のファイルが存在し、<code class="doc-code">playbook.yaml</code> を除くパッケージ内のすべての <code class="doc-code">.yaml</code> / <code class="doc-code">.yml</code> ファイルが参照されている必要があります。'
       sources: '<code class="doc-code">spec.sources</code>：パッケージ内のソースファイルの相対パス一覧（最大 32 件）。参照先のファイルが存在し、<code class="doc-code">spec.kind</code> を書く必要があります。'
       requires: '<code class="doc-code">spec.requires</code>：任意。インストール前にネームスペースへ既にあるべき能力を列挙します。'
-      files: '<code class="doc-code">metadata.namespace</code> は書きません（ネームスペースはインストール先で決まります）。パッケージ内の <code class="doc-code">.yaml</code> はすべて <code class="doc-code">spec.capabilities</code> か <code class="doc-code">spec.sources</code> から参照してください。'
+      files: '<code class="doc-code">metadata.namespace</code> は書きません（ネームスペースはインストール先で決まります）。<code class="doc-code">playbook.yaml</code> を除くパッケージ内のすべての <code class="doc-code">.yaml</code> / <code class="doc-code">.yml</code> ファイルは <code class="doc-code">spec.capabilities</code> か <code class="doc-code">spec.sources</code> から参照してください。'
     open: 'テンプレートを保存したら「プレイブック」ページでファイル集かディレクトリをインポートします。プレビュー・試行・インストールはその後で別に行います。'
   endpoints:
     title: 全エンドポイント
@@ -2516,8 +2516,10 @@ pb:
     sample_fill: "例を入力"
     upload_files: "ファイル／エクスポートした JSON マップを選択"
     upload_directory: "自己完結プレイブックのディレクトリを選択"
-    upload_hint: "複数ファイルはディレクトリで相対パスを保持するか、完全なファイルマップ JSON を貼り付けます。"
-    file_map: "完全なファイルマップ JSON（パス → 未展開の原文）"
+    upload_hint: "複数ファイルはディレクトリで capabilities/・sources/ の相対パスを保つか、下の「上級」で完全なファイルセット JSON を編集します。"
+    file_map: "完全なファイルセット JSON"
+    file_map_summary: "上級者向け：ファイルセット JSON を直接編集"
+    invalid_json: "有効な JSON ではありません：{msg}"
     oci_hint: '中枢が一度だけ取得して内容指紋を保存します。OCI とファイルは択一。認証情報は中枢に置きます。'
     store: "プレイブックを保存"
     saving: "保存中…"
@@ -2623,7 +2625,7 @@ pb:
     yaml_title: "インストール YAML"
     yaml_empty: "このインストールに表示できるオブジェクトはありません"
     yaml_load_failed: "YAML の読み込みに失敗しました"
-    raw_missing: '元の <code>spec.files</code> / <code>playbook.yaml</code> がありません。要約をテンプレートとして保存できません。'
+    raw_missing: '元のプレイブックファイル（playbook.yaml を含む）がありません。要約をテンプレートとして保存できません。'
     missing_id: "プレイブック slug がありません。"
     invalid_path: "無効または重複したパス。プレイブック内の相対パスを使用してください。"
     entry_required: "playbook.yaml は必須入口で削除できません。"

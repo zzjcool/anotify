@@ -295,6 +295,12 @@
       confirmDanger, requestUninstall, undoBar, errorBar, openModal, closeModal, loginHref, guardUnload, t } = Anotify;
     const $ = id => document.getElementById(id);
     const el = (tag, cls, text) => dom(tag, { class: cls }, text);
+    const localError = message => Object.assign(new Error(message), { local: true });
+    const localHint = error => el("p", "field-hint", error && error.message ? error.message : t("pb.v4.invalid_json", { msg: "" }));
+    function parseJSONInput(text) {
+      try { return JSON.parse(text); }
+      catch (error) { throw localError(t("pb.v4.invalid_json", { msg: error && error.message ? error.message : "" })); }
+    }
     const params = new URLSearchParams(location.search);
     const name = params.get("id") || "";
     const restoredRelease = params.get("restored") || "";
@@ -870,7 +876,7 @@
     async function rawTemplate(resetValues) {
       const raw = await api(path("?includeBody=true"));
       const pb = model.playbook(raw);
-      if (!pb.files || !pb.files["playbook.yaml"]) throw new Error(t("pb.v4.raw_missing"));
+      if (!pb.files || !pb.files["playbook.yaml"]) throw localError(t("pb.v4.raw_missing"));
       draft = pb.files; templateRV = pb.resourceVersion; filePicker("playbook.yaml"); markDraftClean();
       if (resetValues) { valuesForm(pb.valuesSchema); $("pb-release").value = pb.slug || name; }
     }
@@ -990,11 +996,11 @@
     $("pb-import-map").addEventListener("change", async event => {
       reflectImport(event.target);
       try {
-        const files = JSON.parse(await event.target.files[0].text());
-        if (!files || Array.isArray(files) || Object.values(files).some(v => typeof v !== "string") || !files["playbook.yaml"]) throw new Error(t("pb.v4.raw_missing"));
+        const files = parseJSONInput(await event.target.files[0].text());
+        if (!files || Array.isArray(files) || Object.values(files).some(v => typeof v !== "string") || !files["playbook.yaml"]) throw localError(t("pb.v4.raw_missing"));
         if (!(await confirmDanger({ body: t("pb.v4.replace_draft") }))) return;
         draft = files; filePicker("playbook.yaml");
-      } catch (error) { $("pb-template-state").replaceChildren(loadErrorNode(error)); }
+      } catch (error) { $("pb-template-state").replaceChildren(localHint(error)); }
     });
     $("pb-save-template").addEventListener("click", async () => {
       rememberFile(); $("pb-save-template").disabled = true;
@@ -1013,14 +1019,14 @@
     $("pb-reload-template").addEventListener("click", async () => {
       if (!(await confirmDanger({ body: t("pb.v4.reload_confirm") }))) return;
       try { await rawTemplate(true); await refreshSummary(); $("pb-template-state").textContent = t("pb.v4.reloaded"); }
-      catch (error) { $("pb-template-state").replaceChildren(loadErrorNode(error)); }
+      catch (error) { $("pb-template-state").replaceChildren(error && error.local ? localHint(error) : loadErrorNode(error)); }
     });
     $("pb-use-json").addEventListener("click", () => {
       try {
-        const value = JSON.parse($("pb-values-json").value);
-        if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(t("pb.v4.values_object"));
+        const value = parseJSONInput($("pb-values-json").value);
+        if (!value || typeof value !== "object" || Array.isArray(value)) throw localError(t("pb.v4.values_object"));
         jsonValues = value; $("pb-schema-state").textContent = t("pb.v4.json_selected");
-      } catch (error) { $("pb-schema-state").replaceChildren(loadErrorNode(error)); }
+      } catch (error) { $("pb-schema-state").replaceChildren(localHint(error)); }
     });
     $("pb-delete").addEventListener("click", async () => {
       if (!(await confirmDanger({ body: t("pb.v4.delete_confirm"), undo: true }))) return;

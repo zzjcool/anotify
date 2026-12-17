@@ -856,10 +856,10 @@ docs:
       title: Field reference
       name: '<code class="doc-code">metadata.name</code>: playbook name (slug), lowercase letters, digits and single hyphens only, at most 64 characters.'
       values: '<code class="doc-code">spec.values</code>: optional install parameter definition (an object type with properties) used for validation, defaults and form fields.'
-      capabilities: '<code class="doc-code">spec.capabilities</code>: relative paths of capability files in the package (up to 32); each referenced file must exist, and every <code class="doc-code">.yaml</code> file in the package must be referenced.'
+      capabilities: '<code class="doc-code">spec.capabilities</code>: relative paths of capability files in the package (up to 32); each referenced file must exist, and every <code class="doc-code">.yaml</code> / <code class="doc-code">.yml</code> file in the package except <code class="doc-code">playbook.yaml</code> must be referenced.'
       sources: '<code class="doc-code">spec.sources</code>: relative paths of source files in the package (up to 32); each referenced file must exist and declare <code class="doc-code">spec.kind</code>.'
       requires: '<code class="doc-code">spec.requires</code>: optional list of capabilities that must already exist in the namespace before install.'
-      files: 'Do not set <code class="doc-code">metadata.namespace</code>: the namespace comes from where the playbook is installed; every <code class="doc-code">.yaml</code> file must be referenced by <code class="doc-code">spec.capabilities</code> or <code class="doc-code">spec.sources</code>.'
+      files: 'Do not set <code class="doc-code">metadata.namespace</code>: the namespace comes from where the playbook is installed; every <code class="doc-code">.yaml</code> / <code class="doc-code">.yml</code> file in the package except <code class="doc-code">playbook.yaml</code> must be referenced by <code class="doc-code">spec.capabilities</code> or <code class="doc-code">spec.sources</code>.'
     open: 'Save the template, then open the Playbooks page and import a file set or directory; preview, dry-run and install happen afterwards.'
   endpoints:
     title: All endpoints
@@ -2516,8 +2516,10 @@ pb:
     sample_fill: "Fill example"
     upload_files: "Choose files / exported JSON file map"
     upload_directory: "Choose self-contained playbook directory"
-    upload_hint: "Use a directory for nested capabilities/ and sources/ paths, or paste the complete file-map JSON."
-    file_map: "Complete file-map JSON (path → unrendered text)"
+    upload_hint: "Use a directory for nested capabilities/ and sources/ paths, or edit the complete file-set JSON under Advanced below."
+    file_map: "Complete file-set JSON"
+    file_map_summary: "Advanced: edit the file-set JSON directly"
+    invalid_json: "Not valid JSON: {msg}"
     oci_hint: 'The hub pulls once and stores the content fingerprint. Choose OCI OR files; private registry credentials stay on the hub.'
     store: "Store playbook"
     saving: "Saving…"
@@ -2623,7 +2625,7 @@ pb:
     yaml_title: "Installation YAML"
     yaml_empty: "This installation has no objects to show"
     yaml_load_failed: "Failed to load YAML"
-    raw_missing: 'Raw <code>spec.files</code> / <code>playbook.yaml</code> missing; a summary cannot be saved as a template.'
+    raw_missing: 'Raw playbook files missing (playbook.yaml required); a summary cannot be saved as a template.'
     missing_id: "Missing playbook slug."
     invalid_path: "Invalid or duplicate file path; use a relative playbook path."
     entry_required: "playbook.yaml is the required entry and cannot be removed."

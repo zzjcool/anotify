@@ -857,10 +857,10 @@ docs:
       title: 字段说明
       name: '<code class="doc-code">metadata.name</code>：预案名（slug），只能用小写字母、数字和单个短横线，长度不超过 64。'
       values: '<code class="doc-code">spec.values</code>：可选的安装参数定义（对象类型，可列出属性），用于校验输入、给默认值和生成表单。'
-      capabilities: '<code class="doc-code">spec.capabilities</code>：包内能力文件的相对路径列表（最多 32 个）；引用的文件必须存在，包内每个 <code class="doc-code">.yaml</code> 文件都必须被引用。'
+      capabilities: '<code class="doc-code">spec.capabilities</code>：包内能力文件的相对路径列表（最多 32 个）；引用的文件必须存在，除 <code class="doc-code">playbook.yaml</code> 外，包内每个 <code class="doc-code">.yaml</code> / <code class="doc-code">.yml</code> 文件都必须被引用。'
       sources: '<code class="doc-code">spec.sources</code>：包内源文件的相对路径列表（最多 32 个）；引用的文件必须存在，源文件要写 <code class="doc-code">spec.kind</code>。'
       requires: '<code class="doc-code">spec.requires</code>：可选，列出安装前命名空间里必须已有的能力。'
-      files: '不要在包里写 <code class="doc-code">metadata.namespace</code>：命名空间由安装位置决定；包内每个 <code class="doc-code">.yaml</code> 都要被 <code class="doc-code">spec.capabilities</code> 或 <code class="doc-code">spec.sources</code> 引用。'
+      files: '不要在包里写 <code class="doc-code">metadata.namespace</code>：命名空间由安装位置决定；除 <code class="doc-code">playbook.yaml</code> 外，包内每个 <code class="doc-code">.yaml</code> / <code class="doc-code">.yml</code> 文件都要被 <code class="doc-code">spec.capabilities</code> 或 <code class="doc-code">spec.sources</code> 引用。'
     open: '保存模板后打开「预案」页，导入文件集或目录；预览、试装和安装都在那之后单独进行。'
   endpoints:
     title: 全部端点
@@ -2517,8 +2517,10 @@ pb:
     sample_fill: "填入示例"
     upload_files: "选择文件 / 导出的 JSON 文件集"
     upload_directory: "选择自包含预案目录"
-    upload_hint: "多文件请选目录以保留 capabilities/、sources/ 相对路径；或粘贴完整文件集 JSON。"
-    file_map: "完整文件集 JSON（路径 → 未渲染原文）"
+    upload_hint: "多文件请选目录以保留 capabilities/、sources/ 相对路径；也可以在下方「高级」区直接编辑完整文件集 JSON。"
+    file_map: "完整文件集 JSON"
+    file_map_summary: "高级：直接编辑文件集 JSON"
+    invalid_json: "不是合法的 JSON：{msg}"
     oci_hint: '中枢只拉取一次并保存内容指纹。OCI 与文件集二选一；私有仓库凭据只在中枢配置。'
     store: "保存预案"
     saving: "正在保存…"
@@ -2624,7 +2626,7 @@ pb:
     yaml_title: "安装 YAML"
     yaml_empty: "该安装没有可展示的对象"
     yaml_load_failed: "YAML 载入失败"
-    raw_missing: '缺少原始 <code>spec.files</code> / <code>playbook.yaml</code>；不能用摘要保存模板。'
+    raw_missing: '缺少原始预案文件（需要包含 playbook.yaml）；不能用摘要保存模板。'
     missing_id: "缺少预案 slug。"
     invalid_path: "文件路径无效或已存在；请使用预案内相对路径。"
     entry_required: "playbook.yaml 是唯一入口，不能移除。"
