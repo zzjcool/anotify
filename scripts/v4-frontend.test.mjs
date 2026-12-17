@@ -16859,3 +16859,72 @@ test('#1292 deep link scope: another tab switching the global scope does not rew
     assert.equal(h.run.A.scopeNamespace(), 'prod');
   } finally { for (const id of h.timers) clearInterval(id); }
 });
+
+test('#1292 deep link scope: index ?namespace=prod keeps the stored global scope untouched', async () => {
+  const persisted = JSON.stringify({ namespace: 'default' });
+  const page = await b2Page('index', '?namespace=prod', () => {}, { storage: { 'anotify.scope': persisted } });
+  for (let i = 0; i < 40; i++) await new Promise(setImmediate);
+  assert.equal(page.A.scopeNamespace(), 'prod');
+  assert.equal(page.A.readScope().namespace, 'prod');
+  assert.equal(page.sandbox.localStorage.getItem('anotify.scope'), persisted, 'index deep link must not persist prod');
+  const fresh = await b2Page('index', '?namespace=prod');
+  for (let i = 0; i < 40; i++) await new Promise(setImmediate);
+  assert.equal(fresh.A.scopeNamespace(), 'prod');
+  assert.equal(fresh.sandbox.localStorage.getItem('anotify.scope'), null, 'fresh-session index deep link leaves storage empty');
+});
+
+test('#1292 deep link scope: sidebar load keeps page-local scope, unknown URL namespace does not fake-check a namespace, deployment pages hide the notice', async () => {
+  const persisted = JSON.stringify({ namespace: 'default' });
+  const index = await layoutHarness({ search: '?namespace=prod', storage: { 'anotify.scope': persisted } });
+  try {
+    index.run.sandbox.URL = URL;
+    index.run.sandbox.URLSearchParams = URLSearchParams;
+    index.run.sandbox.location.href = 'https://anotify.test/index.html?namespace=prod';
+    index.run.A.mountLayout({ active: 'overview', title: '总览', scopeAll: true, scopeAllActive: false });
+    const notice = index.ids.get('scope-deep-link-notice');
+    assert.ok(notice, 'index deep link renders the page-local notice');
+    assert.match(b2Text(notice), /prod/);
+    assert.match(b2Text(notice), /全站默认范围未改变/);
+    let prod = null;
+    for (let i = 0; i < 80 && !prod; i++) {
+      await new Promise(setImmediate);
+      prod = b2Find(index.doc.getElementById('scope-switcher'), n => n.getAttribute && n.getAttribute('data-ns-id') === 'prod')[0] || null;
+    }
+    assert.ok(prod, 'sidebar namespace list loaded');
+    assert.equal(prod.getAttribute('aria-checked'), 'true');
+    assert.equal(index.run.store.get('anotify.scope'), persisted, 'sidebar list load must not write the URL scope');
+  } finally { for (const id of index.timers) clearInterval(id); }
+
+  const ghost = await layoutHarness({ search: '?namespace=ghost', storage: { 'anotify.scope': persisted } });
+  try {
+    ghost.run.sandbox.URL = URL;
+    ghost.run.sandbox.URLSearchParams = URLSearchParams;
+    ghost.run.sandbox.location.href = 'https://anotify.test/capabilities.html?namespace=ghost';
+    ghost.run.A.mountLayout({ active: 'capabilities', title: '能力' });
+    let known = null;
+    for (let i = 0; i < 80 && !known; i++) {
+      await new Promise(setImmediate);
+      known = b2Find(ghost.doc.getElementById('scope-switcher'), n => n.getAttribute && n.getAttribute('data-ns-id') === 'default')[0] || null;
+    }
+    assert.ok(known, 'sidebar namespace list loaded');
+    const switcher = ghost.doc.getElementById('scope-switcher');
+    const checked = b2Find(switcher, n => n.getAttribute && n.getAttribute('role') === 'menuitemradio' && n.getAttribute('aria-checked') === 'true');
+    assert.equal(checked.length, 0, 'unknown URL namespace does not fake-check an existing namespace');
+    const trigger = b2Find(switcher, n => String(n.className || '').split(/\s+/).includes('scope-ns'))[0];
+    assert.ok(trigger, 'switcher trigger rendered');
+    assert.equal(b2Text(trigger), 'ghost', 'switcher trigger shows the URL namespace');
+    assert.equal(ghost.ids.get('scope-crumb').textContent, '#ghost');
+    assert.equal(ghost.run.store.get('anotify.scope'), persisted, 'unknown URL namespace is not written back or healed');
+    assert.equal(ghost.run.location.reloaded, false, 'unknown URL namespace does not trigger a reload heal');
+  } finally { for (const id of ghost.timers) clearInterval(id); }
+
+  const deploy = await layoutHarness({ search: '?namespace=prod', storage: { 'anotify.scope': persisted } });
+  try {
+    deploy.run.sandbox.URL = URL;
+    deploy.run.sandbox.URLSearchParams = URLSearchParams;
+    deploy.run.sandbox.location.href = 'https://anotify.test/nodes.html?namespace=prod';
+    deploy.run.A.mountLayout({ active: 'nodes', title: '节点', scopeLevel: 'deployment' });
+    assert.equal(deploy.ids.get('scope-deep-link-notice'), undefined, 'deployment-wide page does not claim a page namespace switch');
+    assert.equal(deploy.run.store.get('anotify.scope'), persisted);
+  } finally { for (const id of deploy.timers) clearInterval(id); }
+});

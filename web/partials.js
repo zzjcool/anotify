@@ -931,18 +931,19 @@
 			return;
 		}
 
-		// 存着的选择可能已经失效（换了账号、删了这个命名空间），回落到第一个。
+		// 存着的选择可能已经失效（换了账号、删了这个命名空间），回落到第一个；URL 锁定的本页范围保持原值，不假勾选。
 		// 全部模式下**不回落**：视图是「全部命名空间」，没有任何具体 ns 被选中
 		// （回落会把 #prod 画成选中态，与 KPI / 事件流的聚合口径自相矛盾）。
 		const storedNs = allActive ? "" : scopeNamespace();
+		const storedKnown = list.some((n) => n.name === storedNs);
 		let nsId = allActive
 			? ""
-			: list.some((n) => n.name === storedNs)
+			: storedKnown || pageScopeNamespace
 				? storedNs
 				: (list[0] || {}).name || "";
 
 		/* #573 自愈：scope 的 ns 已不在列表里 ⇒ 回落写进 scope + 整页重载（否则控件说 default、主区按已删的 ns 取数 404）。 */
-		if (!pageScopeNamespace && storedNs && nsId && !list.some((n) => n.name === storedNs)) {
+		if (!pageScopeNamespace && storedNs && nsId && !storedKnown) {
 			saveScope({ namespace: nsId });
 			if (
 				markScopeHeal(storedNs, nsId) &&
@@ -953,7 +954,9 @@
 			}
 		}
 
-		const nsOf = () => list.find((n) => n.name === nsId) || list[0] || null;
+		const nsOf = () =>
+			list.find((n) => n.name === nsId) ||
+			(nsId && pageScopeNamespace ? { name: nsId, displayName: nsId } : list[0] || null);
 
 		/* 全部模式下 lead 是 `*`（与 URL 的 `?namespace=*` 同形）：写 `#` 会读成
 		 * 「真的有一个叫『全部命名空间』的命名空间」。 */
@@ -1108,8 +1111,11 @@
 				nsText.textContent = t("scope.all_namespaces");
 			} else {
 				hashEl.textContent = "#";
+				const known = n && list.some((entry) => entry.name === n.name);
 				nsText.textContent = n
-					? `${n.displayName} · ${n.name}`
+					? known
+						? `${n.displayName} · ${n.name}`
+						: n.name
 					: t("scope.none", "（还没有命名空间）");
 				if (n) nsText.setAttribute("data-raw-content", "");
 			}
@@ -1218,7 +1224,7 @@
 				const mapped = mapList(await r.json().catch(() => null));
 				if (mapped === null) return false;
 				list = mapped;
-				if (!allActive && !list.some((n) => n.name === nsId)) nsId = (list[0] || {}).name || "";
+				if (!allActive && !pageScopeNamespace && !list.some((n) => n.name === nsId)) nsId = (list[0] || {}).name || "";
 				paint();
 				return true;
 			} catch (e) {
@@ -2133,7 +2139,7 @@
 		});
 		pageMain.parentNode && pageMain.parentNode.removeChild(pageMain);
 		const main = el("main", { class: "app-main flex-1 px-5 py-8 sm:px-8" });
-		if (pageScopeNamespace) main.appendChild(deepLinkScopeNotice(pageScopeNamespace));
+		if (pageScopeNamespace && o.scopeLevel !== "deployment") main.appendChild(deepLinkScopeNotice(pageScopeNamespace));
 		main.appendChild(pageMain);
 
 		const appCol = el(

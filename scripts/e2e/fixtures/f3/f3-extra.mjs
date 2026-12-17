@@ -22,7 +22,8 @@ export async function bootstrap(d) {
   assert.equal(list.result.kind,'SourceList');assert.ok(Array.isArray(list.result.items));
   assert.ok(!(await calls()).some(c=>pathOf(c.url)==='/v1/namespaces/default/sources'));
   assert.equal(await page.evaluate(()=>Anotify.readScope().namespace),'prod');
-  assert.ok((await page.evaluate(()=>localStorage.getItem('anotify.scope'))).includes('prod'));
+  assert.equal(await page.evaluate(()=>Anotify.scopeNamespace()),'prod');
+  assert.equal(await page.evaluate(()=>localStorage.getItem('anotify.scope')),null);
   check('F3-SCOPE-01 empty-storage prod deep link awaits scope and exact SourceList.items');
   const before=await req('/v1/namespaces/prod/sources');
   await page.locator('.scope-trigger').click();await page.locator('[data-ns-id="default"]').click();
