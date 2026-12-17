@@ -1713,14 +1713,14 @@ nodes:
     version_unknown: Unknown (older agent)
     stale_hint: Update available
     latest: Up to date
-    btn: Upgrade
-    sending: Upgrading…
-    confirm: 'Upgrade the agent on {name}? This replaces the binary on the node and restarts the agent; running tasks finish first (grace 20s).'
-    sent: 'Upgrade started — it takes effect when the node restarts (refresh later to see the new version)'
-    failed: 'Upgrade failed: '
-    ack_failed: 'The upgrade on the node failed: '
+    btn: Update node program
+    sending: Updating node program…
+    confirm: 'Update the node program on {name}? This replaces the binary on the node and restarts the agent; running tasks finish first (grace 20s).'
+    sent: 'Node program update started — it takes effect when the node restarts (refresh later to see the new version)'
+    failed: 'Node program update failed: '
+    ack_failed: 'The node program update on the node failed: '
     ack_stale: The node has not replied (it may have gone offline)
-    no_binary_hint: 'The hub is not shipping an agent binary (ANOTIFY_AGENT_BIN), so self-upgrade is unavailable — run anotify-agent upgrade on the node, or rerun the install script'
+    no_binary_hint: 'The hub is not shipping a node program (ANOTIFY_AGENT_BIN), so remote updates are unavailable — run anotify-agent upgrade on the node, or rerun the install script'
     err:
       need_root: 'Root required — on the node run: sudo anotify-agent upgrade'
       bad_sha: The hub binary may have been tampered with — refused
@@ -1955,35 +1955,36 @@ nodes:
     not_draining: "This node is no longer draining."
     drained_by: "by {actor}"
     drained_at: "drained {time}"
-    upgrade: "Request upgrade"
-    upgrade_title: "Upgrade {name}?"
-    upgrade_confirm: "The node downloads the version bundled with the hub and restarts on its own. It takes no new tasks while restarting (usually under 10 seconds); running tasks are not affected."
+    upgrade: "Update node program"
+    upgrade_title: "Update the node program on {name}?"
+    upgrade_confirm: "The node downloads the node program bundled with the hub and restarts the agent; running tasks finish first, and it takes no new tasks while restarting (usually under 10 seconds)."
     upgrade_latest: "Up to date"
-    latest_hint: "This node already runs the latest version {version}."
-    upgrade_offline_hint: "{name} is offline. Upgrade it once it reconnects."
-    upgrade_up_to_date: "Already on the latest version {version}."
-    upgrade_sent: "Told {name} to upgrade to {version}; it will restart on its own."
-    upgrade_no_binary: "This hub does not ship the node binary, so remote upgrade is unavailable."
-    upgrade_failed: "The upgrade did not complete; the node still runs the old version ({error})."
-    upgrading: "Upgrading…"
-    upgrade_timeout: "The upgrade did not finish within 2 minutes: the node may still be downloading, or it failed. You can retry."
-    upgrade_timeline: "Upgrade progress"
+    upgrade_available: "Update available: v{version}"
+    latest_hint: "This node's program already runs the latest version {version}."
+    upgrade_offline_hint: "{name} is offline. Update the node program once it reconnects."
+    upgrade_up_to_date: "The node program is already on the latest version {version}."
+    upgrade_sent: "Told {name} to update the node program to {version}; it will restart on its own."
+    upgrade_no_binary: "This hub does not ship a node program, so remote updates are unavailable."
+    upgrade_failed: "The node program update did not complete; the node still runs the old version ({error})."
+    upgrading: "Updating node program…"
+    upgrade_timeout: "The node program update did not finish within 2 minutes: the node may still be downloading, or it failed. You can retry."
+    upgrade_timeline: "Node program update progress"
     upgrade_phase_downloaded: "Downloaded"
     upgrade_phase_verified: "Verified"
     upgrade_phase_drained: "Stopped taking tasks"
     upgrade_phase_replaced: "Binary replaced"
     upgrade_phase_restarting: "Restarting"
     upgrade_phase_reconnected: "Reconnected on the new version"
-    upgrade_status_sent: "Upgrade in progress"
-    upgrade_status_ok: "Upgrade complete"
-    upgrade_status_failed: "Upgrade failed"
+    upgrade_status_sent: "Node program update in progress"
+    upgrade_status_ok: "Node program update complete"
+    upgrade_status_failed: "Node program update failed"
     upgrade_status_stuck: "Needs a manual restart"
     upgrade_failed_reason: "Stopped at {phase}: {reason}"
     upgrade_failed_only_reason: "Reason: {reason}"
     upgrade_stuck_hint: "The binary was replaced but the process did not restart on the new version. Restart anode on the node (systemctl restart anode, or start the process again)."
     upgrade_from_to: "{from} → {to}"
     upgrade_supervisor_none: "No process supervisor"
-    upgrade_supervisor_none_hint: "This node has no process supervisor (container or bare process): the upgrade relies on self-restart, and a failure needs a manual restart."
+    upgrade_supervisor_none_hint: "This node has no process supervisor (container or bare process): the node program update relies on self-restart, and a failure needs a manual restart."
     failed_unknown: "Try again; if it keeps failing, send the details to your administrator."
     retry: "Retry"
     rotate_failed: "Rotation did not complete: {error}"
