@@ -1419,7 +1419,7 @@
 		});
 	}
 
-	/* 集群级页面（节点 / 命名空间 / API Keys / 安全 / 管理）的侧栏槽位（#573）——**全站约定就在这一处**：内容不随 ns 变的页面只给静态徽标 + 「新建命名空间」，不给点了只 reload 的切换器。 */
+	/* 全局页面（节点列表 / 命名空间 / API Keys / 安全 / 管理）的侧栏槽位（#573）——**全站约定就在这一处**：内容不随 ns 变的页面只给静态徽标 + 「新建命名空间」，不给点了只 reload 的切换器。 */
 	function mountDeploymentScope(box, slot) {
 		const skel = slot ? slot.querySelector(".scope-skel") : null;
 		if (skel) skel.remove();
@@ -1441,7 +1441,7 @@
 			{
 				class: "scope-trigger scope-trigger--static",
 				"aria-disabled": "true",
-				title: t("scope.no_namespace_here", "这一页不分命名空间"),
+				title: t("scope.no_namespace_here", "此页不随命名空间切换变化"),
 			},
 			el("span", { class: "scope-hash", text: "✦" }), // 折叠态只剩它（.scope-text 折叠时隐藏）⇒ 不能是 #（会读成真的有一个 ns）
 			el(
@@ -1449,7 +1449,7 @@
 				{ class: "scope-text" },
 				el("span", {
 					class: "scope-ns",
-					text: t("scope.deployment_scope", "全部署"),
+					text: t("scope.deployment_scope", "全局"),
 				}),
 			),
 		);
@@ -1477,9 +1477,9 @@
 				title: "",
 				/* #611：首帧不许出现具体人名 —— 账号名只来自 /v1/auth/me。 */
 				username: "",
-				// "deployment" = 这一页确实不随命名空间切换（今天是密钥 / 安全 / 管理
-				// 三页；能力与节点已随命名空间）。页面必须标出来，否则用户切了
-				// 命名空间发现列表没变，只会以为功能坏了。
+				// "deployment" = 这一页不随命名空间切换（节点列表 / 命名空间 / API Keys /
+				// 安全 / 管理）；节点详情的变量、部署与任务按当前命名空间读取，不能用
+				// 这枚全局徽标。页面必须标出来，否则用户切了命名空间发现列表没变，只会以为功能坏了。
 				scopeLevel: "",
 				/* 「全部命名空间」是一等视图，**只有**声明了 scopeAll 的页面（index / events /
 				 * orphans）才有：侧栏选择器多第一项，面包屑写「全部命名空间」。
@@ -1536,7 +1536,7 @@
 		function paintScopeCrumb() {
 			if (!scopeCrumbEl) return;
 			/* 全部模式：面包屑说「全部命名空间」，**不是** scopeLevel:"deployment"
-			 * 那枚「全部署通用」徽标（那是「本页不随 ns 变化」的另一种语义，
+			 * 那枚「全局」徽标（那是「本页不随 ns 变化」的另一种语义，
 			 * 首页恰恰是随 ns 变化的，只是当前选了「全部」）。 */
 			if (scopeAllMode) {
 				scopeCrumbEl.textContent = t("scope.all_namespaces");
@@ -2103,9 +2103,9 @@
 									class: "scope-badge",
 									title: t(
 										"scope.deployment_wide_hint",
-										"这一页的内容不随命名空间切换变化",
+										"此页不随命名空间切换变化",
 									),
-									text: t("scope.deployment_wide", "全部署通用"),
+									text: t("scope.deployment_wide", "全局"),
 								}),
 							);
 						} else {
@@ -4063,12 +4063,40 @@
 				),
 			retry: true,
 		},
+		{
+			id: "local",
+			match: (s, reason) =>
+				!s && (reason === "local" || reason === "invalid_json"),
+			title: () => t("common.err.title.local", "输入有误"),
+			hint: () =>
+				t(
+					"common.err.hint.local",
+					"请检查填写的内容后再试。",
+				),
+			retry: false,
+		},
 	];
 
-	/* errorKind 状态码 + reason + 原文 → 处境；无 status 时只有超时/原文像网络失败才叫「连不上」，其余归「请求失败」。 */
-	function errorKind(status, message, reason) {
+	function localError(message) {
+		const err = new Error(message == null ? "" : String(message));
+		err.local = true;
+		err.reason = "local";
+		return err;
+	}
+
+	function isLocalError(err) {
+		return !!(
+			err &&
+			typeof err === "object" &&
+			(err.local === true || err.name === "SyntaxError")
+		);
+	}
+
+	/* errorKind 状态码 + reason + 原文 → 处境；无 status 时只有超时/原文像网络失败才叫「连不上」，显式本地错走本地分类，其余归「请求失败」。 */
+	function errorKind(status, message, reason, local) {
 		const s = Number(status) || 0;
 		for (const kind of ERROR_KINDS) if (kind.match(s, reason)) return kind;
+		if (!s && local) return ERROR_KINDS.find((k) => k.id === "local");
 		if (
 			!s &&
 			(reason === "Timeout" ||
@@ -5412,13 +5440,16 @@
 				incomplete: o.incomplete,
 			});
 		}
-		const kind = errorKind(status, msg, reason);
+		const kind = errorKind(status, msg, reason, isLocalError(err));
+		const localKind = kind.id === "local";
 
 		const box = document.createElement("div");
 		box.className = "flex flex-col items-center gap-3 px-6 py-10 text-center";
 		const title = document.createElement("p");
 		title.className = "text-sm tx-meta";
-		title.textContent = t("common.load_failed_prefix", "载入失败：") + kind.title();
+		title.textContent = localKind
+			? kind.title()
+			: t("common.load_failed_prefix", "载入失败：") + kind.title();
 		box.appendChild(title);
 		// 下一步：谁去找谁 / 能不能重试。
 		const hint = document.createElement("p");
@@ -5434,7 +5465,7 @@
 			box.appendChild(detail);
 		}
 		// 报障要对得上日志：服务端/网关给了 request id 就印出来（没有就不占位）。
-		if (requestId) {
+		if (requestId && !localKind) {
 			const rid = document.createElement("p");
 			rid.className = "text-xs tx-meta";
 			rid.setAttribute("data-request-id", String(requestId));
@@ -5494,7 +5525,7 @@
 		const copyText = detailLines(
 			err && typeof err === "object" ? err : { message: msg },
 		).join("\n");
-		if (copyText) {
+		if (copyText && !localKind) {
 			const copyBtn = copyButton(
 				copyText,
 				t("common.err.copy", "复制详情"),
@@ -5532,19 +5563,19 @@
 					: "";
 		const status = (isObj && Number(err.status)) || 0;
 		const reason = (isObj && typeof err.reason === "string" && err.reason) || "";
-		const kind = errorKind(status, message, reason);
+		const kind = errorKind(status, message, reason, isLocalError(err));
 		return {
 			kind: kind.id,
 			status,
 			message,
-			requestId: (isObj && err.requestId) || "",
+			requestId: kind.id === "local" ? "" : (isObj && err.requestId) || "",
 			title: kind.title(),
 			hint: kind.hint(),
 			retry: kind.retry !== false,
 			retryLabel: kind.retryLabel ? kind.retryLabel() : t("common.retry", "重试"),
 			back: !!kind.back,
 			login: !!kind.login,
-			copy: detailLines(isObj ? err : { message }).join("\n"),
+			copy: kind.id === "local" ? message : detailLines(isObj ? err : { message }).join("\n"),
 		};
 	}
 
@@ -5553,6 +5584,7 @@
 		const reason = err && typeof err === "object" ? String(err.reason || "") : "";
 		if (facts.status === 409 && reason === "resource_version_conflict")
 			return t("nodes.v4.stale", "内容已被别处修改，草稿完整保留。请先刷新再重试，不会自动覆盖。");
+		if (facts.kind === "local" && facts.message) return facts.message;
 		if (!facts.status && !reason && facts.kind === "failed" && facts.message)
 			return facts.message;
 		return facts.hint ? facts.title + " · " + facts.hint : facts.title;
@@ -6756,7 +6788,8 @@
 			return JSON.parse(src);
 		} catch (e) {
 			const err = new Error(
-				(label ? label + " " : "") + "不是合法 JSON：" + e.message,
+				(label ? label + " " : "") +
+					t("common.invalid_json", { msg: e.message }, "不是合法 JSON：{msg}"),
 			);
 			err.reason = "invalid_json";
 			err.text = src;
@@ -7037,8 +7070,11 @@
 		const meta = metaOf(res);
 		const spec = specOf(res);
 		const st = statusOf(res);
-		const manifest = isObj(spec.files) && typeof spec.files["playbook.yaml"] === "string"
-			? parsePlaybookDocument(spec.files["playbook.yaml"]) : null;
+		let manifest = null;
+		if (isObj(spec.files) && typeof spec.files["playbook.yaml"] === "string") {
+			try { manifest = parsePlaybookDocument(spec.files["playbook.yaml"]); }
+			catch (error) { throw new Error(error && error.message != null ? String(error.message) : String(error)); }
+		}
 		const packageSpec = manifest && isObj(manifest.spec) ? manifest.spec : {};
 		const out = {
 			slug: meta.name == null ? null : meta.name,
@@ -7667,6 +7703,8 @@
 		errorBar,
 		errorFacts,
 		errorLine,
+		localError,
+		isLocalError,
 		confirmDanger,
 		promptInput,
 		guardDirty,

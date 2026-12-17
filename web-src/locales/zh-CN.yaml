@@ -12,6 +12,7 @@ common:
   server_error: '服务端错误 HTTP {code}'
   request_rejected: '请求被拒绝 HTTP {code}'
   request_failed: '请求失败'
+  invalid_json: '不是合法 JSON：{msg}'
   truncated: 仅显示前 {n} 条，完整数量更大
   aux_failed: '未取到（{reason}）'
   save_failed_fields: '保存失败：{n} 处需要修改'
@@ -32,6 +33,7 @@ common:
       server: 服务端出错
       offline: 连不上服务端
       failed: 请求失败
+      local: 输入有误
     hint:
       unauthorized: 会话已失效。重新登录后会回到这一页。
       forbidden: 这是权限，不是故障。命名空间内的资源找命名空间所有者，本站级设置找管理员。
@@ -44,6 +46,7 @@ common:
       server: 不是你操作的问题。等几秒再重试；一直失败就把详情发给管理员。
       offline: 检查网络，或服务端进程是否在运行，然后重试。
       failed: 稍后再试；一直失败就把详情发给管理员。
+      local: 请检查填写的内容后再试。
     go_login: 去登录
     back_to_list: 返回列表
     reload: 重新加载
@@ -341,12 +344,12 @@ scope:
   new_ns_create: "创建"
   new_ns_taken: "已经有叫 {name} 的命名空间了。"
   new_ns_created: "已创建命名空间 {name}"
-  deployment_wide: "全部署通用"
-  deployment_wide_hint: "这一页的内容不随命名空间切换变化"
+  deployment_wide: "全局"
+  deployment_wide_hint: "此页不随命名空间切换变化"
   all_namespaces: "全部命名空间"
   all_sub: "所有命名空间汇总"
-  deployment_scope: "全部署"
-  no_namespace_here: "这一页不分命名空间"
+  deployment_scope: "全局"
+  no_namespace_here: "此页不随命名空间切换变化"
   deep_link_notice: "本页已切到命名空间 {ns}（全站默认范围未改变）"
   back_all: "回到全部"
   healed: "你之前所在的命名空间已被删除，已切换到 {ns}"
@@ -1190,7 +1193,7 @@ admin:
     load_messages: 加载事件失败
     load_sessions: 加载会话失败
     network: 网络错误
-  scopeChip: '全部署'
+  scopeChip: '全局'
   usersEmptySub: '还没有用户注册'
   messagesEmptySub: '源产生的事件会逐条出现在这里'
   sessionsEmptySub: '没有活跃的登录会话'
@@ -1861,7 +1864,8 @@ nodes:
     context: '有效值的命名空间上下文'
     effective_vars: '有效 vars（本机覆盖 > 节点默认，每键标明来源）'
     machine_vars: '节点实际生效的 vars（不含命名空间默认）'
-    vars_table_title: "变量总览（值 / 来源 / 谁需要）"
+    vars_table_title: "当前命名空间的变量总览（值 / 来源 / 谁需要）"
+    vars_ns: "{ns}：当前命名空间的变量总览（值 / 来源 / 谁需要）"
     vars_truncated_basis: "必填判定只基于前 {n} 个能力，超出的没有计入"
     vars_col_name: "名字"
     vars_col_value: "值"
@@ -1903,7 +1907,7 @@ nodes:
     vars_locked_local: "本机快照（anode.yaml）由节点自己提供，中枢改不了。"
     vars_shadowed: "当前有效值来自 {source}；写命名空间默认值不会改变它。"
     vars_other_layer: "当前有效值来自 {source}；编辑会新增本节点默认值（不是改那一层）。"
-    vars_no_context: "缺少命名空间上下文：先选一个命名空间，才能判断能力要求与缺口。"
+    vars_no_context: "缺少命名空间上下文：先在侧栏选一个命名空间，才能判断能力要求与缺口。"
     vars_missing_summary: "{n} 个变量被能力要求但没有生效值。"
     vars_name_hint: "名字：字母或下划线开头，仅字母 / 数字 / 下划线；服务端要求大写开头且不超过 64 字符。"
     source: "来源"
@@ -1968,7 +1972,7 @@ nodes:
     back: "返回节点列表"
     tasks: '当前命名空间的最近任务'
     tasks_all: '查看全部 {n} 条'
-    artifacts: "已部署能力的实际状态"
+    artifacts: "当前命名空间的已部署能力"
     deployments_ns: "{ns}：这台节点上报的部署"
     tasks_ns: "{ns}：这台节点上跑过的任务"
     batch_hint: "配置可逐台编辑；批量 API 逐节点原子，允许部分成功。"
@@ -2629,6 +2633,12 @@ pb:
     yaml_empty: "该安装没有可展示的对象"
     yaml_load_failed: "YAML 载入失败"
     raw_missing: '缺少原始预案文件（需要包含 playbook.yaml）；不能用摘要保存模板。'
+    file_map_invalid: "完整文件集必须是路径到原文的 JSON 对象。"
+    file_map_values: "完整文件集里的每个文件内容都必须是字符串。"
+    playbook_yaml_required: "文件集中缺少 playbook.yaml。"
+    playbook_yaml_empty: "playbook.yaml 不能为空。"
+    import_file_missing: "请选择要导入的完整文件集 JSON 文件。"
+    import_file_read_failed: "读取所选文件失败，请重新选择后再试。"
     missing_id: "缺少预案 slug。"
     invalid_path: "文件路径无效或已存在；请使用预案内相对路径。"
     entry_required: "playbook.yaml 是唯一入口，不能移除。"

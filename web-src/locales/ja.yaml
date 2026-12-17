@@ -11,6 +11,7 @@ common:
   server_error: 'サーバーエラー HTTP {code}'
   request_rejected: 'リクエスト拒否 HTTP {code}'
   request_failed: 'リクエスト失敗'
+  invalid_json: '正しい JSON ではありません：{msg}'
   truncated: 先頭 {n} 件のみ表示しています（実際の件数はもっと多い）
   aux_failed: '取得できませんでした（{reason}）'
   save_failed_fields: '保存できませんでした：{n} か所の修正が必要です'
@@ -31,6 +32,7 @@ common:
       server: サーバーエラー
       offline: サーバーに接続できません
       failed: リクエストに失敗しました
+      local: 入力に誤りがあります
     hint:
       unauthorized: セッションが切れました。再度ログインするとこのページに戻ります。
       forbidden: 権限の問題で、故障ではありません。名前空間内のリソースは名前空間の所有者へ、このハブの設定は管理者へお問い合わせください。
@@ -43,6 +45,7 @@ common:
       server: 操作の問題ではありません。数秒後に再試行し、直らない場合は詳細を管理者へ送ってください。
       offline: ネットワークかサーバープロセスを確認してから再試行してください。
       failed: 後でもう一度お試しください。直らない場合は詳細を管理者へ送ってください。
+      local: 入力内容を確認してからやり直してください。
     go_login: ログインへ
     back_to_list: 一覧へ戻る
     reload: 再読み込み
@@ -340,17 +343,17 @@ scope:
   new_ns_create: "作成"
   new_ns_taken: "{name} というネームスペースは既にあります。"
   new_ns_created: "ネームスペース {name} を作成しました"
-  deployment_wide: "デプロイ全体で共通"
+  deployment_wide: "グローバル"
   all_namespaces: "すべてのネームスペース"
   all_sub: "すべてのネームスペースの合計"
-  deployment_scope: "デプロイ全体"
-  no_namespace_here: "このページは名前空間に分かれていません"
+  deployment_scope: "グローバル"
+  no_namespace_here: "このページはネームスペースを切り替えても変わりません"
   deep_link_notice: "このページはネームスペース {ns} を表示中です（サイト全体の範囲は変わっていません）"
   back_all: "すべてに戻る"
   healed: "以前の名前空間は削除されたため、{ns} に切り替えました"
   shared_note: "このデプロイのネームスペースは全メンバーで共有されます"
   sync_deferred: "別のタブでネームスペースが切り替わりました。このページには未保存の変更があります。保存するか破棄してから再読み込みすると同期されます"
-  deployment_wide_hint: "このページはデプロイ全体で共通で、名前空間の切り替えでは変わりません"
+  deployment_wide_hint: "このページはネームスペースを切り替えても変わりません"
 graph:
   zoom_in: 拡大
   replay: アニメーションを再生し直す
@@ -1189,7 +1192,7 @@ admin:
     load_messages: イベントの読み込みに失敗
     load_sessions: セッションの読み込みに失敗
     network: ネットワークエラー
-  scopeChip: 'デプロイ全体'
+  scopeChip: 'グローバル'
   usersEmptySub: 'まだユーザーは登録されていません'
   messagesEmptySub: 'ソースが受け取ったイベントがここに並びます'
   sessionsEmptySub: 'アクティブなログインセッションはありません'
@@ -1860,7 +1863,8 @@ nodes:
     context: '有効値の名前空間コンテキスト'
     effective_vars: '有効な vars（本機の上書き > ノード既定、キーごとに出所）'
     machine_vars: 'このノードで実際に有効な vars（名前空間の既定を除く）'
-    vars_table_title: "変数の一覧（値 / 出所 / 必要とする能力）"
+    vars_table_title: "現在の名前空間の変数一覧（値 / 出所 / 必要とする能力）"
+    vars_ns: "{ns}：現在の名前空間の変数一覧（値 / 出所 / 必要とする能力）"
     vars_truncated_basis: "必須判定は先頭 {n} 件の能力のみに基づきます（それ以降は未計上）"
     vars_col_name: "名前"
     vars_col_value: "値"
@@ -1902,7 +1906,7 @@ nodes:
     vars_locked_local: "マシンのスナップショット（anode.yaml）はノード自身が提供するため、ハブからは変更できません。"
     vars_shadowed: "現在の有効値は {source} 由来です。名前空間の既定値を書いても変わりません。"
     vars_other_layer: "現在の有効値は {source} 由来です。編集するとこのノードの既定値を追加します（その層を書き換えるのではありません）。"
-    vars_no_context: "名前空間のコンテキストがありません。能力の要求と欠落を判定するには名前空間を選んでください。"
+    vars_no_context: "名前空間のコンテキストがありません。サイドバーで名前空間を選ぶと、能力の要求と欠落を判定できます。"
     vars_missing_summary: "{n} 個の必須変数に有効値がありません。"
     vars_name_hint: "名前: 英字または下線で開始し、英字 / 数字 / 下線のみ。サーバーは大文字開始・64 文字以内を要求します。"
     source: "出所"
@@ -1967,7 +1971,7 @@ nodes:
     back: "ノード一覧へ"
     tasks: '現在の名前空間の最近のタスク'
     tasks_all: '{n} 件をすべて表示'
-    artifacts: "能力デプロイの実際の状態"
+    artifacts: "現在の名前空間の能力デプロイ"
     deployments_ns: "{ns}：このノードが報告したデプロイ"
     tasks_ns: "{ns}：このノードで実行されたタスク"
     batch_hint: "設定は各ノードで編集できます。バッチ API はノード単位で原子的で、部分成功を許します。"
@@ -2628,6 +2632,12 @@ pb:
     yaml_empty: "このインストールに表示できるオブジェクトはありません"
     yaml_load_failed: "YAML の読み込みに失敗しました"
     raw_missing: '元のプレイブックファイル（playbook.yaml を含む）がありません。要約をテンプレートとして保存できません。'
+    file_map_invalid: "完全なファイルセットはパスから原文への JSON オブジェクトである必要があります。"
+    file_map_values: "ファイルセット内の各ファイル内容は文字列である必要があります。"
+    playbook_yaml_required: "ファイルセットに playbook.yaml がありません。"
+    playbook_yaml_empty: "playbook.yaml は空にできません。"
+    import_file_missing: "インポートする完全なファイルセットの JSON ファイルを選択してください。"
+    import_file_read_failed: "選択したファイルを読み込めませんでした。もう一度選択してください。"
     missing_id: "プレイブック slug がありません。"
     invalid_path: "無効または重複したパス。プレイブック内の相対パスを使用してください。"
     entry_required: "playbook.yaml は必須入口で削除できません。"
