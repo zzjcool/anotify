@@ -1975,6 +1975,11 @@
 			cfg.expr = c.expr || "";
 			cfg.tz = c.tz || "UTC";
 		}
+		if (row.kind === "poll") {
+			for (const key of ["url", "headers", "secretRef", "schedule", "timeoutMs", "maxItems", "envelope", "allowInsecure"]) {
+				if (c[key] !== undefined) cfg[key] = clone(c[key]);
+			}
+		}
 		if (c.payloadSchema != null) cfg.payloadSchema = clone(c.payloadSchema);
 		if (c.sample != null) cfg.sample = clone(c.sample);
 		if (c.payload != null) cfg.payload = clone(c.payload);
@@ -4570,11 +4575,11 @@
 	// ===== 源（ns 私有）=====
 	const SRC = /^\/v1\/namespaces\/([^/]+)\/sources$/;
 	const SRC_ONE = /^\/v1\/namespaces\/([^/]+)\/sources\/([^/]+)$/;
-	const SOURCE_KINDS = ["cron", "webhook", "manual"];
+	const SOURCE_KINDS = ["cron", "webhook", "manual", "poll"];
 
 	// 配置期校验（source.md §6）：cron 五段、payloadSchema 形状、模板引用合法性。
 	function validateSourceSpec(spec) {
-		if (!["cron", "webhook", "manual"].includes(spec && spec.kind)) return {reason:"invalid_source_kind",message:"kind: cron | webhook | manual"};
+		if (!SOURCE_KINDS.includes(spec && spec.kind)) return {reason:"invalid_source_kind",message:"kind: cron | webhook | manual | poll"};
 		const invalid = message => ({reason:"invalid_source_config",message});
 		const obj = v => v && typeof v === "object" && !Array.isArray(v);
 		const cfg = spec.config || {};
@@ -4594,11 +4599,25 @@
 			}))) return invalid("config.expr: invalid five-field cron expression");
 			if (cfg.tz && cfg.tz !== "Local") { try { new Intl.DateTimeFormat("en",{timeZone:cfg.tz}); } catch { return invalid("config.tz: invalid IANA timezone"); } }
 		}
+		if (spec.kind === "poll") {
+			if (typeof cfg.url !== "string" || !cfg.url.trim()) return invalid("config.url is required");
+			if (!obj(cfg.schedule) || typeof cfg.schedule.expr !== "string" || !cfg.schedule.expr.trim()) return invalid("config.schedule.expr is required");
+		}
 		if (!Array.isArray(spec.targets || [])) return invalid("spec.targets must be an array");
 		for (const target of spec.targets || []) {
 			if (!target || typeof target.capability !== "string" || !target.capability) return invalid("targets[].capability required");
 			if (target.params != null && !obj(target.params)) return invalid("targets[].params must be an object");
 			const err = templateError(target.params || {}); if (err) return invalid(err);
+		}
+		return null;
+	}
+
+	function rejectReadOnlySourceConfig(config) {
+		if (!config || typeof config !== "object" || Array.isArray(config)) return null;
+		for (const key of ["hookUrl", "secretSet"]) {
+			if (Object.prototype.hasOwnProperty.call(config, key)) {
+				return badRequest("unknown_field", "spec.config." + key + " is a read-only projection; remove it before writing");
+			}
 		}
 		return null;
 	}
@@ -4653,6 +4672,8 @@
 			return badRequest("BadRequest", "metadata.name 只允许小写字母/数字/._-，且以字母或数字开头");
 		}
 		const spec = clone(body.spec || {});
+		const ro = rejectReadOnlySourceConfig(spec.config);
+		if (ro) return ro;
 		const verr = validateSourceSpec(spec);
 		if (verr) return statusErr(400, verr.reason, verr.message);
 		if (findSource(ns, name)) {
@@ -4733,6 +4754,8 @@
 			return badRequest("name_immutable", "metadata.name 不可变");
 		}
 		const spec = clone(body.spec || {});
+		const ro = rejectReadOnlySourceConfig(spec.config);
+		if (ro) return ro;
 		if (spec.kind && spec.kind !== row.kind) {
 			return statusErr(400, "source_kind_immutable", "spec.kind 不可变（换 kind 请删了重建）");
 		}
@@ -4981,14 +5004,17 @@
 		if (!Array.isArray(spec.targets)) {
 			return badRequest("BadRequest", "source.spec.targets 必须是数组");
 		}
-		const verr = validateSourceSpec(spec);
+		const draftConfig = clone(spec.config || {});
+		delete draftConfig.hookUrl;
+		delete draftConfig.secretSet;
+		const verr = validateSourceSpec(Object.assign({}, spec, { config: draftConfig }));
 		if (verr) return statusErr(400, verr.reason, verr.message);
 		const row = {
 			ns: ns,
 			name: (draft.metadata && draft.metadata.name) || "draft",
 			kind: spec.kind,
 			enabled: spec.enabled !== false,
-			config: clone(spec.config || {}),
+			config: draftConfig,
 			targets: clone(spec.targets || []),
 		};
 		return json(previewSource(row, sourcePayload(row, body)));
