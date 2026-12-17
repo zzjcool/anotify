@@ -1295,7 +1295,7 @@ caps:
     none: 'The server returned no conditions'
     title: 'Can it run'
     hint:
-      Deployed: 'At least one node holds this version'
+      Deployed: 'At least one node holds the current version (other nodes may be behind)'
       DownstreamResolved: 'Every downstream capability it sends to resolves'
       Implemented: 'Script uploaded and an entrypoint is declared'
       NodesAvailable: 'At least one node declares it'
@@ -1329,6 +1329,8 @@ caps:
     banner_body: 'Sources and upstream capabilities that reference it by bare name always resolve to the newest version: their new tasks keep waiting until this version is deployed.'
     banner_deploy: 'Deploy v{v}'
     pick_nodes: 'Pick nodes…'
+    stale_body: 'The current version is live on at least one online node; nodes behind still run the old version. Updating them leaves up-to-date nodes untouched.'
+    update_failed_body: 'The nodes behind have not been updated to the current version yet. Try again.'
   save:
     and_deploy: 'Save and deploy to {n} node(s)'
     only: "Save only (don't deploy)"
@@ -1483,6 +1485,9 @@ caps:
     missing: 'not deployed'
     stale: 'Out of date'
     title: 'State on nodes'
+    rollout: '{updated}/{total} online nodes updated'
+    rollout_behind: ', {n} behind'
+    update_stale: 'Update outdated nodes'
   observed:
     emits: 'Emits'
     empty: 'No retained history (observed is empty after cleanup; no timestamps are invented)'
@@ -1569,6 +1574,7 @@ caps:
     saved: 'Saved capability {name}'
   verdict:
     ready: 'Can run: all four conditions are met'
+    ready_behind: 'Can run: {updated}/{total} online nodes updated, {n} behind'
     blocked: "Can't run yet: {cond} is not met ({reason})"
     disabled: 'Conditions are met, but it is disabled: no tasks will be created'
     unknown: 'The server returned no conditions, so it cannot be judged yet'
