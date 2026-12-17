@@ -518,7 +518,7 @@ function render(){
     const badges=el("div","src-badges");
     badges.append(badge(A.sourceKindLabel(m.kind),"badge-neutral"));
     badges.append(m.enabled ? badge(t("enabled"),"badge-success") : badge(t("disabled"),"badge-neutral"));
-    badges.append(badge(m.health || "—",healthTone(m.health)));
+    if(m.enabled || m.health !== "disabled") badges.append(badge(m.health ? A.codeLabel("sourceHealth", m.health) : "—",healthTone(m.health)));
     badges.append(m.targetsResolved ? badge(xt("resolved_yes"),"badge-accent") : badge(xt("resolved_no"),"badge-neutral"));
     titleWrap.append(a,badges);
     const acts=el("div","src-acts");
@@ -553,7 +553,6 @@ function render(){
     const lastError=src.status?.lastError ? JSON.stringify(src.status.lastError) : "—";
     moreBody.append(
       pair(t("last_error"),lastError,!src.status?.lastError),
-      pair(t("installed"),m.installedFrom || "—",!m.installedFrom),
       pair(t("targets"),m.targets.map(x=>x.capability).join(", ") || t("no_target"),!m.targets.length));
     more.append(el("summary",null,xt("more")),moreBody);
     row.append(head,kv,more);
