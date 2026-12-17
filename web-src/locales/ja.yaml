@@ -3057,8 +3057,8 @@ release:
   back: プレイブックに戻る
   loading: 読み込み中…
   release_word: インストール
-  params_full: パラメータの要約
-  copy_digest: 要約をコピー
+  params_full: 内容フィンガープリント
+  copy_digest: 内容フィンガープリントをコピー
   copy_install_id: インストール ID をコピー
   installed_at: 最終インストール
   current_badge: "現在"

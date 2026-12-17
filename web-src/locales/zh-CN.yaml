@@ -3058,8 +3058,8 @@ release:
   back: 返回预案详情
   loading: 正在读取…
   release_word: 安装
-  params_full: 参数摘要
-  copy_digest: 复制参数摘要
+  params_full: 内容指纹
+  copy_digest: 复制内容指纹
   copy_install_id: 复制安装 ID
   installed_at: 最近安装
   current_badge: "当前"

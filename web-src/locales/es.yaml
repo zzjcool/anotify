@@ -3057,8 +3057,8 @@ release:
   back: Volver al playbook
   loading: Cargando…
   release_word: instalación
-  params_full: Resumen de parámetros
-  copy_digest: Copiar resumen de parámetros
+  params_full: Huella del contenido
+  copy_digest: Copiar huella del contenido
   copy_install_id: Copiar ID de instalación
   installed_at: Última instalación
   current_badge: "Actual"

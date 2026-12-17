@@ -3057,8 +3057,8 @@ release:
   back: Back to playbook
   loading: Loading…
   release_word: installation
-  params_full: Parameter summary
-  copy_digest: Copy parameter summary
+  params_full: Content fingerprint
+  copy_digest: Copy content fingerprint
   copy_install_id: Copy installation ID
   installed_at: Last installed
   current_badge: "Current"

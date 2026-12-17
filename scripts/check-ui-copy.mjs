@@ -229,7 +229,7 @@ export const BANNED_TERMS = [
 	{ id: "en-fire-now", lang: "en", re: /\bFire now\b/i, why: "手动触发源的按钮叫 Run now" },
 	{ id: "trace-uid", lang: "en", re: /\bTrace UID\b/i, why: "界面标签统一「链路 ID / Trace ID」", scopes: ["values", "pages"] },
 	{ id: "zh-install-groups", lang: "zh-CN", re: /组安装参数/, why: "一次安装的一组参数统一叫「参数组」：写「N 组参数」不当安装单位" },
-	{ id: "zh-param-digest", lang: "zh-CN", re: /参数摘要/, why: "参数组合叫「参数组」、内容哈希叫「内容指纹」，不再用「参数摘要」", allowKeys: [{ key: "release.params_full", why: "安装详情页的术语归 #1295 另一支，本支不改该页文案" }] },
+	{ id: "zh-param-digest", lang: "zh-CN", re: /参数摘要/, why: "参数组合叫「参数组」、内容哈希叫「内容指纹」，不再用「参数摘要」" },
 	{ id: "zh-values-word", lang: "zh-CN", re: /（values）/, why: "安装参数不挂 wire 词 values：写「安装参数」" },
 	{ id: "zh-wire-labels", lang: "zh-CN", re: /（(?:declared|actual|created|skipped)）/i, why: "界面标签不挂 wire 原词：写「新建 / 复用 / 预案中声明 / 库中实际值」" },
 	{ id: "en-release-bracket", lang: "en", re: /\(release\)/, why: "界面说 Installation / installation name，不挂 wire 词 release" },
@@ -1130,7 +1130,7 @@ export function selfTest(log = console.log) {
 	expect(bannedTermHit("zh-CN", "pb.raw", "实例", allowTable) === null, "allowKeys 里的精确 key 该放行");
 	expect(bannedTermHit("zh-CN", "pb.other", "实例", allowTable)?.hit === "实例", "allowKeys 只放行登记的那个 key");
 	expect(bannedPageHit("<p>Trace UID</p>")?.hit === "Trace UID", "页面侧禁用词未命中 Trace UID");
-	expect(bannedTermHit("zh-CN", "release.params_full", "参数摘要", BANNED_TERMS) === null, "release.params_full 的精确键豁免必须生效");
+	expect(bannedTermHit("zh-CN", "release.params_full", "参数摘要", BANNED_TERMS)?.hit === "参数摘要", "release.params_full 不再豁免参数摘要");
 	expect(bannedTermHit("zh-CN", "pb.v4.values", "参数摘要", BANNED_TERMS)?.hit === "参数摘要", "豁免只放行登记的键，其它键仍须命中");
 	for (const term of BANNED_TERMS)
 		expect(

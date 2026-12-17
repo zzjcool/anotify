@@ -17600,7 +17600,8 @@ test('#1295 release: 安装详情隐藏裸摘要与内部安装 ID，参数组/�
   });
   const summaryText = b2Text(page.get('rd-summary'));
   assert.equal(/sha256:|111111111111|ins_/.test(summaryText), false, '摘要不露裸摘要或内部安装 ID: ' + summaryText);
-  assert.match(summaryText, /参数摘要/);
+  assert.match(summaryText, /内容指纹/);
+  assert.equal(summaryText.includes('参数摘要'), false, '安装详情不再使用参数摘要: ' + summaryText);
   assert.equal(b2Find(page.get('rd-summary'), n => n.id === 'rd-copy-digest')[0].title, 'sha256:1111111111111111', '完整摘要收进复制按钮提示');
   assert.equal(b2Find(page.get('rd-summary'), n => n.id === 'rd-copy-install')[0].title, 'ins_first_0123456789', '内部安装 ID 收进复制按钮提示');
   assert.equal(b2Text(page.get('rd-objects')).includes('sha256:'), false, '对象行不露裸摘要');
