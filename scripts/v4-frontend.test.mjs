@@ -16657,3 +16657,128 @@ test('#1286 release: 当前版本标当前、安装时版本来自回执、升�
   assert.equal(installedText(failed), '—', '回执读取失败时版本落回占位，不卡在加载态');
   assert.match(b2Text(failed.get('rd-receipt-state')), /receipt unavailable/, '回执读取失败显示错误与重试入口');
 });
+
+test('#1291 release: 多参数组按钮显示可读名并用 aria-pressed 标出选中态', async () => {
+  const zh = () => Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const group = (digest, attempts, installedAt, name) => ({
+    valuesDigest: digest,
+    values: {},
+    attempts,
+    installedAt,
+    lastInstallId: 'ins_' + name,
+    objects: { capabilities: [{ name: name + '-cap', version: 1, digest: 'sha256:' + name }], sources: [] },
+    dependencies: [],
+  });
+  const detail = {
+    playbook: { name: 'project-chain', version: 2 },
+    release: 'multi',
+    valuesDigest: 'sha256:1111111111111111',
+    installedAt: '2026-01-02T00:00:00Z',
+    lastInstallId: 'ins_second',
+    params: { digest: 'sha256:1111111111111111', groups: 2 },
+    objects: { capabilities: [], sources: [] },
+    dependencies: [],
+    groups: [
+      group('sha256:1111111111111111', 2, '2026-01-01T00:00:00Z', 'first'),
+      group('sha256:2222222222222222', 1, '2026-01-02T00:00:00Z', 'second'),
+    ],
+  };
+  const receipt = {
+    playbook: { name: 'project-chain', version: 2 },
+    created: { capabilities: [], sources: [] },
+    skipped: { capabilities: [], sources: [] },
+    upgraded: [],
+    dependencies: [],
+  };
+  const page = await b2Page('release', '?namespace=default&id=project-chain&release=multi', ({ A, sandbox }) => {
+    sandbox.AnotifyI18n = zh();
+    const original = A.api;
+    A.api = async (url, opts) => {
+      const target = String(url);
+      if (target.includes('/releases/multi?include=uninstalled')) return JSON.parse(JSON.stringify(detail));
+      if (target.includes('/installs/')) return JSON.parse(JSON.stringify(receipt));
+      return original(url, opts);
+    };
+  });
+  const host = page.get('rd-groups');
+  assert.equal(host.hidden, false, '多参数组选择器必须显示');
+  const buttons = b2Find(host, n => n.tagName === 'BUTTON');
+  assert.equal(buttons.length, 2, '两组参数各一个按钮');
+  assert.match(b2Text(buttons[0]), /第 1 组参数/, '组按钮可见文字给可读组名，不再只有摘要');
+  assert.match(b2Text(buttons[0]), /装了 2 次/, '组按钮可见文字包含安装次数');
+  assert.match(b2Text(buttons[1]), /第 2 组参数/);
+  assert.match(b2Text(buttons[1]), /装了 1 次/);
+  assert.match(b2Text(buttons[0]), /\d{4}-\d{2}-\d{2}/, '组按钮可见文字包含安装时间');
+  assert.equal(buttons[0].getAttribute('aria-pressed'), 'true', '当前组 aria-pressed=true');
+  assert.equal(buttons[1].getAttribute('aria-pressed'), 'false', '非当前组 aria-pressed=false');
+  assert.match(b2Text(page.get('rd-summary')), /111111111111/, '初始摘要指向第一组');
+  await buttons[1].fire('click');
+  await page.settle();
+  const after = b2Find(page.get('rd-groups'), n => n.tagName === 'BUTTON');
+  assert.equal(after[0].getAttribute('aria-pressed'), 'false', '切换后旧组 aria-pressed=false');
+  assert.equal(after[1].getAttribute('aria-pressed'), 'true', '切换后新组 aria-pressed=true');
+  assert.match(b2Text(page.get('rd-summary')), /222222222222/, '切换后摘要跟随所选组');
+});
+
+test('#1291 playbooks: 条件 chip 的可见文字写出状态，不只靠颜色和圆点', async () => {
+  const zh = () => Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const dict = zh();
+  const row = {
+    apiVersion: 'anotify/v1',
+    kind: 'Playbook',
+    metadata: { name: 'ui-chip-probe', namespace: 'default', resourceVersion: '1', creationTimestamp: '2026-01-01T00:00:00Z' },
+    spec: {},
+    status: {
+      ready: false,
+      unapplied: [],
+      total: 0,
+      conditions: [
+        { type: 'Implemented', status: 'True', reason: 'Valid', members: [] },
+        { type: 'Deployed', status: 'False', reason: 'NotDeployed', members: [] },
+      ],
+      items: [],
+      sources: {},
+      lastInstallId: null,
+    },
+  };
+  const page = await b2Page('playbooks', '?namespace=default', ({ A, sandbox }) => {
+    sandbox.AnotifyI18n = dict;
+    A.api = async () => ({ apiVersion: 'anotify/v1', kind: 'PlaybookList', items: [row] });
+  });
+  const card = b2Find(page.get('pb-grid'), n => n.tagName === 'ARTICLE')[0];
+  assert.ok(card, '预案卡片必须渲染');
+  const chips = b2Find(card, n => n && n.dataset && n.dataset.cond);
+  assert.equal(chips.length, 2, '两条条件各一个 chip');
+  const byCond = Object.fromEntries(chips.map(chip => [chip.dataset.cond, chip]));
+  const okText = b2Text(byCond.Implemented);
+  assert.ok(okText.includes(dict['caps.cond.Implemented']), 'chip 保留条件名: ' + okText);
+  assert.ok(okText.includes(dict['code.cond_status.True']), 'True 状态有可见文字: ' + okText);
+  const badText = b2Text(byCond.Deployed);
+  assert.ok(badText.includes(dict['caps.cond.Deployed']), 'chip 保留条件名: ' + badText);
+  assert.ok(badText.includes(dict['code.cond_status.False']), 'False 状态有可见文字: ' + badText);
+  assert.notEqual(dict['code.cond_status.True'], dict['code.cond_status.False']);
+  assert.ok(byCond.Deployed.getAttribute('title').includes(dict['code.cond_reason.NotDeployed']), '原因仍保留在 title');
+  assert.ok(byCond.Deployed.getAttribute('aria-label').includes(dict['code.cond_reason.NotDeployed']), '原因仍保留在 aria-label');
+});
+
+test('#1291 抽屉面板保留顶部/底部安全区，窄屏模态遮罩也保留顶部安全区', () => {
+  const playbookCss = pageStyleCss('web-src/pages/playbook.html');
+  const pbPanel = cssRuleBodies(playbookCss, '.pb-drawer-panel')[0] || '';
+  assert.match(pbPanel, /padding-top\s*:\s*env\(safe-area-inset-top\)/, '安装抽屉面板顶部让位状态栏');
+  assert.match(pbPanel, /padding-bottom\s*:\s*env\(safe-area-inset-bottom\)/, '安装抽屉面板底部让位手势区');
+  assert.match(pbPanel, /box-sizing\s*:\s*border-box/, '面板高度含安全区内距，不溢出视口');
+  const releaseCss = pageStyleCss('web-src/pages/release.html');
+  const rdPanel = cssRuleBodies(releaseCss, '.rd-drawer-panel')[0] || '';
+  assert.match(rdPanel, /padding-top\s*:\s*env\(safe-area-inset-top\)/, 'YAML 抽屉面板顶部让位状态栏');
+  assert.match(rdPanel, /padding-bottom\s*:\s*env\(safe-area-inset-bottom\)/, 'YAML 抽屉面板底部让位手势区');
+  const uiCss = readFileSync(path.join(ROOT, 'web/ui.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const mobileBackdrop = cssRuleBodies(uiCss, '.modal-backdrop')
+    .some(body => /padding-top\s*:\s*max\(8px,\s*env\(safe-area-inset-top\)\)/.test(body));
+  assert.equal(mobileBackdrop, true, '窄屏 .modal-backdrop 顶部安全区不被 8px 覆盖');
+});
