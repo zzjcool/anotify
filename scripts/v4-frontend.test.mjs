@@ -3225,13 +3225,27 @@ test("mock: source GET 投影只有 hookUrl/secretSet（无 token/secret），PA
 		spec: {
 			kind: "webhook",
 			enabled: true,
-			config: { secretSet: false, payloadSchema: { type: "object" } },
+			config: { payloadSchema: { type: "object" } },
 			targets: [{ capability: "fixer", params: { repo: "$(payload.repo)" } }],
 		},
 	}));
 	assert.equal(patched.status, 200);
 	assert.equal(patched.body.spec.config.hookUrl, "/v1/hooks/src_mock_deploy_hook");
 	assert.equal("token" in patched.body.spec.config, false);
+	const readOnlyPatch = await req("/v1/namespaces/default/sources/deploy-hook", jsonInit("PATCH", {
+		kind: "Source",
+		metadata: { resourceVersion: patched.body.metadata.resourceVersion },
+		spec: { config: { secretSet: false } },
+	}));
+	assert.equal(readOnlyPatch.status, 400);
+	assert.equal(readOnlyPatch.body.reason, "unknown_field");
+	const readOnlyPost = await req("/v1/namespaces/default/sources", jsonInit("POST", {
+		kind: "Source",
+		metadata: { name: "read-only-hook" },
+		spec: { kind: "webhook", config: { hookUrl: "/v1/hooks/x", secretSet: true }, targets: [] },
+	}));
+	assert.equal(readOnlyPost.status, 400);
+	assert.equal(readOnlyPost.body.reason, "unknown_field");
 
 	const kindChange = await req("/v1/namespaces/default/sources/deploy-hook", jsonInit("PATCH", {
 		kind: "Source",
@@ -12256,6 +12270,91 @@ test('E4a undoBar renders the delete + undo affordance and expires without touch
   // 过期的撤销条只是自己消失，不会触发 onUndo（撤销是用户动作，不是超时副作用）。
   handle.close();
   assert.equal(undone, 0);
+});
+
+test("#1278 删除源：凭据源不承诺撤销，普通源撤销用可写快照，失败明说无法恢复", async () => {
+  const srcDict = plain({
+    "sources.v4.delete": "删除源",
+    "sources.v4.delete_confirm": "删除源「{name}」？已有事件与任务保留。",
+    "sources.v4.delete_confirm_credentials": "删除源「{name}」？已有事件与任务保留。凭据不可恢复，删除后需重建源。",
+    "sources.v4.undo_failed_recreate": "源「{name}」已删除，无法自动恢复；凭据不可恢复，请重新创建。",
+    "sources.v4.enabled": "已启用",
+    "sources.v4.disabled": "已停用",
+    "sources.v4.enable": "启用",
+    "sources.v4.disable": "停用",
+    "sources.v4.rv": "版本令牌",
+    "common.undo.deleted": "已删除「{name}」",
+    "common.action.close": "关闭",
+    "common.request_failed": "请求失败",
+  });
+  const rowOf = (page, name) => b2Find(page.get("src-list"), n => n && n.dataset && n.dataset.name === name);
+  const deleteBtn = (page, name) => b2Find(rowOf(page, name)[0], n => n && n.tagName === "BUTTON" && String(n.className || "").includes("act-danger"))[0];
+  const clickDelete = async (page, name) => { deleteBtn(page, name).onclick(); for (let i = 0; i < 4; i++) await page.settle(); };
+  const undoBars = page => b2Find(page.get("anotify-undo-host"), n => n && n.dataset && n.dataset.undoBar !== undefined);
+  const sourcePosts = page => page.calls.filter(c => c.url === "/v1/namespaces/default/sources" && c.opts && c.opts.method === "POST");
+
+  const hook = await b2Page("sources", "?namespace=default", ({ sandbox }) => { sandbox.AnotifyI18n = srcDict; });
+  assert.equal(rowOf(hook, "deploy-hook").length, 1);
+  await clickDelete(hook, "deploy-hook");
+  assert.equal(hook.confirmCalls.length, 1);
+  assert.equal(hook.confirmCalls[0].undo, undefined, "webhook 凭据不可恢复：确认框不能承诺撤销");
+  assert.match(hook.confirmCalls[0].body, /凭据不可恢复/);
+  assert.equal(hook.calls.filter(c => c.url.includes("/sources/deploy-hook") && c.opts && c.opts.method === "DELETE").length, 1);
+  assert.equal(rowOf(hook, "deploy-hook").length, 0);
+  assert.equal(undoBars(hook).length, 0, "webhook 删除后不得弹出必然失败的撤销条");
+  assert.equal(sourcePosts(hook).length, 0);
+
+  const poll = await b2Page("sources", "?namespace=default", ({ Mock, sandbox }) => {
+    sandbox.AnotifyI18n = srcDict;
+    Mock.state.sources.push({
+      ns: "default", name: "poll-secret", kind: "poll", enabled: true, rv: "51", createdAt: new Date().toISOString(),
+      config: { url: "https://example.com/secret", schedule: { expr: "*/5 * * * *", tz: "UTC" }, secretRef: { name: "tok", header: "Authorization" } },
+      targets: [],
+    });
+    Mock.state.sources.push({
+      ns: "default", name: "poll-open", kind: "poll", enabled: true, rv: "52", createdAt: new Date().toISOString(),
+      config: { url: "https://example.com/open", schedule: { expr: "*/5 * * * *", tz: "UTC" } },
+      targets: [],
+    });
+  });
+  assert.equal(rowOf(poll, "poll-secret").length, 1);
+  await clickDelete(poll, "poll-secret");
+  assert.equal(poll.confirmCalls[0].undo, undefined, "带凭据引用的 poll 源：确认框不能承诺撤销");
+  assert.match(poll.confirmCalls[0].body, /凭据不可恢复/);
+  assert.equal(rowOf(poll, "poll-secret").length, 0);
+  assert.equal(undoBars(poll).length, 0);
+
+  await clickDelete(poll, "poll-open");
+  assert.equal(poll.confirmCalls[1].undo, true, "无凭据源保留撤销");
+  assert.equal(undoBars(poll).length, 1);
+  await b2Find(undoBars(poll)[0], n => n && n.dataset && n.dataset.undoAction !== undefined)[0].fire("click");
+  for (let i = 0; i < 4; i++) await poll.settle();
+  const rebuilt = sourcePosts(poll);
+  assert.equal(rebuilt.length, 1);
+  const body = JSON.parse(rebuilt[0].opts.body);
+  assert.deepEqual(Object.keys(body).sort(), ["apiVersion", "kind", "metadata", "spec"]);
+  assert.equal(body.status, undefined);
+  assert.equal(body.spec.kind, "poll");
+  assert.equal(body.spec.config.url, "https://example.com/open");
+  assert.equal("hookUrl" in body.spec.config, false);
+  assert.equal("secretSet" in body.spec.config, false);
+  assert.equal(rowOf(poll, "poll-open").length, 1, "撤销重建后行回到列表");
+
+  const broken = await b2Page("sources", "?namespace=default", ({ sandbox, A }) => {
+    sandbox.AnotifyI18n = srcDict;
+    const api = A.api;
+    A.api = async (url, opts) => {
+      if (url === "/v1/namespaces/default/sources" && opts && opts.method === "POST") throw Object.assign(new Error("boom"), { status: 500 });
+      return api(url, opts);
+    };
+  });
+  await clickDelete(broken, "nightly");
+  assert.equal(broken.confirmCalls[0].undo, true);
+  await b2Find(undoBars(broken)[0], n => n && n.dataset && n.dataset.undoAction !== undefined)[0].fire("click");
+  for (let i = 0; i < 4; i++) await broken.settle();
+  const errors = b2Find(broken.get("anotify-toast-host"), n => n && n.getAttribute && n.getAttribute("data-error-bar") !== null);
+  assert.ok(errors.length >= 1, "撤销失败要给持久错误条");
+  assert.match(b2Text(errors[errors.length - 1]), /源「nightly」已删除，无法自动恢复；凭据不可恢复，请重新创建。/);
 });
 
 test('#1061 emptyNode is the single empty-state shape: icon + title + desc + actions', () => {
