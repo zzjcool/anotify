@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { acceptOpenDialog } from './f3-dialogs.mjs';
 import { expandDetails } from '../../lib/harness.mjs';
-/* #521：安装的输入、主按钮与「高级」折叠都在抽屉里 —— 点控件前先打开（id 未改，改的只是步骤）。 */
+/* #521：安装的输入、渲染/试装与主按钮都在抽屉里 —— 点控件前先打开（id 未改，改的只是步骤）。 */
 const openDrawer = async page => {
   const state = await page.evaluate(() => {
     const drawer = document.getElementById('pb-install-drawer');
@@ -11,10 +11,6 @@ const openDrawer = async page => {
   if (state.closing) await page.locator('#pb-install-drawer').waitFor({ state: 'hidden' });
   if (state.hidden || state.closing) await page.locator('#pb-install-open').click();
   await page.locator('#pb-install-drawer').waitFor({ state: 'visible' });
-};
-const openAdvanced = async page => {
-  const box = page.locator('details:has(#btn-render)');
-  if (!(await box.evaluate(node => node.open === true))) await page.locator('details:has(#btn-render) > summary').click();
 };
 export async function bootstrap(d) {
   const {page,goto,calls,req,check}=d;
@@ -122,7 +118,7 @@ export async function matrix(d) {
     assert.equal(pb.kind,'Playbook');
     await goto('playbook','namespace=default&id='+name);await openDrawer(page);await page.locator('#btn-install:not([disabled])').waitFor();
     const before=await d.snapshot();
-    await openAdvanced(page);await page.click('#btn-dry-run');await page.waitForFunction(()=>!document.getElementById('btn-dry-run').disabled);
+    await page.click('#btn-dry-run');await page.waitForFunction(()=>!document.getElementById('btn-dry-run').disabled);
     assert.equal(await d.snapshot(),before,'matrix '+cell+' dryRun zero resources/receipts');
     const dry=(await calls()).findLast(c=>c.url.endsWith('/install'));
     assert.ok(dry,'Actual dryRun request');
@@ -180,7 +176,7 @@ export async function historyMask(d) {
 
     await openDrawer(page);
     await page.fill('#pb-values-json',JSON.stringify(values));await page.click('#pb-use-json');
-    await openAdvanced(page);await page.click('#btn-render');await page.waitForFunction(()=>!document.getElementById('btn-render').disabled);
+    await page.click('#btn-render');await page.waitForFunction(()=>!document.getElementById('btn-render').disabled);
     const render=(await calls()).findLast(c=>c.url.endsWith('/render')).result;
     // /render 的响应是**平铺**的 RenderResult（{values,valuesDigest,files,capabilities,sources}），
     // 没有 mock 私有的一层 `documents` 包装。

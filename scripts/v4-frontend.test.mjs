@@ -9448,6 +9448,51 @@ test("R1 namespace deep link: empty storage + ?namespace=prod reads/renders/inst
   assert.equal(stored().namespace, 'prod');
 });
 
+test("#1285 playbook drawer shows render/dry results and errors inside the drawer and clears stale feedback", async () => {
+  const page = await b2Page('playbook', '?namespace=default&id=project-chain', async run => {
+    await pbCreate(run.req, playbookFiles(), 'default');
+  });
+  const source = readFileSync(path.join(ROOT, 'web-src/pages/playbook.html'), 'utf8');
+  const drawerStart = source.indexOf('id="pb-install-drawer"');
+  const drawerMarkup = source.slice(drawerStart, source.indexOf('{{end}}', drawerStart));
+  const renderAt = drawerMarkup.indexOf('id="btn-render"');
+  assert.ok(renderAt > 0, 'render button belongs to the install drawer');
+  assert.ok(drawerMarkup.slice(0, renderAt).lastIndexOf('<details') < drawerMarkup.slice(0, renderAt).lastIndexOf('</details>'), 'render button is not hidden inside a collapsed details block');
+  assert.equal(drawerMarkup.includes('pb.v4.advanced'), false, 'advanced fold has been removed');
+  assert.ok(drawerMarkup.includes('id="pb-drawer-result"'), 'drawer owns an independent result area');
+  assert.ok(drawerMarkup.includes('id="pb-drawer-action-state"'));
+  assert.ok(drawerMarkup.includes('id="pb-drawer-preview"'));
+  assert.ok(drawerMarkup.includes('id="pb-drawer-receipt"'));
+
+  await page.get('btn-render').fire('click'); await page.settle();
+  assert.equal(page.get('pb-drawer-result').hidden, false, 'drawer result area opens on failure');
+  assert.ok(b2Find(page.get('pb-drawer-action-state'), n => n && n.getAttribute && n.getAttribute('data-raw-content') != null).length >= 1, 'drawer shows the error detail');
+  assert.ok(b2Text(page.get('pb-action-state')).trim().length > 0, 'page result keeps the error');
+
+  page.get('pb-values-json').value = JSON.stringify({ project: 'a' });
+  await page.get('pb-use-json').fire('click');
+  await page.get('btn-render').fire('click'); await page.settle();
+  assert.match(b2Text(page.get('pb-drawer-preview')), /a-review/, 'drawer shows the render result');
+  assert.match(b2Text(page.get('pb-preview')), /a-review/, 'page result keeps the render result');
+  assert.equal(b2Find(page.get('pb-drawer-action-state'), n => n && n.getAttribute && n.getAttribute('data-raw-content') != null).length, 0, 'previous error cleared on success');
+  assert.ok(b2Text(page.get('pb-drawer-action-state')).trim().length > 0, 'drawer shows the render hint');
+
+  await page.get('btn-dry-run').fire('click'); await page.settle();
+  assert.equal(page.get('pb-dry-summary').hidden, false, 'dry conclusion is visible');
+  assert.ok(b2Text(page.get('pb-dry-summary')).trim().length > 0);
+  assert.match(b2Text(page.get('pb-drawer-receipt')), /a-review/, 'drawer shows the dry receipt');
+  assert.ok(b2Find(page.get('pb-drawer-receipt'), n => n && n.dataset && n.dataset.receiptAxis === 'created').length >= 1, 'drawer receipt renders axis sections');
+
+  page.get('pb-values-json').value = '{}';
+  await page.get('pb-use-json').fire('click');
+  await page.get('btn-render').fire('click'); await page.settle();
+  assert.equal(page.get('pb-dry-summary').hidden, true, 'stale dry conclusion is hidden after failure');
+  assert.equal(page.get('pb-dry-summary').textContent, '', 'stale dry conclusion is cleared after failure');
+  assert.equal(b2Text(page.get('pb-drawer-receipt')).trim(), '', 'stale drawer receipt is cleared after failure');
+  assert.ok(b2Find(page.get('pb-drawer-action-state'), n => n && n.getAttribute && n.getAttribute('data-raw-content') != null).length >= 1, 'new failure lands in the drawer');
+  assert.equal(page.get('btn-render').disabled, false, 'render button is re-enabled after failure');
+});
+
 test("R1 namespace deep link: playbooks list and capabilities actions bind the URL namespace (empty storage)", async () => {
   const list = await b2Page('playbooks', '?namespace=prod', async run => { await pbCreate(run.req, playbookFiles(), 'prod'); });
   assert.equal(JSON.parse(list.sandbox.localStorage.getItem('anotify.scope')).namespace, 'prod');

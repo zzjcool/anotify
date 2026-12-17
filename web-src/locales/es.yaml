@@ -2493,7 +2493,6 @@ pb:
     open_install: "Instalar / actualizar"
     drawer_title: "Instalar este playbook"
     version_pick: "Versión a instalar"
-    advanced: "Avanzado: previsualizar y simular"
     checkup_ok: "Comprobación superada"
     checkup_incomplete: "Aún faltan elementos por encajar"
     checkup_attention: "{n} elemento(s) requieren atención"
