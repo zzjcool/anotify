@@ -2069,6 +2069,8 @@ sources:
     capability_required: "每行能力引用必填。"
     delete: "删除源"
     delete_confirm: "删除源「{name}」？已有事件与任务保留。"
+    delete_confirm_credentials: "删除源「{name}」？已有事件与任务保留。凭据不可恢复，删除后需重建源。"
+    undo_failed_recreate: "源「{name}」已删除，无法自动恢复；凭据不可恢复，请重新创建。"
     confirm_again: "资源已刷新；请检查最新状态，删除必须再次确认。"
     reload_draft: "丢弃草稿并加载最新资源"
     draft_preserved: '版本冲突：草稿未改动，不自动使用新令牌重试。请显式加载最新资源。'
