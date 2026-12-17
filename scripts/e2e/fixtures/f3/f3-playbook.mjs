@@ -59,7 +59,6 @@ export async function playbook(d,mode){
     await goto('playbook', 'namespace=default&id=project-chain'); await openDrawer();
     await page.locator('#pb-value-project').waitFor(); await closeDrawer();
   };
-  /* #521：安装的输入与主按钮都在抽屉里（「试装/渲染」还在它的「高级」折叠里）——操作前先打开；id 一个都没改。 */
   const drawerState = async () => page.evaluate(() => {
     const el = document.getElementById('pb-install-drawer');
     return { hidden: el.classList.contains('hidden'), closing: el.classList.contains('is-closing') };
@@ -86,7 +85,6 @@ export async function playbook(d,mode){
   };
   const clickAction = async (id, suffix) => {
     await openDrawer();
-    if (id !== '#btn-install') await openDetails('details:has(#btn-render)');
     const before = (await calls()).length; await page.locator(id).click();
     await page.waitForFunction(([before, suffix]) => __c1Calls.slice(before).some(c => c.url.endsWith(suffix)), [before, suffix]);
     await page.waitForFunction(id => !document.querySelector(id).disabled, id);
@@ -152,6 +150,7 @@ export async function playbook(d,mode){
     await shot('first-screen-ia');
     check('Default IA: one status line + install trigger + instance list on screen; version history and checkup detail stay collapsed');
     await fill(true);
+    assert.equal(await page.locator('#btn-render').isVisible(), true, '渲染/试装按钮直接可见，不在折叠里');
     /* 360px（比矩阵的 390 更窄）：抽屉与页面都不许横向滚动。 */
     const viewport = page.viewportSize();
     await page.setViewportSize({ width: 360, height: 780 });
@@ -172,7 +171,11 @@ export async function playbook(d,mode){
     assert.equal(rendered.response.sources.length, 1);
     assert.ok(!('install' in rendered.response), 'render 不得返回 install 回执');
     assert.equal(await facts(), before); await shot('pure-render');
+    assert.equal(await page.locator('#pb-drawer-result').isVisible(), true, '渲染结果画在抽屉里');
+    assert.match(await page.locator('#pb-drawer-preview').innerText(), /a-review/, '抽屉内显示渲染结果');
     const dry = await clickAction('#btn-dry-run', '/install'); assert.equal(dry.response.install.dryRun, true); assert.equal(await facts(), before);
+    assert.equal(await page.locator('#pb-dry-summary').isVisible(), true, '试装结论在抽屉里');
+    assert.match(await page.locator('#pb-drawer-receipt').innerText(), /a-review/, '抽屉内显示试装回执');
     assert.equal(dry.response.values.credential, '***');
 // install.id 是 required:string：dryRun 也带真实 ins_ 身份，区别只在「不进库」。
     assert.match(String(dry.response.install.id), /^ins_/);
@@ -251,6 +254,7 @@ export async function playbook(d,mode){
       assert.ok(!JSON.stringify(result.details).includes('different-browser-token-sentinel')); assert.equal(await facts(), before);
     }
     assert.match(await page.locator('#pb-preview').innerText(), /zero resource or receipt writes/);
+    assert.match(await page.locator('#pb-drawer-preview').innerText(), /zero resource or receipt writes/);
     await page.locator('#pb-preview').scrollIntoViewIfNeeded(); await shot('atomic-real-conflict-all-state-zero');
     check('Reuse never edits next or targets.params; prominent declared/actual/unapplied, pending/external, render ignores real DB conflicts; dry+real true conflict ALL-state0');
     await clean('matrix');
@@ -318,6 +322,8 @@ export async function playbook(d,mode){
     await page.evaluate(() => window.__f3Fault = ''); await page.locator('#pb-load-state [data-err-action="retry"]').click();
     await page.waitForFunction(() => !document.querySelector('#pb-load-state').textContent);
     const invalid = await clickAction('#btn-render', '/render'); assert.equal(invalid.status, 400); assert.equal(invalid.reason, 'values_missing');
+    assert.equal(await page.locator('#pb-drawer-result').isVisible(), true, '失败时结果区在抽屉里展开');
+    assert.ok((await page.locator('#pb-drawer-action-state [data-raw-content]').count()) >= 1, '抽屉内显示错误原文');
     await shot('actual-values-error');
     for (const lang of ['zh-CN', 'ja', 'es']) {
       await goto('playbook', 'namespace=default&id=project-chain', lang);

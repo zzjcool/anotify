@@ -2535,7 +2535,6 @@ pb:
     open_install: "インストール / アップグレード"
     drawer_title: "このプレイブックをインストール"
     version_pick: "インストールするバージョン"
-    advanced: "詳細：プレビューとドライラン"
     checkup_ok: "チェック合格"
     checkup_incomplete: "まだ揃っていない項目があります"
     checkup_attention: "{n} 件が未反映"

@@ -2536,7 +2536,6 @@ pb:
     open_install: "安装 / 升级"
     drawer_title: "安装这份预案"
     version_pick: "装哪个版本"
-    advanced: "高级：渲染与试装"
     checkup_ok: "体检通过"
     checkup_incomplete: "还有未就绪项"
     checkup_attention: "{n} 项未生效"

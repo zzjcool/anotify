@@ -2535,7 +2535,6 @@ pb:
     open_install: "Install / upgrade"
     drawer_title: "Install this playbook"
     version_pick: "Version to install"
-    advanced: "Advanced: preview and dry run"
     checkup_ok: "Checkup passed"
     checkup_incomplete: "Not everything is in place yet"
     checkup_attention: "{n} item(s) need attention"
