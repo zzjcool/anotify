@@ -907,7 +907,7 @@ docs:
       comment: '# 握手确认、派单、取消、错误'
     note: 中枢只下发「做什么」（能力名 + 参数），从不下发「怎么做」——没有 argv、没有 shell、没有命令行。
   copy: 复制
-  your_domain: 你的域名
+  your_domain: hub.example.com
   agent:
     title: 接入 Agent
     intro: Anotify 的核心场景：<b class="doc-em">Agent 完成任务后，这条完成事件进入事件流</b>，并沿源的下游表派发给能力。接入只需两步——先建源和上报 Key，然后在任务结束时发一个 POST 请求。
