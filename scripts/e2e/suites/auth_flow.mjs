@@ -201,8 +201,8 @@ async function webauthnDiscoverableLogin() {
  *  ① 首次访问 + /v1/auth/me 401 → 默认 tab 是**注册**（不是登录），并给出提示；
  *  ② 走页面自己的注册表单（前端真的做 WebAuthn ceremony）→ 会话 Cookie 建立；
  *  ③ 恢复码是唯一一次明文 → 未勾「我已保存」时「继续」真的 disabled，勾上才放行；
- *  ④ 放行后落到首页，三步引导（源 → 能力 → 节点）可见；空实例三步全亮；
- *  ⑤ 造一个源后第一步**由真数据**变成「已完成」——证明状态不是写死的。
+ *  ④ 放行后落到首页，四步引导（能力 → 节点 → 部署 → 源）可见；空实例四步全亮；
+ *  ⑤ 造一个源后源一步**由真数据**变成「已完成」——证明状态不是写死的。
  *
  * 必须在 main() 的第 1 步之前跑：那时库里确实没有用户，首注册成为 admin 的路径才是真的。
  */
@@ -346,7 +346,7 @@ async function firstRunCase() {
 	);
 	await page.click("#codes-continue");
 
-	// ④ 落到工作台，三步引导可见（空实例 = 三步全亮）
+	// ④ 落到工作台，四步引导可见（空实例 = 四步全亮）
 	await page.waitForFunction(
 		() =>
 			location.pathname === "/" || location.pathname.endsWith("/index.html"),
@@ -365,7 +365,7 @@ async function firstRunCase() {
 		true,
 	);
 	await page.waitForSelector("#fe-steps .fe-step", { timeout: 10000 });
-	// 三步状态是异步算出来的（三个列表接口）：等渲染真的落地，不读模板初始态。
+	// 四步状态是异步算出来的（能力/节点/源接口）：等渲染真的落地，不读模板初始态。
 	await page.waitForFunction(
 		() => document.getElementById("first-event")?.dataset.ready === "1",
 		null,
@@ -386,17 +386,17 @@ async function firstRunCase() {
 		};
 	});
 	H.eq(
-		"首跑：三步顺序 = 源 → 能力 → 节点",
+		"首跑：四步顺序 = 能力 → 节点 → 部署 → 源",
 		JSON.stringify(steps.order),
-		JSON.stringify(["source", "capability", "node"]),
+		JSON.stringify(["capability", "node", "deploy", "source"]),
 	);
 	H.eq(
 		"首跑：每步都链到真实页面",
 		JSON.stringify(steps.links),
-		JSON.stringify(["sources.html", "capabilities.html", "nodes.html"]),
+		JSON.stringify(["capabilities.html", "nodes.html", "capabilities.html", "sources.html"]),
 	);
 	H.check(
-		"首跑：空实例三步全亮",
+		"首跑：空实例四步全亮",
 		steps.lit.every(Boolean),
 		JSON.stringify(steps.lit),
 	);
@@ -406,12 +406,12 @@ async function firstRunCase() {
 		JSON.stringify(steps.texts),
 	);
 	H.eq(
-		"首跑：空实例不谎报「三步已完成」",
+		"首跑：空实例不谎报「已完成」",
 		steps.doneHidden,
 		true,
 	);
 
-	// ⑤ 有源之后第一步由真数据变成已完成
+	// ⑤ 有源之后源这一步由真数据变成已完成
 	const firstSess = await cookieVal();
 	await V.mkSource(server.base, firstSess, "first-run-src", {
 		namespace: NS,
@@ -443,9 +443,9 @@ async function firstRunCase() {
 			capabilityLit: !!pick("capability")?.classList.contains("is-lit"),
 		};
 	});
-	H.eq("首跑：有源后第一步变「已完成」", afterSource.source, "done");
+	H.eq("首跑：有源后源一步变「已完成」", afterSource.source, "done");
 	H.eq("首跑：下一步指向「能力」", afterSource.capability, "current");
-	H.eq("首跑：此时不再三步全亮", afterSource.capabilityLit, false);
+	H.eq("首跑：此时不再四步全亮", afterSource.capabilityLit, false);
 
 	// 收尾：清掉虚拟认证器里的 resident 凭证（首跑那个用户的）。不清的话，后面的
 	// 「免用户名 Passkey 登录」会在多枚可发现凭证里挑一枚，可能挑到它 → 会话串成
@@ -479,7 +479,7 @@ async function main() {
 	}));
 
 	// 0. #381 首跑闭环：空实例（无用户）→ 登录页默认落在注册 → 真实 UI 注册
-	//    → 恢复码「我已保存」门禁 → 落到首页 → 三步引导可见。
+	//    → 恢复码「我已保存」门禁 → 落到首页 → 四步引导可见。
 	//    必须在 1 之前：这时库里确实没有任何用户，首注册才会是 admin。
 	await firstRunCase();
 

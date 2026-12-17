@@ -6440,10 +6440,14 @@ test('#1115 index: #quickstart 折叠在主链卡内，深链与第 1 步链接�
   assert.doesNotMatch(more[0].slice(0, more[0].indexOf('>')), /\bopen\b/, '折叠默认收起：主链在卡里，细节按需展开');
   assert.match(more[1], /<summary[^>]*class="fe-more-sum"/, '摘要必须存在（点摘要即展开）');
   const steps = /<ol class="fe-steps" id="fe-steps">([\s\S]*?)<\/ol>/.exec(card[0]);
-  assert.ok(steps, '三步清单仍是 <ol id="fe-steps">');
-  assert.equal(/data-step="auth"/.test(steps[1]), false, '登录授权行不得进 #fe-steps（状态机仍只算源/能力/节点）');
+  assert.ok(steps, '步骤清单仍是 <ol id="fe-steps">');
+  const stepOrder = [...steps[1].matchAll(/data-step="([\w-]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(stepOrder, ['capability', 'node', 'deploy', 'source'], '主链顺序 = 能力 → 节点 → 部署 → 源');
+  const stepNums = [...steps[1].matchAll(/class="fe-num"[^>]*>(\d+)</g)].map((m) => m[1]);
+  assert.deepEqual(stepNums, ['2', '3', '4', '5'], '步骤编号 2..5（含登录授权共 5 步）');
+  assert.equal(/data-step="auth"/.test(steps[1]), false, '登录授权行不得进 #fe-steps（状态机只算能力/节点/部署/源）');
   assert.match(card[0], /<div class="fe-step" data-step="auth">/, '主链第 1 步是「接入一个 Agent」');
-  assert.match(source, /#first-event\[data-complete="1"\] \.fe-step\[data-step="auth"\]/, '手机档 ≤639：三步齐了连同登录授权行一起收');
+  assert.match(source, /#first-event\[data-complete="1"\] \.fe-step\[data-step="auth"\]/, '手机档 ≤639：五步齐了连同登录授权行一起收');
 
   const detailsPage = setup => b2Page('index', '?namespace=default', async run => {
     const get = run.sandbox.document.getElementById;
@@ -6483,13 +6487,13 @@ test("F2b2 index failed KPI: zero is not a link, real count keeps the events ent
   assert.notEqual(b2Text(busy.get('kpi-failed-sub')).trim(), '没有失败任务');
 });
 
-test('#1143 index 三步：列表取不到是「暂时取不到，无法判断」，不是「已完成」也不是空白', async () => {
+test('#1143 index 首条事件：列表取不到是「暂时取不到，无法判断」，不是「已完成」也不是空白', async () => {
   const run = await b2Page('index', '?namespace=default', (run) => {
     const real = run.A.api;
     run.A.api = async (url, opts) => {
       const u = String(url);
       if (u.startsWith('/v1/stats')) return { total: 0, today: 0, succeededTasks: 0, finishedTasks: 0, daily: [] };
-      if (/\/(sources|capabilities)\?limit=1$/.test(u) || /^\/v1\/nodes\?limit=1$/.test(u)) throw new Error('offline');
+      if (/\/(sources|capabilities)\?limit=(1|500)$/.test(u) || /^\/v1\/nodes\?limit=500$/.test(u)) throw new Error('offline');
       return real(url, opts);
     };
     const steps = new Map();
@@ -6505,12 +6509,147 @@ test('#1143 index 三步：列表取不到是「暂时取不到，无法判断�
     };
     run.sandbox.steps = steps;
   });
-  for (const step of ['source', 'capability', 'node']) {
+  for (const step of ['capability', 'node', 'deploy', 'source']) {
     assert.equal(run.sandbox.steps.get(step).dataset.state, 'unknown', step + ' 取不到时状态是 unknown（不是 done/todo）');
     assert.equal(b2Text(run.get('fe-state-' + step)).trim(), '暂时取不到，无法判断',
       step + ' 这一步取不到时要说清「无法判断」，不能留空或写成已完成');
   }
-  assert.equal(run.get('fe-done').hidden, true, '三步都没有真值时不收官');
+  assert.equal(run.get('fe-done').hidden, true, '四步都没有真值时不收官');
+});
+
+test('#1293 index 首条事件：部署、节点在线与源都齐才算完成', async () => {
+  const capDoc = (deployed) => [
+    {
+      metadata: { name: 'cap', version: 1 },
+      status: { conditions: [{ type: 'Deployed', status: deployed ? 'True' : 'False' }] },
+    },
+  ];
+  const runPage = async ({ caps, nodes, sources }, search = '?namespace=default') =>
+    b2Page('index', search, (run) => {
+      const real = run.A.api;
+      run.A.api = async (url, opts) => {
+        const u = String(url);
+        if (u.startsWith('/v1/stats')) return { total: 0, today: 0, succeededTasks: 0, finishedTasks: 0, daily: [] };
+        if (u.includes('/capabilities')) return { kind: 'CapabilityList', items: caps };
+        if (u.startsWith('/v1/nodes')) return { kind: 'NodeList', items: nodes };
+        if (u.includes('/sources')) return { kind: 'SourceList', items: sources };
+        return real(url, opts);
+      };
+      const steps = new Map();
+      run.sandbox.document.querySelector = (sel) => {
+        const m = /^\.fe-step\[data-step="([\w-]+)"\]$/.exec(String(sel));
+        if (!m) return null;
+        if (!steps.has(m[1])) {
+          const li = run.sandbox.document.createElement('li');
+          li.setAttribute('data-step', m[1]);
+          steps.set(m[1], li);
+        }
+        return steps.get(m[1]);
+      };
+      run.sandbox.steps = steps;
+    });
+  const states = (run) => Object.fromEntries(
+    ['capability', 'node', 'deploy', 'source'].map((step) => [step, run.sandbox.steps.get(step).dataset.state]),
+  );
+
+  const undeployed = await runPage({ caps: capDoc(false), nodes: [{ status: { online: true } }], sources: [{ metadata: { name: 'agent' } }] });
+  assert.deepEqual(states(undeployed), { capability: 'done', node: 'done', deploy: 'current', source: 'done' }, '能力未部署时部署这一步必须是当前项');
+  assert.equal(undeployed.get('fe-done').hidden, true, '能力未部署不能收官');
+  assert.equal(undeployed.get('first-event').dataset.complete, '0');
+
+  const offline = await runPage({ caps: capDoc(true), nodes: [{ status: { online: false } }], sources: [{ metadata: { name: 'agent' } }] });
+  assert.deepEqual(states(offline), { capability: 'done', node: 'current', deploy: 'done', source: 'done' }, '节点离线时节点这一步不能算完成');
+  assert.equal(offline.get('fe-done').hidden, true, '节点离线不能收官');
+
+  const staleLatest = await runPage({
+    caps: [
+      { metadata: { name: 'cap', version: 2 }, status: { conditions: [{ type: 'Deployed', status: 'False' }] } },
+      { metadata: { name: 'cap', version: 1 }, status: { conditions: [{ type: 'Deployed', status: 'True' }] } },
+    ],
+    nodes: [{ status: { online: true } }],
+    sources: [{ metadata: { name: 'agent' } }],
+  });
+  assert.equal(states(staleLatest).deploy, 'current', '旧版本已部署而最新版本未部署不能算完成');
+
+  const complete = await runPage({ caps: capDoc(true), nodes: [{ status: { online: true } }], sources: [{ metadata: { name: 'agent' } }] });
+  assert.deepEqual(states(complete), { capability: 'done', node: 'done', deploy: 'done', source: 'done' });
+  assert.equal(complete.get('fe-done').hidden, false, '四步都齐才收官');
+  assert.equal(complete.get('first-event').dataset.complete, '1');
+});
+
+test('#1293 index 全部模式：部署按有能力的命名空间聚合，节点按 online 判定', async () => {
+  const run = await b2Page('index', '?namespace=*', (run) => {
+    const real = run.A.api;
+    run.sandbox.seenUrls = [];
+    run.A.api = async (url, opts) => {
+      const u = String(url);
+      run.sandbox.seenUrls.push(u);
+      if (u.startsWith('/v1/stats')) return { total: 0, today: 0, succeededTasks: 0, finishedTasks: 0, daily: [] };
+      if (u === '/v1/namespaces') return {
+        kind: 'NamespaceList',
+        items: [
+          { metadata: { name: 'default' }, status: { counts: { sources: 1, capabilities: 1, nodes: 1, tasks: 0 } } },
+          { metadata: { name: 'prod' }, status: { counts: { sources: 0, capabilities: 1, nodes: 0, tasks: 0 } } },
+          { metadata: { name: 'empty' }, status: { counts: { sources: 0, capabilities: 0, nodes: 0, tasks: 0 } } },
+        ],
+      };
+      if (u === '/v1/nodes?limit=500') return { kind: 'NodeList', items: [{ status: { online: true } }] };
+      if (u === '/v1/namespaces/default/capabilities?limit=500') return {
+        kind: 'CapabilityList', items: [{ metadata: { name: 'cap', version: 1 }, status: { conditions: [{ type: 'Deployed', status: 'False' }] } }],
+      };
+      if (u === '/v1/namespaces/prod/capabilities?limit=500') return {
+        kind: 'CapabilityList', items: [{ metadata: { name: 'cap', version: 1 }, status: { conditions: [{ type: 'Deployed', status: 'True' }] } }],
+      };
+      return real(url, opts);
+    };
+    const steps = new Map();
+    run.sandbox.document.querySelector = (sel) => {
+      const m = /^\.fe-step\[data-step="([\w-]+)"\]$/.exec(String(sel));
+      if (!m) return null;
+      if (!steps.has(m[1])) {
+        const li = run.sandbox.document.createElement('li');
+        li.setAttribute('data-step', m[1]);
+        steps.set(m[1], li);
+      }
+      return steps.get(m[1]);
+    };
+    run.sandbox.steps = steps;
+  });
+  const capUrls = run.sandbox.seenUrls.filter((u) => u.includes('/capabilities?'));
+  assert.deepEqual(
+    [...new Set(capUrls)].sort(),
+    ['/v1/namespaces/default/capabilities?limit=500', '/v1/namespaces/prod/capabilities?limit=500'],
+    '只对 counts.capabilities > 0 的命名空间拉能力列表',
+  );
+  assert.equal(run.sandbox.steps.get('node').dataset.state, 'done', '有在线节点时节点一步完成');
+  assert.equal(run.sandbox.steps.get('deploy').dataset.state, 'done', '任一命名空间有已部署能力时部署一步完成');
+  assert.equal(run.get('fe-done').hidden, false, '四步都齐时收官');
+});
+
+test('#1293 首条事件：首页、接入文档与复制 prompt 统一为五步口径', () => {
+  const docs = readFileSync(path.join(ROOT, 'web-src/pages/docs.html'), 'utf8');
+  const agent = /<section id="agent"[\s\S]*?<\/section>/.exec(docs);
+  assert.ok(agent, 'docs 页面必须有 #agent 段');
+  const docNums = [...agent[0].matchAll(/<span class="doc-step-num">(\d+)<\/span>/g)].map((m) => m[1]);
+  assert.deepEqual(docNums, ['1', '2', '3', '4', '5'], '接入文档必须列出五步');
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+    const allDone = entries.get('index.steps.all_done')?.value || '';
+    const intro = entries.get('docs.agent.intro')?.value || '';
+    const prompt = entries.get('index.quickstart.cmd_a')?.value || '';
+    assert.doesNotMatch(allDone, /三步|\bthree\b|3 つ|Los tres/i, `${lang} 的 all_done 不得再写旧步数`);
+    assert.match(allDone, /部署|deploy|デプロイ|despleg|desplieg/i, `${lang} 的 all_done 要说明任务等能力部署后执行`);
+    assert.doesNotMatch(intro, /两步|\btwo steps\b|2 ステップ|dos pasos/i, `${lang} 的接入文档不得再写两步`);
+    assert.match(intro, /五步|five steps|5 ステップ|cinco pasos/i, `${lang} 的接入文档必须写五步`);
+    const promptNums = [...prompt.matchAll(/^\s*(\d+)\./gm)].map((m) => Number(m[1]));
+    assert.deepEqual(promptNums, [1, 2, 3, 4, 5], `${lang} 的 prompt 必须列五步`);
+    assert.match(prompt, /部署|deploy|デプロイ|despleg|desplieg/i, `${lang} 的 prompt 必须包含部署步骤`);
+    assert.match(entries.get('docs.events.curl.prereq')?.value || '', /5/, `${lang} 的源前置条件应指向第 5 步`);
+    for (const n of [1, 2, 3, 4, 5]) {
+      assert.ok((entries.get(`docs.agent.step${n}.title`)?.value || '').trim(), `${lang} 缺 docs.agent.step${n}.title`);
+      assert.ok((entries.get(`docs.agent.step${n}.desc`)?.value || '').trim(), `${lang} 缺 docs.agent.step${n}.desc`);
+    }
+  }
 });
 
 test('#1063 capabilities: 空态带命名空间名、?name= 置顶高亮并预填搜索', async () => {
@@ -17391,20 +17530,197 @@ test('#1291 release: 多参数组按钮显示可读名并用 aria-pressed 标出
   assert.equal(host.hidden, false, '多参数组选择器必须显示');
   const buttons = b2Find(host, n => n.tagName === 'BUTTON');
   assert.equal(buttons.length, 2, '两组参数各一个按钮');
-  assert.match(b2Text(buttons[0]), /第 1 组参数/, '组按钮可见文字给可读组名，不再只有摘要');
-  assert.match(b2Text(buttons[0]), /装了 2 次/, '组按钮可见文字包含安装次数');
-  assert.match(b2Text(buttons[1]), /第 2 组参数/);
-  assert.match(b2Text(buttons[1]), /装了 1 次/);
+  assert.match(b2Text(buttons[0]), /第 1 套参数/, '组按钮可见文字给可读组名，不再只有摘要');
+  assert.match(b2Text(buttons[0]), /安装 2 次/, '组按钮可见文字包含安装次数');
+  assert.match(b2Text(buttons[1]), /第 2 套参数/);
+  assert.match(b2Text(buttons[1]), /安装 1 次/);
   assert.match(b2Text(buttons[0]), /\d{4}-\d{2}-\d{2}/, '组按钮可见文字包含安装时间');
+  for (const button of buttons) {
+    assert.doesNotMatch(b2Text(button), /组|111111111111|222222222222/, '组按钮可见文字不露禁用词与裸摘要: ' + b2Text(button));
+    assert.match(button.title, /1111111111111111|2222222222222222/, '完整摘要收在按钮提示里');
+  }
   assert.equal(buttons[0].getAttribute('aria-pressed'), 'true', '当前组 aria-pressed=true');
   assert.equal(buttons[1].getAttribute('aria-pressed'), 'false', '非当前组 aria-pressed=false');
-  assert.match(b2Text(page.get('rd-summary')), /111111111111/, '初始摘要指向第一组');
+  assert.equal(b2Text(page.get('rd-summary')).includes('111111111111'), false, '摘要短号不直接露出');
+  const copyBtn = root => b2Find(root, n => n.id === 'rd-copy-digest')[0];
+  assert.equal(copyBtn(page.get('rd-summary')).title, 'sha256:1111111111111111', '初始完整摘要收在复制按钮提示里');
   await buttons[1].fire('click');
   await page.settle();
   const after = b2Find(page.get('rd-groups'), n => n.tagName === 'BUTTON');
   assert.equal(after[0].getAttribute('aria-pressed'), 'false', '切换后旧组 aria-pressed=false');
   assert.equal(after[1].getAttribute('aria-pressed'), 'true', '切换后新组 aria-pressed=true');
-  assert.match(b2Text(page.get('rd-summary')), /222222222222/, '切换后摘要跟随所选组');
+  assert.equal(b2Text(page.get('rd-summary')).includes('222222222222'), false, '切换后仍不露裸摘要');
+  assert.equal(copyBtn(page.get('rd-summary')).title, 'sha256:2222222222222222', '切换后复制按钮跟随所选组的完整摘要');
+});
+
+test('#1295 release: 安装详情隐藏裸摘要与内部安装 ID，参数组/回执先给人话，恢复术语统一为安装记录', async () => {
+  const dict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const group = (digest, attempts, installedAt, name) => ({
+    valuesDigest: digest,
+    values: {},
+    attempts,
+    installedAt,
+    lastInstallId: 'ins_' + name + '_0123456789',
+    objects: { capabilities: [{ name: name + '-cap', version: 1, digest: 'sha256:' + name + 'digest0123456789' }], sources: [] },
+    dependencies: [],
+  });
+  const detail = {
+    playbook: { name: 'project-chain', version: 2 },
+    release: 'multi',
+    valuesDigest: 'sha256:1111111111111111',
+    installedAt: '2026-01-02T00:00:00Z',
+    lastInstallId: 'ins_first_0123456789',
+    params: { digest: 'sha256:1111111111111111', groups: 2 },
+    objects: { capabilities: [], sources: [] },
+    dependencies: [],
+    groups: [
+      group('sha256:1111111111111111', 2, '2026-01-01T00:00:00Z', 'first'),
+      group('sha256:2222222222222222', 1, '2026-01-02T00:00:00Z', 'second'),
+    ],
+  };
+  const receipt = {
+    playbook: { name: 'project-chain', version: 1, filesDigest: 'sha256:feedface0123456789' },
+    created: { capabilities: ['demo-review@2'], sources: [] },
+    skipped: { capabilities: [], sources: ['demo-src'] },
+    upgraded: [{ capability: 'demo-review', from: 1, to: 2, affects: { edges: 3, sources: 1 } }],
+    dependencies: [],
+  };
+  const page = await b2Page('release', '?namespace=default&id=project-chain&release=multi', ({ A, sandbox }) => {
+    sandbox.AnotifyI18n = dict;
+    const original = A.api;
+    A.api = async (url, opts) => {
+      const target = String(url);
+      if (target.includes('/releases/multi?include=uninstalled')) return JSON.parse(JSON.stringify(detail));
+      if (target.includes('/installs/ins_first_0123456789')) return JSON.parse(JSON.stringify(receipt));
+      return original(url, opts);
+    };
+  });
+  const summaryText = b2Text(page.get('rd-summary'));
+  assert.equal(/sha256:|111111111111|ins_/.test(summaryText), false, '摘要不露裸摘要或内部安装 ID: ' + summaryText);
+  assert.match(summaryText, /参数摘要/);
+  assert.equal(b2Find(page.get('rd-summary'), n => n.id === 'rd-copy-digest')[0].title, 'sha256:1111111111111111', '完整摘要收进复制按钮提示');
+  assert.equal(b2Find(page.get('rd-summary'), n => n.id === 'rd-copy-install')[0].title, 'ins_first_0123456789', '内部安装 ID 收进复制按钮提示');
+  assert.equal(b2Text(page.get('rd-objects')).includes('sha256:'), false, '对象行不露裸摘要');
+  const versionBadge = b2Find(page.get('rd-objects'), n => n.title === 'sha256:firstdigest0123456789')[0];
+  assert.ok(versionBadge, '能力摘要收进版本标记的提示');
+  const receiptText = b2Text(page.get('rd-receipt'));
+  assert.match(receiptText, /本次安装：新建 1 个对象 · 复用 1 个 · 升级 1 个/, '回执首屏先给人话结论');
+  const upgradedBox = b2Find(page.get('rd-receipt'), n => n.dataset && n.dataset.receiptAxis === 'upgraded')[0];
+  const directLines = (upgradedBox.children || []).filter(n => n.tagName === 'P').map(b2Text).join(' ');
+  assert.match(directLines, /demo-review · v1 → v2/, '升级条目给人话升级路径');
+  assert.doesNotMatch(directLines, /"capability"|"from"/, '升级细节不把原始 JSON 常驻卡片');
+  const details = b2Find(upgradedBox, n => n.tagName === 'DETAILS')[0];
+  assert.ok(details, '原始数据收进折叠区');
+  assert.equal(b2Text(b2Find(details, n => n.tagName === 'SUMMARY')[0]).trim(), dict['release.receipt_details']);
+  const pre = b2Find(details, n => n.tagName === 'PRE')[0];
+  assert.ok(pre && b2Text(pre).includes('"capability": "demo-review"'), '折叠区保留原始 JSON');
+  const versionBox = b2Find(page.get('rd-receipt'), n => n.dataset && n.dataset.receiptAxis === 'playbook')[0];
+  assert.equal(b2Text(versionBox).includes('sha256:'), false, '回执版本行不露裸摘要');
+  assert.equal(b2Find(versionBox, n => n.tagName === 'P')[0].title, 'sha256:feedface0123456789');
+});
+
+test('#1295 release 术语：四语言恢复文案统一为安装记录，中文不残留禁用词组', () => {
+  const read = lang => parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+  const releaseValues = lang => [...read(lang)].filter(([key]) => key.startsWith('release.'));
+  const zh = Object.fromEntries([...read('zh-CN')].map(([k, v]) => [k, v.value]));
+  for (const key of ['restore', 'restore_confirm_title', 'restore_confirm_body', 'restore_confirm_note', 'restore_confirm_ok', 'undo_restored', 'restore_no_snapshot', 'restore_pinned_gone', 'restore_pin_missing_source', 'restore_conflict', 'as_no_snapshot', 'uninstalled_notice', 'objects_gone']) {
+    assert.match(zh['release.' + key], /安装记录/, 'zh 恢复/快照文案统一为安装记录: ' + key);
+  }
+  assert.ok(zh['release.uninstalled_no_record'].includes('没有可恢复的安装记录'), 'zh 无记录卸载明说没有可恢复的安装记录');
+  assert.ok(zh['release.restore'].startsWith('从安装记录恢复'), 'zh 恢复动作统一为从安装记录恢复');
+  assert.equal(zh['release.receipt_summary'].includes('{created}') && zh['release.receipt_summary'].includes('{reused}') && zh['release.receipt_summary'].includes('{upgraded}'), true);
+  for (const [key, entry] of releaseValues('zh-CN')) {
+    assert.doesNotMatch(entry.value, /快照|组/, 'zh release 词条不残留快照/组: ' + key + ' = ' + entry.value);
+  }
+  const expected = {
+    en: { snapshot: /snapshot/i, record: /installation record/i, restore: /^Restore from installation record/ },
+    ja: { snapshot: /スナップショット/, record: /インストール記録/, restore: /^インストール記録から復元/ },
+    es: { snapshot: /instantánea/i, record: /registro de instalación/i, restore: /^Restaurar desde el registro de instalación/ },
+  };
+  for (const [lang, rule] of Object.entries(expected)) {
+    const values = Object.fromEntries([...read(lang)].map(([k, v]) => [k, v.value]));
+    for (const key of ['restore', 'restore_confirm_title', 'restore_confirm_body', 'restore_confirm_note', 'restore_confirm_ok', 'undo_restored', 'restore_no_snapshot', 'restore_pinned_gone', 'restore_pin_missing_source', 'restore_conflict', 'as_no_snapshot', 'uninstalled_notice', 'objects_gone']) {
+      assert.match(values['release.' + key], rule.record, lang + ' ' + key + ' 统一到安装记录');
+    }
+    assert.match(values['release.restore'], rule.restore, lang + ' 恢复动作统一从安装记录恢复');
+    for (const [key, entry] of releaseValues(lang)) {
+      assert.doesNotMatch(entry.value, rule.snapshot, lang + ' release 词条不残留快照词: ' + key + ' = ' + entry.value);
+    }
+    assert.ok(values['release.receipt_details'].length > 0 && values['release.uninstalled_no_record'].length > 0);
+  }
+});
+
+test('#1295 release: 有安装记录时卸载给撤销条，没有记录时先确认并明说无法恢复', async () => {
+  const dict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const makePage = async pinned => {
+    let uninstalled = false;
+    const apiCalls = [];
+    const receipt = { playbook: { name: 'project-chain', version: 1 }, created: { capabilities: [], sources: [] }, skipped: { capabilities: [], sources: [] }, upgraded: [], dependencies: [] };
+    const detailFor = () => {
+      const objects = uninstalled ? { capabilities: [], sources: [] } : { capabilities: [{ name: 'rel-cap', version: 1, digest: 'sha256:cap' }], sources: [] };
+      return {
+        playbook: { name: 'project-chain', version: 1 },
+        release: 'rel',
+        valuesDigest: 'sha256:aaaaaaaaaaaaaaaa',
+        installedAt: '2026-01-01T00:00:00Z',
+        lastInstallId: 'ins_rel_1',
+        params: { digest: 'sha256:aaaaaaaaaaaaaaaa', groups: 1 },
+        objects,
+        dependencies: [],
+        groups: [{ valuesDigest: 'sha256:aaaaaaaaaaaaaaaa', values: {}, attempts: 1, installedAt: '2026-01-01T00:00:00Z', lastInstallId: 'ins_rel_1', objects, dependencies: [] }],
+        ...(uninstalled ? { objectsGone: true, uninstalledAt: '2026-01-02T00:00:00Z' } : {}),
+        pinned,
+      };
+    };
+    const page = await b2Page('release', '?namespace=default&id=project-chain&release=rel', ({ A, sandbox }) => {
+      sandbox.AnotifyI18n = dict;
+      const original = A.api;
+      A.api = async (url, opts = {}) => {
+        const target = String(url);
+        const method = (opts && opts.method) || 'GET';
+        apiCalls.push({ url: target, method, body: opts && opts.body });
+        if (target.includes('/releases/rel?include=uninstalled')) return JSON.parse(JSON.stringify(detailFor()));
+        if (target.includes('/installs/ins_rel_1')) return JSON.parse(JSON.stringify(receipt));
+        if (target.endsWith('/releases/rel') && method === 'DELETE') { uninstalled = true; return {}; }
+        if (target.endsWith('/releases/rel/restore') && method === 'POST') { uninstalled = false; return {}; }
+        return original(url, opts);
+      };
+    });
+    return { page, apiCalls };
+  };
+  const restorable = await makePage([{ kind: 'capability', name: 'rel-cap', version: 1, digest: 'sha256:cap' }]);
+  await restorable.page.get('rd-uninstall').fire('click');
+  await restorable.page.settle();
+  assert.equal(restorable.page.confirmCalls.length, 0, '有安装记录时卸载不先弹确认');
+  assert.equal(restorable.page.get('rd-uninstall').hidden, true, '卸载后隐藏卸载按钮');
+  const bar = b2Find(restorable.page.get('anotify-undo-host'), n => n && n.dataset && n.dataset.undoBar !== undefined)[0];
+  assert.ok(bar, '有安装记录时卸载成功后给撤销条');
+  assert.match(b2Text(bar), /已卸载「rel」/);
+  const undo = b2Find(bar, n => n.dataset && n.dataset.undoAction !== undefined)[0];
+  assert.ok(undo, '撤销条有撤销按钮');
+  await undo.fire('click');
+  await restorable.page.settle();
+  const restoreCall = restorable.apiCalls.find(c => c.method === 'POST' && c.url.endsWith('/releases/rel/restore'));
+  assert.ok(restoreCall, '点撤销调用恢复');
+  assert.equal(JSON.parse(restoreCall.body).valuesDigest, 'sha256:aaaaaaaaaaaaaaaa', '撤销按原参数组恢复');
+  assert.match(b2Text(restorable.page.get('anotify-toast-host')), /已从安装记录恢复「rel」/, '撤销成功提示统一为从安装记录恢复');
+  assert.equal(restorable.page.get('rd-uninstall').hidden, false, '撤销后回到生效中，卸载按钮恢复可见');
+
+  const plain = await makePage([]);
+  await plain.page.get('rd-uninstall').fire('click');
+  await plain.page.settle();
+  assert.equal(plain.page.confirmCalls.length, 1, '没有安装记录时卸载前先确认');
+  assert.match(plain.page.confirmCalls[0].body, /卸载安装「rel」/);
+  assert.equal(plain.page.nodes.has('anotify-undo-host'), false, '不可恢复时不给空撤销条');
+  assert.match(b2Text(plain.page.get('anotify-toast-host')), /没有可恢复的安装记录/, '不可恢复时卸载完成提示明说没有可恢复的安装记录');
+  assert.match(plain.page.get('rd-identity').textContent, /已卸载/, '已卸载身份行标已卸载');
+  assert.doesNotMatch(plain.page.get('rd-identity').textContent, /当前/, '已卸载身份行不再误标当前');
 });
 
 test('#1291 playbooks: 条件 chip 的可见文字写出状态，不只靠颜色和圆点', async () => {
