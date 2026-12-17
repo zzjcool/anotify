@@ -1174,9 +1174,9 @@ admin:
     load_sessions: 加载会话失败
     network: 网络错误
   scopeChip: '全部署'
-  usersEmptySub: '被邀请的用户会出现在这里'
+  usersEmptySub: '还没有用户注册'
   messagesEmptySub: '源产生的事件会逐条出现在这里'
-  sessionsEmptySub: '有设备保持长连接时会出现在这里'
+  sessionsEmptySub: '没有活跃的登录会话'
 events:
   load_failed_hint: '载入失败：连不上服务端，请重试。'
   load_failed: '载入失败：连不上服务端，请重试'
