@@ -2599,7 +2599,7 @@ pb:
     external: "Referencias externas existentes"
     pending: "Referencias pendientes"
     notes: "Notas (códigos estables)"
-    manual_deploy_hint: "Instalar no despliega automáticamente; Desplegar todo envía cada capacidad a todos los nodos candidatos en secuencia."
+    manual_deploy_hint: "Instalar no despliega. Elija versiones/nodos en capacidades y despliegue manualmente."
     manual_deploy: "Abrir capacidades para despliegue manual"
     deploy_hint: "Instalar no despliega automáticamente; Desplegar todo envía cada capacidad a todos los nodos candidatos en secuencia."
     deploy_all: "Desplegar las {n} capacidades"

@@ -9621,6 +9621,8 @@ test("#1294 playbook receipt/deploy-all: 回执与详情都给部署全部按钮
   const hrefOf = n => String(n.href || n.getAttribute("href") || "");
   const capLinks = b2Find(receipt, n => n.tagName === "A" && /^capabilities\.html\?namespace=default&name=a-/.test(hrefOf(n)));
   assert.equal(capLinks.length, 2, "回执里的能力链接必须带 ?name= 直达能力");
+  const receiptAnchors = b2Find(receipt, n => n.tagName === "A");
+  assert.equal(hrefOf(receiptAnchors.at(-1)), "capabilities.html?namespace=default", "回执保留人工部署入口（e2e 契约）");
 
   await receiptBtn.fire("click");
   await page.settle();
@@ -9647,6 +9649,7 @@ test("#1294 playbook receipt/deploy-all: 回执与详情都给部署全部按钮
   assert.ok(page.Mock.state.deployments.some(d => d.ns === "default" && d.capability === "a-fixer"));
   const nextBox = b2Find(page.get("pb-next"), n => n.dataset && n.dataset.pbNext === "deployed")[0];
   assert.ok(nextBox, "部署完成后详情的下一步切到已部署动作");
+  assert.equal(b2Find(page.get("pb-next"), n => n.dataset && n.dataset.pbNext === "deploy").length, 0, "部署完成后未部署分支消失");
   const actions = b2Find(nextBox, n => n.tagName === "A").map(n => b2Text(n).trim());
   assert.ok(actions.includes("试跑") && actions.includes("创建触发源") && actions.includes("查看链路"), "已部署后给试跑 / 创建触发源 / 查看链路");
 });
@@ -9678,6 +9681,95 @@ test("#1294 playbook detail deploy-all: 详情按钮直接顺序部署全部能�
   assert.ok(currentBtn);
   assert.equal(currentBtn.disabled, false, "成功路径同样收掉 busy");
   assert.equal(b2Find(page.get("pb-next"), n => n.dataset && n.dataset.pbNext === "deployed").length, 1, "部署成功后下一步动作出现");
+});
+
+test("#1294 playbook deploy-all: 未部署下一步、0 节点失败、刷新失败与重试清错", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const deployCalls = [];
+  let emptyReview = true;
+  let failFixer = true;
+  let failRefresh = false;
+  const page = await b2Page("playbook", "?namespace=default&id=project-chain", async run => {
+    await pbCreate(run.req);
+    assert.equal((await pbAction(run.req, "install")).status, 200);
+    run.sandbox.AnotifyI18n = zh;
+    const inner = run.A.api;
+    run.A.api = async (url, opts) => {
+      const u = String(url);
+      if (failRefresh && /\/playbooks\/project-chain$/.test(u) && (!opts || !opts.method || opts.method === "GET")) {
+        throw new Error("refresh-boom");
+      }
+      const m = /\/capabilities\/([^/]+)\/deploy$/.exec(u);
+      if (m) {
+        const name = decodeURIComponent(m[1]);
+        deployCalls.push(name);
+        if (name === "a-review" && emptyReview) {
+          emptyReview = false;
+          return { deployed: [], version: 1 };
+        }
+        if (name === "a-fixer" && failFixer) {
+          failFixer = false;
+          throw new Error("boom-fixer");
+        }
+      }
+      return inner(url, opts);
+    };
+  });
+  const deployBranch = () => b2Find(page.get("pb-next"), n => n.dataset && n.dataset.pbNext === "deploy")[0];
+  assert.ok(deployBranch(), "未部署时下一步给出 deploy 分支");
+  assert.match(b2Text(deployBranch()), /尚未部署/);
+  assert.equal(b2Find(page.get("pb-next"), n => n.dataset && n.dataset.pbNext === "deployed").length, 0, "未部署时不得提前给已部署动作");
+  failRefresh = true;
+  const btn = b2Find(page.get("pb-next"), n => n.getAttribute && n.getAttribute("data-pb-deploy-all") != null)[0];
+  await btn.fire("click");
+  await page.settle();
+  await page.settle();
+  assert.deepEqual(deployCalls, ["a-review", "a-fixer"], "0 节点失败后仍继续顺序部署下一个能力");
+  let rows = b2Find(page.get("pb-next"), n => n.dataset && n.dataset.deployCap);
+  const reviewRow = rows.find(r => r.dataset.deployCap === "a-review");
+  assert.equal(reviewRow.dataset.deployState, "failed", "空 deployed 响应判失败");
+  assert.match(b2Text(reviewRow), /没有可部署的节点（0 台）/);
+  assert.equal(rows.find(r => r.dataset.deployCap === "a-fixer").dataset.deployState, "failed", "部署异常判失败");
+  assert.match(b2Text(page.get("pb-next")), /部署结果已返回，但刷新详情失败：refresh-boom/);
+  const retry = b2Find(page.get("pb-next"), n => n.getAttribute && n.getAttribute("data-pb-deploy-retry") != null)[0];
+  assert.ok(retry, "存在失败项时给重试入口");
+  failRefresh = false;
+  await retry.fire("click");
+  await page.settle();
+  await page.settle();
+  assert.deepEqual(deployCalls, ["a-review", "a-fixer", "a-review", "a-fixer"], "重试重跑全部失败项");
+  rows = b2Find(page.get("pb-next"), n => n.dataset && n.dataset.deployCap);
+  assert.ok(rows.every(r => r.dataset.deployState === "ok"), "重试成功逐能力收敛");
+  assert.equal(b2Text(page.get("pb-next")).includes("刷新详情失败"), false, "重试成功后上次刷新失败提示不得残留");
+  assert.equal(b2Find(page.get("pb-next"), n => n.getAttribute && n.getAttribute("data-pb-deploy-retry") != null).length, 0);
+  assert.equal(b2Find(page.get("pb-next"), n => n.dataset && n.dataset.pbNext === "deployed").length, 1, "部署成功后切到已部署下一步");
+  assert.equal(deployBranch(), undefined, "部署后未部署分支消失");
+});
+
+test("#1294 playbook dry-run receipt: 只给人工部署入口，不出现部署全部按钮或文案", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const page = await b2Page("playbook", "?namespace=default&id=project-chain", async run => {
+    await pbCreate(run.req);
+    run.sandbox.AnotifyI18n = zh;
+  });
+  page.get("pb-values-json").value = JSON.stringify({ project: "a" });
+  await page.get("pb-use-json").fire("click");
+  await page.get("btn-dry-run").fire("click");
+  await page.settle();
+  await page.settle();
+  const receipt = page.get("pb-receipt");
+  assert.equal(b2Find(receipt, n => n.getAttribute && n.getAttribute("data-pb-deploy-all") != null).length, 0, "试装回执没有部署全部按钮");
+  assert.match(b2Text(receipt), /请到能力页选版本与节点，人工部署/);
+  assert.equal(b2Text(receipt).includes("部署全部"), false, "试装回执的提示不得指向不存在的部署全部按钮");
+  const anchors = b2Find(receipt, n => n.tagName === "A");
+  const last = anchors.at(-1);
+  assert.equal(String(last.href || last.getAttribute("href") || ""), "capabilities.html?namespace=default", "试装回执保留人工部署入口");
 });
 
 test("#1289 local errors use a dedicated kind with no request id, retry or admin routing", () => {

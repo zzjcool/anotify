@@ -2599,7 +2599,7 @@ pb:
     external: "Existing external references"
     pending: "Pending references"
     notes: "Notes (stable codes)"
-    manual_deploy_hint: "Install does not deploy automatically; Deploy all sends each capability to all candidate nodes in sequence."
+    manual_deploy_hint: "Install does not deploy. Choose versions/nodes on the capabilities page and deploy manually."
     manual_deploy: "Open capabilities for manual deployment"
     deploy_hint: "Install does not deploy automatically; Deploy all sends each capability to all candidate nodes in sequence."
     deploy_all: "Deploy all {n} capabilities"

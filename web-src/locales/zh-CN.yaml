@@ -2600,7 +2600,7 @@ pb:
     external: "预案外已有引用"
     pending: "尚未解析的引用"
     notes: "提示（稳定代码）"
-    manual_deploy_hint: "安装不自动部署；「部署全部」会按顺序把每个能力部署到全部候选节点。"
+    manual_deploy_hint: "安装不部署；请到能力页选版本与节点，人工部署。"
     manual_deploy: "前往能力页人工部署"
     deploy_hint: "安装不会自动部署；点「部署全部」会依次部署到全部候选节点。"
     deploy_all: "部署全部 {n} 个能力"
