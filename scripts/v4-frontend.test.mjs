@@ -2849,7 +2849,7 @@ test("#1058 事件行有 id 锚点、链路链接带来源，trace 返回按来�
 
 test("#1058 trace 页的返回目标按来源解析：events 带回行锚点，source 回源详情", async () => {
 	const fromEvents = await b2Page('trace', '?namespace=default&traceUID=trace_mock_t1&from=events&ev=evt_9');
-	assert.equal(fromEvents.get('trace-back').href, 'events.html#ev-evt_9', '从事件流进来就回事件流，并把刚看的那行拼成 hash');
+	assert.equal(fromEvents.get('trace-back').href, 'events.html?namespace=default#ev-evt_9', '从事件流进来就回事件流，并保留当前范围与刚看的那行 hash');
 	assert.equal(fromEvents.get('trace-back').textContent, '返回事件流');
 	const fromSource = await b2Page('trace', '?namespace=default&traceUID=trace_mock_t1&from=source&name=deploy-hook');
 	assert.equal(
@@ -2859,7 +2859,7 @@ test("#1058 trace 页的返回目标按来源解析：events 带回行锚点，s
 	);
 	assert.equal(fromSource.get('trace-back').textContent, '返回源详情');
 	const plain = await b2Page('trace', '?namespace=default&traceUID=trace_mock_t1');
-	assert.equal(plain.get('trace-back').href, 'events.html', '深链（没有来源）仍回事件流');
+	assert.equal(plain.get('trace-back').href, 'events.html?namespace=default', '深链（没有来源）仍回事件流并保留当前范围');
 });
 
 test("#969：页面不自带剪贴板 / toast 副本（剪贴板只有 A.copyText，提示只有 A.toast）", () => {
@@ -6884,14 +6884,16 @@ test('#1063 events: ?namespace=* 跨 ns 读；单 ns 行为不变', async () => 
 });
 
 test('#1063 index: 全部命名空间模式下「全部事件 →」带 ?namespace=*，失败 KPI 落 orphans', async () => {
-  const all = await b2Page('index', '?namespace=*');
+  const all = await b2Page('index', '?namespace=*', ({ Mock }) => { Mock.state.events = []; });
   assert.equal(all.get('events-open').getAttribute('href'), 'events.html?namespace=*', '全部模式跳事件页必须带上全部范围');
+  assert.equal(all.get('flow-open').getAttribute('href'), 'events.html?namespace=*', '全部模式链路卡入口也必须带上全部范围');
   assert.equal(all.get('kpi-failed-link').getAttribute('href'), 'orphans.html?view=failed&namespace=*', '#1280：全部模式的失败 KPI 必须带上失败视图与全部范围');
-  const single = await b2Page('index', '?namespace=default');
+  const single = await b2Page('index', '?namespace=default', ({ Mock }) => { Mock.state.events = []; });
   assert.equal(single.get('events-open').getAttribute('href'), 'events.html?namespace=default', '单 ns 模式跳事件页也必须带上单 ns 范围');
+  assert.equal(single.get('flow-open').getAttribute('href'), 'events.html?namespace=default', '单 ns 模式链路卡入口也必须带上单 ns 范围');
   assert.equal(single.get('kpi-failed-link').getAttribute('href'), 'orphans.html?view=failed&namespace=default', '#1280：单 ns 模式的失败 KPI 落到失败任务视图并带显式范围');
   const source = readFileSync(path.join(ROOT, 'web-src/pages/index.html'), 'utf8');
-  assert.match(source, /id="events-open"[^>]*href="events\.html"/, '静态链接仍指向事件页（JS 只在全部模式加范围）');
+  assert.match(source, /id="events-open"[^>]*href="events\.html"/, '静态链接仍指向事件页（JS 按当前范围改写 href）');
   assert.match(source, /id="kpi-failed-link"\s*\n\s*href="orphans\.html\?view=failed"/, '静态 KPI 落点也是失败任务视图');
   assert.equal(/status=failed/.test(source), false, '首页不得再留一个自称不生效的 status 深链');
 });
@@ -7774,12 +7776,12 @@ test('#1102 orphans 时间窗进 URL 且可恢复、任务链接带 from=orphans
   const fromOrphans = await b2Page('task', '?namespace=prod&id=tsk_mock_2&from=orphans');
   const orphanBack = b2Find(fromOrphans.get('msg-error'), n => n.getAttribute && n.getAttribute('data-notfound-action') === 'back')[0];
   assert.ok(orphanBack, '任务 404 仍给返回入口');
-  assert.equal(orphanBack.getAttribute('href'), 'orphans.html', '从阻塞任务页进来就回阻塞任务页，不是一律回事件流');
+  assert.equal(orphanBack.getAttribute('href'), 'orphans.html?namespace=prod', '从阻塞任务页进来就回阻塞任务页并保留当前范围，不是一律回事件流');
   assert.equal(orphanBack.textContent, '返回卡住的任务');
 
   const fromEvents = await b2Page('task', '?namespace=prod&id=tsk_mock_2');
   const eventsBack = b2Find(fromEvents.get('msg-error'), n => n.getAttribute && n.getAttribute('data-notfound-action') === 'back')[0];
-  assert.equal(eventsBack.getAttribute('href'), 'events.html', '深链（没有来源）仍回事件流');
+  assert.equal(eventsBack.getAttribute('href'), 'events.html?namespace=prod', '深链（没有来源）仍回事件流并保留当前范围');
   assert.equal(eventsBack.textContent, '返回事件流');
 
   const remembered = await b2Page('task', '?namespace=prod&id=tsk_mock_2&from=orphans', ({ sandbox }) => {
@@ -7792,7 +7794,7 @@ test('#1102 orphans 时间窗进 URL 且可恢复、任务链接带 from=orphans
     };
   });
   const rememberedBack = b2Find(remembered.get('msg-error'), n => n.getAttribute && n.getAttribute('data-notfound-action') === 'back')[0];
-  assert.equal(rememberedBack.getAttribute('href'), '/orphans.html?age=600', '返回时带回阻塞任务页上一次的窗口');
+  assert.equal(rememberedBack.getAttribute('href'), '/orphans.html?age=600&namespace=prod', '返回时带回阻塞任务页上一次的窗口并保留当前范围');
 });
 
 test("F2b2 final Task action409: concurrent real cancel cannot paint abandon success; refresh shows terminal", async () => {

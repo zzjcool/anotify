@@ -228,11 +228,13 @@
     }
     function backToList() {
       const hash = rowHash();
+      const backNs = readScope().namespace || "";
       if (!fromSource) {
-        const href = String(A.listBackHref("events.html", "events.html") || "");
+        const query = backNs ? "?namespace=" + encodeURIComponent(backNs) : "";
+        const fallback = "events.html" + query;
+        const href = String(A.listBackHref("events.html", { fallback, namespace: backNs }) || "");
         return hash ? href.split("#")[0] + hash : href;
       }
-      const backNs = readScope().namespace || "";
       const params = new URLSearchParams();
       if (backNs) params.set("namespace", backNs);
       params.set("name", fromSource);
