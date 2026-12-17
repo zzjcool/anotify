@@ -122,16 +122,38 @@ spec:
         裁决**只**写成 JSON 文件：$verdict
         格式（严格）：
         {\"ok\": true 或 false, \"reason\": \"一句话\", \"fixed\": [\"修了什么（逐条）\"], \"pr\": \"开出的 PR（没有就空串）\"}
+
+        先把裁决文件写出来再结束回合；不要结束回合等后台/异步任务（-p 模式进程会直接退出，完成通知不会唤醒你）。
         "
 
         agent=${AGENT_CMD:-pi}
         agent_args=${AGENT_ARGS:--p --mode json}
+        agent_sid=""
+        case "$(basename "$agent")" in
+          pi) agent_sid="anotify-nightly-fix-r$round-$$" ;;
+        esac
+        if [ -n "$agent_sid" ]; then echo "agent 会话 id=$agent_sid（缺裁决会在同一会话里续催）"; fi
+        run_agent() {
+          if [ -n "$agent_sid" ]; then
+            $agent $agent_args --session-id "$agent_sid" "$1"
+          else
+            $agent $agent_args "$1"
+          fi
+        }
         set +e
         log_cap=$((4*1024*1024))
         full_log="${TMPDIR:-/tmp}/anotify-nightly-fix-full-$$.$branch.log"
-        $agent $agent_args "$prompt" > "$full_log" 2>&1
+        run_agent "$prompt" > "$full_log" 2>&1
         agent_code=$?
         set -e
+        if [ ! -f "$verdict" ] && [ "$agent_code" = 0 ] && [ -n "$agent_sid" ]; then
+          echo "agent exit=0 却没写出裁决文件 $verdict：同一会话 $agent_sid 续催一次" >&2
+          set +e
+          run_agent "你还没有把裁决写到 $verdict（脚本在等这个文件）。如果还有后台任务没收尾，就在这个回合里等它们收完再写 —— 本模式是一次性 -p：结束回合就退出，完成通知不会唤醒你。写完裁决 JSON 再结束。" >> "$full_log" 2>&1
+          retry_code=$?
+          set -e
+          echo "续催 agent exit=$retry_code（输出已并入 artifacts/agent.log）"
+        fi
         head -c "$log_cap" "$full_log" > "$log_file"
         if [ "$(wc -c < "$full_log")" -gt "$log_cap" ]; then
           printf '\n[agent.log 超过 4MiB 已截断，只保留头部；完整 stdout 见任务日志]\n' >> "$log_file"
