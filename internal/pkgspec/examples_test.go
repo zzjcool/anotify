@@ -456,7 +456,7 @@ func TestIssueFixRecordHandsOffToMergeAndMergeSyncsBaseBeforeMerging(t *testing.
 	}
 	for _, want := range []string{
 		`merge --no-edit "origin/$base_branch"`,
-		`$agent $agent_args "$prompt"`,
+		`run_agent "$prompt"`,
 		"if ! resolve_with_agent; then",
 		"git checkout --theirs",
 		"git checkout --ours",

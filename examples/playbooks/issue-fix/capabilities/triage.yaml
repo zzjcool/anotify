@@ -104,6 +104,8 @@ spec:
         格式（严格）：
         {\"valid\": true 或 false, \"covered\": true 或 false, \"pr\": \"覆盖它的 PR 号（covered=true 时必有）\", \"reason\": \"一句话理由\", \"area\": \"主模块名\", \"areas\": \"逗号分隔的全部模块\", \"touchesShared\": true 或 false, \"scope\": \"single 或 split\", \"split\": [{\"key\": \"a\", \"title\": \"一句话标题\", \"files\": [\"a.html\"], \"why\": \"为什么独立\"}]}
 
+        先把裁决文件写出来再结束回合；不要结束回合等后台/异步任务（-p 模式进程会直接退出，完成通知不会唤醒你）。
+
         不要修改仓库、不要开 PR。写不出裁决就说明原因并结束。"
 
 
@@ -116,6 +118,18 @@ spec:
         log_file="$art_dir/agent.log"
         exit_file="$art_dir/agent.exit"
         rm -f "$verdict" "$exit_file"
+        agent_sid=""
+        case "$(basename "$agent")" in
+          pi) agent_sid="anotify-triage-$issue-$$" ;;
+        esac
+        if [ -n "$agent_sid" ]; then echo "agent 会话 id=$agent_sid（缺裁决会在同一会话里续催）"; fi
+        run_agent() {
+          if [ -n "$agent_sid" ]; then
+            $agent $agent_args --session-id "$agent_sid" "$1"
+          else
+            $agent $agent_args "$1"
+          fi
+        }
 
         emit_event() {
           _id="$1"; _target="$2"; shift 2
@@ -203,10 +217,16 @@ spec:
         cd "$wt"
 
         set +e
-        ( $agent $agent_args "$prompt" 2>&1; echo $? > "$exit_file" ) | tee "$log_file"
+        ( run_agent "$prompt" 2>&1; echo $? > "$exit_file" ) | tee "$log_file"
         set -e
         agent_code=$(cat "$exit_file" 2>/dev/null || echo 1)
         echo "agent exit=$agent_code（同时落 artifacts/agent.log，实时输出见本任务 stdout）"
+        if [ ! -f "$verdict" ] && [ "$agent_code" = 0 ] && [ -n "$agent_sid" ]; then
+          echo "agent exit=0 却没写出裁决文件 $verdict：同一会话 $agent_sid 续催一次" >&2
+          set +e
+          ( run_agent "你还没有把裁决写到 $verdict（脚本在等这个文件）。如果还有后台任务没收尾，就在这个回合里等它们收完再写 —— 本模式是一次性 -p：结束回合就退出，完成通知不会唤醒你。写完裁决 JSON 再结束。" 2>&1 ) | tee -a "$log_file"
+          set -e
+        fi
         log_cap=$((4*1024*1024))
         if [ "$(wc -c < "$log_file")" -gt "$log_cap" ]; then
           tail -c "$log_cap" "$log_file" > "$log_file.tmp" && mv "$log_file.tmp" "$log_file"

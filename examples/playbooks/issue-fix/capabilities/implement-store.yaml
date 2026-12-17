@@ -302,6 +302,8 @@ spec:
         格式（严格）：
         {\"ok\": true 或 false, \"pr\": \"PR 链接或空\", \"branch\": \"分支名\", \"reason\": \"一句话\"}
 
+        先把裁决文件写出来再结束回合；不要结束回合等后台/异步任务（-p 模式进程会直接退出，完成通知不会唤醒你）。
+
         "
 
         emit_event() {
@@ -345,6 +347,12 @@ spec:
         set -e
         agent_code=$(cat "$exit_file" 2>/dev/null || echo 1)
         echo "agent exit=$agent_code（同时落 artifacts/agent.log，实时输出见本任务 stdout）"
+        if [ ! -f "$verdict" ] && [ "$agent_code" = 0 ] && [ -n "$agent_sid" ]; then
+          echo "agent exit=0 却没写出裁决文件 $verdict：同一会话 $agent_sid 续催一次" >&2
+          set +e
+          ( run_agent "你还没有把裁决写到 $verdict（脚本在等这个文件）。如果还有后台任务没收尾，就在这个回合里等它们收完再写 —— 本模式是一次性 -p：结束回合就退出，完成通知不会唤醒你。写完裁决 JSON 再结束。" 2>&1 ) | tee -a "$log_file"
+          set -e
+        fi
         log_cap=$((4*1024*1024))
         if [ "$(wc -c < "$log_file")" -gt "$log_cap" ]; then
           tail -c "$log_cap" "$log_file" > "$log_file.tmp" && mv "$log_file.tmp" "$log_file"
