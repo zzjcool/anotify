@@ -1290,26 +1290,6 @@
       }
     }
 
-    /* 深链 `?namespace=prod` 要写进持久化 scope（其他页面跟随），但**校验过才写**：
-     * 值必须是 /v1/namespaces 里真实存在的那一个 —— 手改 URL 打个脏值不该把全站
-     * 的范围带歪。全部模式一个字节都不落盘（`*` 不是命名空间名，D1/D5）。
-     * 校验失败也不拦页面：数据显示只在 URL 说的那个 ns 上。 */
-    async function adoptDeepLinkNamespace() {
-      if (ALL) return;
-      try {
-        if (!(await window.Anotify.loadMe())) return;
-        const j = await window.Anotify.api("/v1/namespaces").catch(() => null);
-        if (!j || !Array.isArray(j.items)) return;
-        const known = j.items.some(
-          (it) => it && it.metadata && it.metadata.name === NS,
-        );
-        if (known) window.Anotify.saveScope({ namespace: NS });
-      } catch {
-        /* 脏值不落盘：内存里的 scope 无所谓，localStorage 不能被污染 */
-      }
-    }
-    adoptDeepLinkNamespace().catch(() => {});
-
     /* #715：本机没有「我已保存」的确认位 → 首屏指回去重新生成（旧码会立即失效）。 */
     function showRecoveryNudge(me) {
       const box = document.getElementById("recovery-lost");

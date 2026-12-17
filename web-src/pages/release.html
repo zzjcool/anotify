@@ -13,6 +13,8 @@
   .rd-objects { display: grid; gap: 8px; margin-top: 12px; }
   .rd-object { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .rd-check { border: 1px solid var(--line); border-radius: var(--r-md); padding: 12px; }
+  .rd-details > summary { cursor: pointer; }
+  .rd-details[open] > summary { margin-bottom: 8px; }
   .rd-code {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
@@ -124,10 +126,6 @@
     const path = suffix => nsPath("playbooks", name) + (suffix || "");
     const scoped = (page, key, value) => page + ".html?namespace=" + encodeURIComponent(getScope().namespace) +
       (key ? "&" + key + "=" + encodeURIComponent(value) : "");
-    function shortDigest(digest) {
-      const text = String(digest || "");
-      return (text.startsWith("sha256:") ? text.slice("sha256:".length) : text).slice(0, 12);
-    }
     const fmtText = (value) => Anotify.fmt.text(value, "absolute"); // title 属性只能收字符串
     function stampHint(tag, cls, key, value) {
       const parts = t(key).split("{at}");
@@ -153,24 +151,28 @@
       add("release", el("span", "mono", detail.release));
       installedVersionNode = el("span", "mono", "—");
       add("installed-version", installedVersionNode);
-      const digest = el("span", "mono", t("release.params_full") + " " + shortDigest(group.valuesDigest));
-      digest.title = group.valuesDigest;
+      const params = el("span", null, t("release.params_full"));
+      params.title = group.valuesDigest;
       const copy = el("button", "copy-btn", t("release.copy_digest"));
       copy.type = "button";
       copy.id = "rd-copy-digest";
+      copy.title = group.valuesDigest;
       copy.addEventListener("click", () => copyText(copy, () => group.valuesDigest));
       const paramRow = el("span", "rd-object");
-      paramRow.append(digest, copy);
+      paramRow.append(params, copy);
       add("params", paramRow);
       add("installed", stampHint("span", null, "release.installed_at", group.installedAt));
-      const installId = el("span", "mono field-hint", group.lastInstallId || "—");
-      if (group.lastInstallId) installId.title = group.lastInstallId;
-      const copyInstall = el("button", "copy-btn", t("release.copy_install_id"));
-      copyInstall.type = "button";
-      copyInstall.id = "rd-copy-install";
-      copyInstall.addEventListener("click", () => copyText(copyInstall, () => group.lastInstallId || ""));
       const installRow = el("span", "rd-object");
-      installRow.append(installId, copyInstall);
+      if (group.lastInstallId) {
+        const copyInstall = el("button", "copy-btn", t("release.copy_install_id"));
+        copyInstall.type = "button";
+        copyInstall.id = "rd-copy-install";
+        copyInstall.title = group.lastInstallId;
+        copyInstall.addEventListener("click", () => copyText(copyInstall, () => group.lastInstallId || ""));
+        installRow.append(copyInstall);
+      } else {
+        installRow.append(el("span", "field-hint", "—"));
+      }
       add("install", installRow);
     }
     function objectRow(kind, object) {
@@ -183,10 +185,9 @@
         : scoped("capabilities", "name", object.name);
       row.append(link);
       if (kind === "capability") {
-        row.append(el("span", "badge badge-neutral", "v" + object.version));
-        const digest = el("span", "mono field-hint", shortDigest(object.digest));
-        digest.title = object.digest;
-        row.append(digest);
+        const version = el("span", "badge badge-neutral", "v" + object.version);
+        if (object.digest) version.title = object.digest;
+        row.append(version);
       } else {
         row.append(el("span", "badge badge-neutral", object.kind));
       }
@@ -259,11 +260,19 @@
       host.replaceChildren();
       const grid = el("div", "rd-stack");
       const pb = rcpt.playbook || {};
+      const countObjects = side => (Array.isArray(side.capabilities) ? side.capabilities.length : 0) +
+        (Array.isArray(side.sources) ? side.sources.length : 0);
+      const upgraded = Array.isArray(rcpt.upgraded) ? rcpt.upgraded : [];
+      grid.append(el("p", "field-hint", t("release.receipt_summary", {
+        created: String(countObjects(rcpt.created || {})),
+        reused: String(countObjects(rcpt.skipped || {})),
+        upgraded: String(upgraded.length),
+      })));
       const versionBox = el("div", "rd-check");
       versionBox.dataset.receiptAxis = "playbook";
       versionBox.append(el("h4", "field-label", t("release.receipt_playbook")));
       const versionLine = el("p", "mono field-hint", pb.name ? pb.name + "@v" + (pb.version == null ? "?" : pb.version) : "—");
-      if (pb.filesDigest) versionLine.append(" · " + shortDigest(pb.filesDigest));
+      if (pb.filesDigest) versionLine.title = pb.filesDigest;
       versionBox.append(versionLine);
       grid.append(versionBox);
       for (const axis of ["created", "skipped"]) {
@@ -276,11 +285,24 @@
         }
         grid.append(box);
       }
-      const upgraded = el("div", "rd-check");
-      upgraded.dataset.receiptAxis = "upgraded";
-      upgraded.append(el("h4", "field-label", t("pb.v4.upgraded")),
-        el("p", "field-hint", Array.isArray(rcpt.upgraded) && rcpt.upgraded.length ? JSON.stringify(rcpt.upgraded) : t("pb.v4.none")));
-      grid.append(upgraded);
+      const upgradedBox = el("div", "rd-check");
+      upgradedBox.dataset.receiptAxis = "upgraded";
+      upgradedBox.append(el("h4", "field-label", t("pb.v4.upgraded")));
+      if (!upgraded.length) {
+        upgradedBox.append(el("p", "field-hint", t("pb.v4.none")));
+      } else {
+        for (const entry of upgraded) {
+          const label = entry && entry.capability
+            ? entry.capability + " · v" + entry.from + " → v" + entry.to
+            : String(entry);
+          upgradedBox.append(el("p", "field-hint", label));
+        }
+        const details = el("details", "rd-details");
+        details.append(el("summary", null, t("release.receipt_details")),
+          el("pre", "code-body mono rd-code", JSON.stringify(upgraded, null, 2)));
+        upgradedBox.append(details);
+      }
+      grid.append(upgradedBox);
       const deps = el("div", "rd-check");
       deps.dataset.receiptAxis = "dependencies";
       deps.append(el("h4", "field-label", t("release.dependencies")));
@@ -428,7 +450,7 @@
           { method: "DELETE" }));
         if (!done) { $("rd-uninstall").disabled = false; return; }
         await load();
-        if (!restorable) { toast(t("release.uninstalled_done", { release })); return; }
+        if (!restorable) { toast(t("release.uninstalled_no_record", { release })); return; }
         undoBar({
           message: t("release.uninstalled_done", { release }),
           onUndo: () => undoUninstall(digest),
@@ -567,10 +589,11 @@
         $("rd-back").href = scoped("playbook", "id", name);
         detail = await api(path("/releases/" + encodeURIComponent(release) + "?include=uninstalled"));
         if (!detail || !Array.isArray(detail.groups) || !detail.groups.length) throw new Error(t("release.invalid_detail"));
+        const uninstalledView = detail.objectsGone === true;
         $("rd-name").textContent = detail.playbook.name + " · " + detail.release;
         $("rd-identity").textContent = getScope().namespace + " / " + detail.playbook.name + "@v" +
-          detail.playbook.version + " · " + t("release.current_badge") + " · " + t("release.release_word") + " " + detail.release;
-        const uninstalledView = detail.objectsGone === true;
+          detail.playbook.version + " · " + t(uninstalledView ? "release.uninstalled" : "release.current_badge") + " · " +
+          t("release.release_word") + " " + detail.release;
         badge(uninstalledView ? t("release.uninstalled") : t("pb.v4.release_active"), uninstalledView ? "badge-warn" : "badge-success");
         $("rd-uninstall").hidden = uninstalledView;
         $("rd-upgrade").hidden = uninstalledView;

@@ -11,6 +11,7 @@ common:
   server_error: 'server error HTTP {code}'
   request_rejected: 'request rejected HTTP {code}'
   request_failed: 'request failed'
+  invalid_json: 'Not valid JSON: {msg}'
   truncated: Showing the first {n} only; the total is larger
   aux_failed: 'Couldn''t load ({reason})'
   save_failed_fields: 'Couldn''t save: {n} fields need attention'
@@ -31,6 +32,7 @@ common:
       server: Server error
       offline: Cannot reach the server
       failed: Request failed
+      local: Invalid input
     hint:
       unauthorized: The session is gone. Sign in again and you come back to this page.
       forbidden: This is permissions, not a bug. Ask the namespace owner for resources inside a namespace, or the admin for hub-wide settings.
@@ -43,6 +45,7 @@ common:
       server: Not caused by what you did. Retry in a few seconds; if it keeps failing, send the details to your admin.
       offline: Check the network, or whether the server process is running, then retry.
       failed: Try again later; if it keeps failing, send the details to your admin.
+      local: Check the input and try again.
     go_login: Sign in
     back_to_list: Back to list
     reload: Reload
@@ -347,15 +350,17 @@ scope:
   new_ns_create: "Create"
   new_ns_taken: "A namespace named {name} already exists."
   new_ns_created: "Namespace {name} created"
-  deployment_wide: "Deployment-wide"
+  deployment_wide: "Global"
   all_namespaces: "All namespaces"
   all_sub: "Summed over every namespace"
-  deployment_scope: "Deployment-wide"
-  no_namespace_here: "This page isn't scoped to a namespace"
+  deployment_scope: "Global"
+  no_namespace_here: "This page does not change when you switch namespaces"
+  deep_link_notice: "This page is showing namespace {ns} (your site-wide scope is unchanged)"
+  back_all: "Back to all"
   healed: "The namespace you were in was deleted; switched to {ns}"
   shared_note: "Namespaces in this deployment are shared by all members"
   sync_deferred: "Another tab switched namespace. This page has unsaved changes — save or discard them, then reload to sync."
-  deployment_wide_hint: "This page is the same across the whole deployment — it does not change with the namespace"
+  deployment_wide_hint: "This page does not change when you switch namespaces"
 graph:
   zoom_in: Zoom in
   replay: Replay the animation
@@ -1203,7 +1208,7 @@ admin:
     load_messages: Failed to load events
     load_sessions: Failed to load sessions
     network: Network error
-  scopeChip: 'Deployment'
+  scopeChip: 'Global'
   usersEmptySub: 'No users have signed up yet'
   messagesEmptySub: 'Events from your sources appear here, newest first'
   sessionsEmptySub: 'No active login sessions'
@@ -1308,7 +1313,7 @@ caps:
     none: 'The server returned no conditions'
     title: 'Can it run'
     hint:
-      Deployed: 'At least one node holds this version'
+      Deployed: 'At least one node holds the current version (other nodes may be behind)'
       DownstreamResolved: 'Every downstream capability it sends to resolves'
       Implemented: 'Script uploaded and an entrypoint is declared'
       NodesAvailable: 'At least one node declares it'
@@ -1342,6 +1347,8 @@ caps:
     banner_body: 'Sources and upstream capabilities that reference it by bare name always resolve to the newest version: their new tasks keep waiting until this version is deployed.'
     banner_deploy: 'Deploy v{v}'
     pick_nodes: 'Pick nodes…'
+    stale_body: 'The current version is live on at least one online node; nodes behind still run the old version. Updating them leaves up-to-date nodes untouched.'
+    update_failed_body: 'The nodes behind have not been updated to the current version yet. Try again.'
   save:
     and_deploy: 'Save and deploy to {n} node(s)'
     only: "Save only (don't deploy)"
@@ -1496,6 +1503,9 @@ caps:
     missing: 'not deployed'
     stale: 'Out of date'
     title: 'State on nodes'
+    rollout: '{updated}/{total} online nodes updated'
+    rollout_behind: ', {n} behind'
+    update_stale: 'Update outdated nodes'
   observed:
     emits: 'Emits'
     empty: 'No retained history (observed is empty after cleanup; no timestamps are invented)'
@@ -1582,6 +1592,7 @@ caps:
     saved: 'Saved capability {name}'
   verdict:
     ready: 'Can run: all four conditions are met'
+    ready_behind: 'Can run: {updated}/{total} online nodes updated, {n} behind'
     blocked: "Can't run yet: {cond} is not met ({reason})"
     disabled: 'Conditions are met, but it is disabled: no tasks will be created'
     unknown: 'The server returned no conditions, so it cannot be judged yet'
@@ -1874,7 +1885,8 @@ nodes:
     context: 'Namespace context of the effective values'
     effective_vars: 'Effective vars (local override > node default, source per key)'
     machine_vars: 'vars in effect on this node (namespace defaults excluded)'
-    vars_table_title: "Variables at a glance (value / source / who needs it)"
+    vars_table_title: "Variables in the current namespace (value / source / who needs it)"
+    vars_ns: "{ns}: variables in the current namespace (value / source / who needs it)"
     vars_truncated_basis: "Required/optional is judged on the first {n} capabilities only; any beyond that are not counted"
     vars_col_name: "Name"
     vars_col_value: "Value"
@@ -1916,7 +1928,7 @@ nodes:
     vars_locked_local: "The machine snapshot (anode.yaml) comes from the node itself; the hub cannot change it."
     vars_shadowed: "The effective value comes from {source}; a namespace default will not change it."
     vars_other_layer: "The effective value comes from {source}; editing adds a node default instead of changing that layer."
-    vars_no_context: "No namespace context: pick a namespace to evaluate capability requirements and gaps."
+    vars_no_context: "No namespace context: pick a namespace in the sidebar to evaluate capability requirements and gaps."
     vars_missing_summary: "{n} required variables have no effective value."
     vars_name_hint: "Name: start with a letter or underscore, then letters / digits / underscores; the server requires an uppercase first letter and at most 64 characters."
     source: "Source"
@@ -1981,7 +1993,7 @@ nodes:
     back: "Back to Nodes"
     tasks: 'Recent tasks in the current namespace'
     tasks_all: 'Show all {n}'
-    artifacts: "Reported capability deployments"
+    artifacts: "Capability deployments in the current namespace"
     deployments_ns: "{ns}: deployments reported by this node"
     tasks_ns: "{ns}: tasks that ran on this node"
     batch_hint: "Edit configurations individually. The batch API is atomic per node and permits partial success."
@@ -2642,6 +2654,12 @@ pb:
     yaml_empty: "This installation has no objects to show"
     yaml_load_failed: "Failed to load YAML"
     raw_missing: 'Raw playbook files missing (playbook.yaml required); a summary cannot be saved as a template.'
+    file_map_invalid: "The file map must be a JSON object mapping paths to raw text."
+    file_map_values: "Every file value in the map must be a string."
+    playbook_yaml_required: "The file map is missing playbook.yaml."
+    playbook_yaml_empty: "playbook.yaml must not be empty."
+    import_file_missing: "Choose a complete file-map JSON file to import."
+    import_file_read_failed: "Could not read the selected file; choose it again and retry."
     missing_id: "Missing playbook slug."
     invalid_path: "Invalid or duplicate file path; use a relative playbook path."
     entry_required: "playbook.yaml is the required entry and cannot be removed."
@@ -3026,9 +3044,9 @@ release:
   back: Back to playbook
   loading: Loading…
   release_word: installation
-  params_full: Params
-  copy_digest: Copy full params
-  copy_install_id: Copy install ID
+  params_full: Parameter summary
+  copy_digest: Copy parameter summary
+  copy_install_id: Copy installation ID
   installed_at: Last installed
   current_badge: "Current"
   installed_version: "Installed version v{n}"
@@ -3040,25 +3058,28 @@ release:
   no_objects: This installation has not installed any objects yet.
   receipt: Latest install receipt
   no_receipt: No install receipt to show.
+  receipt_summary: "This install: {created} new objects · {reused} reused · {upgraded} upgraded"
+  receipt_details: "Details (raw data)"
   dependencies: Dependencies
   no_dependencies: No external dependencies.
-  group_current: 'Param set {n}'
-  attempts: 'installed {n} times'
+  group_current: 'Parameter set {n}'
+  attempts: 'Installed {n} times'
   yaml_title: Installation YAML
   yaml_empty: This installation has no objects to export.
   yaml_failed: Export failed
   as_current: Current
   as_installed: At install
-  as_no_snapshot: This install kept no snapshot, so only the version in effect now can be shown.
+  as_no_snapshot: This install kept no installation record, so only the version in effect now can be shown.
   as_current_gone: "The installation is uninstalled, so there is no version in effect to show."
   uninstall: Uninstall this installation
-  uninstall_confirm: 'Uninstall “{release}”: delete the capabilities and sources it installed; receipts are kept.'
+  uninstall_confirm: 'Uninstall “{release}”: delete the capabilities and sources it installed; the installation receipt is kept.'
   uninstalled_done: 'Uninstalled “{release}”'
-  undo_restored: 'Restored “{release}” from its snapshot'
+  uninstalled_no_record: 'Uninstalled “{release}”; there is no installation record to restore from.'
+  undo_restored: 'Restored “{release}” from its installation record'
   undo_restore_failed: 'Restore failed: {msg}'
   uninstalled: Uninstalled
-  uninstalled_notice: "This installation was uninstalled at {at}; its objects are gone, and what follows is the snapshot taken at install time."
-  objects_gone: 'Objects are gone (this installation was uninstalled at {at}). The “At install” view of YAML exports the snapshot from that time.'
+  uninstalled_notice: "This installation was uninstalled at {at}; its objects are gone, and what follows is its installation record."
+  objects_gone: 'Objects are gone (this installation was uninstalled at {at}). The “At install” view of YAML exports the installation record from that time.'
   gone_title: This installation does not exist
   gone_hint: 'It was never installed, or its playbook has been deleted.'
   gone_back: Back to playbook
@@ -3067,19 +3088,18 @@ release:
   missing_back: Back to playbooks
   missing_target: The link is missing the playbook or installation name.
   invalid_detail: The server did not return a valid installation detail.
-  restore: Restore from snapshot
-  restore_confirm_title: Restore this installation from its snapshot
-  restore_confirm_body: "Rebuild these capabilities from the snapshot: {caps}. Sources involved: {sources}."
-  restore_confirm_note: "Sources are rebuilt too: they are re-rendered from the snapshot package version and the values of this install, and the restore is rejected (409) only when that is not possible."
-  restore_confirm_ok: Restore from snapshot
+  restore: Restore from installation record
+  restore_confirm_title: Restore this installation from its installation record
+  restore_confirm_body: "Rebuild these capabilities from the installation record: {caps}. Sources involved: {sources}."
+  restore_confirm_note: "Sources are rebuilt too: they are re-rendered from the package version in the installation record and the values of this install, and the restore is rejected (409) only when that is not possible."
+  restore_confirm_ok: Restore from installation record
   restore_list_sep: ", "
   restore_more: "…and {n} in total"
-  restore_no_snapshot: This install left no snapshot, so it cannot be restored from one.
+  restore_no_snapshot: This install left no installation record, so it cannot be restored.
   restore_already_installed: This installation is still in effect, so no restore is needed.
-  restore_pinned_gone: A capability version from the snapshot has been deleted, so the restore cannot proceed.
-  restore_pin_missing_source: This source cannot be rebuilt from the snapshot package version; create the source first, then restore.
-  restore_conflict: A capability with the same name and version already exists with different content, so the restore cannot proceed.
-
+  restore_pinned_gone: A capability version from the installation record has been deleted, so the restore cannot proceed.
+  restore_pin_missing_source: This source cannot be rebuilt from the package version in the installation record; create the source first, then restore.
+  restore_conflict: A capability with the same name and version already exists but its content differs from the installation record, so the restore cannot proceed.
 site:
   notfound:
     title: This page doesn't exist

@@ -11,6 +11,7 @@ common:
   server_error: 'サーバーエラー HTTP {code}'
   request_rejected: 'リクエスト拒否 HTTP {code}'
   request_failed: 'リクエスト失敗'
+  invalid_json: '正しい JSON ではありません：{msg}'
   truncated: 先頭 {n} 件のみ表示しています（実際の件数はもっと多い）
   aux_failed: '取得できませんでした（{reason}）'
   save_failed_fields: '保存できませんでした：{n} か所の修正が必要です'
@@ -31,6 +32,7 @@ common:
       server: サーバーエラー
       offline: サーバーに接続できません
       failed: リクエストに失敗しました
+      local: 入力に誤りがあります
     hint:
       unauthorized: セッションが切れました。再度ログインするとこのページに戻ります。
       forbidden: 権限の問題で、故障ではありません。名前空間内のリソースは名前空間の所有者へ、このハブの設定は管理者へお問い合わせください。
@@ -43,6 +45,7 @@ common:
       server: 操作の問題ではありません。数秒後に再試行し、直らない場合は詳細を管理者へ送ってください。
       offline: ネットワークかサーバープロセスを確認してから再試行してください。
       failed: 後でもう一度お試しください。直らない場合は詳細を管理者へ送ってください。
+      local: 入力内容を確認してからやり直してください。
     go_login: ログインへ
     back_to_list: 一覧へ戻る
     reload: 再読み込み
@@ -347,15 +350,17 @@ scope:
   new_ns_create: "作成"
   new_ns_taken: "{name} というネームスペースは既にあります。"
   new_ns_created: "ネームスペース {name} を作成しました"
-  deployment_wide: "デプロイ全体で共通"
+  deployment_wide: "グローバル"
   all_namespaces: "すべてのネームスペース"
   all_sub: "すべてのネームスペースの合計"
-  deployment_scope: "デプロイ全体"
-  no_namespace_here: "このページは名前空間に分かれていません"
+  deployment_scope: "グローバル"
+  no_namespace_here: "このページはネームスペースを切り替えても変わりません"
+  deep_link_notice: "このページはネームスペース {ns} を表示中です（サイト全体の範囲は変わっていません）"
+  back_all: "すべてに戻る"
   healed: "以前の名前空間は削除されたため、{ns} に切り替えました"
   shared_note: "このデプロイのネームスペースは全メンバーで共有されます"
   sync_deferred: "別のタブでネームスペースが切り替わりました。このページには未保存の変更があります。保存するか破棄してから再読み込みすると同期されます"
-  deployment_wide_hint: "このページはデプロイ全体で共通で、名前空間の切り替えでは変わりません"
+  deployment_wide_hint: "このページはネームスペースを切り替えても変わりません"
 graph:
   zoom_in: 拡大
   replay: アニメーションを再生し直す
@@ -1203,7 +1208,7 @@ admin:
     load_messages: イベントの読み込みに失敗
     load_sessions: セッションの読み込みに失敗
     network: ネットワークエラー
-  scopeChip: 'デプロイ全体'
+  scopeChip: 'グローバル'
   usersEmptySub: 'まだユーザーは登録されていません'
   messagesEmptySub: 'ソースが受け取ったイベントがここに並びます'
   sessionsEmptySub: 'アクティブなログインセッションはありません'
@@ -1308,7 +1313,7 @@ caps:
     none: 'サーバーが条件を返していません'
     title: '実行できるか'
     hint:
-      Deployed: '少なくとも 1 台のノードがこの版を保持'
+      Deployed: '少なくとも 1 台のノードが現行バージョンを保持（他のノードは遅れている場合があります）'
       DownstreamResolved: '送出先の下流能力がすべて解決できる'
       Implemented: 'スクリプトが登録され、実行入口も定義済み'
       NodesAvailable: '少なくとも 1 台のノードが実行できると宣言'
@@ -1342,6 +1347,8 @@ caps:
     banner_body: '裸の名前で参照しているソースと上流の能力は常に最新バージョンを解決します：このバージョンがデプロイされるまで、それらの新しいタスクは待ち続けます。'
     banner_deploy: 'v{v} をデプロイ'
     pick_nodes: 'ノードを選ぶ…'
+    stale_body: '現行バージョンは少なくとも 1 台のオンラインノードで有効です。遅れているノードは古いバージョンのままです。更新しても更新済みのノードには影響しません。'
+    update_failed_body: '遅れているノードはまだ現行バージョンに更新されていません。再試行してください。'
   save:
     and_deploy: '保存して {n} 台のノードにデプロイ'
     only: '保存のみ（デプロイしない）'
@@ -1496,6 +1503,9 @@ caps:
     missing: '未配備'
     stale: 'バージョンが古い'
     title: 'ノード上の状態'
+    rollout: 'オンラインノード {updated}/{total} 台が更新済み'
+    rollout_behind: '、{n} 台が遅れています'
+    update_stale: '遅れているノードを更新'
   observed:
     emits: '送出記録'
     empty: '保持された履歴はありません（整理後は observed が空です。日時は推測しません）'
@@ -1582,6 +1592,7 @@ caps:
     saved: '能力 {name} を保存しました'
   verdict:
     ready: '実行できます：4 つの条件がすべて満たされています'
+    ready_behind: '実行可能：オンラインノード {updated}/{total} 台が更新済み、{n} 台が遅れています'
     blocked: 'まだ実行できません：{cond} が未達（{reason}）'
     disabled: '条件は満たされていますが無効です：タスクは作られません'
     unknown: 'サーバーが条件を返していないため、まだ判断できません'
@@ -1874,7 +1885,8 @@ nodes:
     context: '有効値の名前空間コンテキスト'
     effective_vars: '有効な vars（本機の上書き > ノード既定、キーごとに出所）'
     machine_vars: 'このノードで実際に有効な vars（名前空間の既定を除く）'
-    vars_table_title: "変数の一覧（値 / 出所 / 必要とする能力）"
+    vars_table_title: "現在の名前空間の変数一覧（値 / 出所 / 必要とする能力）"
+    vars_ns: "{ns}：現在の名前空間の変数一覧（値 / 出所 / 必要とする能力）"
     vars_truncated_basis: "必須判定は先頭 {n} 件の能力のみに基づきます（それ以降は未計上）"
     vars_col_name: "名前"
     vars_col_value: "値"
@@ -1916,7 +1928,7 @@ nodes:
     vars_locked_local: "マシンのスナップショット（anode.yaml）はノード自身が提供するため、ハブからは変更できません。"
     vars_shadowed: "現在の有効値は {source} 由来です。名前空間の既定値を書いても変わりません。"
     vars_other_layer: "現在の有効値は {source} 由来です。編集するとこのノードの既定値を追加します（その層を書き換えるのではありません）。"
-    vars_no_context: "名前空間のコンテキストがありません。能力の要求と欠落を判定するには名前空間を選んでください。"
+    vars_no_context: "名前空間のコンテキストがありません。サイドバーで名前空間を選ぶと、能力の要求と欠落を判定できます。"
     vars_missing_summary: "{n} 個の必須変数に有効値がありません。"
     vars_name_hint: "名前: 英字または下線で開始し、英字 / 数字 / 下線のみ。サーバーは大文字開始・64 文字以内を要求します。"
     source: "出所"
@@ -1981,7 +1993,7 @@ nodes:
     back: "ノード一覧へ"
     tasks: '現在の名前空間の最近のタスク'
     tasks_all: '{n} 件をすべて表示'
-    artifacts: "能力デプロイの実際の状態"
+    artifacts: "現在の名前空間の能力デプロイ"
     deployments_ns: "{ns}：このノードが報告したデプロイ"
     tasks_ns: "{ns}：このノードで実行されたタスク"
     batch_hint: "設定は各ノードで編集できます。バッチ API はノード単位で原子的で、部分成功を許します。"
@@ -2642,6 +2654,12 @@ pb:
     yaml_empty: "このインストールに表示できるオブジェクトはありません"
     yaml_load_failed: "YAML の読み込みに失敗しました"
     raw_missing: '元のプレイブックファイル（playbook.yaml を含む）がありません。要約をテンプレートとして保存できません。'
+    file_map_invalid: "完全なファイルセットはパスから原文への JSON オブジェクトである必要があります。"
+    file_map_values: "ファイルセット内の各ファイル内容は文字列である必要があります。"
+    playbook_yaml_required: "ファイルセットに playbook.yaml がありません。"
+    playbook_yaml_empty: "playbook.yaml は空にできません。"
+    import_file_missing: "インポートする完全なファイルセットの JSON ファイルを選択してください。"
+    import_file_read_failed: "選択したファイルを読み込めませんでした。もう一度選択してください。"
     missing_id: "プレイブック slug がありません。"
     invalid_path: "無効または重複したパス。プレイブック内の相対パスを使用してください。"
     entry_required: "playbook.yaml は必須入口で削除できません。"
@@ -3026,8 +3044,8 @@ release:
   back: プレイブックに戻る
   loading: 読み込み中…
   release_word: インストール
-  params_full: パラメータ
-  copy_digest: パラメータ全文をコピー
+  params_full: パラメータの要約
+  copy_digest: 要約をコピー
   copy_install_id: インストール ID をコピー
   installed_at: 最終インストール
   current_badge: "現在"
@@ -3040,6 +3058,8 @@ release:
   no_objects: このインストールはまだオブジェクトを作成していません。
   receipt: 最新のインストール受領書
   no_receipt: 表示できるインストール受領書がありません。
+  receipt_summary: "今回のインストール：新規 {created} 件 · 再利用 {reused} 件 · アップグレード {upgraded} 件"
+  receipt_details: "詳細（生データ）"
   dependencies: 依存関係
   no_dependencies: 外部依存はありません。
   group_current: 'パラメータセット {n}'
@@ -3049,16 +3069,17 @@ release:
   yaml_failed: エクスポートに失敗しました
   as_current: 現在有効
   as_installed: インストール時
-  as_no_snapshot: このインストールにはスナップショットが残っていないため、現在有効なバージョンのみ表示します。
+  as_no_snapshot: このインストールにはインストール記録が残っていないため、現在有効なバージョンのみ表示します。
   as_current_gone: "インストールはアンインストール済みのため、表示できる現在有効なバージョンはありません。"
   uninstall: このインストールを削除
-  uninstall_confirm: 'インストール「{release}」を削除します：作成したケイパビリティとソースを削除し、結果は保持します。'
+  uninstall_confirm: 'インストール「{release}」を削除します：作成したケイパビリティとソースを削除し、受領書は保持します。'
   uninstalled_done: '「{release}」をアンインストールしました'
-  undo_restored: 'スナップショットから「{release}」を復元しました'
+  uninstalled_no_record: '「{release}」をアンインストールしました。復元できるインストール記録はありません。'
+  undo_restored: 'インストール記録から「{release}」を復元しました'
   undo_restore_failed: '復元できませんでした：{msg}'
   uninstalled: 削除済み
-  uninstalled_notice: "このインストールは {at} にアンインストールされ、オブジェクトは削除されました。以下はインストール時点のスナップショットです。"
-  objects_gone: "オブジェクトは削除されました（インストールは {at} にアンインストール済み）。YAML の「インストール時」で当時のスナップショットを書き出せます。"
+  uninstalled_notice: "このインストールは {at} にアンインストールされ、オブジェクトは削除されました。以下はインストール記録です。"
+  objects_gone: "オブジェクトは削除されました（インストールは {at} にアンインストール済み）。YAML の「インストール時」で当時のインストール記録を書き出せます。"
   gone_title: このインストールは存在しません
   gone_hint: '一度もインストールされていないか、所属するプレイブックが削除されています。'
   gone_back: プレイブックに戻る
@@ -3067,19 +3088,18 @@ release:
   missing_back: プレイブック一覧に戻る
   missing_target: リンクにプレイブック名またはインストール名がありません。
   invalid_detail: サーバーが有効なインストール詳細を返しませんでした。
-  restore: スナップショットから復元
-  restore_confirm_title: スナップショットからこのインストールを復元
-  restore_confirm_body: "スナップショットから次のケイパビリティを作り直します：{caps}。関与するソースは {sources} 件です。"
-  restore_confirm_note: "ソースも作り直します：スナップショットのパッケージバージョンと今回のインストール時の値から再描画し、作り直せない場合にのみ拒否されます（409）。"
-  restore_confirm_ok: スナップショットから復元
+  restore: インストール記録から復元
+  restore_confirm_title: インストール記録からこのインストールを復元
+  restore_confirm_body: "インストール記録から次のケイパビリティを作り直します：{caps}。関与するソースは {sources} 件です。"
+  restore_confirm_note: "ソースも作り直します：インストール記録のパッケージバージョンと今回のインストール時の値から再描画し、作り直せない場合にのみ拒否されます（409）。"
+  restore_confirm_ok: インストール記録から復元
   restore_list_sep: 、
   restore_more: "…ほか計 {n} 件"
-  restore_no_snapshot: このインストールにはスナップショットが残っていないため、スナップショットから復元できません。
+  restore_no_snapshot: このインストールにはインストール記録が残っていないため、復元できません。
   restore_already_installed: このインストールはまだ有効なため、復元は不要です。
-  restore_pinned_gone: スナップショット内のケイパビリティのバージョンが削除済みのため、復元できません。
-  restore_pin_missing_source: スナップショット内のソースをパッケージのそのバージョンから作り直せません。先にこのソースを作成してから復元してください。
-  restore_conflict: 同じ名前・バージョンのケイパビリティが別の内容で存在するため、復元できません。
-
+  restore_pinned_gone: インストール記録内のケイパビリティのバージョンが削除済みのため、復元できません。
+  restore_pin_missing_source: インストール記録内のソースをパッケージのそのバージョンから作り直せません。先にこのソースを作成してから復元してください。
+  restore_conflict: 同じ名前・バージョンのケイパビリティがインストール記録と別の内容で存在するため、復元できません。
 site:
   notfound:
     title: このページは存在しません

@@ -2849,7 +2849,7 @@ test("#1058 事件行有 id 锚点、链路链接带来源，trace 返回按来�
 
 test("#1058 trace 页的返回目标按来源解析：events 带回行锚点，source 回源详情", async () => {
 	const fromEvents = await b2Page('trace', '?namespace=default&traceUID=trace_mock_t1&from=events&ev=evt_9');
-	assert.equal(fromEvents.get('trace-back').href, 'events.html#ev-evt_9', '从事件流进来就回事件流，并把刚看的那行拼成 hash');
+	assert.equal(fromEvents.get('trace-back').href, 'events.html?namespace=default#ev-evt_9', '从事件流进来就回事件流，并保留当前范围与刚看的那行 hash');
 	assert.equal(fromEvents.get('trace-back').textContent, '返回事件流');
 	const fromSource = await b2Page('trace', '?namespace=default&traceUID=trace_mock_t1&from=source&name=deploy-hook');
 	assert.equal(
@@ -2859,7 +2859,7 @@ test("#1058 trace 页的返回目标按来源解析：events 带回行锚点，s
 	);
 	assert.equal(fromSource.get('trace-back').textContent, '返回源详情');
 	const plain = await b2Page('trace', '?namespace=default&traceUID=trace_mock_t1');
-	assert.equal(plain.get('trace-back').href, 'events.html', '深链（没有来源）仍回事件流');
+	assert.equal(plain.get('trace-back').href, 'events.html?namespace=default', '深链（没有来源）仍回事件流并保留当前范围');
 });
 
 test("#969：页面不自带剪贴板 / toast 副本（剪贴板只有 A.copyText，提示只有 A.toast）", () => {
@@ -7855,12 +7855,12 @@ test('#1102 orphans 时间窗进 URL 且可恢复、任务链接带 from=orphans
   const fromOrphans = await b2Page('task', '?namespace=prod&id=tsk_mock_2&from=orphans');
   const orphanBack = b2Find(fromOrphans.get('msg-error'), n => n.getAttribute && n.getAttribute('data-notfound-action') === 'back')[0];
   assert.ok(orphanBack, '任务 404 仍给返回入口');
-  assert.equal(orphanBack.getAttribute('href'), 'orphans.html', '从阻塞任务页进来就回阻塞任务页，不是一律回事件流');
+  assert.equal(orphanBack.getAttribute('href'), 'orphans.html?namespace=prod', '从阻塞任务页进来就回阻塞任务页并保留当前范围，不是一律回事件流');
   assert.equal(orphanBack.textContent, '返回阻塞任务');
 
   const fromEvents = await b2Page('task', '?namespace=prod&id=tsk_mock_2');
   const eventsBack = b2Find(fromEvents.get('msg-error'), n => n.getAttribute && n.getAttribute('data-notfound-action') === 'back')[0];
-  assert.equal(eventsBack.getAttribute('href'), 'events.html', '深链（没有来源）仍回事件流');
+  assert.equal(eventsBack.getAttribute('href'), 'events.html?namespace=prod', '深链（没有来源）仍回事件流并保留当前范围');
   assert.equal(eventsBack.textContent, '返回事件流');
 
   const remembered = await b2Page('task', '?namespace=prod&id=tsk_mock_2&from=orphans', ({ sandbox }) => {
@@ -7873,7 +7873,7 @@ test('#1102 orphans 时间窗进 URL 且可恢复、任务链接带 from=orphans
     };
   });
   const rememberedBack = b2Find(remembered.get('msg-error'), n => n.getAttribute && n.getAttribute('data-notfound-action') === 'back')[0];
-  assert.equal(rememberedBack.getAttribute('href'), '/orphans.html?age=600', '返回时带回阻塞任务页上一次的窗口');
+  assert.equal(rememberedBack.getAttribute('href'), '/orphans.html?age=600&namespace=prod', '返回时带回阻塞任务页上一次的窗口并保留当前范围');
 });
 
 test("F2b2 final Task action409: concurrent real cancel cannot paint abandon success; refresh shows terminal", async () => {
@@ -9642,7 +9642,8 @@ test("R1 namespace deep link: empty storage + ?namespace=prod reads/renders/inst
     for (const row of run.Mock.state.playbooks) row.rv = 'shared-rv';
   });
   const stored = () => JSON.parse(page.sandbox.localStorage.getItem('anotify.scope') || '{}');
-  assert.equal(stored().namespace, 'prod', 'empty storage must adopt the explicit URL namespace');
+  assert.equal(page.A.readScope().namespace, 'prod', 'the URL namespace is the effective page scope');
+  assert.equal(stored().namespace, undefined, 'the deep link must not rewrite the persisted global scope');
   assert.match(page.get('pb-slug').textContent, /shared-rv/, '身份行只剩版本令牌（ns 由范围选择器、slug 由标题给出）');
   const bookCalls = () => page.calls.filter(c => c.url.includes('/playbooks'));
   assert.ok(bookCalls().length >= 2);
@@ -9682,7 +9683,7 @@ test("R1 namespace deep link: empty storage + ?namespace=prod reads/renders/inst
   assert.match(del.url, /^\/v1\/namespaces\/prod\/playbooks\/project-chain\?resourceVersion=/);
   assert.equal(page.Mock.state.playbooks.some(p => p.ns === 'prod'), false);
   assert.ok(page.Mock.state.playbooks.some(p => p.ns === 'default'), 'the default package survives');
-  assert.equal(stored().namespace, 'prod');
+  assert.equal(stored().namespace, undefined, 'the deep link leaves the persisted global scope untouched');
 });
 
 test("#1285 playbook drawer shows render/dry results and errors inside the drawer and clears stale feedback", async () => {
@@ -9730,9 +9731,380 @@ test("#1285 playbook drawer shows render/dry results and errors inside the drawe
   assert.equal(page.get('btn-render').disabled, false, 'render button is re-enabled after failure');
 });
 
+test("#1289 local errors use a dedicated kind with no request id, retry or admin routing", () => {
+  const { A } = loadAnotify();
+  for (const err of [
+    new SyntaxError("Unexpected token"),
+    { reason: "invalid_json", message: "不是合法 JSON：Unexpected token" },
+    A.localError("values 必须是 JSON 对象。"),
+  ]) {
+    const facts = A.errorFacts(err);
+    assert.equal(facts.kind, "local", "local error kind for " + err);
+    assert.equal(facts.retry, false, "local errors are not retryable server failures");
+    assert.equal(facts.requestId, "", "local errors carry no request id");
+    assert.doesNotMatch(facts.title + " " + facts.hint, /管理员|\badmin\b/i);
+  }
+  assert.equal(A.errorFacts({}).kind, "failed", "empty statusless object keeps the generic fallback");
+  assert.equal(A.errorFacts(new Error("events down")).kind, "failed", "unknown statusless errors keep the generic retryable failure");
+  assert.equal(A.errorFacts({ reason: "invalid_response", message: "bad shape" }).kind, "failed", "malformed server responses stay retryable failures");
+  for (const message of ["Network error", "Failed to fetch", "load failed", "network error"]) {
+    const facts = A.errorFacts(A.localError(message));
+    assert.equal(facts.kind, "local", "network-like local text stays local: " + message);
+    assert.equal(facts.retry, false, "local text is not retryable offline failure: " + message);
+  }
+  const local = A.localError("坏输入");
+  local.requestId = "rid-local";
+  const facts = A.errorFacts(local);
+  assert.equal(facts.kind, "local");
+  assert.equal(facts.requestId, "");
+  const node = A.loadErrorNode(local, () => {});
+  const text = b2Text(node);
+  assert.match(text, /坏输入/);
+  assert.doesNotMatch(text, /管理员|\badmin\b|请求 ID|rid-local|重试/i);
+  assert.equal(
+    b2Find(node, n => n.getAttribute && (n.getAttribute("data-err-action") || n.getAttribute("data-request-id"))).length,
+    0,
+    "local loadErrorNode renders no retry/copy/request-id actions",
+  );
+  assert.equal(b2Find(A.loadErrorNode({ status: 503, message: "down" }, () => {}), n => n.getAttribute && n.getAttribute("data-err-action") === "retry").length, 1, "server failures still expose retry");
+});
+
+test("#1289 modelPlaybook keeps read-path parse failures retryable", () => {
+  const { A } = loadAnotify();
+  const err = throwsWith(() => A.model.playbook({ spec: { files: { "playbook.yaml": "spec: &anchor {}" } } }));
+  const facts = A.errorFacts(err);
+  assert.equal(facts.kind, "failed", "server-stored unsupported YAML is a load failure, not local input");
+  assert.equal(facts.retry, true);
+  assert.match(err.message, /anchor|alias/i);
+});
+
+test("#1289 raw_missing copy has no literal HTML tags in any locale", () => {
+  for (const lang of ["zh-CN", "en", "ja", "es"]) {
+    const src = readFileSync(path.join(ROOT, "web-src/locales", lang + ".yaml"), "utf8");
+    const m = /^\s*raw_missing:\s*(.+)$/m.exec(src);
+    assert.ok(m, "raw_missing present in " + lang);
+    assert.equal(/<[^>]+>/.test(m[1]), false, "raw_missing must be plain text in " + lang + ": " + m[1]);
+    assert.doesNotMatch(m[1], /spec\.files/, "raw_missing should not expose wire field names in " + lang);
+  }
+});
+
+test("#1289 playbooks import local parse/validation errors are field-level with no server error card", async () => {
+  const list = await b2Page("playbooks", "?namespace=default", ({ sandbox }) => {
+    sandbox.AnotifyI18n = {
+      "pb.v4.raw_missing": "缺少原始模板文件（需包含 playbook.yaml）；不能用摘要保存模板。",
+      "pb.v4.file_map_invalid": "完整文件集必须是路径到原文的 JSON 对象。",
+      "pb.v4.file_map_values": "完整文件集里的每个文件内容都必须是字符串。",
+      "pb.v4.playbook_yaml_required": "文件集中缺少 playbook.yaml。",
+      "pb.v4.playbook_yaml_empty": "playbook.yaml 不能为空。",
+    };
+  });
+  const upload = list.get("pb-upload-files");
+  const result = list.get("pb-import-result");
+  upload.files = [{ name: "broken.json", text: async () => "{" }];
+  await upload.fire("change"); await list.settle();
+  let errors = b2Find(result, n => n.classList && n.classList.contains("field-error"));
+  assert.equal(errors.length, 1, "invalid upload JSON renders a field error");
+  assert.match(b2Text(errors[0]), /JSON/);
+  assert.doesNotMatch(b2Text(result), /<code>|<\/code>|管理员|\badmin\b|请求 ID|重试/i);
+  assert.equal(b2Find(result, n => n.getAttribute && (n.getAttribute("data-err-action") || n.getAttribute("data-raw-content") || n.getAttribute("data-request-id"))).length, 0, "no loadErrorNode payload for local upload errors");
+  assert.equal(upload.classList.contains("is-invalid"), true);
+  assert.equal(upload.getAttribute("aria-invalid"), "true");
+  assert.equal(list.get("pb-input-files").classList.contains("is-invalid"), true);
+
+  const good = { "playbook.yaml": playbookFiles()["playbook.yaml"] };
+  upload.files = [{ name: "pack.json", text: async () => JSON.stringify(good) }];
+  await upload.fire("change"); await list.settle();
+  assert.equal(b2Find(result, n => n.classList && n.classList.contains("field-error")).length, 0, "successful upload clears the field error");
+  assert.equal(upload.classList.contains("is-invalid"), false);
+  assert.equal(upload.getAttribute("aria-invalid"), null);
+  assert.equal(list.get("pb-input-files").classList.contains("is-invalid"), false);
+  assert.equal(list.get("pb-input-name").value, "project-chain");
+
+  list.get("pb-input-kind").value = "files";
+  list.get("pb-input-files").value = "{";
+  const beforePosts = list.calls.filter(c => c.opts && c.opts.method === "POST" && String(c.url).endsWith("/playbooks")).length;
+  await list.get("pb-import-form").fire("submit"); await list.settle();
+  errors = b2Find(result, n => n.classList && n.classList.contains("field-error"));
+  assert.equal(errors.length, 1, "invalid submit JSON renders a field error");
+  assert.match(b2Text(errors[0]), /JSON/);
+  assert.equal(b2Find(result, n => n.getAttribute && (n.getAttribute("data-err-action") || n.getAttribute("data-raw-content") || n.getAttribute("data-request-id"))).length, 0);
+  assert.equal(list.get("pb-input-files").getAttribute("aria-invalid"), "true");
+  assert.equal(list.get("pb-create").disabled, false, "local validation failure re-enables the create button");
+  assert.equal(list.calls.filter(c => c.opts && c.opts.method === "POST" && String(c.url).endsWith("/playbooks")).length, beforePosts, "invalid JSON never posts to the API");
+
+  list.get("pb-input-files").value = JSON.stringify({ "README.md": "x" });
+  await list.get("pb-import-form").fire("submit"); await list.settle();
+  errors = b2Find(result, n => n.classList && n.classList.contains("field-error"));
+  assert.equal(errors.length, 1, "missing playbook.yaml is a local field error");
+  assert.match(b2Text(errors[0]), /缺少 playbook\.yaml/);
+  assert.doesNotMatch(b2Text(result), /<code>|<\/code>|管理员|\badmin\b/i);
+  assert.equal(list.get("pb-create").disabled, false);
+
+  for (const [value, expected] of [
+    ["[]", /JSON 对象/],
+    [JSON.stringify({ "playbook.yaml": 1 }), /字符串/],
+    [JSON.stringify({ "playbook.yaml": "" }), /不能为空/],
+  ]) {
+    list.get("pb-input-files").value = value;
+    await list.get("pb-import-form").fire("submit"); await list.settle();
+    errors = b2Find(result, n => n.classList && n.classList.contains("field-error"));
+    assert.equal(errors.length, 1, "each validation cause renders one field error: " + value);
+    assert.match(b2Text(errors[0]), expected);
+    assert.equal(list.get("pb-input-files").getAttribute("aria-invalid"), "true");
+  }
+  list.get("pb-input-files").value = "{";
+  await list.get("pb-input-files").fire("input");
+  assert.equal(b2Find(result, n => n.classList && n.classList.contains("field-error")).length, 0, "editing clears the import field error");
+  assert.equal(list.get("pb-input-files").classList.contains("is-invalid"), false);
+  assert.equal(list.get("pb-input-files").getAttribute("aria-invalid"), null);
+});
+
+test("#1289 playbook values JSON and nested field parse failures are field-level without loadErrorNode", async () => {
+  const files = playbookFiles({ edit: d => {
+    d["playbook.yaml"].spec.values.properties.payload = { type: "object" };
+  } });
+  const page = await b2Page("playbook", "?namespace=default&id=project-chain", async ({ sandbox, req }) => {
+    sandbox.AnotifyI18n = {
+      "pb.v4.values_object": "values 必须是 JSON 对象。",
+    };
+    await pbCreate(req, files);
+  });
+  const valuesText = page.get("pb-values-json");
+  const schemaState = page.get("pb-schema-state");
+  valuesText.value = "{bad";
+  await page.get("pb-use-json").fire("click"); await page.settle();
+  let errors = b2Find(schemaState, n => n.classList && n.classList.contains("field-error"));
+  assert.equal(errors.length, 1, "invalid values JSON renders a field error");
+  assert.match(b2Text(errors[0]), /JSON/);
+  assert.equal(valuesText.classList.contains("is-invalid"), true);
+  assert.equal(valuesText.getAttribute("aria-invalid"), "true");
+  assert.equal(b2Find(schemaState, n => n.getAttribute && (n.getAttribute("data-err-action") || n.getAttribute("data-raw-content") || n.getAttribute("data-request-id"))).length, 0, "values JSON local error is not loadErrorNode");
+  assert.doesNotMatch(b2Text(schemaState), /管理员|\badmin\b|请求 ID|重试/i);
+
+  valuesText.value = "[]";
+  await page.get("pb-use-json").fire("click"); await page.settle();
+  errors = b2Find(schemaState, n => n.classList && n.classList.contains("field-error"));
+  assert.equal(errors.length, 1, "non-object values JSON is a local field error");
+  assert.match(b2Text(errors[0]), /对象/);
+  assert.equal(valuesText.classList.contains("is-invalid"), true);
+
+  valuesText.value = JSON.stringify({ project: "a" });
+  await page.get("pb-use-json").fire("click"); await page.settle();
+  assert.equal(b2Find(schemaState, n => n.classList && n.classList.contains("field-error")).length, 0, "valid JSON clears the field error");
+  assert.equal(valuesText.classList.contains("is-invalid"), false);
+  assert.equal(valuesText.getAttribute("aria-invalid"), null);
+
+  const valuesBox = page.get("pb-values");
+  const payload = b2Find(valuesBox, n => n && n.id === "pb-value-payload")[0];
+  assert.ok(payload, "object field control exists");
+  payload.value = "{bad";
+  await payload.fire("input");
+  const rendersBefore = page.calls.filter(c => String(c.url).includes("/render")).length;
+  await page.get("btn-render").fire("click"); await page.settle();
+  errors = b2Find(valuesBox, n => n.classList && n.classList.contains("field-error"));
+  assert.equal(errors.length, 1, "nested field parse error is shown on that field");
+  assert.match(b2Text(errors[0]), /payload/);
+  assert.equal(payload.classList.contains("is-invalid"), true);
+  assert.equal(payload.getAttribute("aria-invalid"), "true");
+  assert.equal(page.calls.filter(c => String(c.url).includes("/render")).length, rendersBefore, "invalid field JSON does not call render");
+  assert.equal(page.get("btn-render").disabled, false, "local validation failure re-enables action buttons");
+  assert.equal(b2Find(page.get("pb-action-state"), n => n.getAttribute && (n.getAttribute("data-raw-content") || n.getAttribute("data-err-action"))).length, 0);
+  assert.equal(b2Find(page.get("pb-drawer-action-state"), n => n.getAttribute && (n.getAttribute("data-raw-content") || n.getAttribute("data-err-action"))).length, 0);
+
+  payload.value = JSON.stringify({});
+  await payload.fire("input");
+  assert.equal(b2Find(valuesBox, n => n.classList && n.classList.contains("field-error")).length, 0, "editing the nested field clears its error");
+  assert.equal(payload.classList.contains("is-invalid"), false);
+  assert.equal(payload.getAttribute("aria-invalid"), null);
+
+  payload.value = "Network error";
+  await payload.fire("input");
+  const rendersBeforeNetwork = page.calls.filter(c => String(c.url).includes("/render")).length;
+  await page.get("btn-render").fire("click"); await page.settle();
+  errors = b2Find(valuesBox, n => n.classList && n.classList.contains("field-error"));
+  assert.equal(errors.length, 1, "network-like JSON parse text still renders on the nested field");
+  assert.match(b2Text(errors[0]), /payload/);
+  assert.equal(payload.classList.contains("is-invalid"), true);
+  assert.equal(payload.getAttribute("aria-invalid"), "true");
+  assert.equal(page.calls.filter(c => String(c.url).includes("/render")).length, rendersBeforeNetwork, "network-like local text does not call render");
+  assert.equal(b2Find(page.get("pb-action-state"), n => n.getAttribute && (n.getAttribute("data-raw-content") || n.getAttribute("data-err-action"))).length, 0);
+  assert.equal(page.get("btn-render").disabled, false);
+
+  payload.value = "";
+  await payload.fire("input");
+  valuesText.value = JSON.stringify({ project: "from-json" });
+  await page.get("pb-use-json").fire("click"); await page.settle();
+  valuesText.value = "{bad";
+  await page.get("pb-use-json").fire("click"); await page.settle();
+  assert.equal(b2Find(schemaState, n => n.classList && n.classList.contains("field-error")).length, 1, "failed use-json shows its field error");
+  valuesText.value = JSON.stringify({ project: "from-form" });
+  await valuesText.fire("input");
+  assert.equal(b2Find(schemaState, n => n.classList && n.classList.contains("field-error")).length, 0, "editing values JSON clears its error");
+  assert.equal(valuesText.classList.contains("is-invalid"), false);
+  assert.equal(valuesText.getAttribute("aria-invalid"), null);
+  const project = b2Find(valuesBox, n => n && n.id === "pb-value-project")[0];
+  assert.ok(project, "project field control exists");
+  project.value = "from-form";
+  await project.fire("input");
+  await page.get("btn-render").fire("click"); await page.settle();
+  const lastRender = page.calls.filter(c => String(c.url).includes("/render")).at(-1);
+  assert.equal(JSON.parse(lastRender.opts.body).values.project, "from-form", "failed use-json clears the previously applied JSON values");
+});
+
+test("#1289 playbook load, reload and save local branches stay field-level", async () => {
+  const missingId = await b2Page("playbook", "?namespace=default", ({ sandbox }) => {
+    sandbox.AnotifyI18n = { "pb.v4.missing_id": "缺少预案 slug。", "common.err.title.local": "输入有误" };
+  });
+  await missingId.settle();
+  let hints = b2Find(missingId.get("pb-load-state"), n => n.classList && n.classList.contains("field-error"));
+  assert.equal(hints.length, 1, "missing id is a local field hint");
+  assert.match(b2Text(hints[0]), /缺少预案 slug/);
+  assert.equal(missingId.get("pb-badge").textContent, "输入有误");
+  assert.equal(b2Find(missingId.get("pb-load-state"), n => n.getAttribute && n.getAttribute("data-err-action") === "retry").length, 0);
+
+  const noRaw = await b2Page("playbook", "?namespace=default&id=project-chain", async run => {
+    run.sandbox.AnotifyI18n = {
+      "pb.v4.raw_missing": "缺少原始模板文件（需包含 playbook.yaml）；不能用摘要保存模板。",
+      "common.err.title.local": "输入有误",
+    };
+    await pbCreate(run.req);
+    run.Mock.state.playbooks[0].files = { "README.md": "x" };
+  });
+  hints = b2Find(noRaw.get("pb-load-state"), n => n.classList && n.classList.contains("field-error"));
+  assert.equal(hints.length, 1, "raw_missing load is a local field hint");
+  assert.match(b2Text(hints[0]), /原始模板文件/);
+  assert.equal(b2Find(noRaw.get("pb-load-state"), n => n.getAttribute && n.getAttribute("data-err-action") === "retry").length, 0);
+  await noRaw.get("pb-reload-template").fire("click"); await noRaw.settle();
+  hints = b2Find(noRaw.get("pb-template-state"), n => n.classList && n.classList.contains("field-error"));
+  assert.equal(hints.length, 1, "reload raw_missing is a local field hint");
+  assert.match(b2Text(hints[0]), /原始模板文件/);
+  assert.equal(b2Find(noRaw.get("pb-template-state"), n => n.getAttribute && n.getAttribute("data-err-action") === "retry").length, 0);
+
+  const badYaml = await b2Page("playbook", "?namespace=default&id=project-chain", async run => {
+    await pbCreate(run.req);
+    run.Mock.state.playbooks[0].files["playbook.yaml"] = "metadata:\n  name: project-chain\nspec: &anchor {}\n";
+  });
+  assert.equal(b2Find(badYaml.get("pb-load-state"), n => n.getAttribute && n.getAttribute("data-err-action") === "retry").length, 1, "server-stored unsupported YAML remains a retryable load failure");
+  assert.equal(b2Find(badYaml.get("pb-load-state"), n => n.classList && n.classList.contains("field-error")).length, 0);
+
+  const saveLocal = await b2Page("playbook", "?namespace=default&id=project-chain", async run => {
+    await pbCreate(run.req);
+  });
+  saveLocal.get("pb-file-content").value = "metadata:\n  name: a\n  name: b\nspec: {}";
+  saveLocal.get("pb-file-path").value = "playbook.yaml";
+  const originalFetch = saveLocal.sandbox.fetch;
+  saveLocal.sandbox.fetch = async (url, opts) => {
+    if (String(url).endsWith("/playbooks/project-chain") && opts && opts.method === "PUT") {
+      return jsonResponse({ apiVersion: "anotify/v1", kind: "Playbook", metadata: { name: "project-chain", namespace: "default", resourceVersion: "rv-saved" }, spec: {}, status: {} });
+    }
+    return originalFetch(url, opts);
+  };
+  await saveLocal.get("pb-save-template").fire("click"); await saveLocal.settle();
+  hints = b2Find(saveLocal.get("pb-template-state"), n => n.classList && n.classList.contains("field-error"));
+  assert.equal(hints.length, 1, "saved draft parse failure is a local field hint");
+  assert.match(b2Text(hints[0]), /YAML|duplicate/i);
+  assert.equal(b2Find(saveLocal.get("pb-template-state"), n => n.getAttribute && n.getAttribute("data-err-action") === "retry").length, 0);
+  assert.equal(saveLocal.get("pb-save-template").disabled, false);
+});
+
+test("#1289 playbook template local hints replace stale state and distinguish causes", async () => {
+  const page = await b2Page("playbook", "?namespace=default&id=project-chain", async run => {
+    run.sandbox.AnotifyI18n = {
+      "pb.v4.invalid_path": "文件路径无效或已存在；请使用预案内相对路径。",
+      "pb.v4.entry_required": "playbook.yaml 是唯一入口，不能移除。",
+      "pb.v4.file_map_invalid": "完整文件集必须是路径到原文的 JSON 对象。",
+      "pb.v4.file_map_values": "完整文件集里的每个文件内容都必须是字符串。",
+      "pb.v4.playbook_yaml_required": "文件集中缺少 playbook.yaml。",
+      "pb.v4.playbook_yaml_empty": "playbook.yaml 不能为空。",
+      "pb.v4.import_file_missing": "请选择要导入的完整文件集 JSON 文件。",
+      "pb.v4.import_file_read_failed": "读取所选文件失败，请重新选择后再试。",
+    };
+    await pbCreate(run.req);
+  });
+  const templateState = page.get("pb-template-state");
+  page.get("pb-new-path").value = "../escape.yaml";
+  await page.get("pb-add-file").fire("click");
+  let hints = b2Find(templateState, n => n.classList && n.classList.contains("field-error"));
+  assert.equal(hints.length, 1, "add invalid path renders a field hint");
+  assert.match(b2Text(hints[0]), /文件路径无效/);
+  assert.equal(page.get("pb-new-path").classList.contains("is-invalid"), true);
+  assert.equal(page.get("pb-new-path").getAttribute("aria-invalid"), "true");
+  assert.ok(page.get("pb-new-path").getAttribute("aria-describedby"), "hint is linked with aria-describedby");
+  page.get("pb-new-path").value = "README.md";
+  await page.get("pb-new-path").fire("input");
+  assert.equal(b2Find(templateState, n => n.classList && n.classList.contains("field-error")).length, 0, "editing new path clears the hint");
+  assert.equal(page.get("pb-new-path").classList.contains("is-invalid"), false);
+  assert.equal(page.get("pb-new-path").getAttribute("aria-invalid"), null);
+  await page.get("pb-add-file").fire("click");
+  page.get("pb-file-path").value = "playbook.yaml";
+  await page.get("pb-file-path").fire("change");
+  await page.get("pb-remove-file").fire("click");
+  hints = b2Find(templateState, n => n.classList && n.classList.contains("field-error"));
+  assert.equal(hints.length, 1, "removing entry renders a field hint");
+  assert.match(b2Text(hints[0]), /唯一入口/);
+  assert.equal(page.get("pb-file-path").classList.contains("is-invalid"), true);
+
+  const originalFetch = page.sandbox.fetch;
+  page.sandbox.fetch = async (url, opts) => {
+    if (String(url).endsWith("/playbooks/project-chain") && opts && opts.method === "PUT") {
+      return jsonResponse({ kind: "Status", message: "boom", reason: "server_error" }, 500);
+    }
+    return originalFetch(url, opts);
+  };
+  await page.get("pb-save-template").fire("click"); await page.settle();
+  assert.ok(b2Find(templateState, n => n.getAttribute && n.getAttribute("data-err-action")).length >= 1, "server failure still renders loadErrorNode");
+  page.sandbox.fetch = originalFetch;
+  page.get("pb-new-path").value = "";
+  await page.get("pb-add-file").fire("click");
+  assert.equal(b2Find(templateState, n => n.getAttribute && (n.getAttribute("data-err-action") || n.getAttribute("data-raw-content"))).length, 0, "local hint replaces the stale server error card");
+  hints = b2Find(templateState, n => n.classList && n.classList.contains("field-error"));
+  assert.equal(hints.length, 1);
+  assert.match(b2Text(hints[0]), /文件路径无效/);
+
+  const importMap = page.get("pb-import-map");
+  const setImport = async file => {
+    importMap.files = file == null ? [] : [file];
+    await importMap.fire("change", { target: importMap });
+    await page.settle();
+  };
+  await setImport({ text: async () => "{" });
+  hints = b2Find(templateState, n => n.classList && n.classList.contains("field-error"));
+  assert.equal(hints.length, 1, "import invalid JSON renders a field hint");
+  assert.match(b2Text(hints[0]), /JSON/);
+  assert.equal(importMap.classList.contains("is-invalid"), true);
+  assert.equal(page.get("pb-new-path").classList.contains("is-invalid"), false, "only the active control is marked");
+  for (const [file, expected] of [
+    [{ text: async () => "[]" }, /JSON 对象/],
+    [{ text: async () => JSON.stringify({ "playbook.yaml": 1 }) }, /字符串/],
+    [{ text: async () => JSON.stringify({ "README.md": "x" }) }, /缺少 playbook\.yaml/],
+    [{ text: async () => JSON.stringify({ "playbook.yaml": "" }) }, /不能为空/],
+  ]) {
+    await setImport(file);
+    hints = b2Find(templateState, n => n.classList && n.classList.contains("field-error"));
+    assert.equal(hints.length, 1, "single local hint for each import validation cause");
+    assert.match(b2Text(hints[0]), expected);
+    assert.equal(b2Find(templateState, n => n.getAttribute && (n.getAttribute("data-err-action") || n.getAttribute("data-raw-content"))).length, 0);
+  }
+  await setImport();
+  hints = b2Find(templateState, n => n.classList && n.classList.contains("field-error"));
+  assert.equal(hints.length, 1);
+  assert.match(b2Text(hints[0]), /选择要导入/);
+  await setImport({ text: async () => { throw new Error("io"); } });
+  hints = b2Find(templateState, n => n.classList && n.classList.contains("field-error"));
+  assert.equal(hints.length, 1);
+  assert.match(b2Text(hints[0]), /读取所选文件失败/);
+  assert.doesNotMatch(b2Text(hints[0]), /不是合法 JSON/);
+  const valid = JSON.stringify({ "playbook.yaml": JSON.stringify({ metadata: { name: "project-chain" }, spec: {} }) });
+  await setImport({ text: async () => valid });
+  assert.equal(b2Find(templateState, n => n.classList && n.classList.contains("field-error")).length, 0, "valid import clears the field hint");
+  assert.equal(importMap.classList.contains("is-invalid"), false);
+  assert.equal(importMap.getAttribute("aria-invalid"), null);
+});
+
 test("R1 namespace deep link: playbooks list and capabilities actions bind the URL namespace (empty storage)", async () => {
   const list = await b2Page('playbooks', '?namespace=prod', async run => { await pbCreate(run.req, playbookFiles(), 'prod'); });
-  assert.equal(JSON.parse(list.sandbox.localStorage.getItem('anotify.scope')).namespace, 'prod');
+  assert.equal(list.A.readScope().namespace, 'prod');
+  assert.equal(list.sandbox.localStorage.getItem('anotify.scope'), null, 'deep link leaves the persisted scope untouched');
   assert.ok(list.fetches.some(c => c.url === '/v1/namespaces/prod/playbooks'));
   assert.equal(list.fetches.some(c => c.url.includes('/namespaces/default/')), false);
   assert.equal(b2Text(list.get('pb-grid')).includes('project-chain'), true, 'prod card really rendered');
@@ -9746,7 +10118,8 @@ test("R1 namespace deep link: playbooks list and capabilities actions bind the U
   assert.ok(list.Mock.state.playbooks.some(p => p.ns === 'prod' && p.name === 'second-pack'));
 
   const caps = await b2Page('capabilities', '?namespace=prod');
-  assert.equal(JSON.parse(caps.sandbox.localStorage.getItem('anotify.scope')).namespace, 'prod');
+  assert.equal(caps.A.readScope().namespace, 'prod');
+  assert.equal(caps.sandbox.localStorage.getItem('anotify.scope'), null, 'deep link leaves the persisted scope untouched');
   // 断言的是「绑定的是 URL 里的 namespace」，不是「URL 没有查询串」；
   // #377 分页之后 nsList 显式带 limit=500（整份列表用于计数/建图）。
   assert.ok(caps.fetches.some(c => c.url === '/v1/namespaces/prod/capabilities?limit=500'));
@@ -9758,7 +10131,8 @@ test("R1 namespace deep link: playbooks list and capabilities actions bind the U
   assert.equal(detailHref, 'capability.html?namespace=prod&name=report.send', 'row detail link binds the URL namespace');
   // 删除（列表页已无此动作）直接在详情页驱动同一份真实点击链
   const detail = await b2Page('capability', '?namespace=prod&name=report.send');
-  assert.equal(JSON.parse(detail.sandbox.localStorage.getItem('anotify.scope')).namespace, 'prod');
+  assert.equal(detail.A.readScope().namespace, 'prod');
+  assert.equal(detail.sandbox.localStorage.getItem('anotify.scope'), null, 'deep link leaves the persisted scope untouched');
   assert.equal(detail.calls.some(c => c.url.includes('/namespaces/default/')), false, 'capability detail must not read default');
   await b2Find(detail.get('cap-actions'), n => n.getAttribute && n.getAttribute('data-act') === 'delete')[0].fire('click'); await detail.settle();
   await detail.get('del-submit').fire('click'); await detail.settle();
@@ -9774,12 +10148,15 @@ test("R1 scope rule: URL namespace wins at entry (mount/ensureScope), in-page sw
   entry.sandbox.location.search = '?namespace=prod';
   entry.sandbox.console = { log() {}, error() {}, warn() {} };
   entry.A.mountLayout({ active: 'index' }); // fake document has no #page-main → early return, adoption already done
-  assert.equal(JSON.parse(entry.store.get('anotify.scope')).namespace, 'prod', 'mount must adopt before rendering the sidebar');
+  assert.equal(entry.A.readScope().namespace, 'prod', 'mount must adopt the URL namespace before rendering the sidebar');
+  assert.equal(entry.A.scopeNamespace(), 'prod');
+  assert.equal(entry.store.has('anotify.scope'), false, 'deep link adoption must not write the persisted global scope');
   // 页内选择器改过的 scope 不能被后续请求/重复 adopt 顶回 URL 旧值
   entry.A.saveScope({ namespace: 'team-a' });
   entry.A.ensureScope();
   entry.A.adoptUrlNamespace();
   assert.equal(JSON.parse(entry.store.get('anotify.scope')).namespace, 'team-a');
+  assert.equal(entry.A.readScope().namespace, 'team-a');
 });
 
 test("R1 graph clicks: baseGraph 页面的节点 id 是能力名，点击落到该能力的规范化 Task；无底图时才用任务 id", async () => {
@@ -10250,6 +10627,171 @@ test('R1 A2d capability detail observed: taskId/24h 计数/emits(ok)/pruned/50 �
     {},
     'mock 与真后端同形：没有最近任务就是 {}（不是 {tasks:{total:0}}，也不是 null）',
   );
+});
+
+test('#1294 capability detail: 在线节点更新汇总、逐节点状态与按 nodes 的更新落后节点动作', async () => {
+  const zh = () => Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const run = await b2Page('capability', '?namespace=default&name=analyze-pr', ({ sandbox }) => {
+    sandbox.AnotifyI18n = zh();
+  });
+  const nodesSec = () => b2Find(run.get('cap-body'), (n) => n.getAttribute && n.getAttribute('data-sec') === 'nodes')[0];
+  const summary = () => b2Find(nodesSec(), (n) => n.getAttribute && n.getAttribute('data-rollout') === 'summary')[0];
+  assert.ok(nodesSec(), '节点区块必须渲染');
+  assert.ok(summary(), '节点区块必须给出在线节点更新汇总');
+  assert.match(b2Text(summary()), /1\/3 台在线节点已更新/, '按在线候选节点计算已更新数');
+  assert.match(b2Text(summary()), /2 台落后/, '未部署与版本落后的在线节点都算落后');
+  const nodesText = b2Text(nodesSec());
+  for (const name of ['anode-1', 'anode-2', 'anode-laptop']) {
+    assert.ok(nodesText.includes(name), '逐节点状态必须列出在线节点 ' + name);
+  }
+  assert.ok(nodesText.includes('未部署'), '从未部署的在线候选节点显示未部署');
+  assert.ok(nodesText.includes('版本落后'), '旧版本节点显示版本落后');
+  const banner = run.get('cap-deploy-banner');
+  assert.equal(banner.classList.contains('hidden'), false, '有落后节点时顶部横幅必须可见');
+  assert.match(b2Text(run.get('cap-deploy-banner-title')), /1\/3 台在线节点已更新/);
+  const btn = b2Find(run.get('cap-deploy-banner-actions'), (n) => n && n.dataset && n.dataset.act === 'update-stale')[0];
+  assert.ok(btn, '横幅必须提供更新落后节点动作');
+  assert.equal(b2Text(btn).trim(), '更新落后节点');
+  await btn.fire('click');
+  await run.settle();
+  const deployCall = run.calls.filter((c) => c.opts && c.opts.method === 'POST' && /\/capabilities\/analyze-pr\/deploy$/.test(c.url)).at(-1);
+  assert.ok(deployCall, '点击更新落后节点必须 POST /deploy');
+  assert.deepEqual(JSON.parse(deployCall.opts.body), { version: 2, nodes: ['anode-2', 'anode-laptop'] }, '只更新未更新/落后的在线节点');
+  assert.match(b2Text(summary()), /3\/3 台在线节点已更新/, '更新成功后汇总刷新为全部在线节点已更新');
+  assert.equal(b2Find(summary(), (n) => n && n.dataset && n.dataset.act === 'update-stale').length, 0, '全部更新后不再显示落后动作');
+  assert.equal(banner.classList.contains('hidden'), true, '全部更新后顶部横幅隐藏');
+});
+
+test('#1294 capability detail: Deployed 为真仍显示 N/M 在线节点与落后节点更新动作（聚合口径一致）', async () => {
+  const zh = () => Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const run = await b2Page('capability', '?namespace=default&name=fixer', ({ sandbox }) => {
+    sandbox.AnotifyI18n = zh();
+    const raw = sandbox.fetch;
+    sandbox.fetch = async (p, init) => {
+      const res = await raw(p, init);
+      if (String(p) === '/v1/namespaces/default/capabilities/fixer' && (!init || !init.method || init.method === 'GET')) {
+        const body = await res.json();
+        const dep = body.status.conditions.find((c) => c && c.type === 'Deployed');
+        if (dep) {
+          dep.status = 'True';
+          dep.reason = 'Valid';
+          dep.message = '';
+        }
+        body.status.ready = true;
+        return jsonResponse(body, res.status);
+      }
+      return res;
+    };
+  });
+  const banner = run.get('cap-deploy-banner');
+  assert.equal(banner.classList.contains('hidden'), false, 'Deployed 为真但仍有落后节点时横幅不能消失');
+  const bannerText = b2Text(run.get('cap-deploy-banner-title')) + ' ' + b2Text(run.get('cap-deploy-banner-text'));
+  assert.match(bannerText, /2\/3 台在线节点已更新/);
+  assert.match(bannerText, /1 台落后/);
+  const body = run.get('cap-body');
+  assert.match(b2Text(body), /可以跑：2\/3 台在线节点已更新，1 台落后/, '就绪结论也说明并非全部在线节点已更新');
+  const btn = b2Find(run.get('cap-deploy-banner-actions'), (n) => n && n.dataset && n.dataset.act === 'update-stale')[0];
+  assert.ok(btn, 'Deployed 为真时仍必须能更新落后节点');
+  await btn.fire('click');
+  await run.settle();
+  const deployCall = run.calls.filter((c) => c.opts && c.opts.method === 'POST' && /\/capabilities\/fixer\/deploy$/.test(c.url)).at(-1);
+  assert.ok(deployCall, '更新落后节点必须 POST /deploy');
+  assert.deepEqual(JSON.parse(deployCall.opts.body), { version: 1, nodes: ['anode-laptop'] }, '只把落后节点传给 deploy.nodes');
+});
+
+test('#1294 capability detail: 状态里缺失的在线候选节点补显为未部署并纳入更新目标', async () => {
+  const zh = () => Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const run = await b2Page('capability', '?namespace=default&name=analyze-pr', ({ sandbox }) => {
+    sandbox.AnotifyI18n = zh();
+    const raw = sandbox.fetch;
+    sandbox.fetch = async (p, init) => {
+      const res = await raw(p, init);
+      if (String(p) === '/v1/namespaces/default/capabilities/analyze-pr' && (!init || !init.method || init.method === 'GET')) {
+        const body = await res.json();
+        body.status.nodes = body.status.nodes.filter((n) => n.name !== 'anode-2');
+        const dep = body.status.conditions.find((c) => c && c.type === 'Deployed');
+        if (dep) {
+          dep.status = 'True';
+          dep.reason = 'Valid';
+          dep.message = '';
+        }
+        return jsonResponse(body, res.status);
+      }
+      return res;
+    };
+  });
+  const nodesSec = b2Find(run.get('cap-body'), (n) => n.getAttribute && n.getAttribute('data-sec') === 'nodes')[0];
+  const summary = b2Find(nodesSec, (n) => n.getAttribute && n.getAttribute('data-rollout') === 'summary')[0];
+  assert.match(b2Text(summary), /1\/3 台在线节点已更新/);
+  assert.match(b2Text(summary), /2 台落后/);
+  const missingRow = b2Find(nodesSec, (n) => String(n.className || '').split(/\s+/).includes('cap-line') && b2Text(n).includes('anode-2'))[0];
+  assert.ok(missingRow, 'status.nodes 没列出的在线候选也必须逐节点显示');
+  assert.match(b2Text(missingRow), /未部署/);
+  const btn = b2Find(summary, (n) => n && n.dataset && n.dataset.act === 'update-stale')[0];
+  assert.ok(btn, '节点区块汇总必须提供更新落后节点动作');
+  await btn.fire('click');
+  await run.settle();
+  const deployCall = run.calls.filter((c) => c.opts && c.opts.method === 'POST' && /\/capabilities\/analyze-pr\/deploy$/.test(c.url)).at(-1);
+  assert.ok(deployCall, '更新落后节点必须 POST /deploy');
+  assert.deepEqual(JSON.parse(deployCall.opts.body), { version: 2, nodes: ['anode-2', 'anode-laptop'] });
+});
+
+test('#1294 capability detail: 更新落后节点失败后横幅可重试且不会卡在提交中', async () => {
+  const zh = () => Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  let failures = 1;
+  const run = await b2Page('capability', '?namespace=default&name=fixer', ({ sandbox }) => {
+    sandbox.AnotifyI18n = zh();
+    const raw = sandbox.fetch;
+    sandbox.fetch = async (p, init) => {
+      if (String(p) === '/v1/namespaces/default/capabilities/fixer/deploy' && init && init.method === 'POST' && failures > 0) {
+        failures -= 1;
+        return jsonResponse({ reason: 'internal', message: 'boom' }, 500);
+      }
+      const res = await raw(p, init);
+      if (String(p) === '/v1/namespaces/default/capabilities/fixer' && (!init || !init.method || init.method === 'GET')) {
+        const body = await res.json();
+        const dep = body.status.conditions.find((c) => c && c.type === 'Deployed');
+        if (dep) {
+          dep.status = 'True';
+          dep.reason = 'Valid';
+          dep.message = '';
+        }
+        return jsonResponse(body, res.status);
+      }
+      return res;
+    };
+  });
+  const banner = run.get('cap-deploy-banner');
+  const actions = run.get('cap-deploy-banner-actions');
+  const first = b2Find(actions, (n) => n && n.dataset && n.dataset.act === 'update-stale')[0];
+  assert.ok(first, '初始横幅必须有更新落后节点按钮');
+  await first.fire('click');
+  await run.settle();
+  assert.match(b2Text(run.get('cap-deploy-banner-title')), /部署没有成功/);
+  const retry = b2Find(actions, (n) => n && n.dataset && n.dataset.act === 'update-stale')[0];
+  assert.ok(retry, '失败后横幅仍提供重试按钮');
+  assert.notEqual(retry.disabled, true, '失败后按钮必须恢复可点');
+  assert.equal(retry.getAttribute('aria-busy'), null, '失败后按钮不得残留 aria-busy');
+  await retry.fire('click');
+  await run.settle();
+  const deployCalls = run.calls.filter((c) => c.opts && c.opts.method === 'POST' && /\/capabilities\/fixer\/deploy$/.test(c.url));
+  assert.equal(deployCalls.length, 2, '失败后 BUSY 必须清零，重点可重试成功');
+  assert.deepEqual(JSON.parse(deployCalls[1].opts.body), { version: 1, nodes: ['anode-laptop'] });
+  const nodesSec = b2Find(run.get('cap-body'), (n) => n.getAttribute && n.getAttribute('data-sec') === 'nodes')[0];
+  assert.match(b2Text(nodesSec), /3\/3 台在线节点已更新/, '重试成功后汇总更新为全部在线节点已更新');
+  assert.equal(banner.classList.contains('hidden'), true, '重试成功后横幅隐藏');
 });
 
 test('R1 A2c source detail: 原始 YAML 折叠块默认收起、展开才取，且不含 secret 明文', async () => {
@@ -15818,7 +16360,8 @@ test("#1289 local playbook parse and validation errors render field hints instea
   );
   const assertHint = (host, pattern, label) => {
     assert.equal(host.children.length, 1, `${label} 只留一条提示`);
-    assert.equal(host.children[0].className, "field-hint", `${label} 走普通 field-hint`);
+    assert.equal(host.children[0].className, "field-error", `${label} 走字段级 field-error`);
+    assert.equal(host.children[0].getAttribute("role"), "alert", `${label} 提示带 role=alert`);
     const text = b2Text(host.children[0]);
     assert.match(text, pattern, label);
     assert.doesNotMatch(text, /载入失败|请求失败|请求 ID|管理员|<code>/, `${label} 不得复用服务端故障 UI 或显示 HTML 标签`);
@@ -15833,12 +16376,12 @@ test("#1289 local playbook parse and validation errors render field hints instea
   list.get("pb-upload-files").files = [{ name: "broken.json", text: async () => "{" }];
   await list.get("pb-upload-files").fire("change");
   await list.settle();
-  assertHint(list.get("pb-import-result"), /不是合法的 JSON/, "读取损坏 JSON 文件");
+  assertHint(list.get("pb-import-result"), /不是合法.*JSON/, "读取损坏 JSON 文件");
   list.get("pb-input-kind").value = "files";
   list.get("pb-input-files").value = "{";
   await list.get("pb-import-form").fire("submit");
   await list.settle();
-  assertHint(list.get("pb-import-result"), /不是合法的 JSON/, "提交时解析文件集 JSON");
+  assertHint(list.get("pb-import-result"), /不是合法.*JSON/, "提交时解析文件集 JSON");
   assert.equal(list.get("pb-create").disabled, false, "本地解析失败后保存按钮恢复可用");
 
   const detail = await b2Page("playbook", "?namespace=default&id=project-chain", async run => {
@@ -15849,14 +16392,14 @@ test("#1289 local playbook parse and validation errors render field hints instea
   importMap.files = [{ text: async () => "{" }];
   await importMap.fire("change", { target: importMap });
   await detail.settle();
-  assertHint(detail.get("pb-template-state"), /不是合法的 JSON/, "导入损坏的模板 JSON");
+  assertHint(detail.get("pb-template-state"), /不是合法.*JSON/, "导入损坏的模板 JSON");
   importMap.files = [{ text: async () => JSON.stringify({ "other.yaml": "x" }) }];
   await importMap.fire("change", { target: importMap });
   await detail.settle();
-  assertHint(detail.get("pb-template-state"), /缺少原始.*playbook\.yaml/, "导入 map 缺少 playbook.yaml");
+  assertHint(detail.get("pb-template-state"), /缺少 playbook\.yaml/, "导入 map 缺少 playbook.yaml");
   detail.get("pb-values-json").value = "{";
   await detail.get("pb-use-json").fire("click");
-  assertHint(detail.get("pb-schema-state"), /不是合法的 JSON/, "采用损坏的 values JSON");
+  assertHint(detail.get("pb-schema-state"), /不是合法.*JSON/, "采用损坏的 values JSON");
   detail.get("pb-values-json").value = "[]";
   await detail.get("pb-use-json").fire("click");
   assertHint(detail.get("pb-schema-state"), /values 必须是 JSON 对象/, "采用非对象 values JSON");
@@ -16982,20 +17525,197 @@ test('#1291 release: 多参数组按钮显示可读名并用 aria-pressed 标出
   assert.equal(host.hidden, false, '多参数组选择器必须显示');
   const buttons = b2Find(host, n => n.tagName === 'BUTTON');
   assert.equal(buttons.length, 2, '两组参数各一个按钮');
-  assert.match(b2Text(buttons[0]), /第 1 组参数/, '组按钮可见文字给可读组名，不再只有摘要');
-  assert.match(b2Text(buttons[0]), /装了 2 次/, '组按钮可见文字包含安装次数');
-  assert.match(b2Text(buttons[1]), /第 2 组参数/);
-  assert.match(b2Text(buttons[1]), /装了 1 次/);
+  assert.match(b2Text(buttons[0]), /第 1 套参数/, '组按钮可见文字给可读组名，不再只有摘要');
+  assert.match(b2Text(buttons[0]), /安装 2 次/, '组按钮可见文字包含安装次数');
+  assert.match(b2Text(buttons[1]), /第 2 套参数/);
+  assert.match(b2Text(buttons[1]), /安装 1 次/);
   assert.match(b2Text(buttons[0]), /\d{4}-\d{2}-\d{2}/, '组按钮可见文字包含安装时间');
+  for (const button of buttons) {
+    assert.doesNotMatch(b2Text(button), /组|111111111111|222222222222/, '组按钮可见文字不露禁用词与裸摘要: ' + b2Text(button));
+    assert.match(button.title, /1111111111111111|2222222222222222/, '完整摘要收在按钮提示里');
+  }
   assert.equal(buttons[0].getAttribute('aria-pressed'), 'true', '当前组 aria-pressed=true');
   assert.equal(buttons[1].getAttribute('aria-pressed'), 'false', '非当前组 aria-pressed=false');
-  assert.match(b2Text(page.get('rd-summary')), /111111111111/, '初始摘要指向第一组');
+  assert.equal(b2Text(page.get('rd-summary')).includes('111111111111'), false, '摘要短号不直接露出');
+  const copyBtn = root => b2Find(root, n => n.id === 'rd-copy-digest')[0];
+  assert.equal(copyBtn(page.get('rd-summary')).title, 'sha256:1111111111111111', '初始完整摘要收在复制按钮提示里');
   await buttons[1].fire('click');
   await page.settle();
   const after = b2Find(page.get('rd-groups'), n => n.tagName === 'BUTTON');
   assert.equal(after[0].getAttribute('aria-pressed'), 'false', '切换后旧组 aria-pressed=false');
   assert.equal(after[1].getAttribute('aria-pressed'), 'true', '切换后新组 aria-pressed=true');
-  assert.match(b2Text(page.get('rd-summary')), /222222222222/, '切换后摘要跟随所选组');
+  assert.equal(b2Text(page.get('rd-summary')).includes('222222222222'), false, '切换后仍不露裸摘要');
+  assert.equal(copyBtn(page.get('rd-summary')).title, 'sha256:2222222222222222', '切换后复制按钮跟随所选组的完整摘要');
+});
+
+test('#1295 release: 安装详情隐藏裸摘要与内部安装 ID，参数组/回执先给人话，恢复术语统一为安装记录', async () => {
+  const dict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const group = (digest, attempts, installedAt, name) => ({
+    valuesDigest: digest,
+    values: {},
+    attempts,
+    installedAt,
+    lastInstallId: 'ins_' + name + '_0123456789',
+    objects: { capabilities: [{ name: name + '-cap', version: 1, digest: 'sha256:' + name + 'digest0123456789' }], sources: [] },
+    dependencies: [],
+  });
+  const detail = {
+    playbook: { name: 'project-chain', version: 2 },
+    release: 'multi',
+    valuesDigest: 'sha256:1111111111111111',
+    installedAt: '2026-01-02T00:00:00Z',
+    lastInstallId: 'ins_first_0123456789',
+    params: { digest: 'sha256:1111111111111111', groups: 2 },
+    objects: { capabilities: [], sources: [] },
+    dependencies: [],
+    groups: [
+      group('sha256:1111111111111111', 2, '2026-01-01T00:00:00Z', 'first'),
+      group('sha256:2222222222222222', 1, '2026-01-02T00:00:00Z', 'second'),
+    ],
+  };
+  const receipt = {
+    playbook: { name: 'project-chain', version: 1, filesDigest: 'sha256:feedface0123456789' },
+    created: { capabilities: ['demo-review@2'], sources: [] },
+    skipped: { capabilities: [], sources: ['demo-src'] },
+    upgraded: [{ capability: 'demo-review', from: 1, to: 2, affects: { edges: 3, sources: 1 } }],
+    dependencies: [],
+  };
+  const page = await b2Page('release', '?namespace=default&id=project-chain&release=multi', ({ A, sandbox }) => {
+    sandbox.AnotifyI18n = dict;
+    const original = A.api;
+    A.api = async (url, opts) => {
+      const target = String(url);
+      if (target.includes('/releases/multi?include=uninstalled')) return JSON.parse(JSON.stringify(detail));
+      if (target.includes('/installs/ins_first_0123456789')) return JSON.parse(JSON.stringify(receipt));
+      return original(url, opts);
+    };
+  });
+  const summaryText = b2Text(page.get('rd-summary'));
+  assert.equal(/sha256:|111111111111|ins_/.test(summaryText), false, '摘要不露裸摘要或内部安装 ID: ' + summaryText);
+  assert.match(summaryText, /参数摘要/);
+  assert.equal(b2Find(page.get('rd-summary'), n => n.id === 'rd-copy-digest')[0].title, 'sha256:1111111111111111', '完整摘要收进复制按钮提示');
+  assert.equal(b2Find(page.get('rd-summary'), n => n.id === 'rd-copy-install')[0].title, 'ins_first_0123456789', '内部安装 ID 收进复制按钮提示');
+  assert.equal(b2Text(page.get('rd-objects')).includes('sha256:'), false, '对象行不露裸摘要');
+  const versionBadge = b2Find(page.get('rd-objects'), n => n.title === 'sha256:firstdigest0123456789')[0];
+  assert.ok(versionBadge, '能力摘要收进版本标记的提示');
+  const receiptText = b2Text(page.get('rd-receipt'));
+  assert.match(receiptText, /本次安装：新建 1 个对象 · 复用 1 个 · 升级 1 个/, '回执首屏先给人话结论');
+  const upgradedBox = b2Find(page.get('rd-receipt'), n => n.dataset && n.dataset.receiptAxis === 'upgraded')[0];
+  const directLines = (upgradedBox.children || []).filter(n => n.tagName === 'P').map(b2Text).join(' ');
+  assert.match(directLines, /demo-review · v1 → v2/, '升级条目给人话升级路径');
+  assert.doesNotMatch(directLines, /"capability"|"from"/, '升级细节不把原始 JSON 常驻卡片');
+  const details = b2Find(upgradedBox, n => n.tagName === 'DETAILS')[0];
+  assert.ok(details, '原始数据收进折叠区');
+  assert.equal(b2Text(b2Find(details, n => n.tagName === 'SUMMARY')[0]).trim(), dict['release.receipt_details']);
+  const pre = b2Find(details, n => n.tagName === 'PRE')[0];
+  assert.ok(pre && b2Text(pre).includes('"capability": "demo-review"'), '折叠区保留原始 JSON');
+  const versionBox = b2Find(page.get('rd-receipt'), n => n.dataset && n.dataset.receiptAxis === 'playbook')[0];
+  assert.equal(b2Text(versionBox).includes('sha256:'), false, '回执版本行不露裸摘要');
+  assert.equal(b2Find(versionBox, n => n.tagName === 'P')[0].title, 'sha256:feedface0123456789');
+});
+
+test('#1295 release 术语：四语言恢复文案统一为安装记录，中文不残留禁用词组', () => {
+  const read = lang => parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+  const releaseValues = lang => [...read(lang)].filter(([key]) => key.startsWith('release.'));
+  const zh = Object.fromEntries([...read('zh-CN')].map(([k, v]) => [k, v.value]));
+  for (const key of ['restore', 'restore_confirm_title', 'restore_confirm_body', 'restore_confirm_note', 'restore_confirm_ok', 'undo_restored', 'restore_no_snapshot', 'restore_pinned_gone', 'restore_pin_missing_source', 'restore_conflict', 'as_no_snapshot', 'uninstalled_notice', 'objects_gone']) {
+    assert.match(zh['release.' + key], /安装记录/, 'zh 恢复/快照文案统一为安装记录: ' + key);
+  }
+  assert.ok(zh['release.uninstalled_no_record'].includes('没有可恢复的安装记录'), 'zh 无记录卸载明说没有可恢复的安装记录');
+  assert.ok(zh['release.restore'].startsWith('从安装记录恢复'), 'zh 恢复动作统一为从安装记录恢复');
+  assert.equal(zh['release.receipt_summary'].includes('{created}') && zh['release.receipt_summary'].includes('{reused}') && zh['release.receipt_summary'].includes('{upgraded}'), true);
+  for (const [key, entry] of releaseValues('zh-CN')) {
+    assert.doesNotMatch(entry.value, /快照|组/, 'zh release 词条不残留快照/组: ' + key + ' = ' + entry.value);
+  }
+  const expected = {
+    en: { snapshot: /snapshot/i, record: /installation record/i, restore: /^Restore from installation record/ },
+    ja: { snapshot: /スナップショット/, record: /インストール記録/, restore: /^インストール記録から復元/ },
+    es: { snapshot: /instantánea/i, record: /registro de instalación/i, restore: /^Restaurar desde el registro de instalación/ },
+  };
+  for (const [lang, rule] of Object.entries(expected)) {
+    const values = Object.fromEntries([...read(lang)].map(([k, v]) => [k, v.value]));
+    for (const key of ['restore', 'restore_confirm_title', 'restore_confirm_body', 'restore_confirm_note', 'restore_confirm_ok', 'undo_restored', 'restore_no_snapshot', 'restore_pinned_gone', 'restore_pin_missing_source', 'restore_conflict', 'as_no_snapshot', 'uninstalled_notice', 'objects_gone']) {
+      assert.match(values['release.' + key], rule.record, lang + ' ' + key + ' 统一到安装记录');
+    }
+    assert.match(values['release.restore'], rule.restore, lang + ' 恢复动作统一从安装记录恢复');
+    for (const [key, entry] of releaseValues(lang)) {
+      assert.doesNotMatch(entry.value, rule.snapshot, lang + ' release 词条不残留快照词: ' + key + ' = ' + entry.value);
+    }
+    assert.ok(values['release.receipt_details'].length > 0 && values['release.uninstalled_no_record'].length > 0);
+  }
+});
+
+test('#1295 release: 有安装记录时卸载给撤销条，没有记录时先确认并明说无法恢复', async () => {
+  const dict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const makePage = async pinned => {
+    let uninstalled = false;
+    const apiCalls = [];
+    const receipt = { playbook: { name: 'project-chain', version: 1 }, created: { capabilities: [], sources: [] }, skipped: { capabilities: [], sources: [] }, upgraded: [], dependencies: [] };
+    const detailFor = () => {
+      const objects = uninstalled ? { capabilities: [], sources: [] } : { capabilities: [{ name: 'rel-cap', version: 1, digest: 'sha256:cap' }], sources: [] };
+      return {
+        playbook: { name: 'project-chain', version: 1 },
+        release: 'rel',
+        valuesDigest: 'sha256:aaaaaaaaaaaaaaaa',
+        installedAt: '2026-01-01T00:00:00Z',
+        lastInstallId: 'ins_rel_1',
+        params: { digest: 'sha256:aaaaaaaaaaaaaaaa', groups: 1 },
+        objects,
+        dependencies: [],
+        groups: [{ valuesDigest: 'sha256:aaaaaaaaaaaaaaaa', values: {}, attempts: 1, installedAt: '2026-01-01T00:00:00Z', lastInstallId: 'ins_rel_1', objects, dependencies: [] }],
+        ...(uninstalled ? { objectsGone: true, uninstalledAt: '2026-01-02T00:00:00Z' } : {}),
+        pinned,
+      };
+    };
+    const page = await b2Page('release', '?namespace=default&id=project-chain&release=rel', ({ A, sandbox }) => {
+      sandbox.AnotifyI18n = dict;
+      const original = A.api;
+      A.api = async (url, opts = {}) => {
+        const target = String(url);
+        const method = (opts && opts.method) || 'GET';
+        apiCalls.push({ url: target, method, body: opts && opts.body });
+        if (target.includes('/releases/rel?include=uninstalled')) return JSON.parse(JSON.stringify(detailFor()));
+        if (target.includes('/installs/ins_rel_1')) return JSON.parse(JSON.stringify(receipt));
+        if (target.endsWith('/releases/rel') && method === 'DELETE') { uninstalled = true; return {}; }
+        if (target.endsWith('/releases/rel/restore') && method === 'POST') { uninstalled = false; return {}; }
+        return original(url, opts);
+      };
+    });
+    return { page, apiCalls };
+  };
+  const restorable = await makePage([{ kind: 'capability', name: 'rel-cap', version: 1, digest: 'sha256:cap' }]);
+  await restorable.page.get('rd-uninstall').fire('click');
+  await restorable.page.settle();
+  assert.equal(restorable.page.confirmCalls.length, 0, '有安装记录时卸载不先弹确认');
+  assert.equal(restorable.page.get('rd-uninstall').hidden, true, '卸载后隐藏卸载按钮');
+  const bar = b2Find(restorable.page.get('anotify-undo-host'), n => n && n.dataset && n.dataset.undoBar !== undefined)[0];
+  assert.ok(bar, '有安装记录时卸载成功后给撤销条');
+  assert.match(b2Text(bar), /已卸载「rel」/);
+  const undo = b2Find(bar, n => n.dataset && n.dataset.undoAction !== undefined)[0];
+  assert.ok(undo, '撤销条有撤销按钮');
+  await undo.fire('click');
+  await restorable.page.settle();
+  const restoreCall = restorable.apiCalls.find(c => c.method === 'POST' && c.url.endsWith('/releases/rel/restore'));
+  assert.ok(restoreCall, '点撤销调用恢复');
+  assert.equal(JSON.parse(restoreCall.body).valuesDigest, 'sha256:aaaaaaaaaaaaaaaa', '撤销按原参数组恢复');
+  assert.match(b2Text(restorable.page.get('anotify-toast-host')), /已从安装记录恢复「rel」/, '撤销成功提示统一为从安装记录恢复');
+  assert.equal(restorable.page.get('rd-uninstall').hidden, false, '撤销后回到生效中，卸载按钮恢复可见');
+
+  const plain = await makePage([]);
+  await plain.page.get('rd-uninstall').fire('click');
+  await plain.page.settle();
+  assert.equal(plain.page.confirmCalls.length, 1, '没有安装记录时卸载前先确认');
+  assert.match(plain.page.confirmCalls[0].body, /卸载安装「rel」/);
+  assert.equal(plain.page.nodes.has('anotify-undo-host'), false, '不可恢复时不给空撤销条');
+  assert.match(b2Text(plain.page.get('anotify-toast-host')), /没有可恢复的安装记录/, '不可恢复时卸载完成提示明说没有可恢复的安装记录');
+  assert.match(plain.page.get('rd-identity').textContent, /已卸载/, '已卸载身份行标已卸载');
+  assert.doesNotMatch(plain.page.get('rd-identity').textContent, /当前/, '已卸载身份行不再误标当前');
 });
 
 test('#1291 playbooks: 条件 chip 的可见文字写出状态，不只靠颜色和圆点', async () => {
@@ -17056,4 +17776,143 @@ test('#1291 抽屉面板保留顶部/底部安全区，窄屏模态遮罩也保�
   const mobileBackdrop = cssRuleBodies(uiCss, '.modal-backdrop')
     .some(body => /padding-top\s*:\s*max\(8px,\s*env\(safe-area-inset-top\)\)/.test(body));
   assert.equal(mobileBackdrop, true, '窄屏 .modal-backdrop 顶部安全区不被 8px 覆盖');
+});
+
+test('#1292 deep link scope: task/trace/capability/source-detail/sources use the URL namespace without rewriting persisted scope', async () => {
+  const persisted = JSON.stringify({ namespace: 'default' });
+  const cases = [
+    ['task', '?namespace=prod&id=tsk_mock_8', '/v1/namespaces/prod/tasks/tsk_mock_8'],
+    ['trace', '?namespace=prod&traceUID=trace_mock_t2', '/v1/namespaces/prod/traces/trace_mock_t2'],
+    ['capability', '?namespace=prod&name=report.send', '/v1/namespaces/prod/capabilities/report.send'],
+    ['source-detail', '?namespace=prod&name=prod-hook', '/v1/namespaces/prod/sources/prod-hook'],
+    ['sources', '?namespace=prod', '/v1/namespaces/prod/sources'],
+  ];
+  for (const [pageName, search, expected] of cases) {
+    const page = await b2Page(pageName, search, () => {}, { storage: { 'anotify.scope': persisted } });
+    assert.equal(page.A.scopeNamespace(), 'prod', pageName + ': effective page scope comes from the URL');
+    assert.equal(page.A.readScope().namespace, 'prod', pageName + ': readScope reports the effective page scope');
+    assert.equal(page.sandbox.localStorage.getItem('anotify.scope'), persisted, pageName + ': deep link leaves persisted global scope untouched');
+    const urls = page.fetches.map(c => String(c.url));
+    assert.ok(urls.some(u => u.startsWith(expected)), pageName + ': request binds the URL namespace: ' + JSON.stringify(urls));
+    assert.equal(urls.some(u => u.includes('/namespaces/default/')), false, pageName + ': must not read persisted default');
+  }
+  const fresh = await b2Page('task', '?namespace=prod&id=tsk_mock_8');
+  assert.equal(fresh.sandbox.localStorage.getItem('anotify.scope'), null, 'fresh session deep link also leaves global scope empty');
+  assert.equal(fresh.A.scopeNamespace(), 'prod');
+  fresh.A.saveScope({ namespace: 'default' });
+  assert.equal(fresh.A.scopeNamespace(), 'default', 'an explicit scope write clears the page-local override');
+  assert.equal(JSON.parse(fresh.sandbox.localStorage.getItem('anotify.scope')).namespace, 'default');
+});
+
+test('#1292 deep link scope: a page viewing another namespace shows a notice with a back-to-all entry', async () => {
+  const persisted = JSON.stringify({ namespace: 'default' });
+  const h = await layoutHarness({ search: '?namespace=prod', storage: { 'anotify.scope': persisted } });
+  try {
+    h.run.sandbox.URLSearchParams = URLSearchParams;
+    h.run.sandbox.URL = URL;
+    h.run.sandbox.location.href = 'https://anotify.test/capability.html?namespace=prod&name=report.send';
+    h.run.A.mountLayout({ active: 'capabilities', title: '能力详情' });
+    const notice = h.ids.get('scope-deep-link-notice');
+    assert.ok(notice, 'deep link to another namespace renders a notice');
+    const noticeText = b2Text(notice);
+    assert.ok(noticeText.includes('prod'), 'notice names the page namespace: ' + noticeText);
+    assert.ok(noticeText.includes('全站默认范围未改变'), 'notice says the global scope is unchanged: ' + noticeText);
+    const all = h.ids.get('scope-deep-link-all');
+    assert.ok(all, 'notice offers a back-to-all entry');
+    assert.equal(all.getAttribute('href'), 'index.html?namespace=*');
+    assert.equal(b2Text(all), '回到全部');
+    assert.equal(h.ids.get('scope-crumb').textContent, '#prod');
+    assert.equal(h.run.store.get('anotify.scope'), persisted, 'mounting the deep link must not rewrite stored scope');
+    h.run.A.saveScope({ namespace: 'default' });
+    assert.equal(h.run.A.scopeNamespace(), 'default');
+  } finally { for (const id of h.timers) clearInterval(id); }
+  const same = await layoutHarness({ search: '?namespace=default', storage: { 'anotify.scope': persisted } });
+  try {
+    same.run.sandbox.URLSearchParams = URLSearchParams;
+    same.run.sandbox.URL = URL;
+    same.run.A.mountLayout({ active: 'capabilities', title: '能力详情' });
+    assert.equal(same.ids.get('scope-deep-link-notice'), undefined, 'matching namespace shows no deep-link notice');
+  } finally { for (const id of same.timers) clearInterval(id); }
+});
+
+test('#1292 deep link scope: another tab switching the global scope does not rewrite a URL-pinned page', async () => {
+  const h = await layoutHarness({ search: '?namespace=prod', storage: { 'anotify.scope': JSON.stringify({ namespace: 'default' }) } });
+  try {
+    const location = resumeLocation(h, '/task.html', '?namespace=prod&id=tsk_mock_8');
+    h.run.A.mountLayout({ active: 'events' });
+    h.run.store.set('anotify.scope', JSON.stringify({ namespace: 'staging' }));
+    h.fire('storage', { key: 'anotify.scope', newValue: JSON.stringify({ namespace: 'staging' }) });
+    assert.equal(location.reloaded, false, 'deep-link page keeps its URL scope');
+    assert.equal(location.search, '?namespace=prod&id=tsk_mock_8');
+    assert.equal(h.run.A.scopeNamespace(), 'prod');
+  } finally { for (const id of h.timers) clearInterval(id); }
+});
+
+test('#1292 deep link scope: index ?namespace=prod keeps the stored global scope untouched', async () => {
+  const persisted = JSON.stringify({ namespace: 'default' });
+  const page = await b2Page('index', '?namespace=prod', () => {}, { storage: { 'anotify.scope': persisted } });
+  for (let i = 0; i < 40; i++) await new Promise(setImmediate);
+  assert.equal(page.A.scopeNamespace(), 'prod');
+  assert.equal(page.A.readScope().namespace, 'prod');
+  assert.equal(page.sandbox.localStorage.getItem('anotify.scope'), persisted, 'index deep link must not persist prod');
+  const fresh = await b2Page('index', '?namespace=prod');
+  for (let i = 0; i < 40; i++) await new Promise(setImmediate);
+  assert.equal(fresh.A.scopeNamespace(), 'prod');
+  assert.equal(fresh.sandbox.localStorage.getItem('anotify.scope'), null, 'fresh-session index deep link leaves storage empty');
+});
+
+test('#1292 deep link scope: sidebar load keeps page-local scope, unknown URL namespace does not fake-check a namespace, deployment pages hide the notice', async () => {
+  const persisted = JSON.stringify({ namespace: 'default' });
+  const index = await layoutHarness({ search: '?namespace=prod', storage: { 'anotify.scope': persisted } });
+  try {
+    index.run.sandbox.URL = URL;
+    index.run.sandbox.URLSearchParams = URLSearchParams;
+    index.run.sandbox.location.href = 'https://anotify.test/index.html?namespace=prod';
+    index.run.A.mountLayout({ active: 'overview', title: '总览', scopeAll: true, scopeAllActive: false });
+    const notice = index.ids.get('scope-deep-link-notice');
+    assert.ok(notice, 'index deep link renders the page-local notice');
+    assert.match(b2Text(notice), /prod/);
+    assert.match(b2Text(notice), /全站默认范围未改变/);
+    let prod = null;
+    for (let i = 0; i < 80 && !prod; i++) {
+      await new Promise(setImmediate);
+      prod = b2Find(index.doc.getElementById('scope-switcher'), n => n.getAttribute && n.getAttribute('data-ns-id') === 'prod')[0] || null;
+    }
+    assert.ok(prod, 'sidebar namespace list loaded');
+    assert.equal(prod.getAttribute('aria-checked'), 'true');
+    assert.equal(index.run.store.get('anotify.scope'), persisted, 'sidebar list load must not write the URL scope');
+  } finally { for (const id of index.timers) clearInterval(id); }
+
+  const ghost = await layoutHarness({ search: '?namespace=ghost', storage: { 'anotify.scope': persisted } });
+  try {
+    ghost.run.sandbox.URL = URL;
+    ghost.run.sandbox.URLSearchParams = URLSearchParams;
+    ghost.run.sandbox.location.href = 'https://anotify.test/capabilities.html?namespace=ghost';
+    ghost.run.A.mountLayout({ active: 'capabilities', title: '能力' });
+    let known = null;
+    for (let i = 0; i < 80 && !known; i++) {
+      await new Promise(setImmediate);
+      known = b2Find(ghost.doc.getElementById('scope-switcher'), n => n.getAttribute && n.getAttribute('data-ns-id') === 'default')[0] || null;
+    }
+    assert.ok(known, 'sidebar namespace list loaded');
+    const switcher = ghost.doc.getElementById('scope-switcher');
+    const checked = b2Find(switcher, n => n.getAttribute && n.getAttribute('role') === 'menuitemradio' && n.getAttribute('aria-checked') === 'true');
+    assert.equal(checked.length, 0, 'unknown URL namespace does not fake-check an existing namespace');
+    const trigger = b2Find(switcher, n => String(n.className || '').split(/\s+/).includes('scope-ns'))[0];
+    assert.ok(trigger, 'switcher trigger rendered');
+    assert.equal(b2Text(trigger), 'ghost', 'switcher trigger shows the URL namespace');
+    assert.equal(ghost.ids.get('scope-crumb').textContent, '#ghost');
+    assert.equal(ghost.run.store.get('anotify.scope'), persisted, 'unknown URL namespace is not written back or healed');
+    assert.equal(ghost.run.location.reloaded, false, 'unknown URL namespace does not trigger a reload heal');
+  } finally { for (const id of ghost.timers) clearInterval(id); }
+
+  const deploy = await layoutHarness({ search: '?namespace=prod', storage: { 'anotify.scope': persisted } });
+  try {
+    deploy.run.sandbox.URL = URL;
+    deploy.run.sandbox.URLSearchParams = URLSearchParams;
+    deploy.run.sandbox.location.href = 'https://anotify.test/nodes.html?namespace=prod';
+    deploy.run.A.mountLayout({ active: 'nodes', title: '节点', scopeLevel: 'deployment' });
+    assert.equal(deploy.ids.get('scope-deep-link-notice'), undefined, 'deployment-wide page does not claim a page namespace switch');
+    assert.equal(deploy.run.store.get('anotify.scope'), persisted);
+  } finally { for (const id of deploy.timers) clearInterval(id); }
 });

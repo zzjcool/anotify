@@ -12,6 +12,7 @@ common:
   server_error: '服务端错误 HTTP {code}'
   request_rejected: '请求被拒绝 HTTP {code}'
   request_failed: '请求失败'
+  invalid_json: '不是合法 JSON：{msg}'
   truncated: 仅显示前 {n} 条，完整数量更大
   aux_failed: '未取到（{reason}）'
   save_failed_fields: '保存失败：{n} 处需要修改'
@@ -32,6 +33,7 @@ common:
       server: 服务端出错
       offline: 连不上服务端
       failed: 请求失败
+      local: 输入有误
     hint:
       unauthorized: 会话已失效。重新登录后会回到这一页。
       forbidden: 这是权限，不是故障。命名空间内的资源找命名空间所有者，本站级设置找管理员。
@@ -44,6 +46,7 @@ common:
       server: 不是你操作的问题。等几秒再重试；一直失败就把详情发给管理员。
       offline: 检查网络，或服务端进程是否在运行，然后重试。
       failed: 稍后再试；一直失败就把详情发给管理员。
+      local: 请检查填写的内容后再试。
     go_login: 去登录
     back_to_list: 返回列表
     reload: 重新加载
@@ -348,12 +351,14 @@ scope:
   new_ns_create: "创建"
   new_ns_taken: "已经有叫 {name} 的命名空间了。"
   new_ns_created: "已创建命名空间 {name}"
-  deployment_wide: "全部署通用"
-  deployment_wide_hint: "这一页的内容不随命名空间切换变化"
+  deployment_wide: "全局"
+  deployment_wide_hint: "此页不随命名空间切换变化"
   all_namespaces: "全部命名空间"
   all_sub: "所有命名空间汇总"
-  deployment_scope: "全部署"
-  no_namespace_here: "这一页不分命名空间"
+  deployment_scope: "全局"
+  no_namespace_here: "此页不随命名空间切换变化"
+  deep_link_notice: "本页已切到命名空间 {ns}（全站默认范围未改变）"
+  back_all: "回到全部"
   healed: "你之前所在的命名空间已被删除，已切换到 {ns}"
   shared_note: "这个部署里的命名空间由所有成员共用"
   sync_deferred: "另一个标签页切换了命名空间：此页有未保存的修改，保存或放弃后再刷新即可同步"
@@ -1204,7 +1209,7 @@ admin:
     load_messages: 加载事件失败
     load_sessions: 加载会话失败
     network: 网络错误
-  scopeChip: '全部署'
+  scopeChip: '全局'
   usersEmptySub: '还没有用户注册'
   messagesEmptySub: '源产生的事件会逐条出现在这里'
   sessionsEmptySub: '没有活跃的登录会话'
@@ -1309,7 +1314,7 @@ caps:
     none: '服务端没有返回条件'
     title: '能不能跑'
     hint:
-      Deployed: '至少一台节点已持有这一版'
+      Deployed: '至少一台节点已持有当前版本（其他节点可能落后）'
       DownstreamResolved: '它派出的事件，下游能力都解析得到'
       Implemented: '脚本已上传，并写好了执行入口'
       NodesAvailable: '至少一个节点声明能跑它'
@@ -1343,6 +1348,8 @@ caps:
     banner_body: '用裸名引用它的源与上游能力总是解析到最新版本：它们的新任务会一直等待，直到这个版本被部署。'
     banner_deploy: '部署 v{v}'
     pick_nodes: '选择节点…'
+    stale_body: '当前版本已在至少一台在线节点生效；落后的节点仍跑较早的版本。更新不会影响已更新的节点。'
+    update_failed_body: '落后的节点还没有更新到当前版本，请重试。'
   save:
     and_deploy: '保存并部署到 {n} 台节点'
     only: '只保存（暂不部署）'
@@ -1497,6 +1504,9 @@ caps:
     missing: '未部署'
     stale: '版本落后'
     title: '节点上的状态'
+    rollout: '{updated}/{total} 台在线节点已更新'
+    rollout_behind: '，{n} 台落后'
+    update_stale: '更新落后节点'
   observed:
     emits: '派出记录'
     empty: '没有保留历史（清理后 observed 为空，不杜撰时间）'
@@ -1583,6 +1593,7 @@ caps:
     saved: '已保存能力 {name}'
   verdict:
     ready: '可以跑：四项条件都满足'
+    ready_behind: '可以跑：{updated}/{total} 台在线节点已更新，{n} 台落后'
     blocked: '还不能跑：{cond} 未满足（{reason}）'
     disabled: '条件都满足，但它已停用：不会再为它建任务'
     unknown: '服务端没返回条件，暂时判断不了能不能跑'
@@ -1875,7 +1886,8 @@ nodes:
     context: '有效值的命名空间上下文'
     effective_vars: '有效 vars（本机覆盖 > 节点默认，每键标明来源）'
     machine_vars: '节点实际生效的 vars（不含命名空间默认）'
-    vars_table_title: "变量总览（值 / 来源 / 谁需要）"
+    vars_table_title: "当前命名空间的变量总览（值 / 来源 / 谁需要）"
+    vars_ns: "{ns}：当前命名空间的变量总览（值 / 来源 / 谁需要）"
     vars_truncated_basis: "必填判定只基于前 {n} 个能力，超出的没有计入"
     vars_col_name: "名字"
     vars_col_value: "值"
@@ -1917,7 +1929,7 @@ nodes:
     vars_locked_local: "本机快照（anode.yaml）由节点自己提供，中枢改不了。"
     vars_shadowed: "当前有效值来自 {source}；写命名空间默认值不会改变它。"
     vars_other_layer: "当前有效值来自 {source}；编辑会新增本节点默认值（不是改那一层）。"
-    vars_no_context: "缺少命名空间上下文：先选一个命名空间，才能判断能力要求与缺口。"
+    vars_no_context: "缺少命名空间上下文：先在侧栏选一个命名空间，才能判断能力要求与缺口。"
     vars_missing_summary: "{n} 个变量被能力要求但没有生效值。"
     vars_name_hint: "名字：字母或下划线开头，仅字母 / 数字 / 下划线；服务端要求大写开头且不超过 64 字符。"
     source: "来源"
@@ -1982,7 +1994,7 @@ nodes:
     back: "返回节点列表"
     tasks: '当前命名空间的最近任务'
     tasks_all: '查看全部 {n} 条'
-    artifacts: "已部署能力的实际状态"
+    artifacts: "当前命名空间的已部署能力"
     deployments_ns: "{ns}：这台节点上报的部署"
     tasks_ns: "{ns}：这台节点上跑过的任务"
     batch_hint: "配置可逐台编辑；批量 API 逐节点原子，允许部分成功。"
@@ -2643,6 +2655,12 @@ pb:
     yaml_empty: "该安装没有可展示的对象"
     yaml_load_failed: "YAML 载入失败"
     raw_missing: '缺少原始预案文件（需要包含 playbook.yaml）；不能用摘要保存模板。'
+    file_map_invalid: "完整文件集必须是路径到原文的 JSON 对象。"
+    file_map_values: "完整文件集里的每个文件内容都必须是字符串。"
+    playbook_yaml_required: "文件集中缺少 playbook.yaml。"
+    playbook_yaml_empty: "playbook.yaml 不能为空。"
+    import_file_missing: "请选择要导入的完整文件集 JSON 文件。"
+    import_file_read_failed: "读取所选文件失败，请重新选择后再试。"
     missing_id: "缺少预案 slug。"
     invalid_path: "文件路径无效或已存在；请使用预案内相对路径。"
     entry_required: "playbook.yaml 是唯一入口，不能移除。"
@@ -3028,7 +3046,7 @@ release:
   loading: 正在读取…
   release_word: 安装
   params_full: 参数摘要
-  copy_digest: 复制完整摘要
+  copy_digest: 复制参数摘要
   copy_install_id: 复制安装 ID
   installed_at: 最近安装
   current_badge: "当前"
@@ -3041,25 +3059,28 @@ release:
   no_objects: 这一份安装还没有装出任何对象。
   receipt: 最近一次安装的回执
   no_receipt: 没有可读的安装回执。
+  receipt_summary: "本次安装：新建 {created} 个对象 · 复用 {reused} 个 · 升级 {upgraded} 个"
+  receipt_details: "详情（原始数据）"
   dependencies: 外部依赖
   no_dependencies: 没有外部依赖。
-  group_current: '第 {n} 组参数'
-  attempts: '装了 {n} 次'
+  group_current: '第 {n} 套参数'
+  attempts: '安装 {n} 次'
   yaml_title: 安装 YAML
   yaml_empty: 这一份安装没有对象可导出。
   yaml_failed: 导出失败
   as_current: 当前生效
   as_installed: 安装时
-  as_no_snapshot: 这一份安装没有留下快照，只能看当前生效的版本。
+  as_no_snapshot: 这一份安装没有留下安装记录，只能看当前生效的版本。
   as_current_gone: "安装已卸载，没有「当前生效」的版本可看。"
   uninstall: 卸载这次安装
-  uninstall_confirm: '卸载安装「{release}」：删掉它装出的能力与源，回执保留。'
+  uninstall_confirm: '卸载安装「{release}」：删掉它装出的能力与源，安装回执保留。'
   uninstalled_done: '已卸载「{release}」'
-  undo_restored: '已按快照恢复「{release}」'
+  uninstalled_no_record: '已卸载「{release}」；没有可恢复的安装记录。'
+  undo_restored: '已从安装记录恢复「{release}」'
   undo_restore_failed: '恢复失败：{msg}'
   uninstalled: 已卸载
-  uninstalled_notice: "这份安装已于 {at} 卸载，对象已删除；下面是安装时的快照。"
-  objects_gone: "对象已删除（安装已于 {at} 卸载）。YAML 的「安装时」可以导出当时的快照。"
+  uninstalled_notice: "这份安装已于 {at} 卸载，对象已删除；下面是安装记录。"
+  objects_gone: "对象已删除（安装已于 {at} 卸载）。YAML 的「安装时」可以导出当时的安装记录。"
   gone_title: 这份安装不存在
   gone_hint: '它从未装过，或所属的预案已被删除。'
   gone_back: 返回预案详情
@@ -3068,19 +3089,18 @@ release:
   missing_back: 返回预案列表
   missing_target: 链接里缺少预案名或安装名。
   invalid_detail: 服务端没有返回有效的安装详情。
-  restore: 按快照重装
-  restore_confirm_title: 按快照重装这次安装
-  restore_confirm_body: "将按快照重建这些能力：{caps}。涉及的源 {sources} 个。"
-  restore_confirm_note: "源也会重建：按快照里的包版本和这次安装的值重新渲染，重建不出来时才会被拒绝（409）。"
-  restore_confirm_ok: 按快照重装
+  restore: 从安装记录恢复
+  restore_confirm_title: 从安装记录恢复这次安装
+  restore_confirm_body: "将从安装记录恢复这些能力：{caps}。涉及的源 {sources} 个。"
+  restore_confirm_note: "源也会恢复：按安装记录里的包版本和这次安装的值重新渲染，恢复不了时才会被拒绝（409）。"
+  restore_confirm_ok: 从安装记录恢复
   restore_list_sep: 、
   restore_more: "…等 {n} 个"
-  restore_no_snapshot: 这次安装没有留下快照，无法按快照重装。
-  restore_already_installed: 这个安装还在生效中，不需要重装。
-  restore_pinned_gone: 快照里的能力版本已被删除，无法重装。
-  restore_pin_missing_source: 这个源无法按快照里的包版本重建，请先建好这个源再重装。
-  restore_conflict: 同名同版本的能力已存在，内容却与快照不同，无法重装。
-
+  restore_no_snapshot: 这次安装没有留下安装记录，无法恢复。
+  restore_already_installed: 这个安装还在生效中，不需要恢复。
+  restore_pinned_gone: 安装记录里的能力版本已被删除，无法恢复。
+  restore_pin_missing_source: 这个源无法按安装记录里的包版本重建，请先建好这个源再恢复。
+  restore_conflict: 同名同版本的能力已存在，内容却与安装记录不同，无法恢复。
 site:
   notfound:
     title: 这个页面不存在

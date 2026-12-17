@@ -931,18 +931,19 @@
 			return;
 		}
 
-		// 存着的选择可能已经失效（换了账号、删了这个命名空间），回落到第一个。
+		// 存着的选择可能已经失效（换了账号、删了这个命名空间），回落到第一个；URL 锁定的本页范围保持原值，不假勾选。
 		// 全部模式下**不回落**：视图是「全部命名空间」，没有任何具体 ns 被选中
 		// （回落会把 #prod 画成选中态，与 KPI / 事件流的聚合口径自相矛盾）。
 		const storedNs = allActive ? "" : scopeNamespace();
+		const storedKnown = list.some((n) => n.name === storedNs);
 		let nsId = allActive
 			? ""
-			: list.some((n) => n.name === storedNs)
+			: storedKnown || pageScopeNamespace
 				? storedNs
 				: (list[0] || {}).name || "";
 
 		/* #573 自愈：scope 的 ns 已不在列表里 ⇒ 回落写进 scope + 整页重载（否则控件说 default、主区按已删的 ns 取数 404）。 */
-		if (storedNs && nsId && !list.some((n) => n.name === storedNs)) {
+		if (!pageScopeNamespace && storedNs && nsId && !storedKnown) {
 			saveScope({ namespace: nsId });
 			if (
 				markScopeHeal(storedNs, nsId) &&
@@ -953,7 +954,9 @@
 			}
 		}
 
-		const nsOf = () => list.find((n) => n.name === nsId) || list[0] || null;
+		const nsOf = () =>
+			list.find((n) => n.name === nsId) ||
+			(nsId && pageScopeNamespace ? { name: nsId, displayName: nsId } : list[0] || null);
 
 		/* 全部模式下 lead 是 `*`（与 URL 的 `?namespace=*` 同形）：写 `#` 会读成
 		 * 「真的有一个叫『全部命名空间』的命名空间」。 */
@@ -1108,8 +1111,11 @@
 				nsText.textContent = t("scope.all_namespaces");
 			} else {
 				hashEl.textContent = "#";
+				const known = n && list.some((entry) => entry.name === n.name);
 				nsText.textContent = n
-					? `${n.displayName} · ${n.name}`
+					? known
+						? `${n.displayName} · ${n.name}`
+						: n.name
 					: t("scope.none", "（还没有命名空间）");
 				if (n) nsText.setAttribute("data-raw-content", "");
 			}
@@ -1199,10 +1205,7 @@
 		if (skel) skel.remove();
 		box.classList.remove("hidden");
 		paint();
-		// 纠正落盘的选择：存着的那条可能已不存在，写回真正生效的 namespace name
-		// （空列表时写空串，语义 = "确实没有命名空间"，别留一个不存在的值）。
-		// 全部模式下**跳过**：这里没有「生效的某一个 ns」，写盘只会把别的页面带歪。
-		if (!allActive) saveScope({ namespace: nsId });
+		if (!allActive && !pageScopeNamespace) saveScope({ namespace: nsId });
 
 		/* 页内控件改了范围（namespace.html 的 `#config-namespace`）时，顶栏必须跟着变：
 		 * 「显示 A、实际写 B」不能共存（#455）。只更新顶栏 DOM（触发器文案 + 菜单勾选），
@@ -1221,7 +1224,7 @@
 				const mapped = mapList(await r.json().catch(() => null));
 				if (mapped === null) return false;
 				list = mapped;
-				if (!allActive && !list.some((n) => n.name === nsId)) nsId = (list[0] || {}).name || "";
+				if (!allActive && !pageScopeNamespace && !list.some((n) => n.name === nsId)) nsId = (list[0] || {}).name || "";
 				paint();
 				return true;
 			} catch (e) {
@@ -1416,7 +1419,7 @@
 		});
 	}
 
-	/* 集群级页面（节点 / 命名空间 / API Keys / 安全 / 管理）的侧栏槽位（#573）——**全站约定就在这一处**：内容不随 ns 变的页面只给静态徽标 + 「新建命名空间」，不给点了只 reload 的切换器。 */
+	/* 全局页面（节点列表 / 命名空间 / API Keys / 安全 / 管理）的侧栏槽位（#573）——**全站约定就在这一处**：内容不随 ns 变的页面只给静态徽标 + 「新建命名空间」，不给点了只 reload 的切换器。 */
 	function mountDeploymentScope(box, slot) {
 		const skel = slot ? slot.querySelector(".scope-skel") : null;
 		if (skel) skel.remove();
@@ -1438,7 +1441,7 @@
 			{
 				class: "scope-trigger scope-trigger--static",
 				"aria-disabled": "true",
-				title: t("scope.no_namespace_here", "这一页不分命名空间"),
+				title: t("scope.no_namespace_here", "此页不随命名空间切换变化"),
 			},
 			el("span", { class: "scope-hash", text: "✦" }), // 折叠态只剩它（.scope-text 折叠时隐藏）⇒ 不能是 #（会读成真的有一个 ns）
 			el(
@@ -1446,7 +1449,7 @@
 				{ class: "scope-text" },
 				el("span", {
 					class: "scope-ns",
-					text: t("scope.deployment_scope", "全部署"),
+					text: t("scope.deployment_scope", "全局"),
 				}),
 			),
 		);
@@ -1474,9 +1477,9 @@
 				title: "",
 				/* #611：首帧不许出现具体人名 —— 账号名只来自 /v1/auth/me。 */
 				username: "",
-				// "deployment" = 这一页确实不随命名空间切换（今天是密钥 / 安全 / 管理
-				// 三页；能力与节点已随命名空间）。页面必须标出来，否则用户切了
-				// 命名空间发现列表没变，只会以为功能坏了。
+				// "deployment" = 这一页不随命名空间切换（节点列表 / 命名空间 / API Keys /
+				// 安全 / 管理）；节点详情的变量、部署与任务按当前命名空间读取，不能用
+				// 这枚全局徽标。页面必须标出来，否则用户切了命名空间发现列表没变，只会以为功能坏了。
 				scopeLevel: "",
 				/* 「全部命名空间」是一等视图，**只有**声明了 scopeAll 的页面（index / events /
 				 * orphans）才有：侧栏选择器多第一项，面包屑写「全部命名空间」。
@@ -1533,7 +1536,7 @@
 		function paintScopeCrumb() {
 			if (!scopeCrumbEl) return;
 			/* 全部模式：面包屑说「全部命名空间」，**不是** scopeLevel:"deployment"
-			 * 那枚「全部署通用」徽标（那是「本页不随 ns 变化」的另一种语义，
+			 * 那枚「全局」徽标（那是「本页不随 ns 变化」的另一种语义，
 			 * 首页恰恰是随 ns 变化的，只是当前选了「全部」）。 */
 			if (scopeAllMode) {
 				scopeCrumbEl.textContent = t("scope.all_namespaces");
@@ -2100,9 +2103,9 @@
 									class: "scope-badge",
 									title: t(
 										"scope.deployment_wide_hint",
-										"这一页的内容不随命名空间切换变化",
+										"此页不随命名空间切换变化",
 									),
-									text: t("scope.deployment_wide", "全部署通用"),
+									text: t("scope.deployment_wide", "全局"),
 								}),
 							);
 						} else {
@@ -2137,6 +2140,7 @@
 		});
 		pageMain.parentNode && pageMain.parentNode.removeChild(pageMain);
 		const main = el("main", { class: "app-main flex-1 px-5 py-8 sm:px-8" });
+		if (pageScopeNamespace && o.scopeLevel !== "deployment") main.appendChild(deepLinkScopeNotice(pageScopeNamespace));
 		main.appendChild(pageMain);
 
 		const appCol = el(
@@ -2195,6 +2199,7 @@
 		window.addEventListener("storage", (ev) => {
 			if (!ev || ev.key !== SCOPE_KEY) return;
 			if (scopeParam && scopeParam !== "namespace") return;
+			if (pageScopeNamespace) return;
 			let next = "";
 			try {
 				next = (JSON.parse(ev.newValue || "{}") || {}).namespace || "";
@@ -2360,6 +2365,7 @@
 	//
 	// 选择记在 localStorage：刷新、切页面、深链都保持同一个范围。
 	const SCOPE_KEY = "anotify.scope";
+	let pageScopeNamespace = "";
 	let scope = readScope();
 
 	/* 全部命名空间模式（只有声明了 scopeAll 的页面会置位，见 mountLayout 的 scopeAll/scopeAllActive）：
@@ -2380,9 +2386,11 @@
 
 	function readScope() {
 		try {
-			return JSON.parse(localStorage.getItem(SCOPE_KEY) || "{}") || {};
+			const stored = JSON.parse(localStorage.getItem(SCOPE_KEY) || "{}") || {};
+			if (pageScopeNamespace) return Object.assign({}, stored, { namespace: pageScopeNamespace });
+			return stored;
 		} catch (e) {
-			return {};
+			return pageScopeNamespace ? { namespace: pageScopeNamespace } : {};
 		}
 	}
 	function saveScope(v) {
@@ -2398,6 +2406,7 @@
 		/* 历史脏值（旧版本页把 `*` 写进去过）：这次写盘顺手清掉，不继续带它走。 */
 		if (scope && scope.namespace === "*") scope.namespace = "";
 		scope = Object.assign({}, scope, next);
+		if (typeof next.namespace === "string" && next.namespace.trim()) pageScopeNamespace = "";
 		delete scope.namespaceId;
 		try {
 			localStorage.setItem(SCOPE_KEY, JSON.stringify(scope));
@@ -2453,15 +2462,6 @@
 		}
 	}
 
-	// 深链的显式命名空间（列表/详情链接都带 `?namespace=`）是权威范围。
-	//
-	// 没有这个参数时一律不动持久化 scope（默认行为不变）；带了就在**任何**读取、
-	// 侧栏挂载或写入之前把 scope 对齐到 URL。用持久化的 default 去读/写 prod 的
-	// 资源不会触发 CAS —— 那是另一个 namespace 里的合法资源 —— 只能靠这条前置。
-	//
-	// 只在**页面初始化**时采纳一次（`urlNamespaceAdopted`）：页内切换器 / 页内选择框
-	// （事件页的 namespace filter 等）会把新范围写进 scope，之后每次请求都重新读 URL
-	// 会把它顶回去 —— 深链优先只属于“进场”，不属于“每一条请求”。
 	let urlNamespaceAdopted = false;
 	function adoptUrlNamespace() {
 		if (urlNamespaceAdopted) return scope;
@@ -2470,14 +2470,36 @@
 			explicit = (new URLSearchParams(location.search).get("namespace") || "").trim();
 			urlNamespaceAdopted = true;
 		} catch (e) {
-			return scope; // 畸形 query 不是深链：保持持久化范围（下次还能重试）
+			return scope;
 		}
-		/* `*` 是「全部命名空间」的显式写法（首页 URL 的合法取值），它**不是**一个
-		 * 命名空间名：既能拼出 `/v1/namespaces/<星号>/…` 这种畸形路径，也不许落进
-		 * localStorage 带歪其他页面（D1：其他页面永远单 ns）。所以当成「没给」。 */
 		if (explicit === "*") return scope;
-		if (explicit && explicit !== scopeNamespace()) saveScope({ namespace: explicit });
+		if (explicit && explicit !== scopeNamespace()) pageScopeNamespace = explicit;
 		return scope;
+	}
+
+	function deepLinkScopeNotice(ns) {
+		const box = el("div", {
+			id: "scope-deep-link-notice",
+			class: "card notice-bar mb-3 flex items-center gap-3",
+			role: "status",
+		});
+		box.append(
+			el("span", {
+				class: "notice-bar-text flex-1 min-w-0",
+				text: t("scope.deep_link_notice", { ns }, "本页已切到命名空间 {ns}（全站默认范围未改变）"),
+			}),
+			el(
+				"span",
+				{ class: "notice-bar-actions flex items-center gap-2" },
+				el("a", {
+					id: "scope-deep-link-all",
+					class: "btn btn-ghost btn-sm",
+					href: "index.html?namespace=*",
+					text: t("scope.back_all", "回到全部"),
+				}),
+			),
+		);
+		return box;
 	}
 
 	/* 页面自有的范围参数（mountLayout({scopeParam:"name"})）：namespace.html 的 `?name=`
@@ -2559,6 +2581,7 @@
 
 	// scope 里的命名空间 name（= Namespace.metadata.name，路径里的 {namespace}）。
 	function scopeNamespace() {
+		if (pageScopeNamespace) return pageScopeNamespace;
 		const ns = scope && typeof scope.namespace === "string" ? scope.namespace : "";
 		return ns.trim();
 	}
@@ -4040,12 +4063,40 @@
 				),
 			retry: true,
 		},
+		{
+			id: "local",
+			match: (s, reason) =>
+				!s && (reason === "local" || reason === "invalid_json"),
+			title: () => t("common.err.title.local", "输入有误"),
+			hint: () =>
+				t(
+					"common.err.hint.local",
+					"请检查填写的内容后再试。",
+				),
+			retry: false,
+		},
 	];
 
-	/* errorKind 状态码 + reason + 原文 → 处境；无 status 时只有超时/原文像网络失败才叫「连不上」，其余归「请求失败」。 */
-	function errorKind(status, message, reason) {
+	function localError(message) {
+		const err = new Error(message == null ? "" : String(message));
+		err.local = true;
+		err.reason = "local";
+		return err;
+	}
+
+	function isLocalError(err) {
+		return !!(
+			err &&
+			typeof err === "object" &&
+			(err.local === true || err.name === "SyntaxError")
+		);
+	}
+
+	/* errorKind 状态码 + reason + 原文 → 处境；无 status 时只有超时/原文像网络失败才叫「连不上」，显式本地错走本地分类，其余归「请求失败」。 */
+	function errorKind(status, message, reason, local) {
 		const s = Number(status) || 0;
 		for (const kind of ERROR_KINDS) if (kind.match(s, reason)) return kind;
+		if (!s && local) return ERROR_KINDS.find((k) => k.id === "local");
 		if (
 			!s &&
 			(reason === "Timeout" ||
@@ -5389,13 +5440,16 @@
 				incomplete: o.incomplete,
 			});
 		}
-		const kind = errorKind(status, msg, reason);
+		const kind = errorKind(status, msg, reason, isLocalError(err));
+		const localKind = kind.id === "local";
 
 		const box = document.createElement("div");
 		box.className = "flex flex-col items-center gap-3 px-6 py-10 text-center";
 		const title = document.createElement("p");
 		title.className = "text-sm tx-meta";
-		title.textContent = t("common.load_failed_prefix", "载入失败：") + kind.title();
+		title.textContent = localKind
+			? kind.title()
+			: t("common.load_failed_prefix", "载入失败：") + kind.title();
 		box.appendChild(title);
 		// 下一步：谁去找谁 / 能不能重试。
 		const hint = document.createElement("p");
@@ -5411,7 +5465,7 @@
 			box.appendChild(detail);
 		}
 		// 报障要对得上日志：服务端/网关给了 request id 就印出来（没有就不占位）。
-		if (requestId) {
+		if (requestId && !localKind) {
 			const rid = document.createElement("p");
 			rid.className = "text-xs tx-meta";
 			rid.setAttribute("data-request-id", String(requestId));
@@ -5471,7 +5525,7 @@
 		const copyText = detailLines(
 			err && typeof err === "object" ? err : { message: msg },
 		).join("\n");
-		if (copyText) {
+		if (copyText && !localKind) {
 			const copyBtn = copyButton(
 				copyText,
 				t("common.err.copy", "复制详情"),
@@ -5509,19 +5563,19 @@
 					: "";
 		const status = (isObj && Number(err.status)) || 0;
 		const reason = (isObj && typeof err.reason === "string" && err.reason) || "";
-		const kind = errorKind(status, message, reason);
+		const kind = errorKind(status, message, reason, isLocalError(err));
 		return {
 			kind: kind.id,
 			status,
 			message,
-			requestId: (isObj && err.requestId) || "",
+			requestId: kind.id === "local" ? "" : (isObj && err.requestId) || "",
 			title: kind.title(),
 			hint: kind.hint(),
 			retry: kind.retry !== false,
 			retryLabel: kind.retryLabel ? kind.retryLabel() : t("common.retry", "重试"),
 			back: !!kind.back,
 			login: !!kind.login,
-			copy: detailLines(isObj ? err : { message }).join("\n"),
+			copy: kind.id === "local" ? message : detailLines(isObj ? err : { message }).join("\n"),
 		};
 	}
 
@@ -5530,6 +5584,7 @@
 		const reason = err && typeof err === "object" ? String(err.reason || "") : "";
 		if (facts.status === 409 && reason === "resource_version_conflict")
 			return t("nodes.v4.stale", "内容已被别处修改，草稿完整保留。请先刷新再重试，不会自动覆盖。");
+		if (facts.kind === "local" && facts.message) return facts.message;
 		if (!facts.status && !reason && facts.kind === "failed" && facts.message)
 			return facts.message;
 		return facts.hint ? facts.title + " · " + facts.hint : facts.title;
@@ -6733,7 +6788,8 @@
 			return JSON.parse(src);
 		} catch (e) {
 			const err = new Error(
-				(label ? label + " " : "") + "不是合法 JSON：" + e.message,
+				(label ? label + " " : "") +
+					t("common.invalid_json", { msg: e.message }, "不是合法 JSON：{msg}"),
 			);
 			err.reason = "invalid_json";
 			err.text = src;
@@ -7014,8 +7070,11 @@
 		const meta = metaOf(res);
 		const spec = specOf(res);
 		const st = statusOf(res);
-		const manifest = isObj(spec.files) && typeof spec.files["playbook.yaml"] === "string"
-			? parsePlaybookDocument(spec.files["playbook.yaml"]) : null;
+		let manifest = null;
+		if (isObj(spec.files) && typeof spec.files["playbook.yaml"] === "string") {
+			try { manifest = parsePlaybookDocument(spec.files["playbook.yaml"]); }
+			catch (error) { throw new Error(error && error.message != null ? String(error.message) : String(error)); }
+		}
 		const packageSpec = manifest && isObj(manifest.spec) ? manifest.spec : {};
 		const out = {
 			slug: meta.name == null ? null : meta.name,
@@ -7644,6 +7703,8 @@
 		errorBar,
 		errorFacts,
 		errorLine,
+		localError,
+		isLocalError,
 		confirmDanger,
 		promptInput,
 		guardDirty,
