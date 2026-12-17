@@ -1,6 +1,7 @@
 package sitegen
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -464,6 +465,47 @@ func TestGenerate_I18nJS(t *testing.T) {
 	}
 	if !strings.Contains(enStr, "Hello") {
 		t.Errorf("i18n.en.js should contain English text, got:\n%s", enStr)
+	}
+}
+
+func TestGenerate_AnotifyPagesWhitelist(t *testing.T) {
+	srcDir := writeFixture(t)
+	mustWrite(t, filepath.Join(srcDir, "pages", "404.html"), `{{define "content"}}not found{{end}}`)
+	mustWrite(t, filepath.Join(srcDir, "pages", "namespaces.html"), `{{define "content"}}namespaces{{end}}`)
+	mustWrite(t, filepath.Join(srcDir, "pages", "playbook.html"), `{{define "content"}}playbook{{end}}`)
+	outDir := t.TempDir()
+
+	gen, err := New(srcDir, outDir, []string{"zh-CN", "en"})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if err := gen.Generate(); err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+
+	want := "docs.html,index.html,namespaces.html,playbook.html"
+	for _, lang := range []string{"zh-CN", "en"} {
+		js, err := os.ReadFile(filepath.Join(outDir, "i18n."+lang+".js"))
+		if err != nil {
+			t.Fatalf("read i18n.%s.js: %v", lang, err)
+		}
+		const marker = "window.AnotifyPages = "
+		i := strings.Index(string(js), marker)
+		if i < 0 {
+			t.Fatalf("i18n.%s.js missing window.AnotifyPages:\n%s", lang, js)
+		}
+		rest := string(js)[i+len(marker):]
+		end := strings.Index(rest, ";\n")
+		if end < 0 {
+			t.Fatalf("i18n.%s.js missing AnotifyPages terminator:\n%s", lang, js)
+		}
+		var got []string
+		if err := json.Unmarshal([]byte(rest[:end]), &got); err != nil {
+			t.Fatalf("parse AnotifyPages in i18n.%s.js: %v", lang, err)
+		}
+		if strings.Join(got, ",") != want {
+			t.Errorf("AnotifyPages [%s] = %v, want %s", lang, got, want)
+		}
 	}
 }
 

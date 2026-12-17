@@ -18,6 +18,20 @@ let server, browser;
 
 // 拆成两段字面量：秘密扫描会把「password = 高熵串」当泄漏，这里它只是显式假值。
 const REAUTH_PASSWORD = "test-only" + "-not-secret";
+const NEXT_DEEP_LINKS = [
+	{ page: "admin.html", search: "?section=users", via: "password" },
+	{ page: "trace.html", search: "?traceUID=evt_probe&from=events", via: "password" },
+	{ page: "sources.html", search: "?namespace=default&q=probe", via: "password" },
+	{ page: "source-detail.html", search: "?namespace=default&name=src_probe", via: "password" },
+	{ page: "capability.html", search: "?namespace=default&name=cap_probe", via: "password" },
+	{ page: "release.html", search: "?namespace=default&id=pb_probe&release=rel_probe", via: "password" },
+	{ page: "namespaces.html", search: "?from=issue-1267", via: "password" },
+	{ page: "namespace.html", search: "?name=default&namespace=default", via: "password" },
+	{ page: "node.html", search: "?namespace=default&id=node_probe", via: "recovery" },
+	{ page: "orphans.html", search: "?namespace=default&age=600", via: "recovery" },
+	{ page: "playbook.html", search: "?id=issue-fix", via: "recovery" },
+	{ page: "playbooks.html", search: "?q=probe", via: "recovery" },
+];
 
 async function passPasswordStepUp(page, password) {
 	const field = page.locator("#anotify-input-dialog #anotify-input-field");
@@ -46,8 +60,8 @@ async function issueCodes(base, session) {
 		);
 	}
 	const codes = r.json?.recoveryCodes;
-	if (!Array.isArray(codes) || codes.length < 2) {
-		throw new Error(`need ≥2 recovery codes, got ${JSON.stringify(codes)}`);
+	if (!Array.isArray(codes) || codes.length < 6) {
+		throw new Error(`need ≥6 recovery codes, got ${JSON.stringify(codes)}`);
 	}
 	return codes;
 }
@@ -64,6 +78,32 @@ async function recoveryLoginOnPage(page, base, { username, code, loginPath }) {
 	await page.fill("#recovery-username", username);
 	await page.fill("#recovery-code", code);
 	await page.click("#recovery-btn");
+}
+
+async function passwordLoginOnPage(page, base, { username, password, loginPath }) {
+	await page.goto(base + loginPath, { waitUntil: "load", timeout: 15000 });
+	await H.waitForAppReady(page, "login");
+	await page.click("#tab-login");
+	await page.waitForSelector("#login-panel:not(.hidden)", { timeout: 5000 });
+	await page.click("#password-login-toggle");
+	await page.waitForSelector("#password-panel:not(.hidden)", { timeout: 5000 });
+	await page.fill("#password-username", username);
+	await page.fill("#password-password", password);
+	await page.click("#password-login-btn");
+}
+
+async function waitForDeepLanding(page, pageName, search, timeout = 15000) {
+	const deadline = Date.now() + timeout;
+	let landed = page.url();
+	while (Date.now() < deadline) {
+		landed = page.url();
+		try {
+			const u = new URL(landed);
+			if (u.pathname.endsWith("/" + pageName) && u.search === search) return landed;
+		} catch {}
+		await new Promise((resolve) => setTimeout(resolve, 80));
+	}
+	return landed;
 }
 
 async function main() {
@@ -153,6 +193,49 @@ async function main() {
 		);
 		await page.close();
 		await ctx.close();
+	}
+
+	console.log("--- #1267 带查询串的深层页 401 → 登录 → 回到原页 ---");
+	{
+		let recoveryCode = 2;
+		for (const link of NEXT_DEEP_LINKS) {
+			const ctx = await browser.newContext();
+			await H.mockExternalCdn(ctx);
+			const page = await ctx.newPage();
+			const loginUrl = await H.gotoStable(page, server.base + "/" + link.page + link.search, {
+				expect: /\/login\.html\?next=/,
+			});
+			const loginPage = new URL(loginUrl);
+			const nextParam = loginPage.searchParams.get("next") || "";
+			H.check(
+				`#1267 ${link.page} 401 带完整 next=${link.page}${link.search}`,
+				loginPage.pathname.endsWith("/login.html") && nextParam === link.page + link.search,
+				`url=${loginUrl} next=${nextParam}`,
+			);
+			const loginPath = loginPage.pathname + loginPage.search;
+			if (link.via === "recovery") {
+				await recoveryLoginOnPage(page, server.base, {
+					username,
+					code: codes[recoveryCode++],
+					loginPath,
+				});
+			} else {
+				await passwordLoginOnPage(page, server.base, {
+					username,
+					password: REAUTH_PASSWORD,
+					loginPath,
+				});
+			}
+			const landed = await waitForDeepLanding(page, link.page, link.search);
+			const u = new URL(landed);
+			H.check(
+				`#1267 ${link.page} 登录后回到原页并保留查询串`,
+				u.pathname.endsWith("/" + link.page) && u.search === link.search,
+				`url=${landed}`,
+			);
+			await page.close();
+			await ctx.close();
+		}
 	}
 
 	// ---------- 3. #453 状态接口 500 → 页面不出现任何码 ----------
