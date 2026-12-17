@@ -407,6 +407,13 @@ task:
     pending_unknown: "中枢暂时找不到能执行这个版本的节点。"
     pending_next: "到能力详情查看并部署"
     pending_hint: "部署这个版本后，这条任务会在下一轮派发时被执行。"
+    waiting_reason:
+      waiting_for_slot: 所有可用节点都没有空槽
+      retry_backoff: 上一次失败后正在退避
+      waiting_for_config: 节点配置还没应用到该版本
+      not_deployed: 这个版本还没部署到任何节点
+      no_eligible_node: 没有节点满足派发条件
+      waiting_for_predecessor: 同业务键的前一条还在跑
     elapsed_ms: "耗时 {ms} ms"
     attempt: "尝试 / 上限"
     facts_stale: "连接中断，显示的是上一次取到的状态"
@@ -3001,38 +3008,37 @@ orphans:
   failed_truncated: "仅显示前 {n} 条失败任务"
   failed_empty_hint: 任务失败后会保留在这里，点任务 ID 查看日志与重试。
   failed_open: 查看任务
-  window: 时间窗口
-  win_2m: 最近 2 分钟
-  win_10m: 最近 10 分钟
-  win_1h: 最近 1 小时
-  win_24h: 最近 24 小时
+  window: 卡住时长
+  win_2m: 已卡住超过 2 分钟
+  win_10m: 已卡住超过 10 分钟
+  win_1h: 已卡住超过 1 小时
+  win_24h: 已卡住超过 24 小时
   refresh: 刷新
   loading: 正在读取…
-  count: 窗口内卡住 {n} 条
-  empty_title: 窗口内没有卡住的任务
-  truncated: 仅显示前 {n} 条，缩小时间窗可看全
+  count: 已卡住超过该时长 {n} 条
+  empty_title: 没有卡住超过该时长的任务
+  truncated: 仅显示前 {n} 条，把时长调大可看全
+  truncated_all: 部分命名空间仅显示前 {n} 条，把时长调大可看全
   copy_id: 复制任务 ID
   empty_hint: 任务卡在待执行时，这里会给出节点级的精确原因。
   idle_label: 已等待
-  idle_min: "{n} 分钟前"
-  idle_hour: "{n} 小时前"
+  idle_min: "{n} 分钟"
+  idle_hour: "{n} 小时"
   reason_label: 不满足
   node_reason_label: 节点侧
   fix_deploy: 去部署这个版本
   fix_vars: 补变量值
   fix_nodes: 查看在线节点
   fix_capability: 查看能力列表
+  fix_config: 去命名空间页应用配置
   reason:
-    waiting_for_slot: 所有可用节点都没有空槽
-    retry_backoff: 上一次失败后正在退避
-    waiting_for_config: 节点配置还没应用到该版本
-    not_deployed: 这个版本还没部署到任何节点
-    no_eligible_node: 没有节点满足派发条件
-    waiting_for_predecessor: 同业务键的前一条还在跑
+    no_capability: 能力已不存在
+    no_online_node: 没有可用节点
   node_reason:
     NotDeployed: 该节点没有这个版本
     CommandMissing: 该节点缺少入口命令
     ValueMissing: 缺少变量值
+    ConfigPending: 节点配置还没应用
     NodeOffline: 节点离线
     NoMatchingNode: 没有匹配的节点
     NamespaceUnauthorized: 该节点没有这个命名空间的授权
