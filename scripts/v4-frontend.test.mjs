@@ -10565,7 +10565,7 @@ function loginControllerNode(id) {
 	return node;
 }
 
-async function loginControllerBoot({ routes, storage = {}, locale }) {
+async function loginControllerBoot({ routes, storage = {}, locale, pk }) {
 	const nodes = new Map();
 	const preset = {
 		"login-panel": "auth-panel",
@@ -10573,6 +10573,8 @@ async function loginControllerBoot({ routes, storage = {}, locale }) {
 		"status-box": "auth-status hidden",
 		"tab-login": "tab tab-btn active",
 		"tab-signup": "tab tab-btn",
+		"login-btn": "btn btn-primary auth-submit",
+		"password-login-toggle": "btn btn-quiet auth-submit",
 		"password-signup-panel": "hidden",
 		"codes-modal": "hidden",
 		"recovery-panel": "hidden",
@@ -10609,10 +10611,33 @@ async function loginControllerBoot({ routes, storage = {}, locale }) {
 	base.sandbox.URLSearchParams = URLSearchParams;
 	base.sandbox.performance = { now: () => 0 };
 	base.sandbox.addEventListener = () => {};
-	base.sandbox.PublicKeyCredential = function () {};
+	base.sandbox.atob = globalThis.atob;
+	base.sandbox.btoa = globalThis.btoa;
+	let PKC = function () {};
+	if (pk === "platform") {
+		PKC = Object.assign(function () {}, {
+			getClientCapabilities: async () => ({ userVerifyingPlatformAuthenticator: true }),
+		});
+	} else if (pk === "no-platform") {
+		PKC = Object.assign(function () {}, {
+			getClientCapabilities: async () => ({ userVerifyingPlatformAuthenticator: false }),
+		});
+	} else if (pk === "legacy-platform") {
+		PKC = Object.assign(function () {}, {
+			isUserVerifyingPlatformAuthenticatorAvailable: async () => true,
+		});
+	} else if (pk === "legacy-no-platform") {
+		PKC = Object.assign(function () {}, {
+			isUserVerifyingPlatformAuthenticatorAvailable: async () => false,
+		});
+	}
+	base.sandbox.PublicKeyCredential = PKC;
 	base.sandbox.navigator.credentials = {
 		create: async () => {
 			throw new Error("unexpected webauthn create");
+		},
+		get: async () => {
+			throw Object.assign(new Error("no prompt"), { name: "NotAllowedError" });
 		},
 	};
 	if (locale) {
@@ -10776,6 +10801,68 @@ test("#1268 mock 提供注册状态端点供登录页探测", async () => {
 	const r = await req("/v1/auth/registration");
 	assert.equal(r.status, 200);
 	assert.deepEqual(r.body, { registration: "open" });
+});
+
+test("#1269 没有平台认证器时「用密码登录」升为主按钮，有认证器或探测失败保持次要", async () => {
+	const routes = {
+		"/v1/auth/me": { status: 401, body: { error: "未登录" } },
+		"/v1/auth/registration": { status: 200, body: { registration: "open" } },
+	};
+	for (const pk of ["no-platform", "legacy-no-platform"]) {
+		const run = await loginControllerBoot({ routes, pk });
+		const toggle = run.nodes("password-login-toggle");
+		assert.equal(toggle.classList.contains("btn-primary"), true, pk + " 无平台认证器应升为主按钮");
+		assert.equal(toggle.classList.contains("btn-quiet"), false, pk + " 主按钮不再挂次要样式");
+	}
+	for (const pk of ["platform", "legacy-platform", undefined]) {
+		const run = await loginControllerBoot({ routes, pk });
+		const toggle = run.nodes("password-login-toggle");
+		assert.equal(toggle.classList.contains("btn-quiet"), true, String(pk) + " 保持次要入口");
+		assert.equal(toggle.classList.contains("btn-primary"), false, String(pk) + " 不抢主按钮");
+	}
+});
+
+test("#1269 Passkey 登录失败文案同时指出「用密码登录」与恢复码", async () => {
+	const routes = {
+		"/v1/auth/me": { status: 401, body: { error: "未登录" } },
+		"/v1/auth/registration": { status: 200, body: { registration: "open" } },
+		"/v1/auth/login/options": {
+			status: 200,
+			body: { publicKey: { challenge: "AAAA", timeout: 60000 } },
+		},
+	};
+	const fallback = await loginControllerBoot({ routes, pk: "no-platform" });
+	fallback.nodes("login-btn").emit("click");
+	await fallback.flush(20);
+	const fallbackText = fallback.nodes("status-box").textContent;
+	assert.ok(fallbackText.includes("用密码登录"), fallbackText);
+	assert.ok(fallbackText.includes("恢复码"), fallbackText);
+	assert.equal(fallback.nodes("password-login-toggle").classList.contains("btn-primary"), true);
+	for (const lang of LANGS) {
+		const entries = parseLocale(
+			readFileSync(path.join(ROOT, "web-src/locales", lang + ".yaml"), "utf8"),
+			lang,
+		).entries;
+		const label = entries.get("login.password.toggle").value;
+		for (const key of ["cancelled_login", "timeout_login", "no_authenticator_login", "uncertain_login"]) {
+			const value = entries.get("login.status." + key)?.value;
+			assert.ok(value && value.includes(label), `${lang} ${key} 应点名「${label}」`);
+		}
+		for (const key of ["no_authenticator_login", "uncertain_login"]) {
+			const value = entries.get("login.status." + key).value;
+			assert.match(value, /恢复码|recovery code|リカバリーコード|código de recuperación/, `${lang} ${key} 保留恢复码出路`);
+		}
+	}
+	const localized = await loginControllerBoot({ routes, pk: "no-platform", locale: "zh-CN" });
+	localized.nodes("login-btn").emit("click");
+	await localized.flush(20);
+	const expected = parseLocale(
+		readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"),
+		"zh-CN",
+	).entries.get("login.status.no_authenticator_login").value;
+	assert.equal(localized.nodes("status-box").textContent, expected);
+	localized.nodes("password-login-toggle").emit("click");
+	assert.equal(localized.nodes("password-login-toggle").classList.contains("btn-primary"), true);
 });
 
 // F3b2b: last two suites — truthful 384-view registry, retained UX19–23 and
