@@ -169,6 +169,7 @@
           <span class="card-title">{{t "pb.v4.versions"}}</span>
           <span id="pb-versions-brief" class="field-hint"></span>
         </summary>
+        <p class="field-hint">{{t "pb.v4.versions_hint"}}</p>
         <p id="pb-current-version" class="mono field-hint"></p>
         <div id="pb-versions" aria-live="polite"></div>
         <div id="pb-version-state" class="pb-section" aria-live="polite"></div>
@@ -261,6 +262,7 @@
       <div class="field pb-section">
         <label class="field-label" for="pb-version-select">{{t "pb.v4.version_pick"}}</label>
         <select id="pb-version-select" class="select mono"></select>
+        <p class="field-hint">{{t "pb.v4.version_pick_hint"}}</p>
       </div>
       <details class="pb-section pb-details">
         <summary><span class="field-label">{{t "pb.v4.values_json"}}</span></summary>
@@ -1183,7 +1185,7 @@
       $("pb-summary").hidden = true;
     }
     /* #576：404 / 缺参 → 共享的「找不到」组件。同时把页级写操作入口全部禁用：
-       对不存在的预案，主按钮「安装 / 升级」（#pb-install-open，抽屉里的 #btn-install）
+       对不存在的预案，主按钮「安装 / 升级安装」（#pb-install-open，抽屉里的 #btn-install）
        以及渲染/试装都不应该有可点的入口 —— 那是错误操作的入口。 */
     function missingState(node) {
       for (const id of ["btn-render", "btn-dry-run", "btn-install", "pb-install-open", "pb-save-template"]) {
