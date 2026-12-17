@@ -735,6 +735,7 @@
       <div class="field">
         <label class="field-label" for="deploy-version">{{t "caps.deploy.version"}}</label>
         <select id="deploy-version" class="select mono"></select>
+        <p id="deploy-version-hint" class="field-hint"></p>
       </div>
       <div class="field mt-3">
         <label class="field-label">{{t "caps.deploy.nodes"}}</label>
@@ -978,6 +979,7 @@
         return "is-missing";
       }
       function nodeRollout(m) {
+        const version = m && m.version != null ? m.version : null;
         const states = new Map();
         for (const n of Array.isArray(m && m.nodes) ? m.nodes : []) {
           if (n && n.name != null) states.set(n.name, n.state);
@@ -996,12 +998,12 @@
           if (states.get(name) === "deployed") updated++;
           else behind.push(name);
         }
-        return { total: online.length, updated, behind };
+        return { version, total: online.length, updated, behind };
       }
       function rolloutText(roll) {
-        const head = t("caps.nodes.rollout", { updated: roll.updated, total: roll.total }, "{updated}/{total} 台在线节点已更新");
+        const head = t("caps.nodes.rollout", { updated: roll.updated, total: roll.total, v: roll.version }, "{updated}/{total} 台在线节点已部署当前版本 v{v}");
         if (!roll.behind.length) return head;
-        return head + t("caps.nodes.rollout_behind", { n: roll.behind.length }, "，{n} 台落后");
+        return head + t("caps.nodes.rollout_behind", { n: roll.behind.length }, "，{n} 台未部署当前版本");
       }
 
       // 版本历史与部署选版本的 wire 形状：CapabilityList.items，每项都是同一个
@@ -1049,7 +1051,7 @@
           const roll = nodeRollout(m);
           const text =
             roll.behind.length > 0
-              ? t("caps.verdict.ready_behind", { updated: roll.updated, total: roll.total, n: roll.behind.length }, "可以跑：{updated}/{total} 台在线节点已更新，{n} 台落后")
+              ? t("caps.verdict.ready_behind", { updated: roll.updated, total: roll.total, n: roll.behind.length, v: roll.version }, "可以跑：{updated}/{total} 台在线节点已部署当前版本 v{v}，{n} 台未部署当前版本")
               : t("caps.verdict.ready", "可以跑：四项条件都满足");
           return { tone: "is-ok", text, action: "test" };
         }
@@ -1067,7 +1069,7 @@
         const wrap = el("span", { class: "cap-next" });
         let btn = null;
         if (action === "deploy") {
-          btn = el("button", { type: "button", class: "btn btn-primary btn-sm", text: t("caps.detail.deploy", "部署") });
+          btn = el("button", { type: "button", class: "btn btn-primary btn-sm", text: t("caps.detail.deploy", "部署新版本") });
           btn.addEventListener("click", () => openDeploy());
         } else if (action === "edit") {
           btn = el("button", { type: "button", class: "btn btn-primary btn-sm", text: t("caps.detail.edit", "编辑") });
@@ -1497,7 +1499,7 @@
         const editBtn = el("button", { type: "button", class: "btn btn-sm", text: t("caps.detail.edit", "编辑") });
         editBtn.setAttribute("data-act", "edit");
         editBtn.addEventListener("click", () => openEditor());
-        const deployBtn = el("button", { type: "button", class: "btn btn-ghost btn-sm", text: t("caps.detail.deploy", "部署") });
+        const deployBtn = el("button", { type: "button", class: "btn btn-ghost btn-sm", text: t("caps.detail.deploy", "部署新版本") });
         deployBtn.setAttribute("data-act", "deploy");
         deployBtn.addEventListener("click", () => openDeploy());
         /* 启用 / 停用**二选一**：同一刻只存在一个合法动作，而不是把两个按钮都摆出来。
@@ -1553,16 +1555,16 @@
           }
         }
         if (!nodeRows.length) {
-          nsec.append(txt("p", "cap-detail-empty", t("caps.nodes.held_empty", "还没有节点持有这份能力（点「部署」开始）")));
+          nsec.append(txt("p", "cap-detail-empty", t("caps.nodes.held_empty", "还没有节点持有这份能力（点「部署新版本」开始）")));
         }
         if (roll.total > 0) {
           const summary = el("div", { class: "cap-line", "data-rollout": "summary" });
           summary.append(
-            txt("span", "cap-kv-val", t("caps.nodes.rollout", { updated: roll.updated, total: roll.total }, "{updated}/{total} 台在线节点已更新")),
+            txt("span", "cap-kv-val", t("caps.nodes.rollout", { updated: roll.updated, total: roll.total, v: roll.version }, "{updated}/{total} 台在线节点已部署当前版本 v{v}")),
           );
           if (roll.behind.length) {
             summary.append(
-              txt("span", "cap-missing", t("caps.nodes.rollout_behind", { n: roll.behind.length }, "，{n} 台落后")),
+              txt("span", "cap-missing", t("caps.nodes.rollout_behind", { n: roll.behind.length }, "，{n} 台未部署当前版本")),
               updateStaleButton(),
             );
           }
@@ -2286,7 +2288,7 @@
         const update = el("button", {
           type: "button",
           class: "btn btn-sm",
-          text: t("caps.nodes.update_stale", "更新落后节点"),
+          text: t("caps.nodes.update_stale", "部署新版本到落后节点"),
         });
         update.setAttribute("data-act", "update-stale");
         update.addEventListener("click", () => updateStaleNodes(update));
@@ -2315,12 +2317,12 @@
             );
             return;
           }
-          toast(t("caps.toast.deployed", { n: count }, "已部署（{n} 台）"));
+          toast(t("caps.toast.deployed", { n: count }, "已部署新版本（{n} 台）"));
           await load();
         } catch (e) {
           showDeployBanner(
             t("caps.save.deploy_failed_title", { reason: statusLine(e) }, "部署没有成功：{reason}"),
-            t("caps.deploy.update_failed_body", "落后的节点还没有更新到当前版本，请重试。"),
+            t("caps.deploy.update_failed_body", "落后节点还没有部署当前版本，请重试。"),
             [updateStaleButton()],
           );
         } finally {
@@ -2357,7 +2359,7 @@
         const deploy = el("button", {
           type: "button",
           class: "btn btn-sm" + (hasBehind ? " btn-ghost" : ""),
-          text: t("caps.deploy.banner_deploy", { v: m.version }, "部署 v{v}"),
+          text: t("caps.deploy.banner_deploy", { v: m.version }, "部署新版本 v{v}"),
         });
         deploy.addEventListener("click", () => deployCurrent());
         if (!deployedTrue || !hasBehind) actions.push(deploy);
@@ -2371,14 +2373,14 @@
         if (hasBehind) {
           const body =
             roll.updated > 0
-              ? t("caps.deploy.stale_body", "当前版本已在至少一台在线节点生效；落后的节点仍跑旧版本。更新不会影响已更新的节点。")
-              : t("caps.deploy.banner_body", "用裸名引用它的源与上游能力总是解析到最新版本：它们的新任务会一直等待，直到这个版本被部署。");
+              ? t("caps.deploy.stale_body", "当前版本已部署到至少一台在线节点；落后节点仍运行较早版本。部署新版本不会影响已部署当前版本的节点。")
+              : t("caps.deploy.banner_body", "用裸名引用它的源与上游能力总是解析到最新版本：它们的新任务会一直等待，直到新版本部署到节点。");
           showDeployBanner(rolloutText(roll), body, actions);
           return;
         }
         showDeployBanner(
           t("caps.deploy.banner_title", { v: m.version }, "v{v} 还没有部署到任何节点"),
-          t("caps.deploy.banner_body", "用裸名引用它的源与上游能力总是解析到最新版本：它们的新任务会一直等待，直到这个版本被部署。"),
+          t("caps.deploy.banner_body", "用裸名引用它的源与上游能力总是解析到最新版本：它们的新任务会一直等待，直到新版本部署到节点。"),
           [deploy, pick],
         );
       }
@@ -2397,12 +2399,12 @@
             );
             return;
           }
-          toast(t("caps.toast.deployed", { n: count }, "已部署（{n} 台）"));
+          toast(t("caps.toast.deployed", { n: count }, "已部署新版本（{n} 台）"));
           await load();
         } catch (e) {
           showDeployBanner(
             t("caps.save.deploy_failed_title", { reason: statusLine(e) }, "部署没有成功：{reason}"),
-            t("caps.deploy.banner_body", "用裸名引用它的源与上游能力总是解析到最新版本：它们的新任务会一直等待，直到这个版本被部署。"),
+            t("caps.deploy.banner_body", "用裸名引用它的源与上游能力总是解析到最新版本：它们的新任务会一直等待，直到新版本部署到节点。"),
             [],
           );
         } finally {
@@ -2494,9 +2496,9 @@
         }
         if (show && online.length) {
           deployBtn.classList.remove("hidden");
-          deployBtn.textContent = t("caps.save.and_deploy", { n: online.length }, "保存并部署到 {n} 台节点");
+          deployBtn.textContent = t("caps.save.and_deploy", { n: online.length }, "保存并部署新版本到 {n} 台节点");
           submit.className = "btn btn-ghost";
-          submit.textContent = t("caps.save.only", "只保存（暂不部署）");
+          submit.textContent = t("caps.save.only", "只保存新版本（暂不部署）");
         } else {
           deployBtn.classList.add("hidden");
           submit.className = "btn";
@@ -2536,14 +2538,14 @@
                 await load();
                 showDeployBanner(
                   t("caps.save.deploy_failed_title", { reason: statusLine(e) }, "部署没有成功：{reason}"),
-                  t("caps.deploy.banner_body", "用裸名引用它的源与上游能力总是解析到最新版本：它们的新任务会一直等待，直到这个版本被部署。"),
+                  t("caps.deploy.banner_body", "用裸名引用它的源与上游能力总是解析到最新版本：它们的新任务会一直等待，直到新版本部署到节点。"),
                   [],
                 );
                 return;
               }
             }
             if (wantDeploy && deployed > 0) {
-              toast(t("caps.toast.deployed", { n: deployed }, "已部署（{n} 台）"));
+              toast(t("caps.toast.deployed", { n: deployed }, "已部署新版本（{n} 台）"));
             } else {
               toast(t("caps.toast.saved", { name: form.name }, "已保存能力 {name}"));
             }
@@ -2578,11 +2580,12 @@
       async function openDeploy() {
         if (!META) return;
         DEPLOY = { res: CAP, versions: [], version: META.version, selected: new Set() };
-        $("deploy-title").textContent = t("caps.deploy.title", { name: META.name }, "人工部署 {name}");
+        $("deploy-title").textContent = t("caps.deploy.title", { name: META.name }, "为 {name} 部署新版本");
         $("deploy-msg").classList.add("hidden");
         const sel = $("deploy-version");
         sel.replaceChildren(el("option", { value: String(META.version), text: "v" + META.version }));
         renderDeployNodes();
+        syncDeployVersionUi();
         openModal($("deploy-modal"));
         // 版本历史懒加载；读不到也不影响部署当前版本（不伪造版本）
         try {
@@ -2595,22 +2598,48 @@
           /* 版本列表只是辅助：失败时仍可部署当前版本 */
         }
       }
+      function deploySelection() {
+        if (!DEPLOY) return { current: null, selected: null, rollback: false };
+        const selected = Number(DEPLOY.version);
+        const current = currentVersionOf(DEPLOY.versions);
+        const rollback = Number.isInteger(current) && Number.isInteger(selected) && selected < current;
+        return { current, selected, rollback };
+      }
+      function deploySubmitLabel() {
+        const sel = deploySelection();
+        if (sel.rollback) return t("caps.deploy.submit_rollback", { v: sel.selected }, "回滚到 v{v}");
+        return t("caps.deploy.submit", "部署新版本");
+      }
+      function syncDeployVersionUi() {
+        if (!DEPLOY) return;
+        const sel = deploySelection();
+        const hint = $("deploy-version-hint");
+        if (hint) {
+          hint.textContent = sel.rollback
+            ? t("caps.deploy.rollback_hint", { v: sel.selected, current: sel.current }, "回滚到 v{v}：所选节点会改跑较早版本 v{v}；能力页仍以最新版本 v{current} 为基准，这些节点会继续显示「运行较早版本」。")
+            : t("caps.deploy.version_hint", { v: sel.selected }, "部署新版本 v{v}：所选节点之后的新任务会使用 v{v}；已有任务不受影响。");
+        }
+        const btn = $("deploy-submit");
+        if (btn) btn.textContent = deploySubmitLabel();
+      }
       function fillDeployVersions() {
         const sel = $("deploy-version");
         if (!DEPLOY) return;
         const rows = (DEPLOY.versions || []).map(versionIndexOf);
         if (!rows.length) rows.push({ version: DEPLOY.version });
         const current = currentVersionOf(DEPLOY.versions);
+        const selected = Number(DEPLOY.version);
+        if (Number.isInteger(selected) && !rows.some((v) => v.version === selected)) rows.push({ version: selected });
         sel.replaceChildren();
         for (const v of rows) {
-          sel.append(
-            el("option", {
-              value: String(v.version),
-              text: "v" + v.version + (v.version === current ? " · " + t("caps.versions.current", "当前") : ""),
-            }),
-          );
+          const isCurrent = current == null ? v.version === selected : v.version === current;
+          const text = isCurrent
+            ? "v" + v.version + " · " + t("caps.versions.current", "当前")
+            : "v" + v.version + " · " + t("caps.deploy.rollback_option", { v: v.version }, "v{v} · 回滚");
+          sel.append(el("option", { value: String(v.version), text }));
         }
         sel.value = String(DEPLOY.version);
+        syncDeployVersionUi();
       }
       function renderDeployNodes() {
         const box = $("deploy-nodes");
@@ -2622,6 +2651,10 @@
         if (!m.deployCandidates.length) {
           box.append(txt("p", "cap-detail-empty", t("caps.deploy.nodes_none", "没有可部署的节点：没有节点授权到本命名空间，或它们都在排空中。")));
           return;
+        }
+        const states = new Map();
+        for (const n of m.nodes) {
+          if (n && n.name != null) states.set(n.name, n.state);
         }
         for (const n of m.deployCandidates) {
           const label = el("label", { class: "cap-inline-check" });
@@ -2635,7 +2668,7 @@
           label.append(
             cb,
             txt("span", n.online ? null : "cap-missing",
-              (n.name || "—") + " · " + (n.online ? t("nodes.status.online", "在线") : t("nodes.status.offline", "离线"))),
+              (n.name || "—") + " · " + (n.online ? t("nodes.status.online", "在线") : t("nodes.status.offline", "离线")) + " · " + stateLabel(states.get(n.name) || "missing")),
           );
           box.append(label);
         }
@@ -2643,6 +2676,7 @@
       async function submitDeploy() {
         if (BUSY || !DEPLOY) return;
         const m = model.capability(DEPLOY.res);
+        const picked = deploySelection();
         BUSY = true;
         const btn = $("deploy-submit");
         btn.disabled = true;
@@ -2652,7 +2686,7 @@
           const nodes = Array.from(DEPLOY.selected);
           await ready();
           // POST /v1/namespaces/{ns}/capabilities/{name}/deploy（CapabilityDeployRequest）。
-          const count = await deployVersion(m.name, Number(DEPLOY.version), nodes);
+          const count = await deployVersion(m.name, picked.selected, nodes);
           if (count === 0) {
             // 0 台不是「成功」：别让 toast 把「什么都没发出去」说成部署完成。
             const msg = $("deploy-msg");
@@ -2660,7 +2694,9 @@
             msg.classList.remove("hidden");
             return;
           }
-          toast(t("caps.toast.deployed", { n: count }, "已部署（{n} 台）"));
+          toast(picked.rollback
+            ? t("caps.toast.rolled_back", { v: picked.selected, n: count }, "已回滚到 v{v}（{n} 台）")
+            : t("caps.toast.deployed", { n: count }, "已部署新版本（{n} 台）"));
           DEPLOY = null;
           closeModal($("deploy-modal"));
           await load();
@@ -2671,7 +2707,8 @@
         } finally {
           BUSY = false;
           btn.disabled = false;
-          btn.textContent = t("caps.deploy.submit", "确认部署");
+          if (DEPLOY) syncDeployVersionUi();
+          else btn.textContent = t("caps.deploy.submit", "部署新版本");
         }
       }
 
@@ -3275,6 +3312,7 @@
 
         $("deploy-version").addEventListener("change", (e) => {
           if (DEPLOY) DEPLOY.version = Number(e.target.value);
+          syncDeployVersionUi();
         });
         $("deploy-submit").addEventListener("click", submitDeploy);
         $("deploy-close").addEventListener("click", () => {

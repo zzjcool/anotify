@@ -10641,26 +10641,26 @@ test('#1294 capability detail: 在线节点更新汇总、逐节点状态与按 
   const summary = () => b2Find(nodesSec(), (n) => n.getAttribute && n.getAttribute('data-rollout') === 'summary')[0];
   assert.ok(nodesSec(), '节点区块必须渲染');
   assert.ok(summary(), '节点区块必须给出在线节点更新汇总');
-  assert.match(b2Text(summary()), /1\/3 台在线节点已更新/, '按在线候选节点计算已更新数');
-  assert.match(b2Text(summary()), /2 台落后/, '未部署与版本落后的在线节点都算落后');
+  assert.match(b2Text(summary()), /1\/3 台在线节点已部署当前版本 v2/, '按在线候选节点计算已部署当前版本的数量');
+  assert.match(b2Text(summary()), /2 台未部署当前版本/, '未部署与运行较早版本的在线节点都算未部署当前版本');
   const nodesText = b2Text(nodesSec());
   for (const name of ['anode-1', 'anode-2', 'anode-laptop']) {
     assert.ok(nodesText.includes(name), '逐节点状态必须列出在线节点 ' + name);
   }
-  assert.ok(nodesText.includes('未部署'), '从未部署的在线候选节点显示未部署');
-  assert.ok(nodesText.includes('版本落后'), '旧版本节点显示版本落后');
+  assert.ok(nodesText.includes('当前版本未部署'), '从未部署的在线候选节点显示当前版本未部署');
+  assert.ok(nodesText.includes('运行较早版本'), '运行较早版本的节点显示运行较早版本');
   const banner = run.get('cap-deploy-banner');
   assert.equal(banner.classList.contains('hidden'), false, '有落后节点时顶部横幅必须可见');
-  assert.match(b2Text(run.get('cap-deploy-banner-title')), /1\/3 台在线节点已更新/);
+  assert.match(b2Text(run.get('cap-deploy-banner-title')), /1\/3 台在线节点已部署当前版本 v2/);
   const btn = b2Find(run.get('cap-deploy-banner-actions'), (n) => n && n.dataset && n.dataset.act === 'update-stale')[0];
   assert.ok(btn, '横幅必须提供更新落后节点动作');
-  assert.equal(b2Text(btn).trim(), '更新落后节点');
+  assert.equal(b2Text(btn).trim(), '部署新版本到落后节点');
   await btn.fire('click');
   await run.settle();
   const deployCall = run.calls.filter((c) => c.opts && c.opts.method === 'POST' && /\/capabilities\/analyze-pr\/deploy$/.test(c.url)).at(-1);
   assert.ok(deployCall, '点击更新落后节点必须 POST /deploy');
   assert.deepEqual(JSON.parse(deployCall.opts.body), { version: 2, nodes: ['anode-2', 'anode-laptop'] }, '只更新未更新/落后的在线节点');
-  assert.match(b2Text(summary()), /3\/3 台在线节点已更新/, '更新成功后汇总刷新为全部在线节点已更新');
+  assert.match(b2Text(summary()), /3\/3 台在线节点已部署当前版本 v2/, '部署成功后汇总刷新为全部在线节点已部署当前版本');
   assert.equal(b2Find(summary(), (n) => n && n.dataset && n.dataset.act === 'update-stale').length, 0, '全部更新后不再显示落后动作');
   assert.equal(banner.classList.contains('hidden'), true, '全部更新后顶部横幅隐藏');
 });
@@ -10692,10 +10692,10 @@ test('#1294 capability detail: Deployed 为真仍显示 N/M 在线节点与落�
   const banner = run.get('cap-deploy-banner');
   assert.equal(banner.classList.contains('hidden'), false, 'Deployed 为真但仍有落后节点时横幅不能消失');
   const bannerText = b2Text(run.get('cap-deploy-banner-title')) + ' ' + b2Text(run.get('cap-deploy-banner-text'));
-  assert.match(bannerText, /2\/3 台在线节点已更新/);
-  assert.match(bannerText, /1 台落后/);
+  assert.match(bannerText, /2\/3 台在线节点已部署当前版本 v1/);
+  assert.match(bannerText, /1 台未部署当前版本/);
   const body = run.get('cap-body');
-  assert.match(b2Text(body), /可以跑：2\/3 台在线节点已更新，1 台落后/, '就绪结论也说明并非全部在线节点已更新');
+  assert.match(b2Text(body), /可以跑：2\/3 台在线节点已部署当前版本 v1，1 台未部署当前版本/, '就绪结论也说明并非全部在线节点已部署当前版本');
   const btn = b2Find(run.get('cap-deploy-banner-actions'), (n) => n && n.dataset && n.dataset.act === 'update-stale')[0];
   assert.ok(btn, 'Deployed 为真时仍必须能更新落后节点');
   await btn.fire('click');
@@ -10731,11 +10731,11 @@ test('#1294 capability detail: 状态里缺失的在线候选节点补显为未�
   });
   const nodesSec = b2Find(run.get('cap-body'), (n) => n.getAttribute && n.getAttribute('data-sec') === 'nodes')[0];
   const summary = b2Find(nodesSec, (n) => n.getAttribute && n.getAttribute('data-rollout') === 'summary')[0];
-  assert.match(b2Text(summary), /1\/3 台在线节点已更新/);
-  assert.match(b2Text(summary), /2 台落后/);
+  assert.match(b2Text(summary), /1\/3 台在线节点已部署当前版本 v2/);
+  assert.match(b2Text(summary), /2 台未部署当前版本/);
   const missingRow = b2Find(nodesSec, (n) => String(n.className || '').split(/\s+/).includes('cap-line') && b2Text(n).includes('anode-2'))[0];
   assert.ok(missingRow, 'status.nodes 没列出的在线候选也必须逐节点显示');
-  assert.match(b2Text(missingRow), /未部署/);
+  assert.match(b2Text(missingRow), /当前版本未部署/);
   const btn = b2Find(summary, (n) => n && n.dataset && n.dataset.act === 'update-stale')[0];
   assert.ok(btn, '节点区块汇总必须提供更新落后节点动作');
   await btn.fire('click');
@@ -10790,8 +10790,165 @@ test('#1294 capability detail: 更新落后节点失败后横幅可重试且不�
   assert.equal(deployCalls.length, 2, '失败后 BUSY 必须清零，重点可重试成功');
   assert.deepEqual(JSON.parse(deployCalls[1].opts.body), { version: 1, nodes: ['anode-laptop'] });
   const nodesSec = b2Find(run.get('cap-body'), (n) => n.getAttribute && n.getAttribute('data-sec') === 'nodes')[0];
-  assert.match(b2Text(nodesSec), /3\/3 台在线节点已更新/, '重试成功后汇总更新为全部在线节点已更新');
+  assert.match(b2Text(nodesSec), /3\/3 台在线节点已部署当前版本 v1/, '重试成功后汇总更新为全部在线节点已部署当前版本');
   assert.equal(banner.classList.contains('hidden'), true, '重试成功后横幅隐藏');
+});
+
+test("#1296 capability: 部署措辞统一为部署新版本且四语言一致", async () => {
+  const read = (lang) => Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales", lang + ".yaml"), "utf8"), lang).entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const zh = read("zh-CN");
+  for (const key of ["caps.detail.deploy", "caps.deploy.submit", "caps.deploy.title", "caps.deploy.banner_deploy", "caps.save.and_deploy"]) {
+    assert.match(zh[key], /部署新版本/, "zh " + key + " 统一说部署新版本");
+  }
+  assert.equal(zh["caps.detail.deploy"], "部署新版本");
+  assert.equal(zh["caps.deploy.submit"], "部署新版本");
+  assert.match(zh["caps.deploy.title"], /\{name\}/);
+  assert.match(zh["caps.next.deploy"], /部署新版本/);
+  assert.match(zh["caps.nodes.update_stale"], /部署新版本/);
+  assert.match(zh["caps.nodes.rollout"], /\{v\}/);
+  const expected = {
+    en: { deploy: /deploy (the )?new version/i, rollback: /roll back|rollback/i },
+    ja: { deploy: /新バージョン.*デプロイ/, rollback: /ロールバック/ },
+    es: { deploy: /desplegar (la )?nueva versión/i, rollback: /revert|reversi/i },
+  };
+  for (const [lang, rule] of Object.entries(expected)) {
+    const dict = read(lang);
+    for (const key of ["caps.detail.deploy", "caps.deploy.submit", "caps.deploy.banner_deploy"]) {
+      assert.match(dict[key], rule.deploy, lang + " " + key + " 说部署新版本");
+    }
+    assert.match(dict["caps.deploy.submit_rollback"], rule.rollback, lang + " 回滚动作");
+    assert.match(dict["caps.deploy.rollback_option"], rule.rollback, lang + " 回滚选项");
+    assert.equal(/manual deploy|人工部署|手動デプロイ|despliegue manual/i.test(dict["caps.deploy.title"]), false, lang + " 不再叫人工部署");
+  }
+  const run = await b2Page("capability", "?namespace=default&name=analyze-pr", ({ sandbox }) => {
+    sandbox.AnotifyI18n = zh;
+  });
+  const btn = b2Find(run.get("cap-actions"), (n) => n.dataset && n.dataset.act === "deploy")[0];
+  assert.ok(btn, "动作条有部署入口");
+  assert.equal(b2Text(btn).trim(), "部署新版本");
+  await btn.fire("click");
+  await run.settle();
+  await run.settle();
+  assert.equal(b2Text(run.get("deploy-title")).trim(), "为 analyze-pr 部署新版本");
+  assert.equal(b2Text(run.get("deploy-submit")).trim(), "部署新版本");
+});
+
+test("#1296 capability deploy modal: 旧版本标回滚、提交与提示随选择切换并按节点实际状态显示", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const toasts = [];
+  const run = await b2Page("capability", "?namespace=default&name=analyze-pr", ({ sandbox, A }) => {
+    sandbox.AnotifyI18n = zh;
+    A.toast = (text) => toasts.push(String(text));
+  });
+  const openDeploy = () => b2Find(run.get("cap-actions"), (n) => n.dataset && n.dataset.act === "deploy")[0];
+  await openDeploy().fire("click");
+  await run.settle();
+  await run.settle();
+  const sel = run.get("deploy-version");
+  const opts = b2Find(sel, (n) => n.tagName === "OPTION");
+  const byValue = Object.fromEntries(opts.map((o) => [o.getAttribute("value") || o.value, b2Text(o).trim()]));
+  assert.ok(byValue["2"] && byValue["1"], "版本历史里的当前版和旧版都可选");
+  assert.match(byValue["2"], /当前/, "当前版本有当前标记");
+  assert.match(byValue["1"], /回滚/, "旧版本标注回滚");
+  assert.equal(byValue["1"].includes("当前"), false, "旧版本不标当前");
+  const submit = () => b2Text(run.get("deploy-submit")).trim();
+  const hint = () => b2Text(run.get("deploy-version-hint")).trim();
+  assert.equal(submit(), "部署新版本");
+  assert.match(hint(), /部署新版本 v2/);
+  assert.equal(hint().includes("回滚"), false);
+  const nodeBox = run.get("deploy-nodes");
+  const nodeText = b2Text(nodeBox);
+  assert.match(nodeText, /anode-1 · 在线 · 已部署当前版本/);
+  assert.match(nodeText, /anode-laptop · 在线 · 运行较早版本/);
+  assert.match(nodeText, /anode-2 · 在线 · 当前版本未部署/);
+  sel.value = "1";
+  await sel.fire("change", { target: sel });
+  assert.equal(submit(), "回滚到 v1");
+  assert.match(hint(), /回滚到 v1/);
+  assert.match(hint(), /最新版本 v2/);
+  assert.match(hint(), /运行较早版本/);
+  sel.value = "2";
+  await sel.fire("change", { target: sel });
+  assert.equal(submit(), "部署新版本");
+  assert.match(hint(), /部署新版本 v2/);
+  assert.equal(hint().includes("回滚"), false);
+  sel.value = "1";
+  await sel.fire("change", { target: sel });
+  const cb = b2Find(nodeBox, (n) => n.tagName === "INPUT" && n.getAttribute("value") === "anode-2")[0];
+  assert.ok(cb, "可勾选未部署节点");
+  cb.checked = true;
+  await cb.fire("change");
+  await run.get("deploy-submit").fire("click");
+  await run.settle();
+  await run.settle();
+  const deployCall = run.calls.filter((c) => c.opts && c.opts.method === "POST" && /\/capabilities\/analyze-pr\/deploy$/.test(c.url)).at(-1);
+  assert.ok(deployCall, "回滚提交必须 POST /deploy");
+  assert.deepEqual(JSON.parse(deployCall.opts.body), { version: 1, nodes: ["anode-2"] }, "回滚提交所选旧版本与节点");
+  assert.match(toasts.at(-1), /已回滚到 v1（1 台）/, "回滚成功提示明确回滚版本");
+  const deployModal = run.get("deploy-modal");
+  assert.ok(deployModal.classList.contains("hidden") || deployModal.classList.contains("is-closing"), "成功后关闭弹层");
+  const nodesSec = b2Find(run.get("cap-body"), (n) => n.getAttribute && n.getAttribute("data-sec") === "nodes")[0];
+  const row = b2Find(nodesSec, (n) => String(n.className || "").split(/\s+/).includes("cap-line") && b2Text(n).includes("anode-2"))[0];
+  assert.ok(row, "回滚后节点行仍在");
+  assert.match(b2Text(row), /运行较早版本/, "回滚后按节点实际部署状态显示运行较早版本");
+  await openDeploy().fire("click");
+  await run.settle();
+  await run.settle();
+  assert.equal(run.get("deploy-version").value, "2", "重新打开默认回到当前版本");
+  assert.equal(submit(), "部署新版本", "重新打开提交按钮回到部署新版本");
+});
+
+test("#1296 capability deploy modal: 回滚失败保留选择并恢复可重试，成功后关闭并清理 busy", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  let failures = 1;
+  const run = await b2Page("capability", "?namespace=default&name=analyze-pr", ({ sandbox }) => {
+    sandbox.AnotifyI18n = zh;
+    const raw = sandbox.fetch;
+    sandbox.fetch = async (p, init) => {
+      if (String(p) === "/v1/namespaces/default/capabilities/analyze-pr/deploy" && init && init.method === "POST" && failures > 0) {
+        failures -= 1;
+        return jsonResponse({ reason: "internal", message: "boom" }, 500);
+      }
+      return raw(p, init);
+    };
+  });
+  const openBtn = b2Find(run.get("cap-actions"), (n) => n.dataset && n.dataset.act === "deploy")[0];
+  await openBtn.fire("click");
+  await run.settle();
+  await run.settle();
+  const sel = run.get("deploy-version");
+  sel.value = "1";
+  await sel.fire("change", { target: sel });
+  const cb = b2Find(run.get("deploy-nodes"), (n) => n.tagName === "INPUT" && n.getAttribute("value") === "anode-2")[0];
+  cb.checked = true;
+  await cb.fire("change");
+  await run.get("deploy-submit").fire("click");
+  await run.settle();
+  assert.equal(run.get("deploy-modal").classList.contains("hidden"), false, "失败不关闭弹层");
+  assert.equal(run.get("deploy-msg").classList.contains("hidden"), false, "失败信息留在弹层");
+  assert.ok(b2Text(run.get("deploy-msg")).trim().length > 0, "失败信息非空");
+  const btn = run.get("deploy-submit");
+  assert.equal(btn.disabled, false, "失败后按钮可重试");
+  assert.equal(b2Text(btn).trim(), "回滚到 v1", "失败后提交文案保持所选回滚版本");
+  assert.equal(sel.value, "1", "失败后版本选择保留");
+  await btn.fire("click");
+  await run.settle();
+  await run.settle();
+  const deployCalls = run.calls.filter((c) => c.opts && c.opts.method === "POST" && /\/capabilities\/analyze-pr\/deploy$/.test(c.url));
+  assert.equal(deployCalls.length, 2, "失败后 BUSY 清零，重试成功");
+  assert.deepEqual(JSON.parse(deployCalls[1].opts.body), { version: 1, nodes: ["anode-2"] }, "重试仍提交原版本与节点");
+  const retryModal = run.get("deploy-modal");
+  assert.ok(retryModal.classList.contains("hidden") || retryModal.classList.contains("is-closing"), "重试成功后关闭弹层");
+  assert.equal(btn.disabled, false, "成功后按钮不残留 disabled");
 });
 
 test('R1 A2c source detail: 原始 YAML 折叠块默认收起、展开才取，且不含 secret 明文', async () => {
