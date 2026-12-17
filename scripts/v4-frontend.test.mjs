@@ -16239,6 +16239,72 @@ test("#1223 行线不再当分组手段：列表行与卡片内 hairline 删除�
   assert.match(cssPropOf(cssRuleOf("web-src/pages/sources.html", ".src-yaml-sample .code-body"), "border-top"), /^1px solid/);
 });
 
+function docsCodeBlockSlices(src) {
+  const starts = [...src.matchAll(/<div class="code-block(?:\s[^"]*)?">/g)].map((m) => m.index);
+  return starts.map((start, i) => src.slice(start, i + 1 < starts.length ? starts[i + 1] : src.length));
+}
+
+function docsCodeBodyText(block) {
+  const m = /<(?:pre|div) class="code-body(?:\s[^"]*)?"[^>]*>([\s\S]*?)<\/(?:pre|div)>/.exec(block);
+  assert.ok(m, "代码块必须包含 .code-body 正文");
+  return m[1]
+    .replace(/<span[^>]*data-docs-(?:origin|namespace)[^>]*>([\s\S]*?)<\/span>/g, "$1")
+    .replace(/<[^>]+>/g, "")
+    .replace(/\{\{t "docs\.your_domain"\}\}/g, "hub.example.com")
+    .replace(/\{namespace\}/g, "default")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+}
+
+test("#1288 接入文档两条 curl 示例复制出来可直接执行", () => {
+  const src = readFileSync(path.join(ROOT, "web-src/pages/docs.html"), "utf8");
+  const blocks = docsCodeBlockSlices(src);
+  const curlBlocks = blocks.filter((block) => /curl -X POST/.test(docsCodeBodyText(block)));
+  assert.equal(curlBlocks.length, 2, "docs 页必须保留两条 curl 示例");
+  for (const block of curlBlocks) {
+    const copied = docsCodeBodyText(block);
+    assert.doesNotMatch(copied, /\\[ \t]/, "续行反斜杠后不得跟空格（\\ -H / \\ -d）");
+    const out = execFileSync("sh", ["-c", 'curl() { printf "%s\\n" "$@"; }\n' + copied], {
+      encoding: "utf8",
+      timeout: 5000,
+    });
+    const args = out.trimEnd().split("\n");
+    assert.deepEqual(args.slice(0, 4), ["-X", "POST", "https://hub.example.com/v1/namespaces/default/events", "-H"]);
+    assert.ok(args.includes("Authorization: Bearer ant_send_9f3a2c8e…"));
+    assert.ok(args.includes("Content-Type: application/json"));
+    assert.equal(args[args.length - 2], "-d");
+    const payload = JSON.parse(args[args.length - 1]);
+    assert.ok(["agent_done", "pull_request.opened"].includes(payload.type), "payload 必须仍是合法 JSON");
+  }
+});
+
+test("#1288 接入文档每个代码块都带可用的复制按钮", () => {
+  const src = readFileSync(path.join(ROOT, "web-src/pages/docs.html"), "utf8");
+  const blocks = docsCodeBlockSlices(src);
+  assert.ok(blocks.length >= 7, `docs 页代码块扫描面过小：${blocks.length}`);
+  for (const block of blocks) {
+    assert.match(block, /<button class="copy-btn" onclick="copyBlock\(this\)">/, "每个代码块都必须有复制按钮");
+    assert.match(block, /<(?:pre|div) class="code-body(?:\s[^"]*)?"/, "复制按钮必须对应一个 .code-body");
+  }
+  const anode = blocks.find((block) => /<(?:pre|div) class="code-body(?:\s[^"]*)?"[^>]*>name: node-a/.test(block));
+  const bootstrap = blocks.find((block) => /<(?:pre|div) class="code-body(?:\s[^"]*)?"[^>]*>curl -fsSL https:\/\/&lt;your-hub&gt;\/install-anode\.sh/.test(block));
+  assert.ok(anode, "必须找到 anode.yaml 代码块");
+  assert.ok(bootstrap, "必须找到 install-anode.sh 代码块");
+  assert.match(anode, /copy-btn/);
+  assert.match(bootstrap, /copy-btn/);
+});
+
+test("#1288 docs 域名占位四语言统一为 ASCII 示例域名并保留替换说明", () => {
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), "utf8"), lang).entries;
+    const domain = entries.get("docs.your_domain")?.value;
+    assert.equal(domain, "hub.example.com", `${lang} 的域名占位必须是 ASCII 示例域名`);
+    assert.match(domain, /^[a-z0-9.-]+$/i);
+    assert.match(entries.get("docs.agent.login.note")?.value || "", /ANOTIFY_BASE_URL/, `${lang} 必须保留域名替换说明`);
+  }
+});
+
 test('#1286 playbook: 实例行显示安装时版本，已卸载同名 release 走重新安装，升级只看生效中', async () => {
   const zh = () => Object.fromEntries(
     [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]

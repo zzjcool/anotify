@@ -903,7 +903,7 @@ docs:
       comment: '# welcome, assign, cancel, error'
     note: El hub solo dice QUÉ hacer (capacidad + params), nunca CÓMO — sin argv, sin shell, sin línea de comandos.
   copy: Copiar
-  your_domain: su-dominio
+  your_domain: hub.example.com
   agent:
     title: Conectar Agent
     intro: 'El escenario principal de Anotify: <b class="doc-em">cuando un Agent termina una tarea, esa finalización entra en el flujo de eventos</b> y se despacha a las capacidades según la tabla descendente de la fuente. La integración son dos pasos: cree una fuente y una Key de reporte, y luego envíe un POST cuando termine la tarea.'

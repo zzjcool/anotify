@@ -903,7 +903,7 @@ docs:
       comment: '# welcome, assign, cancel, error'
     note: The hub only ever says WHAT to do (capability + params), never HOW — no argv, no shell, no command line.
   copy: Copy
-  your_domain: your-domain
+  your_domain: hub.example.com
   agent:
     title: Connect Agent
     intro: 'Anotify''s core scenario: <b class="doc-em">when an Agent finishes a task, that completion becomes an event in the event stream</b>, dispatched to capabilities along the source''s downstream table. Setup is two steps — create a source and a reporting Key, then send a POST request when the task ends.'
