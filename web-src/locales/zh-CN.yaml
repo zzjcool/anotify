@@ -619,12 +619,13 @@ keys:
     my_keys: 我的 API Keys
   create:
     title: 新建 API Key
-    subtitle: 给它起个名字，并选择权限范围
+    subtitle: 给它起个名字；权限范围固定为上报。
     name_label: 名称
     name_placeholder: 例如：本地开发 / CI 流水线 / 生产 Agent
     scope_label: 权限范围
     scope_send_label: 上报
     scope_send_desc: Agent / CI 用来 POST 事件。前缀 ant_send_
+    scope_fixed: 这个 Key 固定拥有上报权限，无需选择。
     scope_hint: 这个 Key 只能上报事件，读不到控制台里的任何数据。
     cancel: 取消
     generate: 生成 Key
@@ -638,14 +639,19 @@ keys:
     done: 我已保存
   scope:
     send: 上报
+    receive_retired: 节点接收（已下线）
+    retired_hint: 此权限已下线，Key 无法再调用；请吊销后改用含 notify:send 的新 Key。
+    retired_mixed_hint: 此权限已下线，Key 仍可通过其他权限调用。
   unnamed: 未命名
   unnamed_key: 未命名 Key
   summary: '{total} 个 Key · {active} 启用'
+  summary_filtered: '{total} 个 Key · {active} 启用 · 在已加载的 {loaded} 条中筛选，匹配 {matched} 条'
   empty: 新建一个 Key，让 Agent 开始上报。
   created_at: 创建于 {date}
   status:
     enabled: 启用
     disabled: 已吊销
+    retired: 已下线
   action:
     revoke: 吊销
   confirm:
@@ -659,7 +665,6 @@ keys:
     revoke_failed: 吊销失败：{msg}
     created: Key 已创建
   error:
-    no_scope: 请至少选择一个权限范围
     name_required: '给这个 Key 起个名字，方便以后吊销它'
     name_too_long: '名字最多 64 个字符（当前 {n} 个）'
     no_plaintext: 服务端未返回 Key 明文
