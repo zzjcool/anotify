@@ -1545,7 +1545,9 @@ caps:
   yaml:
     open: '从 YAML 创建'
     title: '从 YAML 创建能力'
-    hint: '粘贴一份能力文档：状态与版本令牌由服务端管，不要写它们。'
+    hint: '粘贴一份能力文档：状态与版本令牌由服务端管，不要写它们；<code>spec.run.entrypoint</code> 与 <code>spec.run.files</code> 必填。'
+    example: '最小能力示例'
+    example_fill: '填入示例'
     submit: '创建'
     cancel: '取消'
     created: '已从 YAML 创建能力'
