@@ -9321,6 +9321,10 @@ test('#1277 source pages: kind-scoped config, localized health badges, version t
     [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
       .map(([k, v]) => [k, v.value]),
   );
+  const en = () => Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/en.yaml'), 'utf8'), 'en').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
   const secOf = (page, id, sec) => b2Find(page.get(id), n => n.getAttribute && n.getAttribute('data-sec') === sec)[0];
   const badgesOf = root => b2Find(root, n => /\bbadge\b/.test(String(n.className || ''))).map(n => b2Text(n).trim());
 
@@ -9339,6 +9343,14 @@ test('#1277 source pages: kind-scoped config, localized health badges, version t
   assert.equal(hookConfigText.includes('IANA 时区'), false, 'webhook 不显示时区行');
   assert.equal(hookConfigText.includes('静态载荷'), false, 'webhook 不显示静态载荷行');
   assert.match(hookConfigText, /提示样例/);
+
+  const hookPayloadDetail = await b2Page('source-detail', '?namespace=default&name=deploy-hook', ({ sandbox, Mock }) => {
+    sandbox.AnotifyI18n = zh();
+    Mock.state.sources.find(s => s.ns === 'default' && s.name === 'deploy-hook').config.payload = { repo: 'acme/api', release: 'r42' };
+  });
+  const hookPayloadConfigText = b2Text(secOf(hookPayloadDetail, 'src-detail-body', 'config'));
+  assert.match(hookPayloadConfigText, /静态载荷/, '配置了 payload 的 webhook 必须显示静态载荷行');
+  assert.match(hookPayloadConfigText, /r42/, 'webhook 已配置的 payload 值必须可见');
 
   const cronDetail = await b2Page('source-detail', '?namespace=default&name=nightly', ({ sandbox }) => { sandbox.AnotifyI18n = zh(); });
   const cronConfigText = b2Text(secOf(cronDetail, 'src-detail-body', 'config'));
@@ -9367,12 +9379,26 @@ test('#1277 source pages: kind-scoped config, localized health badges, version t
   assert.ok(pausedRow, 'paused-hook 行存在');
   assert.ok(badgesOf(pausedRow).includes('已停用'), 'disabled 健康值显示已停用');
   assert.equal(badgesOf(pausedRow).includes('disabled'), false, 'disabled 不以协议值显示');
+  assert.equal(badgesOf(pausedRow).filter(b => b === '已停用').length, 1, 'disabled 源列表只显示一枚已停用徽章');
+
+  const pausedDetail = await b2Page('source-detail', '?namespace=default&name=paused-hook', ({ sandbox }) => { sandbox.AnotifyI18n = zh(); });
+  const pausedDetailBadges = badgesOf(secOf(pausedDetail, 'src-detail-body', 'basic'));
+  assert.equal(pausedDetailBadges.filter(b => b === '已停用').length, 1, 'disabled 源详情只显示一枚已停用徽章');
+  assert.equal(pausedDetailBadges.includes('disabled'), false, '详情 disabled 不以协议值显示');
+
+  const listEn = await b2Page('sources', '?namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = en(); });
+  assert.equal(badgesOf(rowOf(listEn, 'paused-hook')).filter(b => b === 'Disabled').length, 1, 'en disabled 源只渲染一枚 Disabled 徽章');
 
   const prodList = await b2Page('sources', '?namespace=prod', ({ sandbox }) => { sandbox.AnotifyI18n = zh(); });
   const blockedRow = rowOf(prodList, 'prod-noop');
   assert.ok(blockedRow, 'prod-noop 行存在');
   assert.ok(badgesOf(blockedRow).includes('受阻'), 'blocked 健康值显示受阻');
   assert.equal(badgesOf(blockedRow).includes('blocked'), false, 'blocked 不以协议值显示');
+
+  const blockedDetail = await b2Page('source-detail', '?namespace=prod&name=prod-noop', ({ sandbox }) => { sandbox.AnotifyI18n = zh(); });
+  const blockedDetailBadges = badgesOf(secOf(blockedDetail, 'src-detail-body', 'basic'));
+  assert.ok(blockedDetailBadges.includes('受阻'), '详情 blocked 健康值显示受阻');
+  assert.equal(blockedDetailBadges.includes('blocked'), false, '详情 blocked 不以协议值显示');
 });
 
 

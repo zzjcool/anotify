@@ -858,7 +858,7 @@ function render(res) {
   const badges = el("div", { class: "sd-badges" });
   badges.append(badge(sourceKindLabel(m.kind), "badge-neutral"));
   badges.append(m.enabled ? badge(t("sources.v4.enabled", "已启用"), "badge-success") : badge(t("sources.v4.disabled", "已停用"), "badge-neutral"));
-  badges.append(badge(m.health ? A.codeLabel("sourceHealth", m.health) : "—", healthTone(m.health)));
+  if (m.enabled || m.health !== "disabled") badges.append(badge(m.health ? A.codeLabel("sourceHealth", m.health) : "—", healthTone(m.health)));
   basic.append(badges);
   const kv = el("dl", { class: "sd-kv" });
   const resolved = m.targetsResolved
@@ -887,7 +887,7 @@ function render(res) {
       pair(t("sources.v4.tz", "时区"), cfg.tz, { muted: !cfg.tz }),
     );
   }
-  if (m.kind !== "webhook") {
+  if (m.kind !== "webhook" || cfg.payload) {
     cfgKv.append(pair(t("sources.v4.payload", "静态载荷"), cfg.payload ? JSON.stringify(cfg.payload) : "—", { muted: !cfg.payload }));
   }
   if (cfg.sample) {
