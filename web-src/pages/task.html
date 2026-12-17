@@ -231,7 +231,7 @@
   (function () {
     "use strict";
     const A = window.Anotify;
-    const { el, api, ready, nsPath, readScope, saveScope, model, t, pruneReason, icon, copyText, loadErrorNode } = A;
+    const { el, api, ready, nsPath, readScope, adoptUrlNamespace, model, t, pruneReason, icon, copyText, loadErrorNode } = A;
     const query = new URLSearchParams(location.search);
     const name = query.get("id") || "";
     const LOGS_DEFAULT_TAIL_LINES = "200";
@@ -243,7 +243,7 @@
         : A.listBackHref("events.html", "events.html");
     const backLabel = () =>
       fromOrphans ? t("task.back_orphans", "返回卡住的任务") : t("task.back_events", "返回事件流");
-    if (query.get("namespace")) saveScope({ namespace: query.get("namespace") });
+    adoptUrlNamespace();
     A.mountLayout({ active: "events", title: t("task.task_title") });
     const node = id => document.getElementById(id);
     const content = node("msg-content");

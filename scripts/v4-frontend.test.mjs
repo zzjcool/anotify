@@ -9503,7 +9503,8 @@ test("R1 namespace deep link: empty storage + ?namespace=prod reads/renders/inst
     for (const row of run.Mock.state.playbooks) row.rv = 'shared-rv';
   });
   const stored = () => JSON.parse(page.sandbox.localStorage.getItem('anotify.scope') || '{}');
-  assert.equal(stored().namespace, 'prod', 'empty storage must adopt the explicit URL namespace');
+  assert.equal(page.A.readScope().namespace, 'prod', 'the URL namespace is the effective page scope');
+  assert.equal(stored().namespace, undefined, 'the deep link must not rewrite the persisted global scope');
   assert.match(page.get('pb-slug').textContent, /shared-rv/, '身份行只剩版本令牌（ns 由范围选择器、slug 由标题给出）');
   const bookCalls = () => page.calls.filter(c => c.url.includes('/playbooks'));
   assert.ok(bookCalls().length >= 2);
@@ -9543,7 +9544,7 @@ test("R1 namespace deep link: empty storage + ?namespace=prod reads/renders/inst
   assert.match(del.url, /^\/v1\/namespaces\/prod\/playbooks\/project-chain\?resourceVersion=/);
   assert.equal(page.Mock.state.playbooks.some(p => p.ns === 'prod'), false);
   assert.ok(page.Mock.state.playbooks.some(p => p.ns === 'default'), 'the default package survives');
-  assert.equal(stored().namespace, 'prod');
+  assert.equal(stored().namespace, undefined, 'the deep link leaves the persisted global scope untouched');
 });
 
 test("#1285 playbook drawer shows render/dry results and errors inside the drawer and clears stale feedback", async () => {
@@ -9593,7 +9594,8 @@ test("#1285 playbook drawer shows render/dry results and errors inside the drawe
 
 test("R1 namespace deep link: playbooks list and capabilities actions bind the URL namespace (empty storage)", async () => {
   const list = await b2Page('playbooks', '?namespace=prod', async run => { await pbCreate(run.req, playbookFiles(), 'prod'); });
-  assert.equal(JSON.parse(list.sandbox.localStorage.getItem('anotify.scope')).namespace, 'prod');
+  assert.equal(list.A.readScope().namespace, 'prod');
+  assert.equal(list.sandbox.localStorage.getItem('anotify.scope'), null, 'deep link leaves the persisted scope untouched');
   assert.ok(list.fetches.some(c => c.url === '/v1/namespaces/prod/playbooks'));
   assert.equal(list.fetches.some(c => c.url.includes('/namespaces/default/')), false);
   assert.equal(b2Text(list.get('pb-grid')).includes('project-chain'), true, 'prod card really rendered');
@@ -9607,7 +9609,8 @@ test("R1 namespace deep link: playbooks list and capabilities actions bind the U
   assert.ok(list.Mock.state.playbooks.some(p => p.ns === 'prod' && p.name === 'second-pack'));
 
   const caps = await b2Page('capabilities', '?namespace=prod');
-  assert.equal(JSON.parse(caps.sandbox.localStorage.getItem('anotify.scope')).namespace, 'prod');
+  assert.equal(caps.A.readScope().namespace, 'prod');
+  assert.equal(caps.sandbox.localStorage.getItem('anotify.scope'), null, 'deep link leaves the persisted scope untouched');
   // 断言的是「绑定的是 URL 里的 namespace」，不是「URL 没有查询串」；
   // #377 分页之后 nsList 显式带 limit=500（整份列表用于计数/建图）。
   assert.ok(caps.fetches.some(c => c.url === '/v1/namespaces/prod/capabilities?limit=500'));
@@ -9619,7 +9622,8 @@ test("R1 namespace deep link: playbooks list and capabilities actions bind the U
   assert.equal(detailHref, 'capability.html?namespace=prod&name=report.send', 'row detail link binds the URL namespace');
   // 删除（列表页已无此动作）直接在详情页驱动同一份真实点击链
   const detail = await b2Page('capability', '?namespace=prod&name=report.send');
-  assert.equal(JSON.parse(detail.sandbox.localStorage.getItem('anotify.scope')).namespace, 'prod');
+  assert.equal(detail.A.readScope().namespace, 'prod');
+  assert.equal(detail.sandbox.localStorage.getItem('anotify.scope'), null, 'deep link leaves the persisted scope untouched');
   assert.equal(detail.calls.some(c => c.url.includes('/namespaces/default/')), false, 'capability detail must not read default');
   await b2Find(detail.get('cap-actions'), n => n.getAttribute && n.getAttribute('data-act') === 'delete')[0].fire('click'); await detail.settle();
   await detail.get('del-submit').fire('click'); await detail.settle();
@@ -9635,12 +9639,15 @@ test("R1 scope rule: URL namespace wins at entry (mount/ensureScope), in-page sw
   entry.sandbox.location.search = '?namespace=prod';
   entry.sandbox.console = { log() {}, error() {}, warn() {} };
   entry.A.mountLayout({ active: 'index' }); // fake document has no #page-main → early return, adoption already done
-  assert.equal(JSON.parse(entry.store.get('anotify.scope')).namespace, 'prod', 'mount must adopt before rendering the sidebar');
+  assert.equal(entry.A.readScope().namespace, 'prod', 'mount must adopt the URL namespace before rendering the sidebar');
+  assert.equal(entry.A.scopeNamespace(), 'prod');
+  assert.equal(entry.store.has('anotify.scope'), false, 'deep link adoption must not write the persisted global scope');
   // 页内选择器改过的 scope 不能被后续请求/重复 adopt 顶回 URL 旧值
   entry.A.saveScope({ namespace: 'team-a' });
   entry.A.ensureScope();
   entry.A.adoptUrlNamespace();
   assert.equal(JSON.parse(entry.store.get('anotify.scope')).namespace, 'team-a');
+  assert.equal(entry.A.readScope().namespace, 'team-a');
 });
 
 test("R1 graph clicks: baseGraph 页面的节点 id 是能力名，点击落到该能力的规范化 Task；无底图时才用任务 id", async () => {
@@ -16781,4 +16788,74 @@ test('#1291 抽屉面板保留顶部/底部安全区，窄屏模态遮罩也保�
   const mobileBackdrop = cssRuleBodies(uiCss, '.modal-backdrop')
     .some(body => /padding-top\s*:\s*max\(8px,\s*env\(safe-area-inset-top\)\)/.test(body));
   assert.equal(mobileBackdrop, true, '窄屏 .modal-backdrop 顶部安全区不被 8px 覆盖');
+});
+
+test('#1292 deep link scope: task/trace/capability/source-detail/sources use the URL namespace without rewriting persisted scope', async () => {
+  const persisted = JSON.stringify({ namespace: 'default' });
+  const cases = [
+    ['task', '?namespace=prod&id=tsk_mock_8', '/v1/namespaces/prod/tasks/tsk_mock_8'],
+    ['trace', '?namespace=prod&traceUID=trace_mock_t2', '/v1/namespaces/prod/traces/trace_mock_t2'],
+    ['capability', '?namespace=prod&name=report.send', '/v1/namespaces/prod/capabilities/report.send'],
+    ['source-detail', '?namespace=prod&name=prod-hook', '/v1/namespaces/prod/sources/prod-hook'],
+    ['sources', '?namespace=prod', '/v1/namespaces/prod/sources'],
+  ];
+  for (const [pageName, search, expected] of cases) {
+    const page = await b2Page(pageName, search, () => {}, { storage: { 'anotify.scope': persisted } });
+    assert.equal(page.A.scopeNamespace(), 'prod', pageName + ': effective page scope comes from the URL');
+    assert.equal(page.A.readScope().namespace, 'prod', pageName + ': readScope reports the effective page scope');
+    assert.equal(page.sandbox.localStorage.getItem('anotify.scope'), persisted, pageName + ': deep link leaves persisted global scope untouched');
+    const urls = page.fetches.map(c => String(c.url));
+    assert.ok(urls.some(u => u.startsWith(expected)), pageName + ': request binds the URL namespace: ' + JSON.stringify(urls));
+    assert.equal(urls.some(u => u.includes('/namespaces/default/')), false, pageName + ': must not read persisted default');
+  }
+  const fresh = await b2Page('task', '?namespace=prod&id=tsk_mock_8');
+  assert.equal(fresh.sandbox.localStorage.getItem('anotify.scope'), null, 'fresh session deep link also leaves global scope empty');
+  assert.equal(fresh.A.scopeNamespace(), 'prod');
+  fresh.A.saveScope({ namespace: 'default' });
+  assert.equal(fresh.A.scopeNamespace(), 'default', 'an explicit scope write clears the page-local override');
+  assert.equal(JSON.parse(fresh.sandbox.localStorage.getItem('anotify.scope')).namespace, 'default');
+});
+
+test('#1292 deep link scope: a page viewing another namespace shows a notice with a back-to-all entry', async () => {
+  const persisted = JSON.stringify({ namespace: 'default' });
+  const h = await layoutHarness({ search: '?namespace=prod', storage: { 'anotify.scope': persisted } });
+  try {
+    h.run.sandbox.URLSearchParams = URLSearchParams;
+    h.run.sandbox.URL = URL;
+    h.run.sandbox.location.href = 'https://anotify.test/capability.html?namespace=prod&name=report.send';
+    h.run.A.mountLayout({ active: 'capabilities', title: '能力详情' });
+    const notice = h.ids.get('scope-deep-link-notice');
+    assert.ok(notice, 'deep link to another namespace renders a notice');
+    const noticeText = b2Text(notice);
+    assert.ok(noticeText.includes('prod'), 'notice names the page namespace: ' + noticeText);
+    assert.ok(noticeText.includes('全站默认范围未改变'), 'notice says the global scope is unchanged: ' + noticeText);
+    const all = h.ids.get('scope-deep-link-all');
+    assert.ok(all, 'notice offers a back-to-all entry');
+    assert.equal(all.getAttribute('href'), 'index.html?namespace=*');
+    assert.equal(b2Text(all), '回到全部');
+    assert.equal(h.ids.get('scope-crumb').textContent, '#prod');
+    assert.equal(h.run.store.get('anotify.scope'), persisted, 'mounting the deep link must not rewrite stored scope');
+    h.run.A.saveScope({ namespace: 'default' });
+    assert.equal(h.run.A.scopeNamespace(), 'default');
+  } finally { for (const id of h.timers) clearInterval(id); }
+  const same = await layoutHarness({ search: '?namespace=default', storage: { 'anotify.scope': persisted } });
+  try {
+    same.run.sandbox.URLSearchParams = URLSearchParams;
+    same.run.sandbox.URL = URL;
+    same.run.A.mountLayout({ active: 'capabilities', title: '能力详情' });
+    assert.equal(same.ids.get('scope-deep-link-notice'), undefined, 'matching namespace shows no deep-link notice');
+  } finally { for (const id of same.timers) clearInterval(id); }
+});
+
+test('#1292 deep link scope: another tab switching the global scope does not rewrite a URL-pinned page', async () => {
+  const h = await layoutHarness({ search: '?namespace=prod', storage: { 'anotify.scope': JSON.stringify({ namespace: 'default' }) } });
+  try {
+    const location = resumeLocation(h, '/task.html', '?namespace=prod&id=tsk_mock_8');
+    h.run.A.mountLayout({ active: 'events' });
+    h.run.store.set('anotify.scope', JSON.stringify({ namespace: 'staging' }));
+    h.fire('storage', { key: 'anotify.scope', newValue: JSON.stringify({ namespace: 'staging' }) });
+    assert.equal(location.reloaded, false, 'deep-link page keeps its URL scope');
+    assert.equal(location.search, '?namespace=prod&id=tsk_mock_8');
+    assert.equal(h.run.A.scopeNamespace(), 'prod');
+  } finally { for (const id of h.timers) clearInterval(id); }
 });

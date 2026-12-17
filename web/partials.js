@@ -942,7 +942,7 @@
 				: (list[0] || {}).name || "";
 
 		/* #573 自愈：scope 的 ns 已不在列表里 ⇒ 回落写进 scope + 整页重载（否则控件说 default、主区按已删的 ns 取数 404）。 */
-		if (storedNs && nsId && !list.some((n) => n.name === storedNs)) {
+		if (!pageScopeNamespace && storedNs && nsId && !list.some((n) => n.name === storedNs)) {
 			saveScope({ namespace: nsId });
 			if (
 				markScopeHeal(storedNs, nsId) &&
@@ -1199,10 +1199,7 @@
 		if (skel) skel.remove();
 		box.classList.remove("hidden");
 		paint();
-		// 纠正落盘的选择：存着的那条可能已不存在，写回真正生效的 namespace name
-		// （空列表时写空串，语义 = "确实没有命名空间"，别留一个不存在的值）。
-		// 全部模式下**跳过**：这里没有「生效的某一个 ns」，写盘只会把别的页面带歪。
-		if (!allActive) saveScope({ namespace: nsId });
+		if (!allActive && !pageScopeNamespace) saveScope({ namespace: nsId });
 
 		/* 页内控件改了范围（namespace.html 的 `#config-namespace`）时，顶栏必须跟着变：
 		 * 「显示 A、实际写 B」不能共存（#455）。只更新顶栏 DOM（触发器文案 + 菜单勾选），
@@ -2136,6 +2133,7 @@
 		});
 		pageMain.parentNode && pageMain.parentNode.removeChild(pageMain);
 		const main = el("main", { class: "app-main flex-1 px-5 py-8 sm:px-8" });
+		if (pageScopeNamespace) main.appendChild(deepLinkScopeNotice(pageScopeNamespace));
 		main.appendChild(pageMain);
 
 		const appCol = el(
@@ -2194,6 +2192,7 @@
 		window.addEventListener("storage", (ev) => {
 			if (!ev || ev.key !== SCOPE_KEY) return;
 			if (scopeParam && scopeParam !== "namespace") return;
+			if (pageScopeNamespace) return;
 			let next = "";
 			try {
 				next = (JSON.parse(ev.newValue || "{}") || {}).namespace || "";
@@ -2359,6 +2358,7 @@
 	//
 	// 选择记在 localStorage：刷新、切页面、深链都保持同一个范围。
 	const SCOPE_KEY = "anotify.scope";
+	let pageScopeNamespace = "";
 	let scope = readScope();
 
 	/* 全部命名空间模式（只有声明了 scopeAll 的页面会置位，见 mountLayout 的 scopeAll/scopeAllActive）：
@@ -2379,9 +2379,11 @@
 
 	function readScope() {
 		try {
-			return JSON.parse(localStorage.getItem(SCOPE_KEY) || "{}") || {};
+			const stored = JSON.parse(localStorage.getItem(SCOPE_KEY) || "{}") || {};
+			if (pageScopeNamespace) return Object.assign({}, stored, { namespace: pageScopeNamespace });
+			return stored;
 		} catch (e) {
-			return {};
+			return pageScopeNamespace ? { namespace: pageScopeNamespace } : {};
 		}
 	}
 	function saveScope(v) {
@@ -2397,6 +2399,7 @@
 		/* 历史脏值（旧版本页把 `*` 写进去过）：这次写盘顺手清掉，不继续带它走。 */
 		if (scope && scope.namespace === "*") scope.namespace = "";
 		scope = Object.assign({}, scope, next);
+		if (typeof next.namespace === "string" && next.namespace.trim()) pageScopeNamespace = "";
 		delete scope.namespaceId;
 		try {
 			localStorage.setItem(SCOPE_KEY, JSON.stringify(scope));
@@ -2452,15 +2455,6 @@
 		}
 	}
 
-	// 深链的显式命名空间（列表/详情链接都带 `?namespace=`）是权威范围。
-	//
-	// 没有这个参数时一律不动持久化 scope（默认行为不变）；带了就在**任何**读取、
-	// 侧栏挂载或写入之前把 scope 对齐到 URL。用持久化的 default 去读/写 prod 的
-	// 资源不会触发 CAS —— 那是另一个 namespace 里的合法资源 —— 只能靠这条前置。
-	//
-	// 只在**页面初始化**时采纳一次（`urlNamespaceAdopted`）：页内切换器 / 页内选择框
-	// （事件页的 namespace filter 等）会把新范围写进 scope，之后每次请求都重新读 URL
-	// 会把它顶回去 —— 深链优先只属于“进场”，不属于“每一条请求”。
 	let urlNamespaceAdopted = false;
 	function adoptUrlNamespace() {
 		if (urlNamespaceAdopted) return scope;
@@ -2469,14 +2463,36 @@
 			explicit = (new URLSearchParams(location.search).get("namespace") || "").trim();
 			urlNamespaceAdopted = true;
 		} catch (e) {
-			return scope; // 畸形 query 不是深链：保持持久化范围（下次还能重试）
+			return scope;
 		}
-		/* `*` 是「全部命名空间」的显式写法（首页 URL 的合法取值），它**不是**一个
-		 * 命名空间名：既能拼出 `/v1/namespaces/<星号>/…` 这种畸形路径，也不许落进
-		 * localStorage 带歪其他页面（D1：其他页面永远单 ns）。所以当成「没给」。 */
 		if (explicit === "*") return scope;
-		if (explicit && explicit !== scopeNamespace()) saveScope({ namespace: explicit });
+		if (explicit && explicit !== scopeNamespace()) pageScopeNamespace = explicit;
 		return scope;
+	}
+
+	function deepLinkScopeNotice(ns) {
+		const box = el("div", {
+			id: "scope-deep-link-notice",
+			class: "card notice-bar mb-3 flex items-center gap-3",
+			role: "status",
+		});
+		box.append(
+			el("span", {
+				class: "notice-bar-text flex-1 min-w-0",
+				text: t("scope.deep_link_notice", { ns }, "本页已切到命名空间 {ns}（全站默认范围未改变）"),
+			}),
+			el(
+				"span",
+				{ class: "notice-bar-actions flex items-center gap-2" },
+				el("a", {
+					id: "scope-deep-link-all",
+					class: "btn btn-ghost btn-sm",
+					href: "index.html?namespace=*",
+					text: t("scope.back_all", "回到全部"),
+				}),
+			),
+		);
+		return box;
 	}
 
 	/* 页面自有的范围参数（mountLayout({scopeParam:"name"})）：namespace.html 的 `?name=`
@@ -2558,6 +2574,7 @@
 
 	// scope 里的命名空间 name（= Namespace.metadata.name，路径里的 {namespace}）。
 	function scopeNamespace() {
+		if (pageScopeNamespace) return pageScopeNamespace;
 		const ns = scope && typeof scope.namespace === "string" ? scope.namespace : "";
 		return ns.trim();
 	}

@@ -347,6 +347,8 @@ scope:
   all_sub: "所有命名空间汇总"
   deployment_scope: "全部署"
   no_namespace_here: "这一页不分命名空间"
+  deep_link_notice: "本页已切到命名空间 {ns}（全站默认范围未改变）"
+  back_all: "回到全部"
   healed: "你之前所在的命名空间已被删除，已切换到 {ns}"
   shared_note: "这个部署里的命名空间由所有成员共用"
   sync_deferred: "另一个标签页切换了命名空间：此页有未保存的修改，保存或放弃后再刷新即可同步"

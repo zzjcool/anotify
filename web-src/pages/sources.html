@@ -247,10 +247,7 @@ const json = (box, optional=false) => {
   return value;
 };
 const initScope = async () => {
-  const ns=new URLSearchParams(location.search).get("namespace");
-  if(ns)A.saveScope({
-    namespace:ns
-  });
+  A.adoptUrlNamespace();
   await A.ready();
 };
 const path = name => A.nsPath("sources",name);

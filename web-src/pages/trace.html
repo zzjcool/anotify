@@ -206,7 +206,7 @@
   (function () {
     "use strict";
     const A = window.Anotify;
-    const { el, api, ready, nsPath, readScope, saveScope, model, t, icon, copyText } = A;
+    const { el, api, ready, nsPath, readScope, adoptUrlNamespace, model, t, icon, copyText } = A;
     /* 本页会画图：解析期声明，等 defer 图库的门闩在 partials.js 里（TRACE-STARTUP）。
        取库只走 A.graphLib()，页面不再自己读库全局 —— 页面脚本在解析期就跑，
        而 Trace GET 可能比 defer 库更快返回（真实现场：响应 132ms、DCL 152ms）。 */
@@ -240,7 +240,7 @@
       return A.listBackHref("source-detail.html", { fallback, namespace: backNs });
     }
     const backLabel = () => (fromSource ? t("trace.back_source", "返回源详情") : t("trace.back", "返回事件流"));
-    if (query.get("namespace")) saveScope({ namespace: query.get("namespace") });
+    adoptUrlNamespace();
     A.mountLayout({ active: "events", title: t("trace.title") });
     const backLink = document.getElementById("trace-back");
     if (backLink) {
