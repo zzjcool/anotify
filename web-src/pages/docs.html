@@ -870,15 +870,10 @@
                 {{t "docs.copy"}}
               </button>
             </div>
-            <div class="code-body">
-              curl -X POST <span data-docs-origin>https://{{t "docs.your_domain"}}</span>/v1/namespaces/<span data-docs-namespace>{namespace}</span>/events \ -H
-              <span class="tk-str"
-                >"Authorization: Bearer ant_send_9f3a2c8e…"</span
-              >
-              \ -H
-              <span class="tk-str">"Content-Type: application/json"</span> \ -d
-              <span class="tk-str">'{"source":"agent","type":"agent_done","id":"delivery-1","payload":{"repo":"a/b"}}'</span>
-            </div>
+            <pre class="code-body">curl -X POST <span data-docs-origin>https://{{t "docs.your_domain"}}</span>/v1/namespaces/<span data-docs-namespace>{namespace}</span>/events \
+  -H <span class="tk-str">"Authorization: Bearer ant_send_9f3a2c8e…"</span> \
+  -H <span class="tk-str">"Content-Type: application/json"</span> \
+  -d <span class="tk-str">'{"source":"agent","type":"agent_done","id":"delivery-1","payload":{"repo":"a/b"}}'</span></pre>
           </div>
 
           <!-- 旅程图是解释性插图，不是接入步骤 → 默认折叠（首屏与 #agent 两步保持展开） -->
@@ -1141,20 +1136,10 @@
                     {{t "docs.copy"}}
                   </button>
                 </div>
-                <div class="code-body">
-                  curl -X POST <span data-docs-origin>https://{{t "docs.your_domain"}}</span>/v1/namespaces/<span data-docs-namespace>{namespace}</span>/events \ -H
-                  <span class="tk-str"
-                    >"Authorization: Bearer ant_send_9f3a2c8e…"</span
-                  >
-                  \ -H
-                  <span class="tk-str">"Content-Type: application/json"</span> \
-                  -d
-                  <span class="tk-str"
-                    >'{ "source": "github", "type": "pull_request.opened",
-                    "id": "pr-1234-opened", "payload": { "pr": 1234, "repo":
-                    "acme/api" } }'</span
-                  >
-                </div>
+                <pre class="code-body">curl -X POST <span data-docs-origin>https://{{t "docs.your_domain"}}</span>/v1/namespaces/<span data-docs-namespace>{namespace}</span>/events \
+  -H <span class="tk-str">"Authorization: Bearer ant_send_9f3a2c8e…"</span> \
+  -H <span class="tk-str">"Content-Type: application/json"</span> \
+  -d <span class="tk-str">'{ "source": "github", "type": "pull_request.opened", "id": "pr-1234-opened", "payload": { "pr": 1234, "repo": "acme/api" } }'</span></pre>
               </div>
             </div>
           </details>
@@ -1168,7 +1153,14 @@
         <section id="node" class="doc-anchor doc-sec reveal visible">
           <h2 class="doc-h2">{{t "docs.v4.node"}}</h2>
           <p class="doc-lede">{{t "docs.v4.node_note"}}</p>
-          <div class="code-block"><div class="code-head">anode.yaml</div><pre class="code-body">name: node-a
+          <div class="code-block">
+            <div class="code-head">
+              <span>anode.yaml</span
+              ><button class="copy-btn" onclick="copyBlock(this)">
+                {{t "docs.copy"}}
+              </button>
+            </div>
+            <pre class="code-body">name: node-a
 server: wss://{{t "docs.your_domain"}}
 token: &lt;issued-node-identity-token&gt;
 namespaces: [default]
@@ -1177,8 +1169,17 @@ vars:
   SOURCE_ROOT: /srv/src
 limits:
   total: 1
-  perCapability: {}</pre></div>
-          <div class="code-block mt-4"><div class="code-head">{{t "nodes.v4.bootstrap_title"}}</div><pre class="code-body">curl -fsSL https://&lt;your-hub&gt;/install-anode.sh | sh -s -- --name &lt;node&gt; --server https://&lt;your-hub&gt; --token &lt;node-token&gt;</pre></div>
+  perCapability: {}</pre>
+          </div>
+          <div class="code-block mt-4">
+            <div class="code-head">
+              <span>{{t "nodes.v4.bootstrap_title"}}</span
+              ><button class="copy-btn" onclick="copyBlock(this)">
+                {{t "docs.copy"}}
+              </button>
+            </div>
+            <pre class="code-body">curl -fsSL https://&lt;your-hub&gt;/install-anode.sh | sh -s -- --name &lt;node&gt; --server https://&lt;your-hub&gt; --token &lt;node-token&gt;</pre>
+          </div>
           <p class="doc-note">{{t "nodes.v4.setup_hint"}}</p>
           <p class="doc-note">{{t "nodes.v4.slot_note"}}</p>
           <h3 class="doc-h2">{{t "docs.v4.resource"}}</h3>

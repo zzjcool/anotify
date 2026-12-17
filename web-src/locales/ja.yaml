@@ -918,7 +918,7 @@ docs:
       comment: '# welcome / assign / cancel / error'
     note: ハブは「何をするか」（能力 + params）だけを伝え、「どうやるか」は決して伝えません — argv も shell もコマンドラインもありません。
   copy: コピー
-  your_domain: あなたのドメイン
+  your_domain: hub.example.com
   agent:
     title: Agent 連携
     intro: Anotify の中核シナリオ：<b class="doc-em">Agent がタスクを完了すると、その完了イベントがイベントストリームに入ります</b>。ソースの下流テーブルに沿ってケイパビリティへ配信されます。連携は 2 ステップ — ソースと上報用 Key を作成し、タスク終了時に POST リクエストを送るだけです。
