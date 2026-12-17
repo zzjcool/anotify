@@ -1578,6 +1578,10 @@ code:
     applied: Desplegada
     pending: Desplegando
     failed: Despliegue fallido
+  source_health:
+    ok: Normal
+    blocked: Bloqueado
+    disabled: Desactivado
 prune:
   no_target: 'La fuente no tiene destinos'
   event_schema: 'El payload del evento no cumple el contrato que declara el origen'
@@ -2054,7 +2058,6 @@ sources:
     last_fire: "Última ejecución"
     next_fire: "Próxima ejecución"
     last_error: "Último error"
-    installed: 'Instalado desde'
     config: "Configuración y estado"
     edges: "Referencias de destino de solo lectura"
     graph: "Configuración posterior"
@@ -2774,7 +2777,6 @@ source_detail:
   resolved_yes: 'targets resueltos'
   resolved_no: 'targets sin resolver'
   created: 'Creado'
-  updated: 'Actualizado'
   last_poll: 'Último sondeo'
   consecutive_failures: 'Fallos consecutivos'
   poll_config: 'Configuración del sondeo'

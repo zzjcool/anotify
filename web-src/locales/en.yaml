@@ -1578,6 +1578,10 @@ code:
     applied: Deployed
     pending: Deploying
     failed: Deploy failed
+  source_health:
+    ok: Normal
+    blocked: Blocked
+    disabled: Disabled
 prune:
   no_target: 'The source has no targets'
   event_schema: 'The event payload does not match the payload contract the source declares'
@@ -2054,7 +2058,6 @@ sources:
     last_fire: "Last fired"
     next_fire: "Next fire"
     last_error: "Last error"
-    installed: 'Installed from'
     config: "Config and status"
     edges: "Read-only target references"
     graph: "Downstream configuration"
@@ -2774,7 +2777,6 @@ source_detail:
   resolved_yes: 'targets resolved'
   resolved_no: 'targets unresolved'
   created: 'Created'
-  updated: 'Updated'
   last_poll: 'Last poll'
   consecutive_failures: 'Consecutive failures'
   poll_config: 'Fetch config'

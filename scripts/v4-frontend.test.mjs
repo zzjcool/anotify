@@ -9316,6 +9316,65 @@ test('R1 A2d source detail: 读路径 warnings 有则可见、无则零占位，
   assert.match(b2Text(box), /maxBodyBytes 生效 4194304/, '原始 YAML 视图同样看得到告警');
 });
 
+test('#1277 source pages: kind-scoped config, localized health badges, version token label, no dead provenance row', async () => {
+  const zh = () => Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const secOf = (page, id, sec) => b2Find(page.get(id), n => n.getAttribute && n.getAttribute('data-sec') === sec)[0];
+  const badgesOf = root => b2Find(root, n => /\bbadge\b/.test(String(n.className || ''))).map(n => b2Text(n).trim());
+
+  const hookDetail = await b2Page('source-detail', '?namespace=default&name=deploy-hook', ({ sandbox }) => { sandbox.AnotifyI18n = zh(); });
+  const hookBasic = secOf(hookDetail, 'src-detail-body', 'basic');
+  const hookBasicText = b2Text(hookBasic);
+  assert.match(hookBasicText, /版本令牌/, '资源版本号以版本令牌出现');
+  const rvPair = b2Find(hookBasic, n => /\bsd-pair\b/.test(String(n.className || '')) && b2Text(n).includes('版本令牌'))[0];
+  assert.ok(rvPair, '版本令牌行必须存在');
+  assert.match(b2Text(rvPair), /31/, '版本令牌值仍可见');
+  assert.equal(hookBasicText.includes('更新时间'), false, '不得再把 resourceVersion 标成更新时间');
+  assert.ok(badgesOf(hookBasic).includes('正常'), '详情健康徽章显示本地化正常');
+  assert.equal(badgesOf(hookBasic).includes('ok'), false, '详情健康徽章不再漏出协议值');
+  const hookConfigText = b2Text(secOf(hookDetail, 'src-detail-body', 'config'));
+  assert.equal(hookConfigText.includes('Cron 表达式'), false, 'webhook 不显示 cron 行');
+  assert.equal(hookConfigText.includes('IANA 时区'), false, 'webhook 不显示时区行');
+  assert.equal(hookConfigText.includes('静态载荷'), false, 'webhook 不显示静态载荷行');
+  assert.match(hookConfigText, /提示样例/);
+
+  const cronDetail = await b2Page('source-detail', '?namespace=default&name=nightly', ({ sandbox }) => { sandbox.AnotifyI18n = zh(); });
+  const cronConfigText = b2Text(secOf(cronDetail, 'src-detail-body', 'config'));
+  assert.match(cronConfigText, /Cron 表达式/);
+  assert.match(cronConfigText, /IANA 时区/);
+  assert.match(cronConfigText, /静态载荷/);
+  assert.match(cronConfigText, /0 3 \* \* \*/);
+  assert.match(cronConfigText, /UTC/);
+  assert.match(cronConfigText, /e2e/);
+
+  const manualDetail = await b2Page('source-detail', '?namespace=default&name=manual-smoke', ({ sandbox }) => { sandbox.AnotifyI18n = zh(); });
+  const manualConfigText = b2Text(secOf(manualDetail, 'src-detail-body', 'config'));
+  assert.equal(manualConfigText.includes('Cron 表达式'), false);
+  assert.equal(manualConfigText.includes('IANA 时区'), false);
+  assert.match(manualConfigText, /静态载荷/);
+
+  const list = await b2Page('sources', '?namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = zh(); });
+  const rowOf = (page, name) => b2Find(page.get('src-list'), n => n && n.dataset && n.dataset.name === name)[0];
+  const hookRow = rowOf(list, 'deploy-hook');
+  assert.ok(hookRow, 'deploy-hook 行存在');
+  assert.ok(badgesOf(hookRow).includes('正常'), '列表健康徽章显示正常');
+  assert.equal(badgesOf(hookRow).includes('ok'), false, '列表健康徽章不再漏出协议值');
+  assert.equal(b2Text(hookRow).includes('安装来源'), false, '列表不再渲染永远为 — 的安装来源');
+  assert.equal(b2Text(hookRow).includes('sources.v4.installed'), false, '安装来源词条已删除');
+  const pausedRow = rowOf(list, 'paused-hook');
+  assert.ok(pausedRow, 'paused-hook 行存在');
+  assert.ok(badgesOf(pausedRow).includes('已停用'), 'disabled 健康值显示已停用');
+  assert.equal(badgesOf(pausedRow).includes('disabled'), false, 'disabled 不以协议值显示');
+
+  const prodList = await b2Page('sources', '?namespace=prod', ({ sandbox }) => { sandbox.AnotifyI18n = zh(); });
+  const blockedRow = rowOf(prodList, 'prod-noop');
+  assert.ok(blockedRow, 'prod-noop 行存在');
+  assert.ok(badgesOf(blockedRow).includes('受阻'), 'blocked 健康值显示受阻');
+  assert.equal(badgesOf(blockedRow).includes('blocked'), false, 'blocked 不以协议值显示');
+});
+
 
 // R1b: deferred-write regressions（#436/#476：编辑器在 namespace.html，写入口 PUT …/yaml，「ABA」用 reload）。
 const NS_PAGE = ['namespace', '?name=default'];

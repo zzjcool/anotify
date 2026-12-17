@@ -54,6 +54,7 @@
 		condReason: "code.cond_reason.",
 		itemState: "code.item_state.",
 		deployState: "code.deploy_state.",
+		sourceHealth: "code.source_health.",
 	};
 	function codeLabel(kind, code) {
 		const raw = code == null ? "" : String(code);
