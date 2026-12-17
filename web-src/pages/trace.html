@@ -511,9 +511,10 @@
         tasks.body.append(el("p", { class: "tr-meta", text: t("trace.v4.empty") }));
         autoWanted = false;
       }
-      if (attemptsModal && attemptsModal.cap && result?.graph?._debug?.attemptRows) {
-        const rows = result.graph._debug.attemptRows(attemptsModal.cap) || [];
+      if (attemptsModal && attemptsModal.cap) {
+        const rows = result?.graph?._debug?.attemptRows?.(attemptsModal.cap) || [];
         if (rows.length) paintAttempts(attemptsModal, rows);
+        else closeAttempts();
       }
       for (const resource of doc.events) {
         const event = model.event(resource);

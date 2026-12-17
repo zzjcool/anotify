@@ -5988,7 +5988,13 @@ function traceStartup(options = {}) {
     vm.runInContext(
       `window.FlowGraph = { mount: function (host, spec) {
         host._mountSpec = spec;
-        return { fit: function () {}, replay: function () {}, _debug: { animated: function () { return false; } } };
+        return { fit: function () {}, replay: function () {}, _debug: {
+          animated: function () { return false; },
+          attemptRows: function (cap) {
+            const n = (spec.nodes || []).find(function (x) { return x.id === cap || x.cap === cap; });
+            return n && n.attemptRows ? n.attemptRows : [];
+          }
+        } };
       } };`,
       run.ctx,
     );
@@ -15130,30 +15136,62 @@ test("#1284 trace 自动刷新保留已展开的原始 JSON，收起/展开状�
 
 test("#1284 trace 刷新不关闭已打开的尝试弹层，且弹层数据跟着新结果更新", async () => {
 	const run = traceStartup({ graphs: true, readyState: "loading" });
+	const tasks = run.Mock.state.tasks;
+	const second = tasks.find((t) => t.name === "tsk_mock_5");
+	second.rerunOf = "tsk_mock_4";
+	second.attemptIndex = 2;
 	await run.fireDomReady();
 	await run.settle();
 	fakeClock(run);
 	run.sandbox.document.visibilityState = "visible";
 	const host = run.get("trace-graph");
-	host._graph._debug.attemptRows = () => [
-		{ index: 1, taskId: "tsk_mock_1", phase: "failed", node: "anode-1", dur: "1.2s" },
-		{ index: 2, taskId: "tsk_mock_2", phase: "succeeded", node: "anode-1", dur: "0.8s" },
-	];
-	host._mountSpec.onToggleAttempts("deploy@1");
+	host._mountSpec.onToggleAttempts("run-tests");
 	const backdrop = run.sandbox.document.body.children.find((n) => n && n.getAttribute("id") === "trace-attempts");
+	const list = () => run.nodes.get("trace-attempts-list");
+	const attemptIds = () => list().children.map((row) => row.getAttribute("data-attempt"));
 	assert.ok(backdrop && run.A.topOpenModal() === backdrop, "尝试弹层已经打开");
+	assert.equal(run.nodes.get("trace-attempts-title").textContent, "run-tests", "弹层标题是能力名");
+	assert.equal(run.nodes.get("trace-attempts-sub").textContent, "2 次尝试", "刷新前是两次尝试");
+	assert.deepEqual(attemptIds(), ["tsk_mock_4", "tsk_mock_5"], "刷新前按尝试顺序列出两次尝试");
+	assert.equal(list().children[0].children[2].textContent, "failed", "刷新前第 1 行相位是 failed");
 	assert.equal(run.get("trace-auto").hidden, true, "弹层打开时自动刷新暂停");
+	tasks.find((t) => t.name === "tsk_mock_4").phase = "succeeded";
+	tasks.push({
+		...tasks.find((t) => t.name === "tsk_mock_5"),
+		name: "tsk_mock_run3",
+		attempt: 3,
+		attemptIndex: 3,
+		rerunOf: "tsk_mock_4",
+		phase: "cancelled",
+	});
 	await run.get("trace-refresh").fire("click");
 	await run.settle();
 	assert.equal(run.A.topOpenModal(), backdrop, "刷新不关闭已打开的尝试弹层");
 	assert.equal(backdrop.classList.contains("hidden"), false, "弹层仍在屏幕上");
-	assert.equal(run.nodes.get("trace-attempts-title").textContent, "deploy@1", "弹层标题保留");
-	assert.ok(run.nodes.get("trace-attempts-list").children.length >= 2, "弹层列表用刷新后的数据重画");
+	assert.equal(run.nodes.get("trace-attempts-title").textContent, "run-tests", "弹层标题保留");
+	assert.equal(run.nodes.get("trace-attempts-sub").textContent, "3 次尝试", "弹层次数跟着新结果更新");
+	assert.deepEqual(attemptIds(), ["tsk_mock_4", "tsk_mock_5", "tsk_mock_run3"], "弹层行用刷新后的尝试列表重画");
+	assert.equal(list().children[0].children[2].textContent, "succeeded", "刷新后第 1 行相位更新");
+	assert.equal(list().children[2].children[2].textContent, "cancelled", "刷新后追加的一行相位正确");
 	assert.equal(run.get("trace-auto").hidden, true, "弹层仍开着时刷新后不重新排自动刷新");
-	const close = b2Find(backdrop, (n) => n.className === "modal-close")[0];
-	await close.fire("click");
-	assert.equal(run.A.topOpenModal(), null, "关闭后弹层栈清空");
-	assert.equal(run.get("trace-auto").hidden, false, "关闭后自动刷新恢复");
+	run.Mock.state.tasks = tasks.filter((t) => t.capability !== "run-tests");
+	await run.get("trace-refresh").fire("click");
+	await run.settle();
+	assert.equal(run.A.topOpenModal(), null, "新图里该能力已不存在时关闭尝试弹层");
+	assert.equal(backdrop.classList.contains("is-closing"), true, "旧弹层被关闭，不保留旧尝试行");
+	assert.equal(run.get("trace-auto").hidden, false, "弹层关闭后自动刷新恢复");
+	run.Mock.state.tasks = tasks;
+	await run.get("trace-refresh").fire("click");
+	await run.settle();
+	run.get("trace-graph")._mountSpec.onToggleAttempts("run-tests");
+	const reopened = run.get("trace-attempts");
+	assert.ok(reopened && run.A.topOpenModal() === reopened, "恢复任务后可以再次打开尝试弹层");
+	assert.notEqual(reopened, backdrop, "重新打开时新建弹层，旧尝试行不会残留");
+	run.Mock.state.tasks = [];
+	await run.get("trace-refresh").fire("click");
+	await run.settle();
+	assert.equal(run.A.topOpenModal(), null, "新结果里没有任务（result=null）时关闭尝试弹层");
+	assert.equal(reopened.classList.contains("is-closing"), true, "任务清空后旧弹层关闭");
 });
 
 test("#1101 playbook detail: the template draft blocks reload exactly while it differs from the server baseline", async () => {
