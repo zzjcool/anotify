@@ -1546,7 +1546,9 @@ caps:
   yaml:
     open: 'Crear desde YAML'
     title: 'Crear capacidad desde YAML'
-    hint: 'Pega un documento de capacidad; el estado y el token de versión los gestiona el servidor, no los escribas.'
+    hint: 'Pega un documento de capacidad; el estado y el token de versión los gestiona el servidor, no los escribas. <code>spec.run.entrypoint</code> y <code>spec.run.files</code> son obligatorios.'
+    example: 'Ejemplo mínimo de capacidad'
+    example_fill: 'Insertar ejemplo'
     submit: 'Crear'
     cancel: 'Cancelar'
     created: 'Capacidad creada desde YAML'

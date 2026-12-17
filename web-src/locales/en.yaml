@@ -1546,7 +1546,9 @@ caps:
   yaml:
     open: 'Create from YAML'
     title: 'Create capability from YAML'
-    hint: 'Paste a capability document; the server manages status and the version token — do not write them.'
+    hint: 'Paste a capability document; the server manages status and the version token — do not write them. <code>spec.run.entrypoint</code> and <code>spec.run.files</code> are required.'
+    example: 'Minimal capability example'
+    example_fill: 'Insert example'
     submit: 'Create'
     cancel: 'Cancel'
     created: 'Capability created from YAML'

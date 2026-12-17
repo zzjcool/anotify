@@ -1546,7 +1546,9 @@ caps:
   yaml:
     open: 'YAML から作成'
     title: 'YAML からケイパビリティを作成'
-    hint: 'ケーパビリティ文書を貼り付けてください。status とバージョントークンはサーバーが管理するので書かないでください。'
+    hint: 'ケーパビリティ文書を貼り付けてください。status とバージョントークンはサーバーが管理するので書かないでください。<code>spec.run.entrypoint</code> と <code>spec.run.files</code> は必須です。'
+    example: '最小限のケイパビリティ例'
+    example_fill: '例を入力'
     submit: '作成'
     cancel: 'キャンセル'
     created: 'YAML からケイパビリティを作成しました'

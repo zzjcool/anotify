@@ -450,8 +450,49 @@
         width: 62%;
       }
       /* 从 YAML 创建（契约 §5.1）：粘贴区要保持够高，否则长文档在弹层里只剩一条缝 */
+      #cap-yaml-modal .modal-panel {
+        width: min(760px, calc(100vw - 24px));
+      }
       #cap-yaml-input {
         min-height: 22rem;
+      }
+      .cap-yaml-sample {
+        margin-top: 8px;
+        border: 1px solid var(--line);
+        border-radius: var(--r-sm);
+        background: var(--surface-2);
+        min-width: 0;
+      }
+      .cap-yaml-sample > summary {
+        padding: 6px 10px;
+        font-size: 11px;
+        color: var(--muted);
+        cursor: pointer;
+        list-style: none;
+      }
+      .cap-yaml-sample > summary::-webkit-details-marker {
+        display: none;
+      }
+      .cap-yaml-sample > summary::before {
+        content: "▸";
+        margin-right: 6px;
+        color: var(--faint);
+      }
+      .cap-yaml-sample[open] > summary::before {
+        content: "▾";
+      }
+      .cap-yaml-sample > summary:hover {
+        color: var(--text);
+      }
+      .cap-yaml-sample .code-body {
+        margin: 0;
+        max-height: 16rem;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        border-top: 1px solid var(--line);
+      }
+      .cap-yaml-sample .btn {
+        margin: 8px 10px 10px;
       }
     </style>
 {{end}}
@@ -761,6 +802,24 @@
         aria-label="{{t "caps.yaml.title"}}"
       ></textarea>
       <p class="field-hint">{{t "caps.yaml.hint"}}</p>
+      <details class="cap-yaml-sample" id="cap-yaml-sample">
+        <summary>{{t "caps.yaml.example"}}</summary>
+        <pre id="cap-yaml-sample-body" class="code-body mono">apiVersion: anotify/v1
+kind: Capability
+metadata:
+  name: hello
+spec:
+  run:
+    entrypoint: run.sh
+    files:
+      run.sh: |
+        #!/bin/sh
+        echo "hello from anotify"
+</pre>
+        <button type="button" class="btn btn-ghost btn-sm" id="cap-yaml-sample-fill">
+          {{t "caps.yaml.example_fill"}}
+        </button>
+      </details>
       <div id="cap-yaml-msg" class="field-error" role="alert"></div>
     </div>
     <div class="modal-foot">
@@ -1887,6 +1946,13 @@
       function bind() {
         $("caps-refresh").addEventListener("click", () => loadCaps());
         $("caps-yaml").addEventListener("click", openYAML);
+        $("cap-yaml-sample-fill").addEventListener("click", () => {
+          const input = $("cap-yaml-input");
+          const sample = $("cap-yaml-sample-body");
+          showYAMLMessage([]);
+          input.value = String(sample.textContent || "").trim() + "\n";
+          input.focus();
+        });
         $("cap-yaml-cancel").addEventListener("click", () => closeYAML(false));
         $("cap-yaml-submit").addEventListener("click", () => void submitYAML());
         $("cap-yaml-modal").addEventListener("click", (e) => {

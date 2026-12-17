@@ -14450,6 +14450,48 @@ test("#1101 capabilities / sources YAML create: the draft kept after the modal c
   assert.equal(unloadWarns(sources), false, '创建成功后刷新不拦');
 });
 
+test("#1279 capability YAML modal ships an insertable minimal example and a hint naming the required run fields", async () => {
+  const html = readFileSync(path.join(ROOT, "web-src/pages/capabilities.html"), "utf8");
+  assert.match(html, /id="cap-yaml-sample"/, "弹层必须带可展开示例块");
+  assert.match(html, /id="cap-yaml-sample-fill"/, "示例块必须带填入按钮");
+  assert.match(html, /\{\{t "caps\.yaml\.example"\}\}/);
+  assert.match(html, /\{\{t "caps\.yaml\.example_fill"\}\}/);
+  const sampleMatch = /<pre id="cap-yaml-sample-body"[^>]*>([\s\S]*?)<\/pre>/.exec(html);
+  assert.ok(sampleMatch, "示例正文必须真的在页面里");
+  const sample = sampleMatch[1].trim();
+  assert.match(sample, /^apiVersion: anotify\/v1$/m);
+  assert.match(sample, /^kind: Capability$/m);
+  assert.match(sample, /^metadata:\n  name: \S+/m);
+  assert.match(sample, /^  run:\n    entrypoint: \S+\n    files:\n      \S+: \|\n        #!\/bin\/sh$/m);
+
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), "utf8"), lang).entries;
+    const hint = entries.get("caps.yaml.hint");
+    assert.ok(hint && hint.value.includes("spec.run.entrypoint") && hint.value.includes("spec.run.files"), `${lang} 的 hint 必须点名两个必填字段`);
+    for (const key of ["caps.yaml.example", "caps.yaml.example_fill"]) {
+      const entry = entries.get(key);
+      assert.ok(entry && entry.value.trim().length > 0, `${lang} 缺 ${key}`);
+    }
+  }
+
+  const run = await b2Page("capabilities", "?namespace=default");
+  await run.get("caps-yaml").fire("click");
+  await run.get("cap-yaml-submit").fire("click");
+  assert.equal(run.get("cap-yaml-msg").children.length, 1, "空文档提交先留下错误提示");
+  run.get("cap-yaml-sample-body").textContent = sample;
+  await run.get("cap-yaml-sample-fill").fire("click");
+  const input = run.get("cap-yaml-input");
+  assert.equal(input.value, sample + "\n", "填入示例把折叠块正文原样抄进 textarea");
+  assert.equal(run.get("cap-yaml-msg").children.length, 0, "填入示例清掉上一条错误提示");
+  await run.get("cap-yaml-submit").fire("click");
+  await run.settle();
+  const post = run.calls.find((c) => String(c.url).endsWith("/capabilities/yaml") && c.opts && c.opts.method === "POST");
+  assert.ok(post, "填入的示例必须能提交到 YAML 创建端点");
+  assert.equal(JSON.parse(post.opts.body).yaml, sample + "\n", "提交的正是示例原文");
+  assert.equal(input.value, "", "创建成功后清空草稿");
+  assert.equal(unloadWarns(run), false, "创建成功后刷新不拦");
+});
+
 const SUBTITLE_ALLOW = {
   "caps.form.files_hint": "校验规则：入口文件首行必须是 shebang",
   "caps.form.env_hint": "校验规则：vars.* 必须同时写进 requires.values",
