@@ -114,8 +114,8 @@ common:
     logout: 退出登录
     menu: 菜单
     notification: 通知
-    notification_count: '通知：{n} 条新异常'
-    notification_quiet: '通知：没有新的失败任务'
+    notification_count: '通知：{n} 条新阻塞任务'
+    notification_quiet: '通知：没有新的阻塞任务'
     notification_unavailable: 通知暂时取不到
     admin_section: 管理
     admin: 管理后台
@@ -231,7 +231,7 @@ index:
     running: 进行中
     running_sub: "排队中 + 执行中 · 本命名空间"
     running_sub_all: "全部命名空间的排队中 + 执行中"
-    failed: 异常任务
+    failed: 阻塞任务
     failed_sub: "执行失败 · 本命名空间"
     failed_sub_all: "全部命名空间的执行失败"
     failed_none: 没有失败任务
@@ -390,7 +390,7 @@ task:
   task_title: 任务详情
   chain_title: 链路
   back_events: '返回事件流'
-  back_orphans: '返回卡住的任务'
+  back_orphans: '返回阻塞任务'
   missing_id_hint: 深链需要带上任务 id，例如 task.html?id=tsk_xxx。
   not_found_hint: 任务不存在——可能已被清理，或不属于当前命名空间。
   node:
@@ -502,7 +502,7 @@ task:
     logs_tail_label: "最后 N 行（0–5000）"
     logs_since_label: "最近 N 秒（空=全部）"
     logs_reload: "重新读取日志"
-    emissions: "emit 事实（含被拒绝的调用）"
+    emissions: "产出事实（含被拒绝的调用）"
     missing: "URL 缺少任务 id。"
     not_found: "任务不存在、已清理或不属于此命名空间。"
     artifact_download: "下载托管产物"
@@ -838,7 +838,7 @@ docs:
     auth: 认证方式
     stream: WebSocket 接收
     events: POST /v1/namespaces/{namespace}/events
-    node: 节点协议
+    node: "anode：本机执行与配置"
     playbooks: 编写预案
     endpoints: 全部端点
     design: "行为与边界"
@@ -1274,7 +1274,7 @@ caps:
     disable: '停用'
     test: '试跑'
     disable_title: '停用能力 {name}'
-    disable_body: '停用「{name}」后，源事件与上游 emit 都不再为它建任务（留一条 capability_disabled 剪枝事实）。已排队与进行中的任务不受影响；部署、建版本与试跑照旧可用。'
+    disable_body: '停用「{name}」后，源事件与上游能力的产出都不再为它建任务（只留一条「目标能力已停用」的剪枝记录）。已排队与进行中的任务不受影响；部署、建版本与试跑照旧可用。'
   audit:
     title: '最近操作'
     loading: '正在读取最近操作…'
@@ -1306,7 +1306,7 @@ caps:
     body: '确认删除「{name}」？删除只删这个能力本身，不级联改引用方：其它能力或源引用它会解析不到（由 status 报缺失）。'
     conflict: '这个能力刚被别人改过（409）。已重新载入最新版本令牌 {rv}；请确认后再点一次删除，不会自动重试。'
     deleting: '删除中…'
-    locked: '被这些预案依赖，先卸载对应 release 再删'
+    locked: '被这些预案依赖，先卸载对应安装再删'
     rv: '当前版本令牌：{rv}'
     submit: '删除'
     title: '删除能力'
@@ -1733,8 +1733,8 @@ nodes:
     name: '节点名'
     name_ph: '例如 my-mbp'
     name_hint: '小写字母、数字、点（.）、下划线（_）、短横线（-），1–63 个字符，且以字母或数字开头'
-    instances: "安装（release）"
-    instances_hint: "一次安装一份：列表按 release 聚合（同一 release 用多套参数装过会显示「N 组」），点进去看对象、回执、YAML 与卸载。"
+    instances: "安装"
+    instances_hint: "一次安装一份：列表按安装聚合（同一安装用多套参数装过会显示「N 组」），点进去看对象、回执、YAML 与卸载。"
     submit: '注册'
     cancel: '取消'
     submitting: '注册中…'
@@ -1816,8 +1816,8 @@ nodes:
     rotate_confirm: "轮换 {name} 的身份令牌？轮换后这台节点会立刻断开，直到你用新令牌重装或更新 anode.yaml 并重启。"
     bootstrap_title: "一条命令安装节点"
     setup_hint: '先保存 anode.yaml，再运行 install 或 serve；安装使用已签发的令牌，不会自动登记。ANOTIFY_ARTIFACT_DIR 由节点提供，诊断只展示名字/来源，不导出绝对路径。'
-    copy_emit: "复制 emit 命令"
-    emit_hint: "这一行用的是本安装已存在的「{cap}」。emit 由节点上的 agent 在任务内执行（会自动带上任务令牌），不要在你的终端直接跑。"
+    copy_emit: "复制产出命令"
+    emit_hint: "这一行用的是本安装已存在的「{cap}」。产出命令由节点上的 agent 在任务内执行（会自动带上任务令牌），不要在你的终端直接跑。"
     emit_none: "这次安装还没有能力 —— 先建一个，这条命令才有意义。"
     emit_create: "去建一个能力 →"
     online: "在线"
@@ -2324,9 +2324,9 @@ trace:
   empty: '这条 trace 下没有任务。通常意味着在第一步就被剪枝了（没有匹配的目标能力、参数不符合定义、或没有节点声明目标能力）。'
   empty_title: 没有任务
   emits:
-    title: 产出（emits）
-    subtitle: '这次任务里每一次 emit：出口、时间、派发结果与原始 data'
-    empty: '这次任务还没有 emit。emit 是唯一的产出通道——没有就说明还没产出任何东西（或进程还在跑）。'
+    title: 产出
+    subtitle: '这次任务里的每一次产出：出口、时间、派发结果与原始 data'
+    empty: '这次任务还没有产出记录。产出是唯一的输出通道——没有就说明还没产出任何东西（或进程还在跑）。'
     failed: 产出列表没能加载（不影响上面的链路）
     routed: 派发
     pruned: 剪枝
@@ -2542,7 +2542,7 @@ pb:
     duplicate_files: "路径重复，请使用保留相对路径的目录输入。"
     checkup: "体检：conditions / items"
     values: "安装参数（values）"
-    release: "安装名（release）"
+    release: "安装名"
     release_hint: "同一个预案可以装出多份：各自的名字与安装参数互不干扰；留空则用预案名。"
     values_json: "完整 values JSON 输入"
     values_json_hint: "与表单发送同一个 values 对象（不是另一个协议）；仅在点击采用后使用。"
@@ -2566,8 +2566,8 @@ pb:
     status_version: "版本 v{n}"
     status_instances: "{n} 次安装"
     versions_brief: "{n} 个版本"
-    instances: "安装（release）"
-    instances_hint: "一次安装一份：列表按 release 聚合（同一 release 用多套参数装过会显示「N 组」），点进去看对象、回执、YAML 与卸载。"
+    instances: "安装"
+    instances_hint: "一次安装一份：列表按安装聚合（同一安装用多套参数装过会显示「N 组」），点进去看对象、回执、YAML 与卸载。"
     attempts_n: "尝试 {n} 次"
     template: "编辑 / 导出原始预案"
     file_path: "预案内相对路径"
@@ -2603,7 +2603,7 @@ pb:
     rendered_hint: "只读取预案与 values；没有冲突判定、资源写入或回执。"
     dry_hint: "试装完成：所有持久状态零写入，没有保存安装记录。"
     dry_conclusion: "试装结论：新增 {a} 个对象 · 复用 {r} 个，没有任何写入"
-    installed_hint: "已新增 / 复用资源并保存新回执；尚未自动部署。请查看未生效与 pending 明细。"
+    installed_hint: "已新增 / 复用资源并保存新回执；尚未自动部署。请查看未生效与未解析的引用。"
     atomic_conflict: "整份预案冲突：所有资源与回执零写入。"
     release_conflict: "安装名冲突：要复用的名字属于另一个安装，本次零写入。"
     release_conflict_owner: "占用方：{release}（安装记录 {id}）"
@@ -3074,7 +3074,7 @@ site:
     docs: 打开接入文档
     entries: 常用入口
 orphans:
-  title: 卡住的任务
+  title: 阻塞任务
   tab_failed: 失败任务
   failed_count: "失败任务 {n} 条"
   failed_truncated: "仅显示前 {n} 条失败任务"

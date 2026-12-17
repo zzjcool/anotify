@@ -113,8 +113,8 @@ common:
     logout: ログアウト
     menu: メニュー
     notification: 通知
-    notification_count: '通知：新規の異常 {n} 件'
-    notification_quiet: '通知：新しい失敗タスクはありません'
+    notification_count: '通知：新規の滞留タスク {n} 件'
+    notification_quiet: '通知：新しい滞留タスクはありません'
     notification_unavailable: 通知を取得できません
     admin_section: 管理
     admin: 管理コンソール
@@ -230,7 +230,7 @@ index:
     running: 実行中
     running_sub: "待機中 + 実行中（このネームスペース）"
     running_sub_all: "全ネームスペースの待機中 + 実行中"
-    failed: 異常タスク
+    failed: 滞留タスク
     failed_sub: "実行に失敗（このネームスペース）"
     failed_sub_all: "全ネームスペースの実行失敗"
     failed_none: 失敗タスクはありません
@@ -389,7 +389,7 @@ task:
   task_title: タスク詳細
   chain_title: トレース
   back_events: 'イベント一覧に戻る'
-  back_orphans: '滞留中のタスクに戻る'
+  back_orphans: '滞留タスクに戻る'
   missing_id_hint: ディープリンクにはタスク id が必要です（例：task.html?id=tsk_xxx）。
   not_found_hint: このタスクは存在しません。削除されたか、別のネームスペースに属している可能性があります。
   node:
@@ -837,7 +837,7 @@ docs:
     auth: 認証方法
     stream: WebSocket 受信
     events: POST /v1/namespaces/{namespace}/events
-    node: ノードプロトコル
+    node: "anode: 本機実行と設定"
     playbooks: プレイブックの書き方
     endpoints: 全エンドポイント
     design: "動作と境界"
@@ -845,7 +845,7 @@ docs:
     title: "動作と境界：誤解しやすいところ"
     lede: "以下は製品の動作のうち誤解しやすい点です。おかしいと感じたらここで突き合わせてください。"
     sources: 'ソースはイベントを生成し、対象の能力にパラメータを渡します。ソース詳細の下流構成図は参照関係を示すだけで、実行成功の証明ではありません。受信されたかはイベント一覧、実行されたかはタスク詳細で確認します。deliveryId は既定で 30 日間重複排除され、同じ id は「受信済み」だけを意味します。'
-    playbooks: "playbook.yaml が唯一のルートマニフェストで、参照する能力・ソースのファイルはすべてプレイブック内に必要です。プリセット（Playbook）ページはプレイブックを保存するだけで、インストールもデプロイもしません。インストールは POST …/install、デプロイは能力の POST …/deploy です。"
+    playbooks: "playbook.yaml が唯一のルートマニフェストで、参照する能力・ソースのファイルはすべてプレイブック内に必要です。プレイブックページはプレイブックを保存するだけで、インストールもデプロイもしません。インストールは POST …/install、デプロイは能力の POST …/deploy です。"
     nodes: 'ノード設定はノードごとに編集できます。一括 API はノード単位で原子的で、部分成功を許します。保持期間の単位は秒で 0 は永久です。既定値はログ・成果物が 604800 秒、イベントと終端タスクが 2592000 秒で、活動中のタスクと参照保護は有効なまま、ユーザーの workDir は削除しません。設定バージョンと適用済みバージョンはサーバーの現在値を表示し、読めないときは「不明」と表示して既定値を入れません。'
   playbooks:
     title: プレイブックを書く（playbook.yaml）
@@ -1733,7 +1733,7 @@ nodes:
     name_ph: '例: my-mbp'
     name_hint: '小文字・数字・ドット（.）・アンダースコア（_）・ハイフン（-）のみ、1〜63 文字、先頭は英数字'
     instances: "インストール（release）"
-    instances_hint: "1 行が 1 インストール：一覧は release でまとめ（同じ release を複数の値で入れた場合は「N グループ」）、開くとオブジェクト・結果・YAML・削除を扱います。"
+    instances_hint: "1 行が 1 インストール：一覧は release でまとめ（同じ release を複数の値で入れた場合は「N グループ」）、開くとオブジェクト・受領書・YAML・削除を扱います。"
     submit: '登録'
     cancel: 'キャンセル'
     submitting: '登録中…'
@@ -2528,12 +2528,12 @@ pb:
     slug_taken: '同名プレイブックがあります。詳細でテンプレート全体を保存すると置き換わります（入力は保持）。'
     loading: "読み込み中…"
     load_failed: "読み込みに失敗しました"
-    not_ready: "未準備（診断を確認）"
+    not_ready: "未準備（点検を確認）"
     not_installed: "インストール済みリソースはありません。保存済みテンプレートはインストールではありません。"
     unapplied_count: "未適用の差分 {n} 件"
-    last_install: "最新インストール記録"
+    last_install: "最新のインストール受領書"
     last_install_prefix: "最新のインストール"
-    last_install_open: "このインストール記録を開く"
+    last_install_open: "このインストール受領書を開く"
     count_total: "全 {n} 件"
     count_loaded_more: "{n} 件読み込み済み（未読み込みあり）"
     count_matched: "{k} 件一致"
@@ -2555,18 +2555,18 @@ pb:
     install_reinstall: "再インストール"
     install_reinstall_hint: "このインスタンス名は過去にインストール済みで、現在はアンインストールされています：この版の値で作り直します"
     release_installed_version: "インストール時のバージョン v{n}"
-    actions_hint: "レンダーは競合状態を読みません。試行は記録を保存せず、通常インストールは毎回新しい記録を作ります。自動デプロイはありません。"
+    actions_hint: "レンダーは競合状態を読みません。試行は受領書を保存せず、通常インストールは毎回新しい受領書を作ります。自動デプロイはありません。"
     open_install: "インストール / アップグレード"
     drawer_title: "このプレイブックをインストール"
     version_pick: "インストールするバージョン"
-    checkup_ok: "チェック合格"
+    checkup_ok: "点検合格"
     checkup_incomplete: "まだ揃っていない項目があります"
-    checkup_attention: "{n} 件が未反映"
+    checkup_attention: "{n} 件が未適用"
     status_version: "バージョン v{n}"
     status_instances: "{n} 件のインストール"
     versions_brief: "{n} バージョン"
     instances: "インストール（release）"
-    instances_hint: "1 行が 1 インストール：一覧は release でまとめ（同じ release を複数の値で入れた場合は「N グループ」）、開くとオブジェクト・結果・YAML・削除を扱います。"
+    instances_hint: "1 行が 1 インストール：一覧は release でまとめ（同じ release を複数の値で入れた場合は「N グループ」）、開くとオブジェクト・受領書・YAML・削除を扱います。"
     attempts_n: "{n} 回試行"
     template: "元プレイブックの編集／エクスポート"
     file_path: "プレイブック内の相対パス"
@@ -2580,15 +2580,15 @@ pb:
     reload_template: "テンプレートを再読込（下書きを破棄）"
     delete_manifest: "マニフェストのみ削除"
     delete_section: 'このプレイブックを削除'
-    delete_hint: 'アンインストールではありません。能力・ソース・記録は残ります。削除には最新の版トークンと確認が必要です。'
+    delete_hint: 'アンインストールではありません。能力・ソース・受領書は残ります。削除には最新の版トークンと確認が必要です。'
     unapplied: "未適用の差分 — 未準備"
     unapplied_hint: "既存定義を再利用し、next / targets.params は変更しません。宣言と実際を比較して手動編集してください。"
     declared: "プレイブックの宣言（declared）"
     actual: "保存された実際の値（actual）"
     omitted: '省略（既定値）'
     schema_loaded: '元ルートマニフェストから値定義を読み込みました。'
-    dry_receipt: "試行記録（未保存）"
-    receipt: "単一インストール記録"
+    dry_receipt: "試行受領書（未保存）"
+    receipt: "単一のインストール受領書"
     created: "作成（created）"
     skipped: "再利用（skipped）"
     none: "なし"
@@ -2599,18 +2599,18 @@ pb:
     manual_deploy_hint: "インストールはデプロイしません。能力ページで版とノードを選び手動デプロイします。"
     manual_deploy: "能力ページで手動デプロイ"
     rendered: "レンダー結果（試行ではありません）"
-    rendered_hint: "プレイブックと値のみ。競合判定・書き込み・記録はありません。"
-    dry_hint: "試行完了：永続書き込みゼロ、インストール記録は保存していません。"
+    rendered_hint: "プレイブックと値のみ。競合判定・書き込み・受領書はありません。"
+    dry_hint: "試行完了：永続書き込みゼロ、インストール受領書は保存していません。"
     dry_conclusion: "試行結果：{a} 件を新規・{r} 件を再利用、書き込みなし"
-    installed_hint: "リソースを追加／再利用し新しい記録を保存しました。自動デプロイはしません。未適用・未解決を確認してください。"
-    atomic_conflict: "プレイブック全体の競合：リソース・記録の書き込みゼロ。"
+    installed_hint: "リソースを追加／再利用し新しい受領書を保存しました。自動デプロイはしません。未適用・未解決を確認してください。"
+    atomic_conflict: "プレイブック全体の競合：リソース・受領書の書き込みゼロ。"
     release_conflict: "インストール名の競合：再利用する名前が別インストールのものです。今回の書き込みはゼロです。"
-    release_conflict_owner: "所有元：{release}（インストール記録 {id}）"
+    release_conflict_owner: "所有元：{release}（インストール受領書 {id}）"
     dependency_missing: "依存関係が未充足です：先にこの名前空間でこれらの能力をインストールしてください。"
     invalid_installs: "サーバーの installs ビューが不正です。"
     group_count: "{n} グループ"
     release_group: "{release} · {n} グループ"
-    single_receipt: "完全な単一記録を読む"
+    single_receipt: "単一のインストール受領書を読む"
     no_installs: "インストールはまだありません。最初のインストールで 1 つ作られます。"
     no_active_installs: "現在稼働中のインストールはありません。以下は履歴です。"
     uninstalled_group: "アンインストール済み · {n} 件"
@@ -2637,11 +2637,11 @@ pb:
     reloaded: '最新元プレイブックと版トークンを読み込みました。'
     values_object: "values は JSON オブジェクトである必要があります。"
     json_selected: "次の操作ではこの完全な values JSON を使用します。"
-    delete_confirm: "マニフェストのみ削除しますか？能力・ソース・記録・由来は残ります。アンインストールではありません。"
+    delete_confirm: "マニフェストのみ削除しますか？能力・ソース・受領書・由来は残ります。アンインストールではありません。"
     deleted: "マニフェストを削除。以下の内容は保持。"
     delete_stale: '版が古いです。再読み込みで最新を取得し、再削除時も確認が必要です。'
     uninstall: "アンインストール"
-    uninstall_confirm: "このインストール「{release}」をアンインストールしますか？このインストールが作成した能力とソースを削除します。他のインストールに属するものは保持され、インストール記録は引き続き参照できます。"
+    uninstall_confirm: "このインストール「{release}」をアンインストールしますか？このインストールが作成した能力とソースを削除します。他のインストールに属するものは保持され、インストール受領書は引き続き参照できます。"
     uninstall_row: "アンインストール"
     uninstalled_n: "「{release}」をアンインストールしました：能力 {c} 個 / ソース {s} 個を削除。"
     uninstall_kept_n: "このインストールに属さない {n} 個のオブジェクトを保持しました（明細は下）。"
@@ -2655,7 +2655,7 @@ pb:
     version_digest: "内容ダイジェスト"
     install_version: "このバージョンでインストール"
     installing_version: "バージョン {n} でインストール中…"
-    version_installed: "バージョン {n} でインストールしました。受領書は下にあります。"
+    version_installed: "バージョン {n} でインストールしました。インストール受領書は下にあります。"
     version_empty: "バージョン履歴はまだありません（最初の保存で作成されます）。"
     version_load_failed: "バージョン履歴を読み込めませんでした"
     version_unknown: "そのバージョンは存在しないか、現在のバージョンではありません。再読み込みしてください。"
@@ -2798,7 +2798,7 @@ work:
   pb_choose_dir: フォルダーを選択
   pb_no_file: ファイル未選択
   pb_files_n: "{n} 件選択済み"
-  checkup_title: チェック
+  checkup_title: 点検
   note: 説明
   copy: コピー
   render_short: プレビュー
@@ -3022,8 +3022,8 @@ release:
   capabilities: ケイパビリティ
   sources: ソース
   no_objects: このインストールはまだオブジェクトを作成していません。
-  receipt: 直近のインストール結果
-  no_receipt: 表示できるインストール結果がありません。
+  receipt: 最新のインストール受領書
+  no_receipt: 表示できるインストール受領書がありません。
   dependencies: 依存関係
   no_dependencies: 外部依存はありません。
   group_current: 'パラメータセット {n}'
@@ -3073,7 +3073,7 @@ site:
     docs: 連携ドキュメントを開く
     entries: よく使うページ
 orphans:
-  title: 滞留中のタスク
+  title: 滞留タスク
   tab_failed: 失敗したタスク
   failed_count: "失敗タスク {n} 件"
   failed_truncated: "先頭 {n} 件の失敗タスクのみ表示しています"

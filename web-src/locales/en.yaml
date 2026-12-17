@@ -113,8 +113,8 @@ common:
     logout: Log out
     menu: Menu
     notification: Notifications
-    notification_count: 'Notifications: {n} new issues'
-    notification_quiet: 'Notifications: no new failed tasks'
+    notification_count: 'Notifications: {n} new blocked tasks'
+    notification_quiet: 'Notifications: no new blocked tasks'
     notification_unavailable: Notifications unavailable right now
     admin_section: Admin
     admin: Admin Console
@@ -230,7 +230,7 @@ index:
     running: In progress
     running_sub: "Queued + running in this namespace"
     running_sub_all: "Queued + running across all namespaces"
-    failed: Failed tasks
+    failed: Blocked tasks
     failed_sub: "Failed runs in this namespace"
     failed_sub_all: "Failed runs across all namespaces"
     failed_none: No failed tasks
@@ -389,7 +389,7 @@ task:
   task_title: Task Detail
   chain_title: Trace
   back_events: 'Back to events'
-  back_orphans: 'Back to stuck tasks'
+  back_orphans: 'Back to blocked tasks'
   missing_id_hint: Deep links must carry a task id, for example task.html?id=tsk_xxx.
   not_found_hint: This task does not exist — it may have been cleaned up, or it belongs to another namespace.
   node:
@@ -837,7 +837,7 @@ docs:
     auth: Authentication
     stream: WebSocket receiving
     events: POST /v1/namespaces/{namespace}/events
-    node: Node protocol
+    node: "anode: local execution & configuration"
     playbooks: Write playbooks
     endpoints: All endpoints
     design: "Behavior and limits"
@@ -3073,7 +3073,7 @@ site:
     docs: Open the integration docs
     entries: Common pages
 orphans:
-  title: Stuck tasks
+  title: Blocked tasks
   tab_failed: Failed tasks
   failed_count: "{n} failed tasks"
   failed_truncated: "Showing the first {n} failed tasks"
