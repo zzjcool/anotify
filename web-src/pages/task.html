@@ -242,7 +242,7 @@
         ? A.listBackHref("orphans.html", "orphans.html")
         : A.listBackHref("events.html", "events.html");
     const backLabel = () =>
-      fromOrphans ? t("task.back_orphans", "返回卡住的任务") : t("task.back_events", "返回事件流");
+      fromOrphans ? t("task.back_orphans", "返回阻塞任务") : t("task.back_events", "返回事件流");
     adoptUrlNamespace();
     A.mountLayout({ active: "events", title: t("task.task_title") });
     const node = id => document.getElementById(id);

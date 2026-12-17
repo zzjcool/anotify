@@ -7717,7 +7717,7 @@ test('#1102 orphans 时间窗进 URL 且可恢复、任务链接带 from=orphans
   const orphanBack = b2Find(fromOrphans.get('msg-error'), n => n.getAttribute && n.getAttribute('data-notfound-action') === 'back')[0];
   assert.ok(orphanBack, '任务 404 仍给返回入口');
   assert.equal(orphanBack.getAttribute('href'), 'orphans.html', '从阻塞任务页进来就回阻塞任务页，不是一律回事件流');
-  assert.equal(orphanBack.textContent, '返回卡住的任务');
+  assert.equal(orphanBack.textContent, '返回阻塞任务');
 
   const fromEvents = await b2Page('task', '?namespace=prod&id=tsk_mock_2');
   const eventsBack = b2Find(fromEvents.get('msg-error'), n => n.getAttribute && n.getAttribute('data-notfound-action') === 'back')[0];
@@ -12985,7 +12985,7 @@ test('S1 sidebar DOM mount keeps primary nav before the same role-gated admin se
   }
 });
 
-test('S1 nav IA: observe/resources/credentials headers are disclosure buttons and only remembered groups start folded', async () => {
+test('S1 nav IA: observe/resources/credentials headers are disclosure buttons and only remembered inactive groups start folded', async () => {
   for (const remembered of ['', 'observe', 'observe,credentials', 'resources,credentials']) {
     const run = loadAnotify({ storage: remembered ? { 'anotify-nav-groups': remembered } : {} });
     const doc = run.sandbox.document, ids = new Map(), timers = [];
@@ -13005,17 +13005,19 @@ test('S1 nav IA: observe/resources/credentials headers are disclosure buttons an
       const nav = b2Find(ids.get('sidebar'), n => n.tagName === 'NAV')[0];
       assert.ok(nav, 'primary nav mounted');
       const foldedSet = new Set(remembered.split(',').filter(Boolean));
+      const activeGroup = 'resources';
+      const expectedFolded = new Set([...foldedSet].filter(key => key !== activeGroup));
       const groups = nav.children;
       const buttons = groups.map(g => g.children[0]);
       assert.deepEqual(buttons.map(b => b.getAttribute('data-nav-group')), ['observe', 'resources', 'credentials'], 'groups follow the IA order');
       assert.ok(buttons.every(b => b.tagName === 'BUTTON' && b.className.split(/\s+/).includes('side-label')), 'every group header is a button wearing .side-label');
-      assert.deepEqual(buttons.map(b => b.getAttribute('aria-expanded')), ['observe', 'resources', 'credentials'].map(k => foldedSet.has(k) ? 'false' : 'true'), 'aria-expanded replays the remembered state');
+      assert.deepEqual(buttons.map(b => b.getAttribute('aria-expanded')), ['observe', 'resources', 'credentials'].map(k => expectedFolded.has(k) ? 'false' : 'true'), 'aria-expanded replays remembered state except the active group');
       const groupLinks = groups.map(g => g.children.filter(n => n.tagName === 'A'));
       const links = b2Find(nav, n => n.tagName === 'A' && n.className.split(/\s+/).includes('side-link'));
       assert.equal(links.length, 11, 'all eleven pages keep a sidebar link');
       const hidden = links.filter(a => a.className.split(/\s+/).includes('hidden'));
-      const rememberedHidden = buttons.reduce((sum, b, i) => sum + (foldedSet.has(b.getAttribute('data-nav-group')) ? groupLinks[i].length : 0), 0);
-      assert.equal(hidden.length, rememberedHidden, 'only remembered folded groups hide their links');
+      const rememberedHidden = buttons.reduce((sum, b, i) => sum + (expectedFolded.has(b.getAttribute('data-nav-group')) ? groupLinks[i].length : 0), 0);
+      assert.equal(hidden.length, rememberedHidden, 'only remembered folded inactive groups hide their links');
       assert.deepEqual(groupLinks.map(l => l.length), [3, 5, 3], 'observe 3 / execution resources 5 / credentials and account 3');
       assert.equal(groupLinks[1].slice(-1)[0].getAttribute('href'), 'namespaces.html', 'namespace management stays in the execution resources group');
       assert.ok(links.every(a => a.children.length === 2), 'every link stays icon then label, no second line of gloss');
@@ -16663,6 +16665,140 @@ test('#1286 release: 当前版本标当前、安装时版本来自回执、升�
   const failed = await make(false, true);
   assert.equal(installedText(failed), '—', '回执读取失败时版本落回占位，不卡在加载态');
   assert.match(b2Text(failed.get('rd-receipt-state')), /receipt unavailable/, '回执读取失败显示错误与重试入口');
+});
+
+test('#1290 术语与导航一致性：orphans 四语言同名、docs 目录对齐章节、zh 无 wire 原词、ja 回执/体检/未适用统一', () => {
+  const read = (lang) => parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+  const val = (entries, key) => entries.get(key)?.value ?? '';
+  const orphans = {
+    'zh-CN': { label: '阻塞任务', count: '通知：{n} 条新阻塞任务', quiet: '通知：没有新的阻塞任务', back: '返回阻塞任务' },
+    en: { label: 'Blocked tasks', count: 'Notifications: {n} new blocked tasks', quiet: 'Notifications: no new blocked tasks', back: 'Back to blocked tasks' },
+    es: { label: 'Tareas bloqueadas', count: 'Notificaciones: {n} tareas bloqueadas nuevas', quiet: 'Notificaciones: sin tareas bloqueadas nuevas', back: 'Volver a tareas bloqueadas' },
+    ja: { label: '滞留タスク', count: '通知：新規の滞留タスク {n} 件', quiet: '通知：新しい滞留タスクはありません', back: '滞留タスクに戻る' },
+  };
+  const docsNode = {
+    'zh-CN': 'anode：本机执行与配置',
+    en: 'anode: local execution & configuration',
+    es: 'anode: ejecución y configuración local',
+    ja: 'anode: 本機実行と設定',
+  };
+  for (const lang of LANGS) {
+    const entries = read(lang);
+    assert.equal(val(entries, 'common.nav.orphans'), orphans[lang].label, lang + ': sidebar orphans label');
+    assert.equal(val(entries, 'orphans.title'), orphans[lang].label, lang + ': orphans page title');
+    assert.equal(val(entries, 'index.kpi.failed'), orphans[lang].label, lang + ': home failed KPI label');
+    assert.equal(val(entries, 'common.nav.notification_count'), orphans[lang].count, lang + ': bell fresh label');
+    assert.equal(val(entries, 'common.nav.notification_quiet'), orphans[lang].quiet, lang + ': bell quiet label');
+    assert.equal(val(entries, 'task.back_orphans'), orphans[lang].back, lang + ': task back-to-orphans label');
+    assert.equal(val(entries, 'docs.toc.node'), docsNode[lang], lang + ': docs TOC node entry');
+    assert.equal(val(entries, 'docs.v4.node'), docsNode[lang], lang + ': docs node section title matches TOC');
+  }
+  const zh = read('zh-CN');
+  const wireFree = [];
+  for (const [key, entry] of zh) {
+    const stripped = entry.value.replace(/\{[^}]*\}/g, '');
+    if (/\b(?:pending|emit|capability_disabled|release)\b/i.test(stripped)) wireFree.push(key);
+  }
+  assert.deepEqual(wireFree, [], 'zh 界面文案不再混入协议原词 pending / emit / capability_disabled / release');
+  assert.match(val(zh, 'caps.act.disable_body'), /目标能力已停用/);
+  assert.match(val(zh, 'caps.delete.locked'), /安装/);
+  assert.match(val(zh, 'pb.v4.installed_hint'), /未解析的引用/);
+
+  const ja = read('ja');
+  assert.match(val(ja, 'docs.design.playbooks'), /プレイブックページ/);
+  assert.doesNotMatch(val(ja, 'docs.design.playbooks'), /プリセット（Playbook）/);
+  const receiptKeys = [
+    'pb.v4.last_install', 'pb.v4.last_install_open', 'pb.v4.actions_hint', 'pb.v4.instances_hint',
+    'pb.v4.dry_receipt', 'pb.v4.receipt', 'pb.v4.rendered_hint', 'pb.v4.dry_hint', 'pb.v4.installed_hint',
+    'pb.v4.atomic_conflict', 'pb.v4.release_conflict_owner', 'pb.v4.single_receipt', 'pb.v4.delete_confirm',
+    'pb.v4.uninstall_confirm', 'pb.v4.version_installed', 'work.code_receipt', 'release.receipt', 'release.no_receipt',
+  ];
+  for (const key of receiptKeys) {
+    const text = val(ja, key);
+    assert.ok(text.includes('受領書'), 'ja ' + key + ' 回执统一用受領書: ' + text);
+    assert.doesNotMatch(text, /記録|結果/, 'ja ' + key + ' 不再用記録/結果指代回执: ' + text);
+  }
+  for (const key of ['pb.v4.checkup', 'pb.v4.checkup_ok', 'pb.subtitle', 'pb.detail_subtitle', 'pb.rescanned', 'work.checkup_title', 'pb.v4.not_ready']) {
+    assert.match(val(ja, key), /点検/, 'ja ' + key + ' 体检统一用点検');
+  }
+  assert.equal(val(ja, 'work.checkup_title'), '点検');
+  assert.equal(val(ja, 'pb.v4.checkup_ok'), '点検合格');
+  for (const key of ['pb.v4.unapplied_count', 'pb.v4.checkup_attention', 'pb.v4.unapplied', 'pb.v4.installed_hint']) {
+    assert.match(val(ja, key), /未適用/, 'ja ' + key + ' 未生效统一用未適用');
+    assert.doesNotMatch(val(ja, key), /未反映/, 'ja ' + key + ' 不再用未反映');
+  }
+  for (const [key, entry] of ja) {
+    assert.doesNotMatch(entry.value, /プリセット（Playbook）|チェック合格|未反映/, 'ja ' + key + ' 残留旧译');
+  }
+});
+
+test('#1290 active nav group auto-expands while remembered folds persist and toggles still write', async () => {
+  for (const [active, expanded] of [['events', 'observe'], ['sources', 'resources'], ['keys', 'credentials']]) {
+    const stored = 'observe,resources,credentials';
+    const run = loadAnotify({ storage: { 'anotify-nav-groups': stored } });
+    const doc = run.sandbox.document, ids = new Map(), timers = [];
+    doc.createElement = tag => {
+      const n = fakeNode(tag), set = n.setAttribute, listeners = new Map();
+      n.setAttribute = (key, value) => {
+        set(key, value);
+        if (key === 'id') { n.id = String(value); ids.set(n.id, n); }
+        if (key === 'class') n.className = String(value);
+      };
+      n.addEventListener = (type, fn) => listeners.set(type, fn);
+      n.fire = (type, event) => listeners.get(type)?.call(n, event || { preventDefault() {}, stopPropagation() {} });
+      n.replaceWith = () => {};
+      const classes = () => new Set(n.className.split(/\s+/).filter(Boolean));
+      n.classList = {
+        contains: c => classes().has(c),
+        add(...cs) { n.className = [...new Set([...classes(), ...cs])].join(' '); },
+        remove(...cs) { n.className = [...classes()].filter(c => !cs.includes(c)).join(' '); },
+        toggle(c, force) { const on = force ?? !classes().has(c); this[on ? 'add' : 'remove'](c); return on; },
+      };
+      n.append = (...children) => { for (const child of children) if (child != null) { n.children.push(child); if (typeof child === 'object') child.parentElement = n; } };
+      n.appendChild = child => { n.append(child); return child; };
+      return n;
+    };
+    doc.createElementNS = (_, tag) => doc.createElement(tag);
+    doc.createDocumentFragment = () => doc.createElement('fragment');
+    const main = doc.createElement('main'); main.setAttribute('id', 'page-main'); doc.body.append(main);
+    doc.getElementById = id => ids.get(id) || null;
+    run.sandbox.addEventListener = () => {};
+    run.sandbox.removeEventListener = () => {};
+    run.sandbox.IntersectionObserver = class { observe() {} disconnect() {} };
+    run.sandbox.setInterval = fn => { const id = setInterval(fn, 100000); timers.push(id); return id; };
+    try {
+      run.A.mountLayout({ active });
+      const nav = b2Find(ids.get('sidebar'), n => n.tagName === 'NAV')[0];
+      assert.ok(nav, active + ': nav mounted');
+      const groups = nav.children;
+      const buttons = groups.map(g => g.children[0]);
+      const expandedMap = Object.fromEntries(buttons.map(b => [b.getAttribute('data-nav-group'), b.getAttribute('aria-expanded')]));
+      for (const key of ['observe', 'resources', 'credentials']) {
+        assert.equal(expandedMap[key], key === expanded ? 'true' : 'false', active + ': group ' + key + ' expanded state');
+      }
+      const links = buttons.map((b, i) => groups[i].children.filter(n => n.tagName === 'A'));
+      const activeLink = links.flat().find(a => a.classList.contains('active'));
+      assert.ok(activeLink, active + ': active link exists');
+      assert.equal(activeLink.classList.contains('hidden'), false, active + ': active link visible');
+      assert.equal(activeLink.getAttribute('aria-current'), 'page');
+      for (let i = 0; i < groups.length; i++) {
+        const key = buttons[i].getAttribute('data-nav-group');
+        for (const a of links[i]) assert.equal(a.classList.contains('hidden'), key !== expanded, active + ': link visibility in ' + key);
+      }
+      assert.equal(run.store.get('anotify-nav-groups'), stored, 'mount auto-expands active group without discarding remembered folds');
+      const otherKey = ['observe', 'resources', 'credentials'].find(key => key !== expanded);
+      const otherIndex = buttons.findIndex(b => b.getAttribute('data-nav-group') === otherKey);
+      buttons[otherIndex].fire('click');
+      assert.equal(buttons[otherIndex].getAttribute('aria-expanded'), 'true', 'click expands a folded group');
+      for (const a of links[otherIndex]) assert.equal(a.classList.contains('hidden'), false);
+      assert.equal(run.store.get('anotify-nav-groups'), ['observe', 'resources', 'credentials'].filter(k => k !== otherKey).join(','), 'toggle persists removing folded key');
+      const expandedIndex = buttons.findIndex(b => b.getAttribute('data-nav-group') === expanded);
+      buttons[expandedIndex].fire('click');
+      assert.equal(buttons[expandedIndex].getAttribute('aria-expanded'), 'false', 'click collapses active group');
+      for (const a of links[expandedIndex]) assert.equal(a.classList.contains('hidden'), true);
+      assert.match(run.store.get('anotify-nav-groups'), new RegExp('(?:^|,)' + expanded + '(?:,|$)'), 'collapse persists folded key');
+    } finally { for (const id of timers) clearInterval(id); }
+  }
 });
 
 test('#1291 release: 多参数组按钮显示可读名并用 aria-pressed 标出选中态', async () => {
