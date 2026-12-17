@@ -239,7 +239,14 @@ async function resourceStates(d,lang) {
   await d.page.locator('#btn-install').click();await d.page.waitForFunction(()=>__f3Calls.some(c=>c.url.endsWith('/install')&&c.httpStatus===200));
   await d.page.locator('#btn-rescan').click();
   await hasText(d,'#pb-unapplied','pb.v4.unapplied');
-  assert.ok((await d.page.locator('#pb-unapplied').innerText()).includes('f3-locale-missing'),'Unapplied next is genuine resource graph, not static heading');
+  const unappliedRoot=d.page.locator('#pb-unapplied');
+  const unappliedDetails=unappliedRoot.locator('details.pb-section').first();
+  assert.ok(await unappliedDetails.count(),'Unapplied declared/actual details present');
+  assert.equal(await unappliedDetails.evaluate(el=>el.open),false,'Unapplied declared/actual details collapsed by default');
+  assert.ok((await unappliedRoot.textContent()).includes('f3-locale-missing'),'Unapplied next is genuine resource graph, not static heading');
+  await unappliedDetails.locator('summary').click();
+  assert.equal(await unappliedDetails.evaluate(el=>el.open),true,'Unapplied declared/actual details expand on click');
+  assert.ok((await unappliedRoot.innerText()).includes('f3-locale-missing'),'Expanded unapplied next shows declared route');
   assert.ok((await d.calls()).some(c=>c.url.endsWith('/install')&&c.result?.install?.id&&c.result?.skipped?.capabilities?.length),'Installed reused resource receipt nonempty');
   /* 抽屉在 #page-main 之外，它的文案也要进「无残留 / 无裸 key」的扫描面。 */
   await d.page.locator('#pb-install-open').click();

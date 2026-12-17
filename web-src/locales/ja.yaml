@@ -1294,7 +1294,7 @@ caps:
     disable: '無効化'
     test: 'テスト実行'
     disable_title: '能力 {name} を無効化'
-    disable_body: '「{name}」を無効化すると、ソースイベントも上流の emit も新しいタスクを作らなくなります（capability_disabled の剪枝事実が残ります）。キュー済み・実行中のタスクには影響しません。デプロイ、新バージョン、テスト実行は引き続き使えます。'
+    disable_body: '「{name}」を無効化すると、ソースイベントも上流の emit も新しいタスクを作らなくなります（capability_disabled の剪枝事実が残ります）。キュー済み・実行中のタスクには影響しません。新バージョンのデプロイ、バージョン作成、テスト実行は引き続き使えます。'
   audit:
     title: '最近の操作'
     loading: '最近の操作を読み込み中…'
@@ -1306,14 +1306,14 @@ caps:
     reason_label: '理由：'
     version: 'バージョン v{version}'
   cond:
-    Deployed: '配備済み'
+    Deployed: '現行バージョン配備済み'
     DownstreamResolved: '下流解決'
     Implemented: '実装済み'
     NodesAvailable: 'ノード可用'
     none: 'サーバーが条件を返していません'
     title: '実行できるか'
     hint:
-      Deployed: '少なくとも 1 台のノードが現行バージョンを保持（他のノードは遅れている場合があります）'
+      Deployed: '少なくとも 1 台のノードが現行バージョンを配備済みです（他のノードは古いバージョンのままの場合があります）'
       DownstreamResolved: '送出先の下流能力がすべて解決できる'
       Implemented: 'スクリプトが登録され、実行入口も定義済み'
       NodesAvailable: '少なくとも 1 台のノードが実行できると宣言'
@@ -1339,19 +1339,23 @@ caps:
     deploy_none: '配備先がありません（0 台）：ノードがこの名前空間に認可され、オンラインか確認してください。'
     pushed: 'デプロイ済み'
     result_title: 'デプロイ結果'
-    submit: 'デプロイ実行'
+    submit: '新バージョンをデプロイ'
     submitting: 'デプロイ中…'
-    title: '手動デプロイ {name}'
-    version: '対象バージョン'
+    title: '{name} に新バージョンをデプロイ'
+    version: 'デプロイするバージョン'
+    version_hint: '新バージョン v{v} をデプロイ：選択したノードの新しいタスクは v{v} を使用します（既存タスクには影響しません）。'
+    rollback_option: 'v{v} · ロールバック'
+    rollback_hint: 'v{v} へロールバック：選択したノードは旧バージョン v{v} に戻ります。能力ページは最新バージョン v{current} を基準とするため、これらのノードは引き続き「古いバージョンを実行中」と表示されます。'
+    submit_rollback: 'v{v} へロールバック'
     banner_title: 'v{v} はまだどのノードにもデプロイされていません'
-    banner_body: '裸の名前で参照しているソースと上流の能力は常に最新バージョンを解決します：このバージョンがデプロイされるまで、それらの新しいタスクは待ち続けます。'
-    banner_deploy: 'v{v} をデプロイ'
+    banner_body: '裸の名前で参照しているソースと上流の能力は常に最新バージョンを解決します：新しいバージョンがノードにデプロイされるまで、それらの新しいタスクは待ち続けます。'
+    banner_deploy: '新バージョン v{v} をデプロイ'
     pick_nodes: 'ノードを選ぶ…'
-    stale_body: '現行バージョンは少なくとも 1 台のオンラインノードで有効です。遅れているノードは古いバージョンのままです。更新しても更新済みのノードには影響しません。'
-    update_failed_body: '遅れているノードはまだ現行バージョンに更新されていません。再試行してください。'
+    stale_body: '現行バージョンは少なくとも 1 台のオンラインノードにデプロイ済みです。遅れているノードは古いバージョンのままです。新バージョンをデプロイしても現行バージョン配備済みのノードには影響しません。'
+    update_failed_body: '遅れているノードにはまだ現行バージョンがデプロイされていません。再試行してください。'
   save:
-    and_deploy: '保存して {n} 台のノードにデプロイ'
-    only: '保存のみ（デプロイしない）'
+    and_deploy: '新バージョンを保存して {n} 台のノードにデプロイ'
+    only: '新バージョンを保存のみ（デプロイしない）'
     warn_title: '保存すると新しいバージョンができます：ノードはまだ旧バージョンを実行しています'
     warn_text: '{nodes} は v{old} を実行しています。裸の名前で参照しているソースと上流の能力は常に最新バージョンを配信します：それらの新しいタスクは新しいバージョンがデプロイされるまで実行されません。'
     warn_no_online: '現在オンラインのデプロイ候補がありません：保存後も参照元の新しいタスクは待ち続けます。'
@@ -1360,7 +1364,7 @@ caps:
     back: '能力一覧に戻る'
     btn: '詳細'
     delete: '削除'
-    deploy: 'デプロイ'
+    deploy: '新バージョンをデプロイ'
     edit: '編集'
     gone: 'この能力は削除されました'
     gone_hint: '必要なら下部の取り消しバーで復元できます。一覧に戻って他の能力を見ることもできます。'
@@ -1488,7 +1492,7 @@ caps:
     nodes: 'ノード {total}'
   next:
     title: '次の一手'
-    deploy: 'ノードに配備して初めてスクリプトがローカルで動きます'
+    deploy: '新バージョンをノードにデプロイすると、スクリプトが実際にローカルで実行されます'
     edit: 'スクリプトと実行入口を先に埋めてください'
     nodes: 'オンラインのノードにこの能力を宣言させてください'
     capabilities: '受け渡す下流の能力を先に用意してください'
@@ -1498,14 +1502,14 @@ caps:
     nodes_btn: 'ノードを開く'
     caps_btn: '能力一覧を開く'
   nodes:
-    deployed: '同期済み'
-    held_empty: 'この能力を保持するノードはまだありません（「配備」で送信）'
-    missing: '未配備'
-    stale: 'バージョンが古い'
-    title: 'ノード上の状態'
-    rollout: 'オンラインノード {updated}/{total} 台が更新済み'
-    rollout_behind: '、{n} 台が遅れています'
-    update_stale: '遅れているノードを更新'
+    deployed: '現行バージョン配備済み'
+    held_empty: 'この能力を保持するノードはまだありません（「新バージョンをデプロイ」から開始）'
+    missing: '現行バージョン未配備'
+    stale: '古いバージョンを実行中'
+    title: 'ノード上のデプロイ状態'
+    rollout: 'オンラインノード {updated}/{total} 台が現行バージョン v{v} を配備済み'
+    rollout_behind: '、{n} 台が現行バージョン未配備'
+    update_stale: '遅れているノードに新バージョンをデプロイ'
   observed:
     emits: '送出記録'
     empty: '保持された履歴はありません（整理後は observed が空です。日時は推測しません）'
@@ -1588,11 +1592,12 @@ caps:
     test_sent: 'テスト実行を送信しました'
     created: '能力 {name} を作成しました'
     deleted: '能力 {name} を削除しました'
-    deployed: 'デプロイしました（{n} 台）'
+    deployed: '新バージョンをデプロイしました（{n} 台）'
+    rolled_back: 'v{v} へロールバックしました（{n} 台）'
     saved: '能力 {name} を保存しました'
   verdict:
     ready: '実行できます：4 つの条件がすべて満たされています'
-    ready_behind: '実行可能：オンラインノード {updated}/{total} 台が更新済み、{n} 台が遅れています'
+    ready_behind: '実行可能：オンラインノード {updated}/{total} 台が現行バージョン v{v} を配備済み、{n} 台が未配備'
     blocked: 'まだ実行できません：{cond} が未達（{reason}）'
     disabled: '条件は満たされていますが無効です：タスクは作られません'
     unknown: 'サーバーが条件を返していないため、まだ判断できません'
@@ -1759,8 +1764,8 @@ nodes:
     name: 'ノード名'
     name_ph: '例: my-mbp'
     name_hint: '小文字・数字・ドット（.）・アンダースコア（_）・ハイフン（-）のみ、1〜63 文字、先頭は英数字'
-    instances: "インストール（release）"
-    instances_hint: "1 行が 1 インストール：一覧は release でまとめ（同じ release を複数の値で入れた場合は「N グループ」）、開くとオブジェクト・受領書・YAML・削除を扱います。"
+    instances: "インストール"
+    instances_hint: "1 行が 1 インストール：同じインストールを複数の値で入れた場合は 1 行にまとめてパラメータセット数を示します。開くとオブジェクト・受領書・YAML・アンインストールを扱います。"
     submit: '登録'
     cancel: 'キャンセル'
     submitting: '登録中…'
@@ -2574,20 +2579,20 @@ pb:
     search_scope: "検索は読み込み済みの {n} 件だけが対象です"
     duplicate_files: "パスが重複しています。相対パスを保持するディレクトリを選択してください。"
     checkup: "点検：conditions / items"
-    values: "インストール値（values）"
-    release: "インストール名（release）"
-    release_hint: "同じプレイブックから複数回インストールできます。名前ごとに値が分かれ、互いに干渉しません。空のままならプレイブック名を使います。"
-    values_json: "完全な values JSON 入力"
-    values_json_hint: "フォームと同じ values オブジェクトです（別プロトコルではありません）。採用後のみ使用します。"
+    values: "インストールパラメータ"
+    release: "インストール名"
+    release_hint: "同じプレイブックから複数回インストールできます。名前ごとにパラメータが分かれ、互いに干渉しません。空のままならプレイブック名を使います。"
+    values_json: "完全なパラメータ JSON 入力"
+    values_json_hint: "フォームと同じパラメータオブジェクトを送ります。採用後にのみ使用します。"
     use_json: "JSON 値を採用"
     render: "レンダー（純粋プレビュー）"
     dry_run: "試行（競合確認、書き込みゼロ）"
     install: "インストール（追加のみ）"
     install_new: "インストール（追加のみ）"
     install_upgrade: "v{n} にアップグレードインストール"
-    install_upgrade_hint: "このインストール名はすでに存在します：再インストールはアップグレードインストールであり、ロールバックではありません。新しい受領書が増え、内容が変われば新しいバージョンのリソースを作成し、値が異なれば別のパラメータセットとして記録されます。既存のパラメータセットと受領書は残ります。"
+    install_upgrade_hint: "このインストール名はすでに有効です：再インストールはアップグレードインストールであり、ロールバックではありません。新しい受領書が増え、内容が変われば新しいバージョンのリソースを作成し、値が異なれば別のパラメータセットとして記録されます。既存のパラメータセットと受領書は残ります。"
     install_reinstall: "再インストール"
-    install_reinstall_hint: "このインスタンス名は過去にインストール済みで、現在はアンインストールされています：この版の値で作り直します"
+    install_reinstall_hint: "このインストール名は過去にインストール済みで現在はアンインストールされています：この版で作り直します。"
     release_installed_version: "インストール時のバージョン v{n}"
     actions_hint: "レンダーは競合状態を読みません。試行は受領書を保存せず、通常インストールは毎回新しい受領書を作ります。自動デプロイはありません。"
     open_install: "インストール / アップグレードインストール"
@@ -2598,10 +2603,10 @@ pb:
     checkup_incomplete: "まだ揃っていない項目があります"
     checkup_attention: "{n} 件が未適用"
     status_version: "バージョン v{n}"
-    status_instances: "{n} 件のインストール"
+    status_instances: "有効なインストール {n} 件"
     versions_brief: "{n} バージョン"
-    instances: "インストール（release）"
-    instances_hint: "1 行が 1 インストール：一覧は release でまとめ（同じ release を複数の値で入れた場合は「N グループ」）、開くとオブジェクト・受領書・YAML・削除を扱います。"
+    instances: "インストール"
+    instances_hint: "1 行が 1 インストール：同じインストールを複数の値で入れた場合は 1 行にまとめてパラメータセット数を示します。開くとオブジェクト・受領書・YAML・アンインストールを扱います。"
     attempts_n: "{n} 回試行"
     template: "元プレイブックの編集／エクスポート"
     file_path: "プレイブック内の相対パス"
@@ -2617,20 +2622,20 @@ pb:
     delete_section: 'このプレイブックを削除'
     delete_hint: 'アンインストールではありません。能力・ソース・受領書は残ります。削除には最新の版トークンと確認が必要です。'
     unapplied: "未適用の差分 — 未準備"
-    unapplied_hint: "既存定義を再利用し、next / targets.params は変更しません。宣言と実際を比較して手動編集してください。"
-    declared: "プレイブックの宣言（declared）"
-    actual: "保存された実際の値（actual）"
+    unapplied_hint: "既存定義を再利用し、経路やパラメータは変更しません。宣言と実際を比較して手動編集してください。"
+    declared: "プレイブックの宣言"
+    actual: "保存されている実際の値"
     omitted: '省略（既定値）'
     schema_loaded: '元ルートマニフェストから値定義を読み込みました。'
     dry_receipt: "試行受領書（未保存）"
     receipt: "単一のインストール受領書"
-    created: "作成（created）"
-    skipped: "再利用（skipped）"
+    created: "新規作成"
+    skipped: "再利用"
     none: "なし"
     upgraded: "内容更新と影響範囲"
     external: "既存の外部参照"
     pending: "未解決の参照"
-    notes: "注記（固定コード）"
+    notes: "注記"
     manual_deploy_hint: "インストールはデプロイしません。能力ページで版とノードを選び手動デプロイします。"
     manual_deploy: "能力ページで手動デプロイ"
     deploy_hint: "インストールは自動デプロイしません。「すべてデプロイ」で全候補ノードへ順にデプロイします。"
@@ -2650,8 +2655,8 @@ pb:
     next_source: "トリガーソースを作成"
     next_trace: "実行トレースを見る"
     rendered: "レンダー結果（試行ではありません）"
-    rendered_hint: "プレイブックと値のみ。競合判定・書き込み・受領書はありません。"
-    dry_hint: "試行完了：永続書き込みゼロ、インストール受領書は保存していません。"
+    rendered_hint: "プレイブックとパラメータのみを読み込みます。競合判定・リソース書き込み・受領書はありません。"
+    dry_hint: "試行完了：状態は書き込まれず、インストール受領書も保存されません。"
     dry_conclusion: "試行結果：{a} 件を新規・{r} 件を再利用、書き込みなし"
     installed_hint: "リソースを追加／再利用し新しい受領書を保存しました。自動デプロイはしません。未適用・未解決を確認してください。"
     atomic_conflict: "プレイブック全体の競合：リソース・受領書の書き込みゼロ。"
@@ -2659,8 +2664,8 @@ pb:
     release_conflict_owner: "所有元：{release}（インストール受領書 {id}）"
     dependency_missing: "依存関係が未充足です：先にこの名前空間でこれらの能力をインストールしてください。"
     invalid_installs: "サーバーの installs ビューが不正です。"
-    group_count: "{n} グループ"
-    release_group: "{release} · {n} グループ"
+    group_count: "{n} 個のパラメータセット"
+    release_group: "{release} · {n} パラメータセット"
     single_receipt: "単一のインストール受領書を読む"
     no_installs: "インストールはまだありません。最初のインストールで 1 つ作られます。"
     no_active_installs: "現在稼働中のインストールはありません。以下は履歴です。"
@@ -2671,8 +2676,8 @@ pb:
     release_uninstalled: "アンインストール済み"
     release_uninstalled_at: "削除 {at}"
     release_objects: "{c} ケイパビリティ / {s} ソース"
-    release_last_install: "{at} にインストール"
-    restore_highlight: "スナップショットから復元して作成したインストール"
+    release_last_install: "最終インストール {at}"
+    restore_highlight: "インストール記録から復元して作成したインストール"
     yaml_title: "インストール YAML"
     yaml_empty: "このインストールに表示できるオブジェクトはありません"
     yaml_load_failed: "YAML の読み込みに失敗しました"
@@ -2692,8 +2697,8 @@ pb:
     draft_kept: "400 / 409：下書きを保持。エラー確認または明示的再読込をしてください。自動上書き再試行はしません。"
     reload_confirm: "再読込で未保存ファイルと値入力を破棄します。続行しますか？"
     reloaded: '最新元プレイブックと版トークンを読み込みました。'
-    values_object: "values は JSON オブジェクトである必要があります。"
-    json_selected: "次の操作ではこの完全な values JSON を使用します。"
+    values_object: "パラメータは JSON オブジェクトである必要があります。"
+    json_selected: "次の操作ではこの完全なパラメータ JSON を使用します。"
     delete_confirm: "マニフェストのみ削除しますか？能力・ソース・受領書・由来は残ります。アンインストールではありません。"
     deleted: "マニフェストを削除。以下の内容は保持。"
     delete_stale: '版が古いです。再読み込みで最新を取得し、再削除時も確認が必要です。'
@@ -2709,13 +2714,26 @@ pb:
     current_version: "現在のバージョン {n}"
     version_n: "バージョン {n}"
     version_current_badge: "現在"
-    version_digest: "内容ダイジェスト"
+    version_digest: "内容フィンガープリント"
     install_version: "このバージョンでインストール"
     installing_version: "バージョン {n} でインストール中…"
     version_installed: "バージョン {n} でインストールしました。インストール受領書は下にあります。"
     version_empty: "バージョン履歴はまだありません（最初の保存で作成されます）。"
     version_load_failed: "バージョン履歴を読み込めませんでした"
     version_unknown: "そのバージョンは存在しないか、現在のバージョンではありません。再読み込みしてください。"
+    receipt_summary: "新規 {a} · 再利用 {b} · 更新 {c}"
+    developer_details: "詳細（生データ）"
+    unapplied_routing: "宣言された経路が未適用です"
+    unapplied_targets: "宣言された対象とパラメータが未適用です"
+    uninstalled_done: "「{release}」をアンインストールしました"
+    uninstalled_no_undo: "「{release}」をアンインストールしました。復元できるインストール記録は残っていません"
+    undo_restored: "インストール記録から「{release}」を復元しました"
+    undo_restore_failed: "復元できませんでした：{msg}"
+    restore_already_installed: "このインストールは有効なままなので復元は不要です"
+    restore_no_snapshot: "このインストールには復元できる記録が残っていません"
+    restore_pinned_gone: "インストール記録内のケイパビリティ版が削除済みのため復元できません"
+    restore_pin_missing_source: "インストール記録内のソースを作り直せません。先にソースを作成してから復元してください"
+    restore_conflict: "同じ名前と版のケイパビリティが別内容で存在するため復元できません"
 
 node:
   artifacts:
@@ -3067,8 +3085,8 @@ release:
   back: プレイブックに戻る
   loading: 読み込み中…
   release_word: インストール
-  params_full: パラメータの要約
-  copy_digest: 要約をコピー
+  params_full: 内容フィンガープリント
+  copy_digest: 内容フィンガープリントをコピー
   copy_install_id: インストール ID をコピー
   installed_at: 最終インストール
   current_badge: "現在"
