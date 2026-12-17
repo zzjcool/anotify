@@ -583,13 +583,13 @@ login:
     login_success: Sesión iniciada — entrando al espacio…
     signup_success: Cuenta creada — entrando al espacio…
     unsupported: Este navegador no soporta Passkey (WebAuthn). Usa la versión más reciente de Safari / Chrome.
-    cancelled_login: Cancelado. Reintenta y elige el Passkey de este dispositivo en el aviso del sistema, o regístrate si todavía no tiene uno.
+    cancelled_login: Cancelado. Reintenta y elige el Passkey de este dispositivo en el aviso del sistema, o regístrate si todavía no tiene uno. Si tienes contraseña configurada, también puedes pulsar «Entrar con contraseña» abajo.
     cancelled_signup: Cancelado. Reintenta y permite crear el Passkey en el aviso que apareció.
-    timeout_login: El inicio de sesión expiró y el aviso se cerró. Reintenta. Si nunca aparece un aviso, este entorno no tiene un autenticador usable.
+    timeout_login: El inicio de sesión expiró y el aviso se cerró. Reintenta. Si nunca aparece un aviso, este entorno no tiene un autenticador usable. Si tienes contraseña configurada, también puedes pulsar «Entrar con contraseña» abajo.
     timeout_signup: La creación del Passkey expiró y el aviso se cerró. Reintenta. Si nunca aparece un aviso del sistema, usa un dispositivo con huella, Face ID o Windows Hello. También puedes entrar con un código de recuperación abajo.
-    no_authenticator_login: Este entorno no tiene un autenticador de plataforma, así que el navegador no mostró un aviso de Passkey. Usa un dispositivo que ya tenga tu Passkey, o entra con un código de recuperación abajo.
+    no_authenticator_login: Este entorno no tiene un autenticador de plataforma, así que el navegador no mostró un aviso de Passkey. Usa un dispositivo que ya tenga tu Passkey; si tienes contraseña configurada, pulsa «Entrar con contraseña» abajo o entra con un código de recuperación.
     no_authenticator_signup: Este entorno no tiene un autenticador de plataforma, así que el navegador no mostró un aviso que pudieras permitir. Usa un dispositivo con huella, Face ID o Windows Hello. Si ya tienes cuenta, también puedes entrar con un código de recuperación abajo.
-    uncertain_login: El inicio con Passkey no terminó. Si no viste ningún aviso, usa un dispositivo que ya tenga tu Passkey, o entra con un código de recuperación abajo. Si cerraste un aviso, reintenta y elige el Passkey.
+    uncertain_login: El inicio con Passkey no terminó. Si no viste ningún aviso, usa un dispositivo que ya tenga tu Passkey; si tienes contraseña configurada, pulsa «Entrar con contraseña» abajo o entra con un código de recuperación. Si cerraste un aviso, reintenta y elige el Passkey.
     uncertain_signup: No se pudo crear el Passkey. Si no viste ningún aviso, usa un dispositivo con huella, Face ID o Windows Hello. Si cerraste un aviso, reintenta y permite la creación ahí.
     security: El navegador bloqueó Passkey (la página no es un origen seguro, o el dominio no coincide con la configuración del sitio). Ábrela con https o localhost.
     need_username: Primero elige un nombre de usuario.
