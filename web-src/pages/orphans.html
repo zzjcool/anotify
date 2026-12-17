@@ -133,6 +133,7 @@
     const cap = scope
       ? "capability.html?namespace=" + encodeURIComponent(scope) + "&name=" + encodeURIComponent(row.capability || "")
       : "capabilities.html";
+    const caps = scope ? "capabilities.html?namespace=" + encodeURIComponent(scope) : "capabilities.html";
     const ns = scope ? "namespace.html?name=" + encodeURIComponent(scope) : "namespaces.html";
     switch (row.nodeReason) {
       case "NotDeployed":
@@ -147,7 +148,7 @@
       case "NamespaceUnauthorized":
         return { href: "nodes.html", text: t("fix_nodes", "查看在线节点") };
     }
-    if (row.reason === "no_capability") return { href: "capabilities.html", text: t("fix_capability", "查看能力列表") };
+    if (row.reason === "no_capability") return { href: caps, text: t("fix_capability", "查看能力列表") };
     return null;
   }
 
@@ -222,8 +223,10 @@
     return box;
   }
 
-  function truncatedNote() {
-    return t("truncated", { n: String(LIMIT) }, "仅显示前 {n} 条，把时长调小可看全");
+  function truncatedNote(allScopes) {
+    return allScopes
+      ? t("truncated_all", { n: String(LIMIT) }, "部分命名空间仅显示前 {n} 条，把时长调大可看全")
+      : t("truncated", { n: String(LIMIT) }, "仅显示前 {n} 条，把时长调大可看全");
   }
 
   async function failedTasks(scope) {
@@ -296,8 +299,14 @@
       if (current !== generation) return;
       const slugs = namespaceSlugs(nsDoc);
       const rows = Array.isArray(doc.orphans) ? doc.orphans : [];
-      const truncated = rows.length >= LIMIT;
-      summary.textContent = t("count", { n: String(rows.length) }, "已卡住超过该时长 {n} 条") + (truncated ? " · " + truncatedNote() : "");
+      const truncated = ALL_NS
+        ? Object.values(rows.reduce((counts, res) => {
+          const key = String(res.namespaceId || "");
+          counts[key] = (counts[key] || 0) + 1;
+          return counts;
+        }, Object.create(null))).some(count => count >= LIMIT)
+        : rows.length >= LIMIT;
+      summary.textContent = t("count", { n: String(rows.length) }, "已卡住超过该时长 {n} 条") + (truncated ? " · " + truncatedNote(ALL_NS) : "");
       list.replaceChildren();
       if (!rows.length) {
         list.append(A.emptyNode({

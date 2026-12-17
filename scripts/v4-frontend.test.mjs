@@ -7348,6 +7348,9 @@ test('#1281 orphans 词表：reason 只留后端两值、等待原因词表挪�
       assert.equal(/最近|Last |Últimos|直近/.test(entries.get(key)?.value || ''), false, `${lang} 的 ${key} 不能写成「最近」`);
     }
     assert.equal(/(分钟前|小时前|ago)/.test(entries.get('orphans.idle_min').value + ' ' + entries.get('orphans.idle_hour').value), false, `${lang} 的已等待时长不带「前」`);
+    const truncated = entries.get('orphans.truncated')?.value || '';
+    assert.equal(/调小|lower the duration|reduce el tiempo|期間を短く/.test(truncated), false, `${lang} 的截断提示不得把时间窗方向写反`);
+    assert.ok(entries.get('orphans.truncated_all')?.value, `${lang} 缺 orphans.truncated_all`);
   }
   const zh = parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries;
   for (const [key, want] of [
@@ -7361,6 +7364,8 @@ test('#1281 orphans 词表：reason 只留后端两值、等待原因词表挪�
     ['orphans.win_24h', '已卡住超过 24 小时'],
     ['orphans.idle_min', '{n} 分钟'],
     ['orphans.idle_hour', '{n} 小时'],
+    ['orphans.truncated', '仅显示前 {n} 条，把时长调大可看全'],
+    ['orphans.truncated_all', '部分命名空间仅显示前 {n} 条，把时长调大可看全'],
   ]) assert.equal(zh.get(key).value, want, key);
 });
 
@@ -7403,6 +7408,7 @@ test('#1281 orphans 全部模式：真实 reason/nodeReason 显示人话，Confi
           orphans: [
             { id: 'tsk_cfg', namespaceId: 'ns_mock_prod', capability: 'run-tests', version: 1, idleSec: 600, reason: 'no_online_node', nodeReason: 'ConfigPending' },
             { id: 'tsk_nocap', namespaceId: 'ns_mock_default', capability: 'gone', version: 1, idleSec: 300, reason: 'no_capability' },
+            { id: 'tsk_nocap_missing', namespaceId: 'ns_missing', capability: 'gone', version: 1, idleSec: 300, reason: 'no_capability' },
             { id: 'tsk_unknown', namespaceId: 'ns_missing', capability: 'run-tests', version: 1, idleSec: 7200, reason: 'no_online_node', nodeReason: 'NotDeployed' },
           ],
           count: 3,
@@ -7440,7 +7446,9 @@ test('#1281 orphans 全部模式：真实 reason/nodeReason 显示人话，Confi
   const nocap = rowOf('tsk_nocap');
   assert.match(b2Text(nocap), /能力已不存在/);
   assert.equal(b2Text(nocap).includes('no_capability'), false);
-  assert.equal(hrefOf(b2Find(nocap, n => n.tagName === 'A' && /\bbtn\b/.test(String(n.className || '')))[0]), 'capabilities.html');
+  assert.equal(hrefOf(b2Find(nocap, n => n.tagName === 'A' && /\bbtn\b/.test(String(n.className || '')))[0]), 'capabilities.html?namespace=default');
+  const nocapMissing = rowOf('tsk_nocap_missing');
+  assert.equal(hrefOf(b2Find(nocapMissing, n => n.tagName === 'A' && /\bbtn\b/.test(String(n.className || '')))[0]), 'capabilities.html');
   const unknown = rowOf('tsk_unknown');
   assert.equal(b2Text(b2Find(unknown, n => /\bbadge\b/.test(String(n.className || '')))[0]).trim(), '#ns_missing', '未解析到 slug 时徽标退回原始 id');
   assert.equal(b2Find(unknown, n => /\borp-id\b/.test(String(n.className || '')))[0].tagName, 'SPAN', '未知命名空间不伪造单 ns 深链');
@@ -7475,6 +7483,48 @@ test('#1281 orphans 文案运行态：摘要说「已卡住超过该时长」、
   const listText = b2Text(page.get('orp-list'));
   assert.match(listText, /已等待\s+\d+ 分钟/, '行内拼出「已等待 N 分钟」');
   assert.equal(/(分钟前|小时前)/.test(listText), false, '行内不得再出现「分钟前/小时前」');
+});
+
+test('#1281 orphans 截断提示：按命名空间判断截断，文案指引调大时长', async () => {
+  const zh = Object.fromEntries([...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries].map(([k, v]) => [k, v.value]));
+  const nsDoc = {
+    apiVersion: 'anotify/v1',
+    kind: 'NamespaceList',
+    metadata: {},
+    items: [
+      { metadata: { name: 'default', uid: 'ns_mock_default' } },
+      { metadata: { name: 'prod', uid: 'ns_mock_prod' } },
+    ],
+  };
+  const rowsOf = (nsId, count, prefix) => Array.from({ length: count }, (_, i) => ({
+    id: `${prefix}_${i}`, namespaceId: nsId, capability: 'run-tests', version: 1, idleSec: 600, reason: 'no_online_node', nodeReason: 'NodeOffline',
+  }));
+  const orphanPage = async (search, orphans) => b2Page('orphans', search, run => {
+    run.sandbox.AnotifyI18n = zh;
+    const inner = run.A.api;
+    run.A.api = async (url, opts) => {
+      const u = String(url);
+      if (u.startsWith('/v1/orphans')) {
+        return { orphans, count: orphans.length, olderThan: 120, namespace: search.includes('*') ? '*' : 'default', allScopes: search.includes('*'), hint: '' };
+      }
+      if (u === '/v1/namespaces') return nsDoc;
+      return inner(url, opts);
+    };
+  });
+  const split = await orphanPage('?namespace=*', [...rowsOf('ns_mock_default', 60, 'd'), ...rowsOf('ns_mock_prod', 40, 'p')]);
+  const splitSummary = b2Text(split.get('orp-summary'));
+  assert.equal(splitSummary.includes('仅显示前'), false, '每个命名空间都未达上限时不得误报截断');
+  assert.match(splitSummary, /已卡住超过该时长 100 条/);
+  const capped = await orphanPage('?namespace=*', [...rowsOf('ns_mock_default', 100, 'd'), ...rowsOf('ns_mock_prod', 10, 'p')]);
+  const cappedSummary = b2Text(capped.get('orp-summary'));
+  assert.match(cappedSummary, /部分命名空间仅显示前 100 条/);
+  assert.match(cappedSummary, /把时长调大可看全/);
+  assert.equal(cappedSummary.includes('调小'), false);
+  const single = await orphanPage('?namespace=default', rowsOf('ns_mock_default', 100, 'd'));
+  const singleSummary = b2Text(single.get('orp-summary'));
+  assert.match(singleSummary, /仅显示前 100 条/);
+  assert.match(singleSummary, /把时长调大可看全/);
+  assert.equal(singleSummary.includes('部分命名空间'), false);
 });
 
 test('#1281 task 页复用 task.v4.waiting_reason：等待原因显示人话并保留原码', async () => {

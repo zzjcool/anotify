@@ -3016,7 +3016,8 @@ orphans:
   loading: 読み込み中…
   count: この期間以上滞留 {n} 件
   empty_title: この期間以上滞留中のタスクはありません
-  truncated: 先頭 {n} 件のみ表示しています。期間を短くすると全体を確認できます
+  truncated: 先頭 {n} 件のみ表示しています。期間を長くすると全体を確認できます
+  truncated_all: 一部の名前空間は先頭 {n} 件のみ表示しています。期間を長くすると全体を確認できます
   copy_id: タスク ID をコピー
   empty_hint: タスクが pending のまま進まないとき、ノード側の正確な理由がここに出ます。
   idle_label: 待機

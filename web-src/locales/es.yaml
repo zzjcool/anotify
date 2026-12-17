@@ -3016,7 +3016,8 @@ orphans:
   loading: Cargando…
   count: "{n} atascadas más de ese tiempo"
   empty_title: No hay tareas atascadas más de ese tiempo
-  truncated: Solo se muestran las primeras {n}; reduce el tiempo para verlas todas
+  truncated: Solo se muestran las primeras {n}; aumenta el tiempo para verlas todas
+  truncated_all: Algunos espacios de nombres solo muestran las primeras {n}; aumenta el tiempo para verlas todas
   copy_id: Copiar ID de tarea
   empty_hint: Cuando una tarea no sale de pendiente, aquí aparece el motivo exacto del nodo.
   idle_label: Esperando

@@ -3017,7 +3017,8 @@ orphans:
   loading: 正在读取…
   count: 已卡住超过该时长 {n} 条
   empty_title: 没有卡住超过该时长的任务
-  truncated: 仅显示前 {n} 条，把时长调小可看全
+  truncated: 仅显示前 {n} 条，把时长调大可看全
+  truncated_all: 部分命名空间仅显示前 {n} 条，把时长调大可看全
   copy_id: 复制任务 ID
   empty_hint: 任务卡在待执行时，这里会给出节点级的精确原因。
   idle_label: 已等待

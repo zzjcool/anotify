@@ -3016,7 +3016,8 @@ orphans:
   loading: Loading…
   count: "{n} stuck longer than that"
   empty_title: No tasks stuck longer than that
-  truncated: Showing the first {n} only — lower the duration to see them all
+  truncated: Showing the first {n} only — raise the duration to see them all
+  truncated_all: Some namespaces show the first {n} only — raise the duration to see them all
   copy_id: Copy task ID
   empty_hint: When a task cannot leave pending, its exact node-level reason shows up here.
   idle_label: Waiting
