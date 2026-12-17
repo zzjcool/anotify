@@ -957,6 +957,11 @@
             return { platform: false, known: false };
           }
         }
+        function applyAuthPriority(env) {
+          const promote = !!(env && env.known && !env.platform);
+          pwdToggle.classList.toggle("btn-primary", promote);
+          pwdToggle.classList.toggle("btn-quiet", !promote);
+        }
         // Chrome 把「用户取消」和「超时」都报成 NotAllowedError，
         // message 里同时写着 timed out / not allowed，不能靠文案区分。
         // 没有平台认证器时，即便等到 timeout 走完，也没有可允许的弹窗。
@@ -986,19 +991,19 @@
           login: {
             cancelled: [
               "login.status.cancelled_login",
-              "已取消。请重试，并在系统提示里选择本机 Passkey；若本机还没有，请先注册。",
+              "已取消。请重试，并在系统提示里选择本机 Passkey；若本机还没有，请先注册。如果设置过密码，也可点击下方「用密码登录」。",
             ],
             timeout: [
               "login.status.timeout_login",
-              "登录超时，提示已关闭。请重试；如果一直没有提示，说明当前环境没有可用的认证器。",
+              "登录超时，提示已关闭。请重试；如果一直没有提示，说明当前环境没有可用的认证器。如果设置过密码，也可点击下方「用密码登录」。",
             ],
             no_authenticator: [
               "login.status.no_authenticator_login",
-              "当前环境没有可用的平台认证器，浏览器没有弹出 Passkey 提示。请换用已经注册过 Passkey 的设备，或检查浏览器的安全密钥设置。也可点击下方用恢复码登录。",
+              "当前环境没有可用的平台认证器，浏览器没有弹出 Passkey 提示。请换用已经注册过 Passkey 的设备；如果设置过密码，可点击下方「用密码登录」，也可用恢复码登录。",
             ],
             uncertain: [
               "login.status.uncertain_login",
-              "未能完成 Passkey 登录。如果没有看到系统提示，请换用已注册 Passkey 的设备，或检查浏览器的安全密钥设置。如果刚才取消了提示，请重试并在提示中选择 Passkey。也可点击下方用恢复码登录。",
+              "未能完成 Passkey 登录。如果没有看到系统提示，请换用已注册 Passkey 的设备；如果设置过密码，可点击下方「用密码登录」，也可用恢复码登录。如果刚才取消了提示，请重试并在提示中选择 Passkey。",
             ],
             security: [
               "login.status.security",
@@ -1347,6 +1352,7 @@
             navigate(nextTarget(), 500);
           } catch (e) {
             const env = await currentAuthEnv();
+            applyAuthPriority(env);
             const elapsed = ceremony ? performance.now() - ceremony.started : -1;
             if (
               ceremony &&
@@ -1388,6 +1394,7 @@
         }
         pwdUserInput.addEventListener("input", clearPwdMarks);
         pwdPassInput.addEventListener("input", clearPwdMarks);
+        currentAuthEnv().then(applyAuthPriority);
 
         // 展开/收起：#password-panel 的 hidden、aria-expanded、按钮文案三者同步。
         // 展开后把焦点送进用户名；收起后交回 Passkey 按钮（键盘用户不丢焦点）。
