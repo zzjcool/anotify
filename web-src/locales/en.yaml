@@ -595,6 +595,7 @@ login:
     need_username: Please pick a username first.
     login_failed: '{msg}'
     signup_failed: '{msg}'
+    registration_closed: "Self-service registration is closed on this instance. Contact your administrator."
     login_success_short: Signed in — entering workspace…
     signup_success_short: Account created — entering workspace…
     need_username_short: Please pick a username first.

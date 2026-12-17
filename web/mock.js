@@ -3134,6 +3134,7 @@
 		return res;
 	}
 	on("GET", /^\/v1\/auth\/me$/, () => hasSession() ? json(ME) : anonymous());
+	on("GET", /^\/v1\/auth\/registration$/, () => json({ registration: "open" }));
 	on("POST", /^\/v1\/auth\/password\/login$/, ctx => {
 		const ipLimit = loginLimited("preview-ip"); if (ipLimit) return ipLimit;
 		const { username, password } = ctx.body || {};

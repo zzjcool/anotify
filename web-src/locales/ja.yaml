@@ -595,6 +595,7 @@ login:
     need_username: まずユーザー名を決めてください。
     login_failed: '{msg}'
     signup_failed: '{msg}'
+    registration_closed: "このインスタンスではセルフ登録は受け付けていません。管理者にお問い合わせください。"
     login_success_short: ログイン成功、ワークスペースに移動中…
     signup_success_short: 登録成功！ワークスペースに移動中…
     need_username_short: まずユーザー名を決めてください。
