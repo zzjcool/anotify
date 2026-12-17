@@ -77,6 +77,8 @@
   }
   .pb-values { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 14px; }
   .pb-receipt-grid { display: grid; gap: 12px; }
+  .pb-deploy { display: grid; gap: 10px; }
+  .pb-deploy-results { display: grid; gap: 8px; }
   .pb-template { display: grid; gap: 14px; margin-top: 14px; }
   .pb-template textarea { min-height: 280px; }
   .pb-group { border-top: 1px solid var(--line); padding: 14px 0; }
@@ -138,6 +140,7 @@
          失败路径仍然清空 + hidden（#380 的契约：不留空圆角容器）。 */}}
     <section id="pb-summary" class="pb-status" aria-busy="true"></section>
     <div id="pb-content" hidden>
+      <div id="pb-next" class="pb-section" hidden></div>
       <section id="pb-instances-card" class="card card-pad">
         <div class="card-head">
           {{/* C-5：这里曾经还有一个「重新体检」，与页头那个重复；安装记录跟着页头的
@@ -415,6 +418,172 @@
       a.href = kind === "source" ? scoped("source-detail", "name", identifier) : scoped("capabilities", "name", identifier);
       return a;
     }
+    function capabilityRefName(ref) {
+      const s = String(ref == null ? "" : ref).trim();
+      const at = s.lastIndexOf("@");
+      const cap = at > 0 ? s.slice(0, at) : s;
+      return !cap || cap === "***" ? "" : cap;
+    }
+    function uniqueCapabilityNames(refs) {
+      const names = [];
+      for (const ref of refs || []) {
+        const cap = capabilityRefName(ref);
+        if (cap && !names.includes(cap)) names.push(cap);
+      }
+      return names;
+    }
+    const deployRefresh = new Map();
+    let deployRun = { busy: false, statuses: new Map(), refreshError: "" };
+    function refreshDeployPanels() {
+      for (const paint of [...deployRefresh.values()]) paint();
+    }
+    function deployStateLabel(entry) {
+      if (!entry) return "";
+      if (entry.state === "ok") return t("pb.v4.deploy_state_ok", { n: String(entry.count || 0) }, "已部署（{n} 台）");
+      if (entry.state === "failed") return t("pb.v4.deploy_state_failed", null, "部署失败");
+      if (entry.state === "running") return t("pb.v4.deploy_state_running", null, "部署中…");
+      return t("pb.v4.deploy_state_pending", null, "等待部署");
+    }
+    async function deployCapability(name) {
+      await ready();
+      const out = await api(nsPath("capabilities", name) + "/deploy", { method: "POST", body: "{}" });
+      const rows = Array.isArray(out && out.deployed) ? out.deployed : out && Array.isArray(out.items) ? out.items : [];
+      if (!rows.length) throw localError(t("pb.v4.deploy_no_nodes", null, "没有可部署的节点（0 台）：先确认节点已授权到这个命名空间并在线。"));
+      return rows.length;
+    }
+    async function runDeploy(names, retryOnly) {
+      if (deployRun.busy) return;
+      const all = uniqueCapabilityNames(names);
+      if (!all.length) return;
+      deployRun.refreshError = "";
+      let targets;
+      if (retryOnly) {
+        targets = all.filter(name => (deployRun.statuses.get(name) || {}).state === "failed");
+      } else {
+        deployRun.statuses = new Map(all.map(name => [name, { state: "pending" }]));
+        targets = all.slice();
+      }
+      if (!targets.length) return;
+      deployRun.busy = true;
+      for (const name of targets) deployRun.statuses.set(name, { state: "pending" });
+      refreshDeployPanels();
+      try {
+        for (const name of targets) {
+          deployRun.statuses.set(name, { state: "running" });
+          refreshDeployPanels();
+          try {
+            const count = await deployCapability(name);
+            deployRun.statuses.set(name, { state: "ok", count });
+          } catch (error) {
+            deployRun.statuses.set(name, { state: "failed", message: errorMessage(error) });
+          }
+          refreshDeployPanels();
+        }
+        if (resource) {
+          try { await refreshSummary(); deployRun.refreshError = ""; }
+          catch (error) { deployRun.refreshError = t("pb.v4.deploy_refresh_failed", { msg: errorMessage(error) }, "部署结果已返回，但刷新详情失败：{msg}"); }
+        }
+      } finally {
+        deployRun.busy = false;
+        refreshDeployPanels();
+      }
+    }
+    function buildDeployPanel(host, names, opts) {
+      const panel = el("div", "pb-check pb-deploy");
+      panel.dataset.pbDeploy = "1";
+      const row = el("div", "pb-row");
+      const button = el("button", "btn btn-sm" + (opts && opts.primary ? " btn-primary" : ""), "");
+      button.type = "button";
+      button.dataset.pbDeployAll = "";
+      row.append(button);
+      const results = el("div", "pb-deploy-results");
+      results.setAttribute("aria-live", "polite");
+      const errorNode = el("p", "field-error", "");
+      errorNode.hidden = true;
+      panel.append(row);
+      if (opts && opts.hint) panel.append(el("p", "field-hint", t("pb.v4.deploy_hint", null, "安装不会自动部署；点「部署全部」会依次部署到全部候选节点。")));
+      panel.append(errorNode, results);
+      const paint = () => {
+        const busy = deployRun.busy;
+        button.disabled = busy;
+        button.textContent = busy
+          ? t("pb.v4.deploying", null, "正在部署…")
+          : t("pb.v4.deploy_all", { n: String(names.length) }, "部署全部 {n} 个能力");
+        if (deployRun.refreshError) {
+          errorNode.textContent = deployRun.refreshError;
+          errorNode.hidden = false;
+        } else {
+          errorNode.textContent = "";
+          errorNode.hidden = true;
+        }
+        results.replaceChildren();
+        for (const name of names) {
+          const entry = deployRun.statuses.get(name);
+          const item = el("div", "pb-check");
+          item.dataset.deployCap = name;
+          if (entry) item.dataset.deployState = entry.state;
+          item.append(el("span", "field-label mono", name));
+          if (entry) {
+            const tone = entry.state === "ok" ? "badge-success" : entry.state === "failed" ? "badge-error" : "badge-neutral";
+            item.append(el("span", "badge " + tone, deployStateLabel(entry)));
+            if (entry.message) item.append(el("p", "field-hint", entry.message));
+          }
+          results.append(item);
+        }
+        const failed = names.filter(name => (deployRun.statuses.get(name) || {}).state === "failed");
+        if (failed.length && !busy) {
+          const retry = el("button", "btn btn-ghost btn-sm", t("pb.v4.deploy_retry", { n: String(failed.length) }, "重试失败的 {n} 个能力"));
+          retry.type = "button";
+          retry.dataset.pbDeployRetry = "";
+          retry.addEventListener("click", () => runDeploy(names, true));
+          results.append(retry);
+        }
+      };
+      button.addEventListener("click", () => runDeploy(names, false));
+      deployRefresh.set(host, paint);
+      paint();
+      return panel;
+    }
+    function renderNextActions(state, caps) {
+      const host = $("pb-next");
+      deployRefresh.delete(host);
+      host.replaceChildren();
+      const deployedCond = state.conditions.find(c => c && c.type === "Deployed");
+      const deployed = !caps.length || !!(deployedCond && deployedCond.status === "True");
+      if (!caps.length && !state.ready) { host.hidden = true; return; }
+      host.hidden = false;
+      const ready = state.ready;
+      const pendingDeploy = caps.length > 0 && !deployed;
+      if (ready || pendingDeploy) {
+        const info = el("div", "pb-check");
+        info.dataset.pbNext = ready && deployed ? "deployed" : "deploy";
+        info.append(el("h4", "field-label", t("pb.v4.next_title", null, "下一步")));
+        if (ready && deployed) {
+          info.append(el("p", "field-hint", t("pb.v4.next_deployed_hint", null, "全部能力已部署，可以试跑、创建触发源或查看链路。")));
+          const actions = el("div", "pb-row");
+          const firstCap = caps[0] || "";
+          if (firstCap) {
+            const test = el("a", "btn btn-primary btn-sm", t("pb.v4.next_test", null, "试跑"));
+            test.href = scoped("capability", "name", firstCap);
+            test.dataset.pbNextAction = "test";
+            actions.append(test);
+          }
+          const source = el("a", "btn btn-ghost btn-sm", t("pb.v4.next_source", null, "创建触发源"));
+          source.href = scoped("sources");
+          source.dataset.pbNextAction = "source";
+          const trace = el("a", "btn btn-ghost btn-sm", t("pb.v4.next_trace", null, "查看链路"));
+          trace.href = scoped("events");
+          trace.dataset.pbNextAction = "trace";
+          actions.append(source, trace);
+          info.append(actions);
+        } else {
+          info.append(el("p", "field-hint", t("pb.v4.next_deploy_hint", null, "能力已安装，尚未部署到节点；完成后才能试跑或等待事件触发。")));
+        }
+        host.append(info);
+      }
+      if (caps.length) host.append(buildDeployPanel(host, caps, { primary: !deployed, hint: !ready || deployed }));
+      else deployRefresh.delete(host);
+    }
     function showUnapplied(host, rows) {
       host.replaceChildren();
       if (!rows.length) return;
@@ -479,6 +648,7 @@
       if (!state.items.length) $("pb-items").append(el("p", "field-hint", t("pb.v4.not_installed")));
       $("pb-items").append(code(state.sources));
       showUnapplied($("pb-unapplied"), state.unapplied);
+      renderNextActions(state, uniqueCapabilityNames(state.items.filter(row => row.kind === "capability").map(row => row.name)));
       const brief = checkupBrief(state.unapplied.length, state.ready);
       status.checkup = brief;
       $("pb-checkup-brief").textContent = brief;
@@ -569,7 +739,12 @@
         section.append(el("h4", "field-label", t("pb.v4." + axis)), code(r[axis])); grid.append(section);
       }
       const manual = el("a", "btn btn-ghost", t("pb.v4.manual_deploy")); manual.href = scoped("capabilities");
-      hosts.receipt.replaceChildren(el("h4", "card-title", t(r.install.dryRun ? "pb.v4.dry_receipt" : "pb.v4.receipt")), code({ playbook: r.playbook, source: r.source, namespace: r.namespace, install: r.install, values: r.values, valuesDigest: r.valuesDigest }, t("work.code_receipt")), grid, el("p", "field-hint", t("pb.v4.manual_deploy_hint")), manual);
+      const caps = r.install.dryRun ? [] : uniqueCapabilityNames((r.created.capabilities || []).concat(r.skipped.capabilities || []));
+      deployRefresh.delete(hosts.receipt);
+      hosts.receipt.replaceChildren(el("h4", "card-title", t(r.install.dryRun ? "pb.v4.dry_receipt" : "pb.v4.receipt")), code({ playbook: r.playbook, source: r.source, namespace: r.namespace, install: r.install, values: r.values, valuesDigest: r.valuesDigest }, t("work.code_receipt")), grid);
+      if (!caps.length) hosts.receipt.append(el("p", "field-hint", t("pb.v4.manual_deploy_hint")));
+      if (caps.length) hosts.receipt.append(buildDeployPanel(hosts.receipt, caps, { primary: true, hint: true }));
+      hosts.receipt.append(manual);
       showUnapplied(hosts.preview, r.unapplied);
     }
     function receiptView(receipt, mirrorDrawer) {
@@ -609,6 +784,7 @@
       }
       for (const id of ["pb-action-state", "pb-preview", "pb-receipt", "pb-drawer-action-state", "pb-drawer-preview", "pb-drawer-receipt"]) {
         const node = $(id);
+        deployRefresh.delete(node);
         node.replaceChildren();
         node.textContent = "";
       }
@@ -621,6 +797,7 @@
       }
       for (const id of ["pb-drawer-action-state", "pb-drawer-preview", "pb-drawer-receipt"]) {
         const node = $(id);
+        deployRefresh.delete(node);
         node.replaceChildren();
         node.textContent = "";
       }
