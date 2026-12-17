@@ -1,0 +1,451 @@
+apiVersion: anotify/v1
+kind: Capability
+
+metadata:
+  name: '{{values.project}}-merge'
+  displayName: '{{values.project}} 合并'
+
+spec:
+  concurrency:
+    maxPerNode: 1
+    locks:
+      - name: 'merge-$(params.repo)'
+        scope: namespace
+        mode: exclusive
+  params:
+    type: object
+    required: [repo, issue, pr]
+    properties:
+      repo:          { type: string }
+      issue:         { type: integer }
+      pr:            { type: string }
+      round:         { type: integer }
+      area:          { type: string }
+      areas:         { type: string }
+      scope:         { type: string }
+      touchesShared: { type: boolean }
+  next:
+    - '{{values.project}}-fix'
+    - '{{values.project}}-record'
+  requires:
+    commands: [gh, git, jq, pi, awk]
+    values: [vars.REPO_DIR]
+  lifecycle:
+    idempotent: true
+    timeoutSec: '{{values.mergeTimeoutSec}}'
+    idleTimeoutSec: 1800
+    onFailure:
+      to: '{{values.project}}-record'
+      reasons: [timeout, no_progress, max_attempts_exceeded, script_failed]
+      params:
+        outcome: interrupted
+        findings: '现场见 artifacts/agent.log 与 trace'
+  run:
+    entrypoint: run.sh
+    files:
+      run.sh: |
+        #!/bin/sh
+        set -eu
+
+        repo=${ANOTIFY_PARAM_REPO:?}
+        issue=${ANOTIFY_PARAM_ISSUE:?}
+        pr=${ANOTIFY_PARAM_PR:?}
+        round=${ANOTIFY_PARAM_ROUND:-1}
+        case "$round" in ''|0|*[!0-9]*) round=1 ;; esac
+        area=${ANOTIFY_PARAM_AREA:-}
+        areas=${ANOTIFY_PARAM_AREAS:-$area}
+        scope=${ANOTIFY_PARAM_SCOPE:-}
+        touches_shared=${ANOTIFY_PARAM_TOUCHESSHARED:-false}
+        case "$touches_shared" in true) touches_shared=true ;; *) touches_shared=false ;; esac
+        base_branch=${BASE_BRANCH:?没拿到 values.baseBranch（run.env.BASE_BRANCH）}
+        art_dir=${ANOTIFY_ARTIFACT_DIR}
+        mkdir -p "$art_dir"
+        repo_dir=${REPO_DIR:-}
+        agent=${AGENT_CMD:-pi}
+        agent_args=${AGENT_ARGS:--p --mode json}
+        prov_ext=${PI_PROVIDER_EXT:-$HOME/.pi/agent/npm/node_modules/pi-any-endpoint}
+        [ -d "$prov_ext" ] && agent_args="$agent_args -e $prov_ext"
+        verdict="$art_dir/agent-verdict.json"
+        log_file="$art_dir/agent.log"
+        exit_file="$art_dir/agent.exit"
+        merge_log="$art_dir/merge.log"
+        branch=""
+        conflict_files=""
+        conflict_status=""
+        sync_fail=""
+        sync_conflict=0
+        wt=""
+        pr_num=${pr##*/}
+        round_limit=${ROUND_LIMIT:-3}
+        round_limit_ok=1
+        case "$round_limit" in ''|*[!0-9]*|0) round_limit_ok=0 ;; esac
+
+        emit_event() {
+          _id="$1"; _target="$2"; shift 2
+          jq -n "$@" > "$art_dir/emit.json"
+          _attempt=0
+          while :; do
+            _receipt=$(anode emit "$_target" --id "$_id" --data-file "$art_dir/emit.json") && _rc=0 || _rc=$?
+            [ "$_rc" -ne 5 ] && break
+            _attempt=$((_attempt+1))
+            if [ "$_attempt" -ge 4 ]; then
+              echo "emit $_target 连续 $_attempt 次结果未知，放弃：$_receipt" >&2
+              return 5
+            fi
+            echo "emit $_target 结果未知（第 $_attempt 次），带同一个 id 重发" >&2
+            sleep $((_attempt*5))
+          done
+          case "$_receipt" in
+            *'"pruned"'*) echo "emit 被剪枝（$_target）：$_receipt" >&2; return 1 ;;
+          esac
+          return "$_rc"
+        }
+
+        escalate() {
+          _findings="$1"; _id="$2"
+          if emit_event "$_id" '{{values.project}}-record' \
+            --arg repo "$repo" --argjson issue "$issue" --argjson round "$round" \
+            --arg outcome escalate --arg pr "$pr" --arg area "$area" --arg areas "$areas" \
+            --arg scope "$scope" --arg findings "$_findings" --argjson touchesShared "$touches_shared" \
+            '{repo: $repo, issue: $issue, round: $round, outcome: $outcome, pr: $pr, area: $area, areas: $areas, scope: $scope, findings: $findings, touchesShared: $touchesShared}'; then
+            return 0
+          fi
+          _line="$_findings；升级 record 派发失败，需要人接手"
+          echo "merge 升级 record 派发失败：$_line" >&2
+          gh issue comment "$issue" --repo "$repo" --body "$_line" || true
+          gh pr comment "$pr_num" --repo "$repo" --body "<!-- anotify:review-rejected --> $_line" || true
+          return 1
+        }
+
+        worktree_add() {
+          local err n=0
+          until err=$(git -C "$repo_dir" worktree add "$@" 2>&1); do
+            n=$((n + 1))
+            if [ "$n" -ge 2 ]; then
+              echo "git worktree add 连续 $n 次失败：$err" >&2
+              return 1
+            fi
+            echo "git worktree add 第 $n 次失败，退避 $((n * 2)) 秒后重试：$err" >&2
+            sleep $((n * 2))
+          done
+        }
+        worktree_remove() {
+          if [ ! -e "$wt/.git" ]; then rm -rf "$wt" || true; return 0; fi
+          local err n=0
+          until err=$(git -C "$repo_dir" worktree remove --force "$wt" 2>&1); do
+            n=$((n + 1))
+            if [ "$n" -ge 2 ]; then
+              echo "git worktree remove 连续 $n 次失败：$err" >&2
+              rm -rf "$wt" || true
+              return 0
+            fi
+            echo "git worktree remove 第 $n 次失败，退避 $((n * 2)) 秒后重试：$err" >&2
+            sleep $((n * 2))
+          done
+        }
+        cleanup() { if [ -n "$wt" ]; then worktree_remove; wt=""; fi; }
+        trap cleanup EXIT
+
+        fetch_origin() {
+          _n=0
+          until git -C "$repo_dir" fetch --quiet origin "+refs/heads/$1:refs/remotes/origin/$1" 2>/dev/null; do
+            _n=$((_n + 1))
+            if [ "$_n" -ge 5 ]; then return 1; fi
+            sleep $((_n * 3))
+          done
+        }
+
+        push_branch() {
+          if ! git -C "$wt" merge-base --is-ancestor "origin/$base_branch" HEAD; then
+            sync_fail="合并后 HEAD 仍不含 origin/$base_branch"
+            return 1
+          fi
+          ahead=$(git -C "$wt" rev-list --count "origin/$branch..HEAD" 2>/dev/null || echo 0)
+          if [ "$ahead" = 0 ]; then
+            sync_fail="合并后 $branch 上没有新提交（origin/$branch 已含 origin/$base_branch）"
+            return 1
+          fi
+          if ! git -C "$wt" push origin "HEAD:$branch" >> "$merge_log" 2>&1; then
+            sync_fail="合并后推送 origin/$branch 失败（见 artifacts/merge.log）"
+            return 1
+          fi
+          echo "已把 origin/$base_branch 合入 $branch 并推回 PR 分支"
+        }
+
+        resolve_with_agent() {
+          rm -f "$verdict" "$exit_file"
+          prompt="PR $pr（分支 $branch）在合入 $base_branch 时冲突了，需要你在当前目录把这次合并解开。
+
+        现场：当前目录是 origin/$branch 的临时检出，已经跑过 git merge origin/$base_branch 并停在冲突状态。
+        冲突文件：${conflict_files:-见 git status}
+
+        要求：
+        1. 逐个冲突块读完双方改动再决定怎么合。不许用 git checkout --theirs / git checkout --ours 一把盖掉，
+           也不许丢掉任何一方的语义改动；两边都要保留时手写合并结果。
+        2. 解开后 git add 冲突文件，再 git commit --no-edit 完成这次 merge。
+           不许 push（脚本会推）、不许开新分支、不许 reset、不许改与冲突无关的文件。
+        3. 解完自检：当前目录没有未解决的冲突，也没有未提交的改动（未跟踪的临时文件不算）。
+        4. 不许用 git merge --abort 收工，也不许用空提交糊过去：这次合并要把 $base_branch 的改动带进 PR 分支。
+        5. 真做不到（例如冲突要产品决策）就别硬合：判 ok=false 写清原因，
+           脚本会带冲突明细回 fix 或交人接手。
+
+        裁决只写成 JSON 文件：$art_dir/agent-verdict.json
+        格式（严格）：
+        {\"ok\": true 或 false, \"reason\": \"一句话\"}
+
+        "
+          set +e
+          log_cap=$((4 * 1024 * 1024))
+          full_log="${TMPDIR:-/tmp}/anotify-merge-agent-$$.$issue.log"
+          cd "$wt" && { $agent $agent_args "$prompt" > "$full_log" 2>&1; echo $? > "$exit_file"; }
+          set -e
+          agent_code=$(cat "$exit_file" 2>/dev/null || echo 1)
+          echo "解冲突 agent exit=$agent_code（现场见 artifacts/agent.log）"
+          head -c "$log_cap" "$full_log" > "$log_file"
+          if [ "$(wc -c < "$full_log")" -gt "$log_cap" ]; then
+            printf '\n[agent.log 超过 4MiB 已截断，只保留头部；完整 stdout 见任务日志]\n' >> "$log_file"
+          fi
+          rm -f "$full_log"
+          if [ "$agent_code" != 0 ]; then
+            sync_fail="解冲突 agent 非零退出（exit=$agent_code，见 artifacts/agent.log）"
+            return 1
+          fi
+          if [ ! -f "$verdict" ]; then
+            sync_fail="解冲突 agent 没写裁决文件 artifacts/agent-verdict.json（不猜结果）"
+            return 1
+          fi
+          if ! jq -e '.ok == true' "$verdict" > /dev/null 2>&1; then
+            sync_fail="解冲突 agent 判合不了：$(jq -r '.reason // ""' "$verdict" 2>/dev/null)"
+            return 1
+          fi
+          if [ -n "$(git -C "$wt" diff --name-only --diff-filter=U)" ]; then
+            sync_fail="agent 判 ok=true，但冲突还没解完：$(git -C "$wt" diff --name-only --diff-filter=U | tr '\n' ' ')"
+            return 1
+          fi
+          if git -C "$wt" rev-parse -q --verify MERGE_HEAD > /dev/null 2>&1; then
+            sync_fail="agent 解完了冲突却没有提交这次合并（MERGE_HEAD 还在）"
+            return 1
+          fi
+          if [ -n "$(git -C "$wt" status --porcelain --untracked-files=no)" ]; then
+            sync_fail="agent 留了未提交的改动：$(git -C "$wt" status --porcelain --untracked-files=no | tr '\n' ' ')"
+            return 1
+          fi
+          return 0
+        }
+
+        merge_local() {
+          wt=$(mktemp -d "${TMPDIR:-/tmp}/anotify-merge-$issue.XXXXXX")
+          if ! worktree_add "$wt" "origin/$branch" > /dev/null 2>&1; then
+            sync_fail="在临时 worktree 里检出 origin/$branch 失败"
+            return 1
+          fi
+          if git -C "$wt" merge --no-edit "origin/$base_branch" >> "$merge_log" 2>&1; then
+            echo "本地把 origin/$base_branch 合入 $branch（无冲突）"
+          else
+            conflict_files=$(git -C "$wt" diff --name-only --diff-filter=U | tr '\n' ' ')
+            conflict_status=$(git -C "$wt" status --short | head -n 20 | tr '\n' '; ')
+            if [ -z "$conflict_files" ]; then
+              sync_fail="把 origin/$base_branch 合入 $branch 的 git merge 失败（没有冲突文件，见 artifacts/merge.log）"
+              return 1
+            fi
+            echo "合入 origin/$base_branch 出现冲突：${conflict_files}，交给 agent 解" >&2
+            if ! resolve_with_agent; then
+              git -C "$wt" merge --abort > /dev/null 2>&1 || true
+              sync_conflict=1
+              return 1
+            fi
+          fi
+          push_branch
+        }
+
+        sync_pr_branch() {
+          if [ -z "$repo_dir" ]; then
+            sync_fail="该节点没配节点变量 REPO_DIR（spec.vars.REPO_DIR），没法确认并补合 $base_branch"
+            return 1
+          fi
+          meta=$(gh pr view "$pr_num" --repo "$repo" --json headRefName,isCrossRepository \
+            -q '[.headRefName, (.isCrossRepository | tostring)] | join(" ")' 2>/dev/null) || meta=""
+          branch=${meta%% *}
+          cross=${meta##* }
+          if [ -z "$branch" ] || [ "$branch" = "$meta" ]; then
+            sync_fail="读不到 PR $pr 的源分支（gh pr view 失败），不猜分支去合并"
+            return 1
+          fi
+          if [ "$cross" != "false" ]; then
+            sync_fail="PR $pr 的源分支在 fork 上（isCrossRepository=$cross）：不往别的仓库的分支推合并"
+            return 1
+          fi
+          if ! fetch_origin "$branch" || ! fetch_origin "$base_branch"; then
+            sync_fail="git fetch 连续重试仍失败，确认不了 $branch 与 origin/$base_branch 的关系（不猜结论）"
+            return 1
+          fi
+          if git -C "$repo_dir" merge-base --is-ancestor "origin/$base_branch" "origin/$branch" 2>/dev/null; then
+            echo "分支 $branch 已含 origin/$base_branch：跳过合入（重跑幂等，不产生多余提交）"
+            return 0
+          fi
+          if gh pr update-branch "$pr_num" --repo "$repo" > /dev/null 2>&1; then
+            echo "GitHub 侧已把 origin/$base_branch 合入 $branch（gh pr update-branch）"
+            return 0
+          fi
+          echo "gh pr update-branch 失败（通常是与 $base_branch 冲突），改用本地合并" >&2
+          merge_local
+        }
+
+        state=""
+        _probe=0
+        while [ "$_probe" -lt 3 ]; do
+          _probe=$((_probe + 1))
+          state=$(gh pr view "$pr_num" --repo "$repo" --json state -q .state 2>/dev/null || true)
+          [ -n "$state" ] && break
+          [ "$_probe" -lt 3 ] || break
+          sleep $((_probe * 3))
+        done
+        if [ -z "$state" ]; then
+          echo "merge: 读不到 PR $pr 的状态（gh pr view 失败），不猜结论" >&2
+          exit 1
+        fi
+        case "$state" in
+          MERGED|CLOSED)
+            echo "merge: PR $pr 已是 $state，幂等收尾"
+            exit 0 ;;
+          OPEN) ;;
+          *)
+            echo "merge: PR $pr 状态是 $state，不是 OPEN：不猜结论" >&2
+            exit 1 ;;
+        esac
+
+        if ! sync_pr_branch; then
+          sync_snap=$(printf '%s' "$sync_fail" | tr '\n' ' ')
+          conflict_detail="冲突文件：${conflict_files:-（未列出）}；git status：${conflict_status:-（无）}"
+          if [ "$sync_conflict" = 1 ]; then
+            sync_findings="分支与 origin/$base_branch 合并冲突：$sync_fail；$conflict_detail；需要 git fetch origin $base_branch && git merge origin/$base_branch 解冲突后推上去"
+          else
+            sync_findings="分支与 origin/$base_branch 同步失败（不是合并冲突）：$sync_snap"
+          fi
+          if [ "$sync_conflict" = 1 ] && [ "$round_limit_ok" = 1 ] && [ "$round" -lt "$round_limit" ] && [ -n "$branch" ]; then
+            gh issue comment "$issue" --repo "$repo" --body "分支没能同步到 $base_branch（$sync_snap）：带 findings 回 fix（第 $round 轮）解冲突" || true
+            if emit_event "merge-sync-fix-$round" '{{values.project}}-fix' \
+              --arg repo "$repo" --argjson issue "$issue" --argjson round "$round" \
+              --arg pr "$pr" --arg branch "$branch" --arg area "$area" --arg areas "$areas" \
+              --arg scope "$scope" --arg findings "$sync_findings" --argjson touchesShared "$touches_shared" \
+              '{repo: $repo, issue: $issue, round: $round, pr: $pr, branch: $branch, area: $area, areas: $areas, scope: $scope, findings: $findings, touchesShared: $touchesShared}'; then
+              echo "merge: 同步失败已回 fix（第 $round 轮）：$sync_snap"
+              exit 0
+            fi
+            echo "merge: emit fix 失败：改为交回人" >&2
+          fi
+          if [ "$sync_conflict" != 1 ]; then
+            if [ -z "$branch" ]; then
+              merge_line="$sync_findings；读不到 PR 源分支且不是合并冲突，没法自动回 fix，没有开启合并，需要人接手"
+            else
+              merge_line="$sync_findings；不是合并冲突，不自动回 fix，没有开启合并，需要人接手"
+            fi
+          elif [ "$round_limit_ok" != 1 ]; then
+            merge_line="$sync_findings；ROUND_LIMIT=$round_limit 配置无效，没法确认 review 轮数上限，没有开启合并，需要人接手"
+          elif [ "$round" -ge "$round_limit" ]; then
+            merge_line="$sync_findings；review 轮数已到上限（ROUND_LIMIT=$round_limit），没有开启合并，需要人接手"
+          elif [ -z "$branch" ]; then
+            merge_line="$sync_findings；读不到 PR 源分支，没法自动回 fix，没有开启合并，需要人接手"
+          else
+            merge_line="$sync_findings；没有开启合并，需要人接手（回 fix 派发失败）"
+          fi
+          if ! escalate "$merge_line" "merge-sync-escalate-$round"; then
+            exit 1
+          fi
+          echo "merge: 同步失败已升级 record(escalate)：$merge_line"
+          exit 0
+        fi
+
+        poll_sec=${WATCH_POLL_SEC:-30}
+        max_polls=${WATCH_MAX_POLLS:-40}
+        case "$poll_sec" in ''|*[!0-9]*) poll_sec=30 ;; esac
+        case "$max_polls" in ''|0|*[!0-9]*) max_polls=40 ;; esac
+        i=0
+        last_state=""
+        last_merge=""
+        while [ "$i" -lt "$max_polls" ]; do
+          i=$((i + 1))
+          state=$(gh pr view "$pr_num" --repo "$repo" --json state -q .state 2>/dev/null || echo "")
+          if [ -z "$state" ]; then
+            echo "merge: 第 $i 次读不到 PR $pr 的状态（gh 失败），继续轮询" >&2
+          elif [ "$state" = "MERGED" ]; then
+            echo "merge: PR $pr 已合并"
+            exit 0
+          elif [ "$state" = "CLOSED" ]; then
+            echo "merge: PR $pr 已关闭，幂等收尾"
+            exit 0
+          else
+            last_state=$state
+            merge_state=$(gh pr view "$pr_num" --repo "$repo" --json mergeStateStatus -q .mergeStateStatus 2>/dev/null || echo "")
+            if [ -n "$merge_state" ]; then last_merge=$merge_state; fi
+            checks=$(gh pr checks "$pr_num" --repo "$repo" --json name,state 2>/dev/null || true)
+            red_checks=$(printf '%s' "$checks" | jq -r 'if type == "array" then [.[] | select(.state == "FAILURE" or .state == "ERROR" or .state == "CANCELLED" or .state == "TIMED_OUT" or .state == "STARTUP_FAILURE") | (.name // "未命名检查")] | join("；") else "" end' 2>/dev/null || true)
+            pending_checks=$(printf '%s' "$checks" | jq -r 'if type == "array" then [.[] | select(.state == "PENDING" or .state == "IN_PROGRESS" or .state == "QUEUED" or .state == "EXPECTED")] | length else 0 end' 2>/dev/null || echo 0)
+            case "$pending_checks" in ''|*[!0-9]*) pending_checks=0 ;; esac
+            red_reason=""
+            if [ -n "$red_checks" ]; then
+              red_reason="$red_checks"
+            elif [ "$merge_state" = "DIRTY" ]; then
+              red_reason="mergeStateStatus=DIRTY（与基线冲突）"
+            elif [ "$merge_state" = "UNSTABLE" ] && [ "$pending_checks" = 0 ]; then
+              red_reason="mergeStateStatus=UNSTABLE（检查未通过）"
+            fi
+            echo "merge: PR $pr 第 $i 次轮询 state=$state mergeStateStatus=${merge_state:-未知} red=${red_reason:-无}"
+            if [ -n "$red_reason" ]; then
+              red_findings="合并门禁红了（mergeStateStatus=${merge_state:-未知}）：$red_reason"
+              if [ -z "$branch" ]; then
+                branch=$(gh pr view "$pr_num" --repo "$repo" --json headRefName -q .headRefName 2>/dev/null || true)
+              fi
+              if [ "$round_limit_ok" = 1 ] && [ "$round" -lt "$round_limit" ] && [ -n "$branch" ]; then
+                gh issue comment "$issue" --repo "$repo" --body "合并门禁红了（$red_findings）：带 findings 回 fix（第 $round 轮）" || true
+                if emit_event "merge-red-fix-$round" '{{values.project}}-fix' \
+                  --arg repo "$repo" --argjson issue "$issue" --argjson round "$round" \
+                  --arg pr "$pr" --arg branch "$branch" --arg area "$area" --arg areas "$areas" \
+                  --arg scope "$scope" --arg findings "$red_findings" --argjson touchesShared "$touches_shared" \
+                  '{repo: $repo, issue: $issue, round: $round, pr: $pr, branch: $branch, area: $area, areas: $areas, scope: $scope, findings: $findings, touchesShared: $touchesShared}'; then
+                  exit 0
+                fi
+                echo "merge: 回 fix 派发失败" >&2
+                red_escalate="$red_findings；上轮回 fix 派发失败，需要人接手；请重投 issue #$issue 或人工处理"
+                if ! escalate "$red_escalate" "merge-escalate-$round"; then
+                  exit 1
+                fi
+                exit 0
+              fi
+              if [ "$round_limit_ok" != 1 ]; then
+                red_escalate="$red_findings；ROUND_LIMIT=$round_limit 配置无效，不再回 fix，需要人接手；请重投 issue #$issue 或人工处理"
+              elif [ "$round" -ge "$round_limit" ]; then
+                red_escalate="$red_findings；review 轮数已到上限（ROUND_LIMIT=$round_limit），不再回 fix，需要人接手；请重投 issue #$issue 或人工处理"
+              elif [ -z "$branch" ]; then
+                red_escalate="$red_findings；读不到 PR $pr 的源分支，没法自动回 fix，需要人接手；请重投 issue #$issue 或人工处理"
+              else
+                red_escalate="$red_findings；上轮回 fix 派发失败，需要人接手；请重投 issue #$issue 或人工处理"
+              fi
+              if ! escalate "$red_escalate" "merge-escalate-$round"; then
+                exit 1
+              fi
+              echo "merge: 已升级 record(escalate)：$red_escalate"
+              exit 0
+            fi
+            if [ "$pending_checks" = 0 ]; then
+              if gh pr merge "$pr_num" --repo "$repo" --squash --delete-branch > "$art_dir/merge.log" 2>&1; then
+                echo "merge: 门禁已绿，已合并 PR $pr"
+                exit 0
+              fi
+              merge_err=$(tail -n 3 "$art_dir/merge.log" 2>/dev/null | tr '\n' ' ')
+              echo "merge: 门禁已绿但合并未生效（$merge_err）：继续轮询" >&2
+            fi
+          fi
+          if [ "$i" -lt "$max_polls" ]; then sleep "$poll_sec"; fi
+        done
+        gh pr comment "$pr_num" --repo "$repo" --body "<!-- anotify:review-approved --> 等待门禁超时（state=${last_state:-未知} mergeStateStatus=${last_merge:-未知}）：未合并，请重投 issue #$issue 或人工处理" || true
+        echo "merge: 轮询 $max_polls 次仍未合并（state=${last_state:-未知} mergeStateStatus=${last_merge:-未知}），已在 PR 留重投提示" >&2
+        exit 0
+    env:
+      ROUND_LIMIT: '{{values.roundLimit}}'
+      REPO_DIR:
+        valueFrom:
+          fieldRef: {fieldPath: vars.REPO_DIR}
+      AGENT_CMD: '{{values.agentCmd}}'
+      AGENT_ARGS: '{{values.agentArgs}}'
+      BASE_BRANCH: '{{values.baseBranch}}'

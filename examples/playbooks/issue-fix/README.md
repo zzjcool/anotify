@@ -13,15 +13,14 @@ POST /v1/hooks/<token>  {"payload":{"issue":649}}
    implement（该模块的约定与门禁）│                                       │
         │                        └──► implement（全局：AGENTS.md + 各模块约定的并集）
         │ 提 PR
-        │ 提 PR
         ▼
-   review ──通过──► record(approved)                     ← 结束
-        │ 有问题
-        ▼
-     fix ──做不成──► record(stuck)                       ← 结束
-        │ 改完推送
-        ▼
-   review ──第二轮通过──► record(approved)                    ← 结束
+   review ──通过──► record(approved) ──emit──► merge（同链，配额 1）
+        │ 有问题                                  │ 门禁绿 → squash 合并 ← 结束
+        ▼                                          │ 门禁红/冲突 → fix；轮数用尽 → record(escalate)
+     fix ──做不成──► record(stuck)                 │
+        │ 改完推送                                  ▼
+        ▼                                     fix ⇄ review
+   review ──第二轮通过──► record(approved) ──► merge
         │ 仍不通过
         ▼
      record(escalate)                                    ← 交回人
@@ -63,16 +62,17 @@ install 只**新建**缺失的能力/源；同名的已存在对象一律复用�
 `metadata.displayName`，带 `spec.lifecycle.timeoutSec` 会返回 400 `immutable_field`；
 调整超时必须改 values 后重装生成新版本（或提交新版本），不能原地改。
 
-## 超时调参（`values.implementTimeoutSec` / `values.fixTimeoutSec`）
+## 超时调参（`values.implementTimeoutSec` / `values.fixTimeoutSec` / `values.mergeTimeoutSec`）
 
-`implement-*`（12 个）与 `fix` 的 `lifecycle.timeoutSec` 不再写死在能力 YAML 里（#1238）：
+`implement-*`（12 个）、`fix` 与 `merge` 的 `lifecycle.timeoutSec` 不再写死在能力 YAML 里（#1238）：
 
 | value | 默认 | 作用能力 | 校验 |
 | --- | --- | --- | --- |
 | `implementTimeoutSec` | 7200（2h） | 12 个 `implement-*` | 整数 1..86400（平台 `MaxTimeoutSec`），非法值装包期 400 `values_invalid` |
 | `fixTimeoutSec` | 7200（2h） | `fix` | 同上 |
+| `mergeTimeoutSec` | 7200（2h） | `merge` | 同上 |
 
-`review` 固定 5400（90m）。`idleTimeoutSec` 不随墙钟调大：`implement-*` / `fix` 仍是 1800
+`review` 固定 5400（90m），`record` 固定 5400（90m）。`idleTimeoutSec` 不随墙钟调大：`implement-*` / `fix` / `merge` 仍是 1800
 （无进展 30 min 判 `no_progress`），是挂死的唯一防线。`timeoutSec: 0` 的平台语义是
 「不设本地执行超时」，本包 schema 的 minimum 是 1，装包期就会拒绝 0，不会静默降级。
 
@@ -103,8 +103,9 @@ triage 除了判断成立与模块，还判这条 issue **能不能一次做完*
   triage 声明 `spec.join: {policy: all_settled, scope: subtree, to: record}`，
   等这 N 支的**整棵子树**终态后平台派聚合 `record`（`params.join`）。
 * 分支 PR 只写 `Refs #N`（不写 `Fixes`，否则第一支合并就把 issue 关了）；聚合 `record` 从
-  join 成员的产物（`00-issue-*.txt` / `01-pr-*.txt`）汇总各 PR 状态，全部分支成功就评论并
-  `gh issue close`，有分支未成功则只评论不关单。`join.count=1`（single 路径的静态屏障）安静跳过。
+  join 成员的产物（`00-issue-*.txt` / `01-pr-*.txt`）汇总各 PR 状态：全部分支成功且各 PR
+  `state == MERGED` 才评论并 `gh issue close`；分支未成功或还有 PR 没合（OPEN/CLOSED/UNKNOWN）
+  都只评论不关单。`join.count=1`（single 路径的静态屏障）安静跳过。
 
 ## 环是真的，就在图上
 
@@ -135,7 +136,8 @@ fix        {"ok": true|false, "reason": "..."}
 
 1. **没有裁决文件 = 任务失败**。脚本不猜、不把屏幕上的话当结论（`no parser on screen`）。
 2. **agent 的完整输出同时进 `agent.log` 和任务 stdout**（`tee`），作为证据，不参与判断。
-3. **不自动合并**：`review` 通过只是"这一环过了"，合并要人看（这条链到 `record(approved)` 就停）。
+3. **同链合并**：`review` 通过后 `record(approved)` 只记录结论并 emit 同链的 `merge`；
+   合并由 `merge` 按 namespace 级互斥锁（配额 1）串行执行，门禁绿才合，红/冲突回 fix。
 
 ## 装之前，节点上要有什么
 
@@ -144,7 +146,7 @@ fix        {"ok": true|false, "reason": "..."}
 | `pi`（或你填进 `agentCmd` 的任何 agent） | 干活的是它；`values.agentArgs` 默认 `-p --no-extensions --mode json`：非交互 + **不加载用户装的全局扩展**（`pi-async` 续跑会换会话，`anotify` 扩展的旧 ctx 随即 stale 抛错，整跳变 `script_failed`；要留就写 `-e <path>` 白名单）+ **逐行流式输出**（否则日志攒到退出才写，`no_progress` 会把在干活的任务判成挂死） |
 | `git` + 已登录的 `gh` | 建分支、开 PR、`gh issue close/comment` |
 | `jq` | 解析 `gh --json` 与裁决文件，并把 emit 的 payload 编码成严格 JSON（手拼字符串会被引号/换行打爆） |
-| `awk` | 只有 `record` 用：把 `record.json` 的自由文本转义成合法 JSON（POSIX 自带；缺了会在预检 `missing_requirement`） |
+| `awk` | 只有 `merge` 声明要求（`record` 已用 `jq -n` 生成严格 JSON；POSIX 自带） |
 | 节点变量 `REPO_DIR` 指到的检出（见下节） | agent 在里面改；脚本 `cd` 进去，不自己 clone |
 | 模型凭据（pi 自己的配置） | 否则 agent 起不来，`agent.log` 里会有真原因 |
 | `anode path` 里有 `git`/`gh`/`jq`/`pi` 所在目录 | `requires.commands` 探测与任务 PATH 都取**节点启动快照**（`/etc/anode/install.json`），不从服务用户的 shell 继承。装了 go 却 `command not found` 就是这里漏了：`anode path add <dir>` |
@@ -203,7 +205,7 @@ curl -fsS -X PATCH "$SERVER/v1/nodes/host-ws" -b "$COOKIE" \
 `run.sh` 就会落进用户的 git 检出、并参与 `git status`——而这条链的 agent 正是在这个仓库里
 提 PR。所以保持"默认临时目录 + 脚本自己 `cd "$REPO_DIR"`"，目录来源还是一个值。
 
-## 节点侧不互斥（`concurrency.locks` 已删，见 #1242）
+## 节点侧不互斥（`concurrency.locks` 已删，见 #1242）与同链合并配额 1
 
 `triage` / `implement-*` / `review` / `fix` 不再声明节点级资源锁：每个任务都在自己的
 `mktemp` worktree 里干活、各自开分支与 PR（`scope=split` 时分支名带 `scope`，
@@ -214,6 +216,32 @@ curl -fsS -X PATCH "$SERVER/v1/nodes/host-ws" -b "$COOKIE" \
 
 `concurrency.maxPerNode: 4` 仍保留：那是按**能力名**限流（同名能力在单节点最多并发 4 个），
 不是仓库级互斥；`triage` / `implement` / `review` / `fix` 是四个不同的能力名，各计各的额度。
+
+### 同链合并 + 配额 1 + 缓冲区
+
+合并不再靠 cron 轮询或 GitHub 标签，而是 `record(approved)` 在同一条 trace 上 emit
+`merge` 能力：
+
+```yaml
+concurrency:
+  maxPerNode: 1
+  locks:
+    - name: 'merge-$(params.repo)'
+      scope: namespace
+      mode: exclusive
+```
+
+* `scope: namespace` + `mode: exclusive` → 同一命名空间同一仓库同时只有 1 个 `merge` 在跑
+  （全局配额 1），跨节点同样互斥；
+* 被锁挡住的 `merge` 任务平台回 `pending / waiting_for_slot`，按 `LockUnavailableBackoffSec=15s`
+  一档退避、不计 attempt——**pending 队列就是缓冲区**：刚通过 review 的 PR 立刻 emit 出
+  merge 排队，前一个合完下一个自动被派发；
+* `merge` 入口先读 `gh pr view`：已 `MERGED` / `CLOSED` 幂等退出 0；`OPEN` 时先同步基线
+  （`gh pr update-branch` → 失败走本地 `git merge` → 冲突交 agent 解），再等门禁绿
+  （`gh pr checks`）→ `gh pr merge --squash --delete-branch`；
+* 门禁红 / 冲突解不了 → 带 findings emit `fix`（`round` 与 `roundLimit` 语义沿用 record），
+  轮数用尽或非冲突同步失败 → emit `record(escalate)` 交回人；`merge` 自身失败/超时经
+  `onFailure` 落 `record(interrupted)`，仍不脱链。
 
 防重复投递只有一条防线，在 `issue-fix-hook` 源的 target 上，**不要删**：
 
@@ -284,8 +312,8 @@ resume:
 ## 已知边界
 
 1. **`timeoutSec` 是整任务上限**：triage 1800s；`implement-*` / `fix` 默认 7200s（可由
-   `values.implementTimeoutSec` / `values.fixTimeoutSec` 调整，范围 1..86400）；review 5400s；
-   record 5400s。同链其它：`release-fix` 7200s、`nightly-check` 5400s、`nightly-fix` 3600s
+   `values.implementTimeoutSec` / `values.fixTimeoutSec` 调整，范围 1..86400）；merge 默认 7200s
+   （可由 `values.mergeTimeoutSec` 调整，范围 1..86400）；review 5400s；record 5400s。同链其它：`release-fix` 7200s、`nightly-check` 5400s、`nightly-fix` 3600s
    （本次不动）。`implement-*` / `fix` 另有 `idleTimeoutSec: 1800`（无进展判 `no_progress`），
    `review` 是 900；`timeoutSec: 0` 的平台语义是「不设本地超时」，平台硬上限 86400。
    这套数字是 2026-12-14 本批 8 次实测（#1237 / #1238）定的：implement 成功 12–53 min
