@@ -31,6 +31,7 @@ POST /v1/hooks/<token>  {"payload":{"issue":649}}
 **已有覆盖 PR 时不重开工**，按那条 PR 的 `pr-ready` 三态收尾（#1213）：
 
 * 已红 → 带 findings 重入 `fix`（第 1 轮）
+* 与基线冲突（`mergeable=CONFLICTING` 或 `mergeStateStatus=DIRTY`）→ 带冲突 findings 重入 `fix`（第 1 轮）
 * 已绿且未合并 → 直接 `gh pr merge --squash`，再按 `record(covered)` 收尾（门禁绿了却没人回来合，
   PR 会一直开着——重跑把 CI 跑绿之后没有任何一跳会回来看它）
 * 仍 pending → `record(covered)` 交回人，不碰 PR；已合并则直接收尾，不再合一次（否则变成重投环）

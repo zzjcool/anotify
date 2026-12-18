@@ -291,6 +291,54 @@ spec:
           elif [ "$covered_state" = "CLOSED" ]; then
             fail_record "覆盖 PR $covered_pr 已关闭且未合并：这条覆盖不再成立，交回人"
           else
+            _merge_ok=0
+            _merge_try=0
+            mergeable=""
+            merge_state=""
+            while :; do
+              pr_merge=$(gh pr view "$covered_num" --repo "$repo" --json mergeable,mergeStateStatus 2>/dev/null) || pr_merge=""
+              mergeable=""
+              merge_state=""
+              if [ -n "$pr_merge" ]; then
+                mergeable=$(printf '%s' "$pr_merge" | jq -r 'if type == "object" then (.mergeable // "") else "" end' 2>/dev/null || true)
+                merge_state=$(printf '%s' "$pr_merge" | jq -r 'if type == "object" then (.mergeStateStatus // "") else "" end' 2>/dev/null || true)
+              fi
+              if [ "$mergeable" = "CONFLICTING" ] || [ "$merge_state" = "DIRTY" ]; then
+                _merge_ok=0
+                break
+              fi
+              _merge_ok=1
+              case "$mergeable" in MERGEABLE) ;; *) _merge_ok=0 ;; esac
+              case "$merge_state" in CLEAN|BLOCKED|UNSTABLE|BEHIND|DRAFT|HAS_HOOKS) ;; *) _merge_ok=0 ;; esac
+              if [ "$_merge_ok" = 1 ]; then break; fi
+              _merge_try=$((_merge_try + 1))
+              if [ "$_merge_try" -ge 3 ]; then break; fi
+              sleep $((_merge_try * 2))
+            done
+            if [ "$mergeable" = "CONFLICTING" ] || [ "$merge_state" = "DIRTY" ]; then
+              covered_branch=$(gh pr view "$covered_num" --repo "$repo" --json headRefName --jq '.headRefName' 2>/dev/null || true)
+              if [ -z "$covered_branch" ]; then
+                fail_record "覆盖 PR 与基线冲突但读不到它的 head 分支：不猜分支名"
+              fi
+              covered_findings="覆盖 PR 与 origin/$BASE_BRANCH 合并冲突（mergeable=${mergeable:-未知}，mergeStateStatus=${merge_state:-未知}）：需要 rebase/merge 解冲突后推上去"
+              covered_area=$(jq -r '.area // ""' "$verdict")
+              covered_areas=$(jq -r '.areas // ""' "$verdict")
+              covered_scope=$(jq -r '.scope // ""' "$verdict")
+              covered_shared=$(jq -r '.touchesShared // false' "$verdict")
+              case "$covered_shared" in true) covered_shared=true ;; *) covered_shared=false ;; esac
+              echo "覆盖 PR 与基线冲突（mergeable=$mergeable mergeStateStatus=$merge_state），重入修复（第 1 轮）：$covered_pr"
+              jq -n --arg repo "$repo" --argjson issue "$issue" --arg pr "$covered_pr" \
+                --arg branch "$covered_branch" --arg area "$covered_area" --arg areas "$covered_areas" \
+                --arg scope "$covered_scope" --argjson touchesShared "$covered_shared" \
+                --argjson round 1 --arg findings "$covered_findings" \
+                '{repo: $repo, issue: $issue, pr: $pr, branch: $branch, area: $area, areas: $areas, scope: $scope, touchesShared: $touchesShared, round: $round, findings: $findings}' \
+                > "$art_dir/emit.json"
+              anode emit '{{values.project}}-fix' --id triage-conflict-fix --data-file "$art_dir/emit.json"
+              exit 0
+            fi
+            if [ "$_merge_ok" != 1 ]; then
+              fail_record "读不到覆盖 PR $covered_pr 的合并状态（mergeable=${mergeable:-未知}，mergeStateStatus=${merge_state:-未知}）：不猜它是否与基线冲突"
+            fi
             covered_ready=$(printf '%s' "$covered_checks" \
               | jq -r '[.[]? | select(.name // "" | startswith("pr-ready"))] | if length > 0 and (map(select(.state != "SUCCESS")) | length) == 0 then 1 else 0 end' 2>/dev/null || echo 0)
             if [ "$covered_ready" = 1 ]; then
