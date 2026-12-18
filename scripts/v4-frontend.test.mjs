@@ -14270,6 +14270,170 @@ test('#1277 source pages: kind-scoped config, localized health badges, version t
 });
 
 
+test('#1382 source detail renders target concurrency/match/outcomes and remaining poll/webhook config with field hints', async () => {
+  const zh = () => Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const secOf = (page, sec) => b2Find(page.get('src-detail-body'), n => n.getAttribute && n.getAttribute('data-sec') === sec)[0];
+  const assertHint = (root, label, pattern) => {
+    const trigger = b2Find(root, n => n.getAttribute && n.getAttribute('data-hint') === label)[0];
+    assert.ok(trigger, 'missing hint trigger for ' + label);
+    assert.equal(trigger.tagName, 'BUTTON', label + ' hint must be keyboard focusable');
+    assert.ok(trigger.getAttribute('aria-label'), label + ' hint needs aria-label');
+    const tipId = trigger.getAttribute('aria-describedby');
+    assert.ok(tipId, label + ' hint needs aria-describedby');
+    const tip = b2Find(root, n => n.getAttribute && n.getAttribute('role') === 'tooltip' && n.getAttribute('id') === tipId)[0];
+    assert.ok(tip, label + ' tooltip must exist');
+    assert.match(b2Text(tip), pattern);
+  };
+
+  const poll = await b2Page('source-detail', '?namespace=default&name=poll-feed', ({ sandbox, Mock }) => {
+    sandbox.AnotifyI18n = zh();
+    Mock.state.sources.push({
+      ns: 'default', name: 'poll-feed', displayName: '轮询源', kind: 'poll', enabled: true, rv: '40',
+      createdAt: '2026-01-01T00:00:00Z', installedFrom: null, lastFiredAt: '2026-02-03T03:00:00Z',
+      nextFireAt: '2026-02-03T04:05:06Z', lastPollAt: '2026-02-03T03:00:00Z', lastError: 'upstream 502',
+      consecutiveFailures: 2, skippedOverlaps: 3, cursor: 'W/"cursor-1"', unapplied: false,
+      config: {
+        url: 'https://api.example.com/feed',
+        headers: { Authorization: 'SHOULD-NOT-ECHO-42', Accept: 'application/json' },
+        secretRef: { name: 'gh-token', header: 'Authorization', prefix: 'Bearer ' },
+        secretAllowedHosts: ['api.example.com', 'api.github.com'],
+        schedule: { expr: '*/5 * * * *', tz: 'UTC' },
+        timeoutMs: 5000, maxItems: 20, allowInsecure: true,
+        envelope: {
+          items: '.', contentHash: true,
+          type: { header: 'x-custom-event', joinFrom: '$.action' },
+          deliveryId: { header: 'x-delivery' },
+          payload: { pointer: '$.data' },
+        },
+        payloadSchema: { type: 'object', properties: { repo: { type: 'string' } } },
+      },
+      targets: [
+        {
+          capability: 'router',
+          params: { input: '$(payload.repo)' },
+          concurrency: { key: 'issue-$(payload.issue)', policy: 'skip' },
+          match: {
+            types: ['issues.opened'],
+            all: [{ field: 'issue.labels.0.name', op: 'contains', value: 'bug', negate: false }],
+            any: [{ field: '_derived.links', op: '>', value: 2, negate: true }],
+          },
+          outcomes: {
+            close: [{ capability: 'notify', params: { message: 'closed $(decision.reason)' } }],
+            drop: [],
+          },
+        },
+        { capability: 'notify', params: {} },
+      ],
+    });
+  });
+  const pollBody = poll.get('src-detail-body');
+  const basic = secOf(poll, 'basic');
+  const basicText = b2Text(basic);
+  assert.match(basicText, /下次触发时间/);
+  assert.ok(b2Find(basic, n => n.tagName === 'TIME' && n.getAttribute('datetime') === '2026-02-03T04:05:06Z')[0], 'nextFireAt must render for all kinds');
+  const skippedPair = b2Find(basic, n => /\bsd-pair\b/.test(String(n.className || '')) && b2Text(n).includes('跳过重叠'))[0];
+  assert.ok(skippedPair, 'skippedOverlaps must render outside the poll block');
+  assert.match(b2Text(skippedPair), /3/);
+  assertHint(basic, '下次触发时间', /无排期/);
+  assertHint(basic, '跳过重叠', /上一轮未结束/);
+
+  const pollSec = secOf(poll, 'poll');
+  const pollText = b2Text(pollSec);
+  assert.match(pollText, /Authorization/);
+  assert.match(pollText, /Accept/);
+  assert.match(pollText, /值已脱敏/);
+  assert.equal(b2Text(pollBody).includes('SHOULD-NOT-ECHO-42'), false, 'poll headers must never echo values');
+  assert.match(pollText, /gh-token/);
+  assert.match(pollText, /secretRef\.header/);
+  assert.match(pollText, /Bearer/);
+  assert.match(pollText, /api\.github\.com/);
+  assert.match(pollText, /allowInsecure/);
+  assert.match(pollText, /contentHash/);
+  assert.match(pollText, /x-custom-event/);
+  assert.match(pollText, /\$\.action/);
+  assert.match(pollText, /x-delivery/);
+  assert.match(pollText, /\$\.data/);
+  assertHint(pollSec, '请求头（headers）', /不回显值/);
+  assertHint(pollSec, '注入请求头（secretRef.header）', /Authorization/);
+  assertHint(pollSec, '值前缀（secretRef.prefix）', /不回显凭据值/);
+  assertHint(pollSec, '凭据允许主机（secretAllowedHosts）', /allowedHosts/);
+  assertHint(pollSec, '允许明文 HTTP（allowInsecure）', /SSRF/);
+  assertHint(pollSec, '内容哈希去重（contentHash）', /sha256/);
+  assertHint(pollSec, '事件类型拼接（type.joinFrom）', /issues\.opened/);
+  assertHint(pollSec, '载荷取整（payload.whole）', /whole: true/);
+
+  assert.ok(secOf(poll, 'config'), 'config section must render');
+  const targets = secOf(poll, 'targets');
+  const targetsText = b2Text(targets);
+  assert.match(targetsText, /issue-\$\(payload\.issue\) · skip/);
+  assert.match(targetsText, /issues\.opened/);
+  assert.match(targetsText, /issue\.labels\.0\.name/);
+  assert.match(targetsText, /contains/);
+  assert.match(targetsText, /_derived\.links/);
+  assert.match(targetsText, /true/);
+  assert.match(targetsText, /close/);
+  assert.match(targetsText, /notify/);
+  assert.match(targetsText, /closed \$\(decision\.reason\)/);
+  assert.match(targetsText, /空动作（留痕不派发）/);
+  assertHint(targets, '并发键（concurrency.key）', /param_missing/);
+  assertHint(targets, '并发策略（concurrency.policy）', /cancel_in_progress/);
+  assertHint(targets, '比较符（op）', /RE2/);
+  assertHint(targets, '取反（negate）', /翻转整行结论/);
+  assertHint(targets, '结局表（outcomes）', /drop: \[\]/);
+  const placeholderTarget = b2Find(targets, n => /\bsd-target\b/.test(String(n.className || '')) && b2Text(n).includes('notify') && b2Text(n).includes('—'))[0];
+  assert.ok(placeholderTarget, 'targets without concurrency/match/outcomes must render explicit placeholders');
+
+  const hook = await b2Page('source-detail', '?namespace=default&name=deploy-hook', ({ sandbox, Mock }) => {
+    sandbox.AnotifyI18n = zh();
+    const row = Mock.state.sources.find(s => s.ns === 'default' && s.name === 'deploy-hook');
+    row.config.envelope = {
+      type: { header: 'x-custom-event', joinFrom: '$.action' },
+      deliveryId: { header: 'x-delivery' },
+      payload: { pointer: '$.data' },
+    };
+    row.config.signature = { scheme: 'anotify-sha256' };
+    row.targets = [{
+      capability: 'router',
+      concurrency: { key: 'repo-$(payload.repo)', policy: 'queue' },
+      match: { types: ['push'], all: [{ field: 'repository.name', op: '==', value: 'anotify' }] },
+      outcomes: { notify: [{ capability: 'fixer', params: { repo: '$(payload.repo)' } }] },
+    }];
+  });
+  const hookConfig = secOf(hook, 'config');
+  const hookConfigText = b2Text(hookConfig);
+  assert.match(hookConfigText, /anotify-sha256/);
+  assert.match(hookConfigText, /x-custom-event/);
+  assert.match(hookConfigText, /\$\.action/);
+  assert.match(hookConfigText, /x-delivery/);
+  assert.match(hookConfigText, /\$\.data/);
+  assertHint(hookConfig, '签名方案（signature.scheme）', /HMAC-SHA256/);
+  assertHint(hookConfig, '信封（envelope）', /body\.type/);
+  const hookTargets = secOf(hook, 'targets');
+  assert.match(b2Text(hookTargets), /repo-\$\(payload\.repo\) · queue/);
+  assert.match(b2Text(hookTargets), /repository\.name/);
+  assertHint(hookTargets, '并发策略（concurrency.policy）', /queue/);
+
+  const cron = await b2Page('source-detail', '?namespace=default&name=nightly', ({ sandbox, Mock }) => {
+    sandbox.AnotifyI18n = zh();
+    const row = Mock.state.sources.find(s => s.ns === 'default' && s.name === 'nightly');
+    row.nextFireAt = '2026-03-04T05:06:07Z';
+    row.skippedOverlaps = 4;
+  });
+  const cronBasic = secOf(cron, 'basic');
+  assert.ok(b2Find(cronBasic, n => n.tagName === 'TIME' && n.getAttribute('datetime') === '2026-03-04T05:06:07Z')[0], 'cron nextFireAt must render');
+  const cronSkipped = b2Find(cronBasic, n => /\bsd-pair\b/.test(String(n.className || '')) && b2Text(n).includes('跳过重叠'))[0];
+  assert.ok(cronSkipped && b2Text(cronSkipped).includes('4'), 'non-poll skippedOverlaps must render');
+
+  const newKeys = ['target_concurrency_policy_hint', 'target_match_op_hint', 'poll_headers_hint', 'poll_secret_allowed_hosts_hint', 'webhook_envelope_hint', 'next_fire_hint', 'skipped_overlaps_hint'];
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+    for (const key of newKeys) assert.ok((entries.get('source_detail.' + key)?.value || '').trim(), `${lang} missing source_detail.${key}`);
+  }
+});
+
 // R1b: deferred-write regressions（#436/#476：编辑器在 namespace.html，写入口 PUT …/yaml，「ABA」用 reload）。
 const NS_PAGE = ['namespace', '?name=default'];
 const nsReload = async run => { await run.get('namespace-reload').onclick(); await run.settle(); };

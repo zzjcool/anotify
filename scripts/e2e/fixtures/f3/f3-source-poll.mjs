@@ -8,11 +8,15 @@ const POLL_YAML = (sample) =>
 
 const pairs = async (page, sec) =>
   page.$$eval(sec + ' .sd-pair', (cells) =>
-    cells.map((cell) => ({
-      k: (cell.querySelector('.sd-k') || {}).textContent || '',
-      v: (cell.querySelector('.sd-v') || {}).textContent || '',
-      title: (cell.querySelector('.sd-v span') || { title: '' }).title || '',
-    })),
+    cells.map((cell) => {
+      const key = cell.querySelector('.sd-k');
+      const label = key && key.querySelector(':scope > span:not(.hint)');
+      return {
+        k: (label || key || {}).textContent || '',
+        v: (cell.querySelector('.sd-v') || {}).textContent || '',
+        title: (cell.querySelector('.sd-v span') || { title: '' }).title || '',
+      };
+    }),
   );
 
 const valueOf = (list, label) => {
@@ -93,7 +97,8 @@ export async function sourcePoll(d) {
   assert.equal(valueOf(config, '载荷'), '整个条目', 'payload 的 whole 维度说成人话');
   check('POLL-05 the envelope shows all four pointers (items / type / deliveryId / payload)');
 
-  const status = await pairs(page, sec);
+  const basicSec = '#src-detail-body [data-sec="basic"]';
+  const status = [...(await pairs(page, sec)), ...(await pairs(page, basicSec))];
   assert.equal(valueOf(status, '最近轮询'), '尚未轮询', '从未轮询过必须说「尚未轮询」，不是 —（实际 ' + JSON.stringify(status) + '）');
   assert.equal(valueOf(status, '连续失败'), '0');
   assert.equal(valueOf(status, '跳过重叠'), '0');
@@ -107,8 +112,12 @@ export async function sourcePoll(d) {
   const errText = await errFold.locator('div').evaluate((n) => n.textContent);
   assert.equal(String(errText).includes('没有失败记录'), true, '没有失败事实时如实说明，不编造原因，实际 ' + errText);
   const sectionText = await page.locator(sec).innerText();
-  for (const label of ['最近轮询', '下次触发时间', '连续失败', '跳过重叠', '游标', '最近错误']) {
+  for (const label of ['最近轮询', '游标', '最近错误']) {
     assert.ok(sectionText.includes(label), '拉取区块缺状态字段：' + label + '（实际 ' + sectionText + '）');
+  }
+  const basicText = await page.locator(basicSec).innerText();
+  for (const label of ['下次触发时间', '连续失败', '跳过重叠']) {
+    assert.ok(basicText.includes(label), '基本信息区块缺状态字段：' + label + '（实际 ' + basicText + '）');
   }
   await shot('source-detail-poll');
   check('POLL-06 all five poll status facts render; a never-polled source says 尚未轮询 instead of —');
@@ -150,7 +159,7 @@ export async function sourcePoll(d) {
   }, [SOURCE, LONG_CURSOR, LONG_ERROR]);
   await goto('source-detail', 'namespace=default&name=' + SOURCE, 'zh-CN');
   await visible(sec);
-  const polled = await pairs(page, sec);
+  const polled = [...(await pairs(page, sec)), ...(await pairs(page, basicSec))];
   const cursorCell = polled.find((cell) => cell.k.trim() === '游标');
   assert.ok(cursorCell, '有游标时游标那一行必须在，实际 ' + JSON.stringify(polled));
   assert.equal(cursorCell.v.endsWith('…'), true, '长游标必须截断显示，实际 ' + cursorCell.v);
