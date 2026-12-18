@@ -15,7 +15,7 @@ common:
   truncated: Solo se muestran las primeras {n}; el total es mayor
   aux_failed: 'No se pudo cargar ({reason})'
   save_failed_fields: 'No se pudo guardar: hay que corregir {n} campos'
-  preview_failed_fields: 'La prueba falló: hay que corregir {n} campos'
+  preview_failed_fields: 'La simulación falló: hay que corregir {n} campos'
   save_failed_raw: 'JSON original'
   save_failed_copy: 'Copiar'
   unknown: 'Desconocido'
@@ -1713,14 +1713,14 @@ nodes:
     version_unknown: Desconocida (agent antiguo)
     stale_hint: Hay una versión nueva
     latest: Actualizado
-    btn: Actualizar
-    sending: Actualizando…
-    confirm: '¿Actualizar el agent de {name}? Se reemplaza el binario del nodo y se reinicia el agent; las tareas en curso terminan primero (grace 20 s).'
-    sent: 'Actualización iniciada: se aplica cuando el nodo se reinicie (actualiza más tarde para ver la versión nueva)'
-    failed: 'Error al actualizar: '
-    ack_failed: 'La actualización en el nodo falló: '
+    btn: Actualizar programa del nodo
+    sending: Actualizando programa del nodo…
+    confirm: '¿Actualizar el programa del nodo en {name}? Se reemplaza el binario del nodo y se reinicia el agent; las tareas en curso terminan primero (grace 20 s).'
+    sent: 'Actualización del programa del nodo iniciada: se aplica cuando el nodo se reinicie (actualiza más tarde para ver la versión nueva)'
+    failed: 'Error al actualizar el programa del nodo: '
+    ack_failed: 'La actualización del programa del nodo falló: '
     ack_stale: 'El nodo no ha respondido (puede haberse desconectado)'
-    no_binary_hint: 'El hub no incluye el binario del agent (ANOTIFY_AGENT_BIN), así que la auto-actualización no está disponible: ejecuta anotify-agent upgrade en el nodo o vuelve a correr el script de instalación'
+    no_binary_hint: 'El hub no incluye el programa del nodo (ANOTIFY_AGENT_BIN), así que la actualización remota no está disponible: ejecuta anotify-agent upgrade en el nodo o vuelve a correr el script de instalación'
     err:
       need_root: 'Se necesita root: en el nodo ejecuta sudo anotify-agent upgrade'
       bad_sha: 'El binario del hub puede haber sido alterado: rechazado'
@@ -1955,35 +1955,36 @@ nodes:
     not_draining: "Este nodo ya no está drenando."
     drained_by: "por {actor}"
     drained_at: "drenado {time}"
-    upgrade: "Solicitar actualización"
-    upgrade_title: "¿Actualizar {name}?"
-    upgrade_confirm: "El nodo descarga la versión que trae el hub y se reinicia solo. Durante el reinicio (normalmente menos de 10 segundos) no acepta tareas nuevas; las tareas en curso no se ven afectadas."
+    upgrade: "Actualizar programa del nodo"
+    upgrade_title: "¿Actualizar el programa del nodo en {name}?"
+    upgrade_confirm: "El nodo descarga el programa del nodo que trae el hub y reinicia el agent; las tareas en curso terminan primero y durante el reinicio (normalmente menos de 10 segundos) no acepta tareas nuevas."
     upgrade_latest: "Ya está al día"
-    latest_hint: "Este nodo ya ejecuta la última versión {version}."
-    upgrade_offline_hint: "{name} está fuera de línea. Podrás actualizarlo cuando se reconecte."
-    upgrade_up_to_date: "Ya está en la última versión {version}."
-    upgrade_sent: "Se pidió a {name} actualizar a {version}; se reiniciará solo."
-    upgrade_no_binary: "Este hub no incluye el binario del nodo, así que la actualización remota no está disponible."
-    upgrade_failed: "La actualización no se completó; el nodo sigue con la versión anterior ({error})."
-    upgrading: "Actualizando…"
-    upgrade_timeout: "La actualización no terminó en 2 minutos: el nodo puede seguir descargando o haber fallado. Puedes reintentar."
-    upgrade_timeline: "Progreso de la actualización"
+    upgrade_available: "Actualización disponible: v{version}"
+    latest_hint: "El programa del nodo ya ejecuta la última versión {version}."
+    upgrade_offline_hint: "{name} está fuera de línea. Podrás actualizar el programa del nodo cuando se reconecte."
+    upgrade_up_to_date: "El programa del nodo ya está en la última versión {version}."
+    upgrade_sent: "Se pidió a {name} actualizar el programa del nodo a {version}; se reiniciará solo."
+    upgrade_no_binary: "Este hub no incluye el programa del nodo, así que la actualización remota no está disponible."
+    upgrade_failed: "La actualización del programa del nodo no se completó; el nodo sigue con la versión anterior ({error})."
+    upgrading: "Actualizando programa del nodo…"
+    upgrade_timeout: "La actualización del programa del nodo no terminó en 2 minutos: el nodo puede seguir descargando o haber fallado. Puedes reintentar."
+    upgrade_timeline: "Progreso de la actualización del programa del nodo"
     upgrade_phase_downloaded: "Descargado"
     upgrade_phase_verified: "Verificado"
     upgrade_phase_drained: "Dejó de aceptar tareas"
     upgrade_phase_replaced: "Binario reemplazado"
     upgrade_phase_restarting: "Reiniciando"
     upgrade_phase_reconnected: "Reconectado con la versión nueva"
-    upgrade_status_sent: "Actualización en curso"
-    upgrade_status_ok: "Actualización completada"
-    upgrade_status_failed: "Actualización fallida"
+    upgrade_status_sent: "Actualizando programa del nodo"
+    upgrade_status_ok: "Programa del nodo actualizado"
+    upgrade_status_failed: "Actualización del programa del nodo fallida"
     upgrade_status_stuck: "Requiere reinicio manual"
     upgrade_failed_reason: "Se detuvo en {phase}: {reason}"
     upgrade_failed_only_reason: "Motivo: {reason}"
     upgrade_stuck_hint: "El binario se reemplazó pero el proceso no se reinició con la versión nueva. Reinicia anode en el nodo (systemctl restart anode o vuelve a lanzar el proceso)."
     upgrade_from_to: "{from} → {to}"
     upgrade_supervisor_none: "Sin gestor de procesos"
-    upgrade_supervisor_none_hint: "Este nodo no tiene gestor de procesos (contenedor o proceso suelto): la actualización depende del auto-reinicio y, si falla, requiere un reinicio manual."
+    upgrade_supervisor_none_hint: "Este nodo no tiene gestor de procesos (contenedor o proceso suelto): la actualización del programa del nodo depende del auto-reinicio y, si falla, requiere un reinicio manual."
     failed_unknown: "Vuelve a intentarlo; si sigue fallando, envía los detalles al administrador."
     retry: "Reintentar"
     rotate_failed: "No se completó la rotación: {error}"
@@ -2035,14 +2036,17 @@ sources:
     display: "Nombre visible (opcional)"
     kind: 'Tipo de fuente'
     immutable: "El nombre y tipo no se pueden cambiar; elimina y vuelve a crear."
-    kept_config: 'También hay {keys}. Se gestionan en YAML y se conservan tal cual al guardar.'
-    kept_target: 'Esta fila también tiene {keys}. Se gestionan en YAML y se conservan tal cual al guardar.'
+    kept_config: 'También hay {keys}. No se editan en este formulario y se conservan tal cual al guardar.'
+    kept_target: 'Esta fila también tiene {keys}. No se editan en este formulario y se conservan tal cual al guardar.'
     expr: "Expresión cron (cinco campos)"
     tz: "Zona IANA (por defecto Local)"
     token: "Nuevo token (solo escritura)"
     secret: "Nuevo secret HMAC (solo escritura)"
     sample: 'Ejemplo de referencia (no se despacha)'
     blank_credentials: 'Si dejas token/secret en blanco al editar no se cambia nada y las credenciales se conservan; la página solo muestra la URL del hook y si hay firma.'
+    new_credentials_github: 'Origen nuevo: si dejas token vacío se genera solo; un webhook de GitHub exige un secreto (el mismo que pongas en GitHub).'
+    new_credentials_custom: 'Origen nuevo: si dejas token vacío se genera solo; el secreto es opcional (si se define, se verifica la cabecera de firma).'
+    token_new_hint: 'Déjalo vacío para generarlo; después solo se muestra la URL del hook y el token no se vuelve a mostrar.'
     hmac: "El POST externo usa {type?, id?, payload?}. Con secret, firma los bytes originales con HMAC-SHA256 y X-Anotify-Signature: sha256=<hex>. Firma ausente o inválida: 401 sin eventos."
     payload: 'Payload estático (objeto JSON)'
     schema: 'Contrato del payload (opcional)'
@@ -2060,24 +2064,25 @@ sources:
     override: "Sobrescribir carga (objeto JSON, opcional)"
     omitted: "Vacío omite payload. Cron/manual usan la carga configurada con sobrescritura superficial. Webhook usa {}; sample solo orienta."
     suggestions: "Campos sugeridos (clic para copiar referencia)"
-    suggest_dry: "De la carga de vista previa"
+    suggest_dry: "De la entrada de esta simulación"
     suggest_event: "Del evento real más reciente"
     suggest_sample: 'Tomado del payload de ejemplo (solo sugerencia)'
     suggest_schema: 'Tomado de los campos del contrato'
     suggest_payload: 'Tomado del payload estático'
-    preview: "Resultado de vista previa (sin persistencia)"
-    receipt: "Recibo de aceptación"
+    preview: "Resultado de la simulación (sin escrituras)"
+    receipt: "Recibo de aceptación (evento escrito)"
     accepted: "Evento aceptado; no significa que las tareas hayan tenido éxito."
     duplicate: 'Clave de deduplicación repetida: se devuelven el evento y el trace originales, no se redistribuye y no se garantiza el éxito de la tarea.'
     dedup: 'La clave de deduplicación se conserva 30 días por defecto: la misma clave del mismo origen solo significa aceptado, no que el trabajo posterior haya ido bien. Si cambias el contenido o quieres reejecutar, usa una clave nueva. Pasado el plazo la misma clave se acepta otra vez; no se puede reproducir.'
     no_target: "Sin destinos es válido: evento/trace y poda no_target, sin tareas."
     event_id: "ID del evento"
     fire: "Ejecutar ahora"
-    saved_dry: "Vista previa de fuente guardada"
+    fire_submit: "Ejecutar ahora (escribe evento y despacha)"
+    saved_dry: "Simular (sin escrituras)"
     more: "Más acciones"
-    saved_dry_hint: "Solo vista previa, sin evento; «Ejecutar ahora» crea el evento y despacha"
+    saved_dry_hint: "«Simular» solo resuelve destinos y parámetros: no escribe eventos ni despacha tareas; «Ejecutar ahora» escribe un evento y despacha tareas."
     yaml: "YAML original"
-    yaml_hint: 'Reconstruido desde la definición guardada; las credenciales son de solo escritura; incluye el config saneado'
+    yaml_hint: 'Solo lectura: reconstruido desde la definición guardada; las credenciales son de solo escritura; incluye el config saneado'
     yaml_loading: "Generando YAML…"
     yaml_error: "No se pudo cargar el YAML original"
     yaml_create:
@@ -2114,13 +2119,17 @@ sources:
     poll_secret_set: 'Solo escritura: si lo dejas vacío se mantiene el valor guardado y un campo vacío nunca lo sobrescribe'
     poll_cred_pair: 'Rellena el nombre de la credencial y la cabecera, o deja ambos vacíos'
     poll_env_whole: 'Usar el elemento completo como carga útil'
-    draft_dry: "Vista previa de borrador (sin guardar)"
+    draft_dry: "Simular borrador (sin escrituras)"
+    draft_label: "Borrador (sin guardar)"
     sender: "Remitente"
     sender_hint: "Cómo envía el sistema externo y cómo lo lee este lado"
-    sender_github: "GitHub"
-    sender_envelope: "Sobre de Anotify (scripts, curl)"
-    sender_custom: "Otro (avanzado: conservar el sobre actual)"
-    sender_custom_hint: "Conserva el envelope / signature existente de este origen; para cambiarlo usa el YAML original."
+    sender_github: "Webhook de GitHub"
+    sender_envelope: "Solicitud HTTP personalizada (scripts, curl)"
+    sender_custom_hint: "Acepta solicitudes JSON con el sobre de Anotify; firma HMAC opcional."
+    advanced_title: "Avanzado: sobre y firma (JSON)"
+    advanced_hint: "Este origen ya tiene un sobre / firma personalizados. Puedes editarlos aquí; si los guardas vacíos vuelve al sobre predeterminado de Anotify."
+    advanced_envelope: "envelope (objeto JSON)"
+    advanced_signature: "signature (objeto JSON)"
     gh_events: "Procesar solo estos eventos"
     gh_events_hint: "Se escribe en match.types de cada destino; los demás eventos se guardan pero no se despachan."
     gh_ev_opened: "PR abierta (opened)"

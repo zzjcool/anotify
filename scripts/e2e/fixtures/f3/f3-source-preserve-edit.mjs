@@ -101,7 +101,7 @@ export async function sourcePreserveEdit(d) { /* #568：只改显示名保存时
   await visible('#f-kept:not(.hidden)');
   const keptConfig = (await page.locator('#f-kept').innerText()).trim();
   for (const key of ['envelope', 'signature', 'payload']) assert.ok(keptConfig.includes(key), 'config 提示必须点名被保留的键 ' + key + '，实际 ' + JSON.stringify(keptConfig));
-  assert.ok(keptConfig.includes('YAML'), 'config 提示必须说明这些键在 YAML 里编辑，实际 ' + JSON.stringify(keptConfig));
+  assert.ok(!keptConfig.includes('YAML'), 'config 提示不得把只读 YAML 说成编辑出口，实际 ' + JSON.stringify(keptConfig));
   const keptTarget = (await page.locator('#f-targets .source-target .field-hint').first().innerText()).trim();
   assert.ok(keptTarget.includes('match'), '目标行必须说明这一行还有 match 条件，实际 ' + JSON.stringify(keptTarget));
   check('PRESERVE-03 the editor names the keys it does not own (config: envelope / signature / payload, target row: match) instead of silently dropping them');
