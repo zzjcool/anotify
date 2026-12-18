@@ -166,6 +166,7 @@ let AUDIT_SEQ = 0;
 let REF_SEQ = 0;
 let REF = { seq: 0, status: "idle", rows: [], err: null, name: "", ns: "", targets: [] };
 const SECRET_HISTORY = { seq: 0 };
+let HINT_SEQ = 0;
 
 /* ============================ 小工具 ============================ */
 function isObj(v) {
@@ -175,6 +176,40 @@ function txt(tag, cls, text) {
   const n = el(tag, cls ? { class: cls } : null);
   n.textContent = text == null ? "" : String(text);
   return n;
+}
+function hintIcon(label, hint) {
+  const wrap = el("span", { class: "hint" });
+  const tipId = "src-hint-" + (++HINT_SEQ);
+  const btn = el("button", { type: "button", class: "hint-trigger" });
+  btn.setAttribute("aria-label", t("caps.hint.icon", { field: label }, "查看 {field} 的说明"));
+  btn.setAttribute("aria-describedby", tipId);
+  btn.setAttribute("data-hint", label == null ? "" : String(label));
+  const glyph = el("span");
+  glyph.setAttribute("aria-hidden", "true");
+  glyph.textContent = "i";
+  btn.append(glyph);
+  const tip = el("span", { class: "hint-bubble", role: "tooltip", id: tipId });
+  tip.textContent = hint == null ? "" : String(hint);
+  wrap.append(btn, tip);
+  return wrap;
+}
+function kLabel(label, hint) {
+  const dt = el("dt", { class: "sd-k" });
+  dt.append(txt("span", null, label));
+  if (hint) dt.append(hintIcon(label, hint));
+  return dt;
+}
+function kLabelHints(label, hints) {
+  const dt = el("dt", { class: "sd-k" });
+  dt.append(txt("span", null, label));
+  for (const item of hints) if (item && item.hint) dt.append(hintIcon(item.label, item.hint));
+  return dt;
+}
+function kLabelPrefixed(prefix, label, hint) {
+  const dt = el("dt", { class: "sd-k" });
+  dt.append(txt("span", null, prefix + label));
+  if (hint) dt.append(hintIcon(label, hint));
+  return dt;
 }
 const fmtNode = (value) => A.fmt.time(value, { mode: "absolute" }); // 能收节点的容器（带 datetime/title）
 const fmtText = (value) => A.fmt.text(value, "absolute");
@@ -328,7 +363,7 @@ function pair(label, value, opts) {
   if (value && value.nodeType) dd.append(value);
   else if (o.plain) dd.textContent = String(text);
   else dd.append(rawText(text));
-  cell.append(txt("dt", "sd-k", label), dd);
+  cell.append(label && label.nodeType ? label : txt("dt", "sd-k", label), dd);
   return cell;
 }
 function badge(text, cls) {
@@ -354,10 +389,18 @@ function warningsSection(warnings) {
   sec.append(warningList(warnings));
   return sec;
 }
-function secretRefName(res) { // 凭据引用只显示名字与引用者（值只写不读）；名字取自原始资源 —— model 的 config 白名单剪掉了 secretRef
-  const cfg = isObj(res) && isObj(res.spec) ? res.spec.config : null;
-  const ref = isObj(cfg) ? cfg.secretRef : null;
-  return isObj(ref) && typeof ref.name === "string" ? ref.name.trim() : "";
+function rawConfig(res) {
+  return isObj(res) && isObj(res.spec) && isObj(res.spec.config) ? res.spec.config : {};
+}
+function secretRefInfo(res) {
+  const ref = rawConfig(res).secretRef;
+  if (!isObj(ref)) return null;
+  const info = {
+    name: typeof ref.name === "string" ? ref.name.trim() : "",
+    header: typeof ref.header === "string" ? ref.header.trim() : "",
+    prefix: typeof ref.prefix === "string" ? ref.prefix : "",
+  };
+  return info.name || info.header || info.prefix ? info : null;
 }
 async function paintUsedBy(dd, name) {
   const paint = (node, muted) => {
@@ -377,9 +420,16 @@ async function paintUsedBy(dd, name) {
     paint(txt("span", null, text), true);
   }
 }
-function secretFacts(name) {
+function secretFacts(info) {
+  const ref = info || { name: "", header: "", prefix: "" };
+  const name = ref.name;
   const kv = el("dl", { class: "sd-kv" });
-  kv.append(pair(t("source_detail.secret_name", "凭据名"), name, { mono: true }));
+  kv.append(
+    pair(kLabel(t("source_detail.secret_name", "凭据名"), t("source_detail.poll_secret_name_hint", "引用的命名空间凭据名；凭据值只写不读，永不回显。")), name || null, { mono: true, muted: !name }),
+    pair(kLabel(t("source_detail.poll_secret_header", "注入请求头（secretRef.header）"), t("source_detail.poll_secret_header_hint", "轮询时把凭据值写入这个请求头（如 Authorization）。")), ref.header || null, { mono: true, muted: !ref.header }),
+    pair(kLabel(t("source_detail.poll_secret_prefix", "值前缀（secretRef.prefix）"), t("source_detail.poll_secret_prefix_hint", "拼在凭据值前一起注入请求头（如 Bearer ）；只展示前缀本身，不回显凭据值。")), ref.prefix || null, { mono: true, muted: !ref.prefix }),
+  );
+  if (!name) return kv;
   const cell = el("div", { class: "sd-pair" });
   const dd = el("dd", { class: "sd-v sd-copyline" });
   const usedBy = el("span", { class: "sd-v" });
@@ -389,6 +439,32 @@ function secretFacts(name) {
   cell.append(txt("dt", "sd-k", t("source_detail.secret_used_by", "引用者")), dd);
   kv.append(cell);
   void paintUsedBy(usedBy, name);
+  return kv;
+}
+function envelopeKv(env, poll) {
+  const e = isObj(env) ? env : {};
+  const pick = (v) => (isObj(v) ? v : {});
+  const type = pick(e.type);
+  const delivery = pick(e.deliveryId);
+  const payload = pick(e.payload);
+  const text = (v) => (v == null || v === "" ? "—" : String(v));
+  const kv = el("dl", { class: "sd-kv" });
+  if (poll) {
+    kv.append(
+      pair(kLabel(t("source_detail.poll_env_items", "条目数组"), t("source_detail.poll_env_items_hint", "在响应里定位事件数组（. 表示顶层数组）；空或非数组会使该轮轮询失败。")), e.items || t("source_detail.poll_env_default_items", "整份响应"), { muted: !e.items, plain: !e.items }),
+      pair(kLabel(t("source_detail.poll_env_content_hash", "内容哈希去重（contentHash）"), t("source_detail.poll_env_content_hash_hint", "poll 专属去重退路：开启后去重键取不到时用条目内容 sha256 前 16 字节当去重指纹；同页相同内容会合并，去重窗口为 events 保留期，默认关闭。")), String(e.contentHash === true), { mono: true, muted: e.contentHash !== true }),
+    );
+  }
+  kv.append(
+    pair(kLabel(t("source_detail.poll_env_type_header", "事件类型头（type.header）"), t("source_detail.poll_env_type_header_hint", "从请求头取事件类型（如 x-github-event）。")), text(type.header), { mono: true, muted: !type.header }),
+    pair(kLabel(t("source_detail.poll_env_type", "事件类型"), t("source_detail.poll_env_type_hint", "事件类型来源：header 或 pointer 二选一；缺省回落到源名。")), type.pointer || (poll ? t("source_detail.poll_env_default_type", "源名") : "—"), { muted: !type.pointer, plain: !type.pointer }),
+    pair(kLabel(t("source_detail.poll_env_type_join", "事件类型拼接（type.joinFrom）"), t("source_detail.poll_env_type_join_hint", "在头值后拼接载荷里的字段（如 $.action 拼成 issues.opened）。")), text(type.joinFrom), { mono: true, muted: !type.joinFrom }),
+    pair(kLabel(t("source_detail.poll_env_delivery_header", "去重键头（header）"), t("source_detail.poll_env_delivery_header_hint", "从请求头取去重键（如 x-github-delivery）。")), text(delivery.header), { mono: true, muted: !delivery.header }),
+    pair(kLabel(t("source_detail.poll_env_delivery", "去重键"), t("source_detail.poll_env_delivery_hint", "去重键来源：header 或 pointer 二选一；缺省不去重。")), delivery.pointer || (poll ? t("source_detail.poll_env_default_delivery", "不去重") : "—"), { muted: !delivery.pointer, plain: !delivery.pointer }),
+    pair(kLabel(t("source_detail.poll_env_delivery_join", "去重键拼接（joinFrom）"), t("source_detail.poll_env_delivery_join_hint", "在去重键后拼接载荷字段；只有 type 支持 joinFrom。")), text(delivery.joinFrom), { mono: true, muted: !delivery.joinFrom }),
+    pair(kLabel(t("source_detail.poll_env_payload_whole", "载荷取整（payload.whole）"), t("source_detail.poll_env_payload_whole_hint", "whole: true 时取整个投递体或条目作为载荷。")), String(payload.whole === true), { mono: true, muted: payload.whole !== true }),
+    pair(kLabel(t("source_detail.poll_env_payload", "载荷"), t("source_detail.poll_env_payload_hint", "载荷来源：whole: true 取整个投递体/条目，或 pointer 取字段路径；缺省取整个条目。")), payload.pointer || (poll ? t("source_detail.poll_env_default_payload", "整个条目") : "—"), { muted: !payload.pointer, plain: !payload.pointer }),
+  );
   return kv;
 }
 async function nsAudit(plural, name, limit) {
@@ -465,8 +541,9 @@ function openSecretHistory(name) {
   A.openModal(dlg);
   void loadSecretHistory(seq, name);
 }
-function pollSection(m, secretName) { // 拉取区块：只对 kind: poll 出现（其它 kind 没有这些事实，摆一排空行只会教人误读）
+function pollSection(m, res) {
   const cfg = m.config || {};
+  const rawCfg = rawConfig(res);
   const sec = section(t("sources.kind.poll", "拉取"), "poll");
   const urlValue = el("span", { class: "sd-copyline" });
   const urlText = el("span", { class: "sd-wrap mono" });
@@ -480,32 +557,28 @@ function pollSection(m, secretName) { // 拉取区块：只对 kind: poll 出现
   const sched = cfg.schedule || {};
   sec.append(txt("div", "sd-sub-title", t("source_detail.poll_config", "拉取配置")));
   const ckv = el("dl", { class: "sd-kv" });
+  const headerNames = isObj(rawCfg.headers) ? Object.keys(rawCfg.headers) : [];
+  const headerValue = el("span", { class: "sd-wrap" });
+  if (headerNames.length) {
+    headerValue.append(rawText(headerNames.join(" · ")));
+    headerValue.append(txt("span", null, " · " + t("source_detail.poll_headers_masked", "值已脱敏（不回显）")));
+  } else {
+    headerValue.textContent = "—";
+  }
   ckv.append(
     pair(t("source_detail.poll_url", "URL"), urlValue, { muted: !cfg.url }),
     pair(t("source_detail.poll_schedule", "排期"), [sched.expr, sched.tz].filter(Boolean).join(" · "), { muted: !sched.expr }),
     pair(t("source_detail.poll_timeout", "单次超时"), cfg.timeoutMs == null ? null : cfg.timeoutMs + " ms", { muted: cfg.timeoutMs == null }),
     pair(t("source_detail.poll_max_items", "单轮条目上限"), cfg.maxItems == null ? null : String(cfg.maxItems), { muted: cfg.maxItems == null }),
+    pair(kLabel(t("source_detail.poll_headers", "请求头（headers）"), t("source_detail.poll_headers_hint", "自定义请求头，最多 20 项；响应的值可能夹带凭据，页面只展示头名并脱敏，不回显值。")), headerValue, { muted: !headerNames.length }),
+    pair(kLabel(t("source_detail.poll_secret_allowed_hosts", "凭据允许主机（secretAllowedHosts）"), t("source_detail.poll_secret_allowed_hosts_hint", "收窄凭据可发往的主机：最终放行 = 凭据自身 allowedHosts ∩ 本列表，任一为空即不发；最多 20 项，写入期归一小写并去重排序。")), listText(rawCfg.secretAllowedHosts, " · ") || "—", { muted: !listText(rawCfg.secretAllowedHosts, " · ") }),
+    pair(kLabel(t("source_detail.poll_allow_insecure", "允许明文 HTTP（allowInsecure）"), t("source_detail.poll_allow_insecure_hint", "只放宽 http:// 测试目标（host 仍限 localhost / *.test / 回环），不放宽私网 SSRF 判据；默认 false。")), String(rawCfg.allowInsecure === true), { mono: true, muted: rawCfg.allowInsecure !== true }),
   );
   sec.append(ckv);
-  if (secretName) sec.append(secretFacts(secretName));
-  const env = cfg.envelope || {};
-  const envPair = (label, wire, key, fallbackText) =>
-    wire ? pair(label, wire) : pair(label, t(key, fallbackText), { plain: true, muted: true });
+  sec.append(secretFacts(secretRefInfo(res)));
   sec.append(txt("div", "sd-sub-title", t("source_detail.poll_envelope", "信封指针")));
-  sec.append(txt("p", "field-hint", t("source_detail.poll_env_hint", "四个指针都可缺省，缺省时按下方的默认值取值。")));
-  const envKv = el("dl", { class: "sd-kv" });
-  envKv.append(
-    envPair(t("source_detail.poll_env_items", "条目数组"), env.items, "source_detail.poll_env_default_items", "整份响应"),
-    envPair(t("source_detail.poll_env_type", "事件类型"), (env.type || {}).pointer, "source_detail.poll_env_default_type", "源名"),
-    envPair(t("source_detail.poll_env_delivery", "去重键"), (env.deliveryId || {}).pointer, "source_detail.poll_env_default_delivery", "不去重"),
-    envPair(
-      t("source_detail.poll_env_payload", "载荷"),
-      (env.payload || {}).whole === true ? null : (env.payload || {}).pointer,
-      "source_detail.poll_env_default_payload",
-      "整个条目",
-    ),
-  );
-  sec.append(envKv);
+  sec.append(txt("p", "field-hint", t("source_detail.poll_env_hint", "未配置的维度按下方默认值回落；字段说明见标签旁的信息图标。")));
+  sec.append(envelopeKv(rawCfg.envelope, true));
   sec.append(txt("div", "sd-sub-title", t("source_detail.poll_status", "轮询状态")));
   const stKv = el("dl", { class: "sd-kv" });
   const never = t("source_detail.poll_never", "尚未轮询");
@@ -519,9 +592,6 @@ function pollSection(m, secretName) { // 拉取区块：只对 kind: poll 出现
   }
   stKv.append(
     pair(t("source_detail.last_poll", "最近轮询"), m.lastPollAt ? fmtNode(m.lastPollAt) : never, { plain: !m.lastPollAt, muted: !m.lastPollAt }),
-    pair(t("sources.v4.next_fire", "下次触发时间"), fmtNode(m.nextFireAt), { muted: !m.nextFireAt }),
-    pair(t("source_detail.consecutive_failures", "连续失败"), String(m.consecutiveFailures), { muted: !(m.consecutiveFailures > 0) }),
-    pair(t("source_detail.poll_skipped", "跳过重叠"), String(m.skippedOverlaps), { muted: !(m.skippedOverlaps > 0) }),
     pair(t("source_detail.poll_cursor", "游标"), cursorValue, { muted: !cursorRaw }),
   );
   sec.append(stKv);
@@ -946,6 +1016,105 @@ async function loadReferences(sec, force) {
   }
   if (seq === REF.seq) paintReferences(sec);
 }
+function matchValueText(value) {
+  if (value === undefined) return "—";
+  if (typeof value === "string") return value;
+  try {
+    return JSON.stringify(value);
+  } catch (e) {
+    return String(value);
+  }
+}
+function listText(value, sep) {
+  if (Array.isArray(value)) return value.map((v) => String(v)).join(sep);
+  return value == null || value === "" ? "" : String(value);
+}
+function concurrencyBlock(target) {
+  const conc = isObj(target.concurrency) ? target.concurrency : null;
+  const kv = el("dl", { class: "sd-kv" });
+  if (!conc) {
+    kv.append(pair(kLabel(t("source_detail.target_concurrency", "并发（concurrency）"), t("source_detail.target_concurrency_hint", "同一命名空间里 key 展开后相同的投递串行；省略整段表示不串行。")), "—", { muted: true }));
+    return kv;
+  }
+  const key = conc.key == null ? "" : String(conc.key);
+  const policy = conc.policy == null ? "" : String(conc.policy);
+  const label = kLabelHints(t("source_detail.target_concurrency", "并发（concurrency）"), [
+    { label: t("source_detail.target_concurrency_key", "并发键（concurrency.key）"), hint: t("source_detail.target_concurrency_key_hint", "业务并发键：常量与 $(payload.路径) 混写，投递时按当次载荷展开；展开为空或引用取不到时按 param_missing 剪枝，不建任务。") },
+    { label: t("source_detail.target_concurrency_policy", "并发策略（concurrency.policy）"), hint: t("source_detail.target_concurrency_policy_hint", "同键已有在飞执行时：skip（默认）跳过本次、不建任务；queue 照建任务、等前一条 trace 结束后派发；cancel_in_progress 取消在飞的同键执行，取消原因 superseded。") },
+  ]);
+  kv.append(pair(label, (key || "—") + " · " + (policy || t("source_detail.target_concurrency_policy_default", "skip（默认）")), { mono: true, muted: !key }));
+  return kv;
+}
+function matchBlock(target) {
+  const match = isObj(target.match) ? target.match : null;
+  const kv = el("dl", { class: "sd-kv" });
+  if (!match) {
+    kv.append(pair(kLabel(t("source_detail.target_match", "匹配（match）"), t("source_detail.target_match_hint", "条件派：types 是事件类型白名单；all 内全部成立、any 内任一成立，三组同时出现为 AND；不写 match 表示全部命中。")), "—", { muted: true }));
+    return kv;
+  }
+  const types = Array.isArray(match.types) ? match.types.map((v) => String(v)) : [];
+  kv.append(pair(kLabel(t("source_detail.target_match_types", "事件类型（match.types）"), t("source_detail.target_match_types_hint", "精确、大小写敏感的事件类型白名单；留空表示不按类型过滤。")), types.length ? types.join(" · ") : "—", { muted: !types.length }));
+  const groups = [
+    { key: "all", label: "全部满足（match.all）", hint: "每一行都必须成立（AND）；字段取不到或类型不符按 false 处理。" },
+    { key: "any", label: "任一满足（match.any）", hint: "至少一行成立（OR）；字段取不到或类型不符按 false 处理。" },
+  ];
+  for (const g of groups) {
+    const rows = Array.isArray(match[g.key]) ? match[g.key] : [];
+    if (!rows.length) {
+      const gl = g.key === "all"
+        ? kLabel(t("source_detail.target_match_all", g.label), t("source_detail.target_match_all_hint", g.hint))
+        : kLabel(t("source_detail.target_match_any", g.label), t("source_detail.target_match_any_hint", g.hint));
+      kv.append(pair(gl, "—", { muted: true }));
+      continue;
+    }
+    rows.forEach((leaf, idx) => {
+      const item = isObj(leaf) ? leaf : {};
+      const prefix = g.key + "[" + idx + "] · ";
+      kv.append(
+        pair(kLabelPrefixed(prefix, t("source_detail.target_match_field", "字段路径（field）"), t("source_detail.target_match_field_hint", "载荷里的点号路径，数字段是数组下标；可用 _derived.* 派生值。")), item.field == null ? "—" : String(item.field), { mono: true, muted: item.field == null }),
+        pair(kLabelPrefixed(prefix, t("source_detail.target_match_op", "比较符（op）"), t("source_detail.target_match_op_hint", "op 取值：== != > >= < <= contains matches in exists；matches 用 RE2，contains 大小写敏感，> 等只比数字，in 要求 value 是数组，exists 不看 value。")), item.op == null ? "—" : String(item.op), { mono: true, muted: item.op == null }),
+        pair(kLabelPrefixed(prefix, t("source_detail.target_match_value", "比较项（value）"), t("source_detail.target_match_value_hint", "比较项：字符串 / 数字 / 布尔 / null / 数组（in 使用）；形状按 op 校验。")), matchValueText(item.value), { muted: item.value === undefined }),
+        pair(kLabelPrefixed(prefix, t("source_detail.target_match_negate", "取反（negate）"), t("source_detail.target_match_negate_hint", "negate: true 翻转整行结论（含字段缺失），默认 false。")), item.negate === true ? "true" : "false", { mono: true, muted: item.negate !== true }),
+      );
+    });
+  }
+  return kv;
+}
+function outcomesBlock(target) {
+  const outcomes = isObj(target.outcomes) ? target.outcomes : null;
+  const names = outcomes ? Object.keys(outcomes) : [];
+  const kv = el("dl", { class: "sd-kv" });
+  const label = kLabel(t("source_detail.target_outcomes", "结局表（outcomes）"), t("source_detail.target_outcomes_hint", "router 的结局名到 1..N 个动作的映射：能力只判断并返回结局名，平台按表执行；drop: [] 留痕不派发；动作 params 支持 $(payload.路径) 与 $(decision.路径)。"));
+  if (!names.length) {
+    kv.append(pair(label, "—", { muted: true }));
+    return kv;
+  }
+  const box = el("div", { class: "sd-rows" });
+  for (const name of names) {
+    const actions = Array.isArray(outcomes[name]) ? outcomes[name] : [];
+    const row = el("div", { class: "sd-pair" });
+    const dt = el("span", { class: "sd-k" });
+    dt.append(txt("span", null, t("source_detail.target_outcome_name", "结局") + " "));
+    dt.append(rawText(name));
+    const dd = el("span", { class: "sd-v" });
+    if (!actions.length) {
+      dd.textContent = t("source_detail.target_outcome_drop", "空动作（留痕不派发）");
+    } else {
+      actions.forEach((action, idx) => {
+        const item = isObj(action) ? action : {};
+        if (idx) dd.append(txt("span", null, " | "));
+        const line = el("span", { class: "sd-wrap" });
+        line.append(rawText(item.capability == null ? "—" : String(item.capability)));
+        if (item.params !== undefined) line.append(rawText(" · " + matchValueText(item.params)));
+        dd.append(line);
+      });
+    }
+    row.append(dt, dd);
+    box.append(row);
+  }
+  kv.append(pair(label, box));
+  return kv;
+}
 /* ============================ 详情渲染 ============================ */
 function render(res) {
   const m = model.source(res);
@@ -987,13 +1156,17 @@ function render(res) {
     ? t("source_detail.resolved_yes", "已解析")
     : t("source_detail.resolved_no", "未解析");
   kv.append(
-    pair(t("sources.v4.namespace", "命名空间"), m.namespace, { muted: !m.namespace }),
-    pair(t("source_detail.resolved", "目标解析"), resolved, { plain: true, muted: !m.targetsResolved }),
-    pair(t("sources.v4.last_fire", "最近触发时间"), fmtNode(m.lastFiredAt), { muted: !m.lastFiredAt }),
-    pair(t("source_detail.created", "创建时间"), fmtNode(res && res.metadata ? res.metadata.creationTimestamp : null), {
+    pair(kLabel(t("sources.v4.namespace", "命名空间"), t("source_detail.namespace_hint", "资源所属命名空间；链接与筛选都按它定位。")), m.namespace, { muted: !m.namespace }),
+    pair(kLabel(t("source_detail.uid", "资源 UID"), t("source_detail.uid_hint", "资源身份标识；删除后同名重建会换一个新的。")), res && res.metadata ? res.metadata.uid : null, { mono: true, muted: !(res && res.metadata && res.metadata.uid) }),
+    pair(kLabel(t("source_detail.resolved", "目标解析"), t("source_detail.resolved_hint", "是否至少声明了一个目标出口（boolean），不是逐个目标的解析结果。")), resolved, { plain: true, muted: !m.targetsResolved }),
+    pair(kLabel(t("sources.v4.last_fire", "最近触发时间"), t("source_detail.last_fire_hint", "最近一次被接受的触发或投递；poll 源为最近一次成功轮询。")), fmtNode(m.lastFiredAt), { muted: !m.lastFiredAt }),
+    pair(kLabel(t("sources.v4.next_fire", "下次触发时间"), t("source_detail.next_fire_hint", "下次触发时间：cron / poll 源的下次排期；省略表示无排期。")), fmtNode(m.nextFireAt), { muted: !m.nextFireAt }),
+    pair(kLabel(t("source_detail.consecutive_failures", "连续失败"), t("source_detail.consecutive_failures_hint", "poll 连续失败数（成功清零）；其它 kind 恒为 0。")), String(m.consecutiveFailures), { muted: !(m.consecutiveFailures > 0) }),
+    pair(kLabel(t("source_detail.poll_skipped", "跳过重叠"), t("source_detail.skipped_overlaps_hint", "因上一轮未结束或另一轮已在进行而跳过的排期 tick 数（不重叠执行）；非 poll 源恒为 0。")), String(m.skippedOverlaps), { muted: !(m.skippedOverlaps > 0) }),
+    pair(kLabel(t("source_detail.created", "创建时间"), t("source_detail.created_hint", "资源创建时间。")), fmtNode(res && res.metadata ? res.metadata.creationTimestamp : null), {
       muted: !(res && res.metadata && res.metadata.creationTimestamp),
     }),
-    pair(t("sources.v4.rv", "版本令牌"), m.resourceVersion, { mono: true, muted: !m.resourceVersion }),
+    pair(kLabel(t("sources.v4.rv", "版本令牌"), t("source_detail.rv_hint", "写入版本令牌；每次保存都会变化。")), m.resourceVersion, { mono: true, muted: !m.resourceVersion }),
   );
   basic.append(kv);
   body.append(basic);
@@ -1015,11 +1188,26 @@ function render(res) {
   if (cfg.sample) {
     cfgKv.append(pair(t("sources.v4.sample", "提示样例"), JSON.stringify(cfg.sample)));
   }
-  if (m.kind === "webhook" && cfg.maxBodyBytes != null) {
-    cfgKv.append(pair(t("source_detail.max_body_bytes", "投递体上限"), cfg.maxBodyBytes + " B"));
+  if (m.kind === "webhook") {
+    cfgKv.append(pair(kLabel(t("source_detail.max_body_bytes", "投递体上限"), t("source_detail.max_body_bytes_hint", "允许的投递体上限（字节）；缺省 4 MiB，合法区间 1 KiB..4 MiB，只能调小。")), cfg.maxBodyBytes != null ? cfg.maxBodyBytes + " B" : "—", { muted: cfg.maxBodyBytes == null }));
   }
   if (cfgKv.children.length) cfgSec.append(cfgKv);
   if (m.kind === "webhook") {
+    const rawCfg = rawConfig(res);
+    const sig = isObj(rawCfg.signature) ? rawCfg.signature : {};
+    const webKv = el("dl", { class: "sd-kv" });
+    webKv.append(pair(kLabel(t("source_detail.webhook_signature", "签名方案（signature.scheme）"), t("source_detail.webhook_signature_hint", "webhook 验签口径：anotify-sha256（X-Anotify-Signature，默认）或 github-sha256（X-Hub-Signature-256）；算法同为 HMAC-SHA256。")), sig.scheme || t("source_detail.webhook_signature_default", "anotify-sha256（默认）"), { muted: !sig.scheme, plain: !sig.scheme }));
+    cfgSec.append(webKv);
+    if (isObj(rawCfg.envelope)) {
+      const envHead = el("div", { class: "sd-sub-title" });
+      const envLabel = t("source_detail.webhook_envelope", "信封（envelope）");
+      envHead.append(txt("span", null, envLabel), hintIcon(envLabel, t("source_detail.webhook_envelope_hint", "从请求里取事件三元组 事件类型 / 去重键 / 载荷；缺省维度回落到 body.type / body.id / body.payload。")));
+      cfgSec.append(envHead, envelopeKv(rawCfg.envelope, false));
+    } else {
+      const envKv = el("dl", { class: "sd-kv" });
+      envKv.append(pair(kLabel(t("source_detail.webhook_envelope", "信封（envelope）"), t("source_detail.webhook_envelope_hint", "从请求里取事件三元组 事件类型 / 去重键 / 载荷；缺省维度回落到 body.type / body.id / body.payload。")), "—", { muted: true }));
+      cfgSec.append(envKv);
+    }
     cfgSec.append(codeBlock(t("source_detail.hook_url", "Hook URL"), absoluteUrl(cfg.hookUrl) || "—"));
     cfgSec.append(txt("p", "field-hint", cfg.secretSet ? t("source_detail.secret_set_yes", "HMAC 签名已设置（只写不读）") : t("source_detail.secret_set_no", "没有 HMAC 签名")));
     const gh = githubCard(res);
@@ -1029,7 +1217,7 @@ function render(res) {
   body.append(cfgSec);
 
   if (m.kind === "poll") {
-    body.append(pollSection(m, secretRefName(res)));
+    body.append(pollSection(m, res));
     AUDIT.status = "idle";
     AUDIT.open = false;
     AUDIT.items = [];
@@ -1058,6 +1246,7 @@ function render(res) {
       }
       row.append(dl);
     }
+    row.append(concurrencyBlock(target), matchBlock(target), outcomesBlock(target));
     tSec.append(row);
   }
   body.append(tSec);

@@ -2008,7 +2008,7 @@
 			cfg.tz = c.tz || "UTC";
 		}
 		if (row.kind === "poll") {
-			for (const key of ["url", "headers", "secretRef", "schedule", "timeoutMs", "maxItems", "envelope", "allowInsecure"]) {
+			for (const key of ["url", "headers", "secretRef", "secretAllowedHosts", "schedule", "timeoutMs", "maxItems", "envelope", "allowInsecure"]) {
 				if (c[key] !== undefined) cfg[key] = clone(c[key]);
 			}
 		}
