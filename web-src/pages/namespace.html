@@ -181,12 +181,13 @@
     if (nsDocScope !== scope || !nsDocText) await loadNamespaceYAML(scope);
     const text = namespaceYAMLDoc(scope, vars, resourceVersion);
     if (text === null) throw new Error(n('yaml_unparsable'));
+    const draftBefore = nsYamlEditor().value, epochBefore = nsEditEpoch;
     const value = await write(YD.path('Namespace', scope), { yaml: text });
     if (typeof value?.yaml !== 'string') throw new Error('Invalid ResourceYAML');
     if (scope === selectedNamespace) {
       nsDocText = value.yaml; nsDocScope = scope; nsYamlOriginal = value.yaml;
       $('namespace-yaml-text').textContent = value.yaml;
-      nsYamlEditor().value = value.yaml;
+      if (nsEditEpoch === epochBefore && nsYamlEditor().value === draftBefore) nsYamlEditor().value = value.yaml;
     }
     return value;
   }
@@ -319,27 +320,31 @@
   const confirmDiscardDrafts = async () => (!nsYamlDraft() && !varsTableDraft()) || A.confirmDanger({ body: n('reload_confirm') });
   const confirmTableDraft = async () => !varsTableDraft() || A.confirmDanger({ body: n('reload_confirm') });
   A.guardUnload(() => nsYamlDraft() || varsTableDraft());
-  async function loadNamespace(scope = selectedNamespace, { force = false } = {}) {
+  async function loadNamespace(scope = selectedNamespace, { force = false, quiet = false } = {}) {
     if (!force && scope === selectedNamespace && nsYamlDraft() && !(await A.confirmDanger({ body: n('reload_confirm') }))) return { ok: false, guarded: true };
     const seq = ++nsLoadSeq, editEpoch = nsEditEpoch;
-    $('namespace-save').disabled = true; $('namespace-save').setAttribute('aria-busy', 'true'); msg('namespace-state', n('loading'));
+    if (!quiet) { $('namespace-save').disabled = true; $('namespace-save').setAttribute('aria-busy', 'true'); msg('namespace-state', n('loading')); }
     try {
       const value = await A.api(nsPath(scope));
-      if (seq !== nsLoadSeq || scope !== selectedNamespace || editEpoch !== nsEditEpoch) return { ok: false, stale: true };
+      if (seq !== nsLoadSeq || scope !== selectedNamespace || (!quiet && editEpoch !== nsEditEpoch)) return { ok: false, stale: true };
       if (!value.metadata?.resourceVersion || !value.vars || value.namespaceVarsRevision == null) throw new Error('Invalid namespace config wrapper');
       nsConfig = value; nsLoaded = scope; $('namespace-vars').value = JSON.stringify(value.vars, null, 2);
       if (nsResource && nsResource.metadata && nsResource.metadata.name === scope) nsResource.metadata.resourceVersion = value.metadata.resourceVersion;
       $('namespace-revisions').textContent = 'resourceVersion=' + value.metadata.resourceVersion + ' · namespaceVarsRevision=' + value.namespaceVarsRevision;
-      msg('namespace-state', n('loaded'));
-      if (nsDocScope === scope && nsDocText) $('namespace-save').disabled = false;
+      if (!quiet) {
+        msg('namespace-state', n('loaded'));
+        if (nsDocScope === scope && nsDocText) $('namespace-save').disabled = false;
+      }
       return { ok: true };
     } catch (e) {
-      if (seq !== nsLoadSeq || scope !== selectedNamespace || editEpoch !== nsEditEpoch) return { ok: false, stale: true };
-      nsConfig = null; nsLoaded = '';
-      msg('namespace-state', A.errorLine(e), true);
+      if (seq !== nsLoadSeq || scope !== selectedNamespace || (!quiet && editEpoch !== nsEditEpoch)) return { ok: false, stale: true };
+      if (!quiet) {
+        nsConfig = null; nsLoaded = '';
+        msg('namespace-state', A.errorLine(e), true);
+      }
       return { ok: false, error: e };
     } finally {
-      if (seq === nsLoadSeq) $('namespace-save').removeAttribute('aria-busy');
+      if (seq === nsLoadSeq && !quiet) $('namespace-save').removeAttribute('aria-busy');
     }
   }
   $('namespace-reload').onclick = async () => {
@@ -381,8 +386,17 @@
       const causes = Array.isArray(e.details?.causes) ? e.details.causes : [];
       if (causes.length) showNamespaceYAMLErrors(causes);
       const stale = e.status === 409 && e.reason === 'resource_version_conflict';
-      msg('namespace-state', causes.length ? n('yaml_invalid') : A.errorLine(e), true);
-      if (stale) await loadNamespaceYAML(saveScope, { keepDraft: true });
+      const failure = causes.length ? n('yaml_invalid') : A.errorLine(e);
+      msg('namespace-state', failure, true);
+      if (stale) {
+        const refresh = loadNamespace(saveScope, { force: true, quiet: true }); saveSeq = nsLoadSeq;
+        await refresh;
+        if (!current()) return;
+        await loadNamespaceYAML(saveScope, { keepDraft: true });
+        if (!current()) return;
+        await loadEffective({ force: true });
+        if (current()) msg('namespace-state', failure, true);
+      }
     } finally {
       btn.removeAttribute('aria-busy');
       if (current()) btn.disabled = false;
@@ -680,6 +694,7 @@
       if (!preserve) nsYamlEditor().value = value.yaml;
       nsYamlEditor().disabled = false;
       $('namespace-save').disabled = false;
+      clearNamespaceYAMLErrors();
       msg('namespace-yaml-state', n('loaded'));
     } catch (e) {
       if (seq === nsYamlSeq && scope === selectedNamespace) msg('namespace-yaml-state', A.errorLine(e), true);

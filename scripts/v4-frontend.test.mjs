@@ -10797,6 +10797,134 @@ test("R1 namespace YAML draft: 表格保存前确认覆盖草稿，取消保留�
   assert.equal(run.get('namespace-vars-save').disabled, true);
 });
 
+test("R1 namespace YAML save: 409 刷新 config 投影与表格 CAS，保留草稿", async () => {
+  const run = await b2Page('namespace', '?name=default');
+  const row = run.Mock.state.namespaces.find(n => n.name === 'default');
+  const editor = run.get('namespace-yaml-editor');
+  const staleDoc = editor.value.replace(/resourceVersion:.*/, 'resourceVersion: "stale"');
+  assert.notEqual(staleDoc, editor.value);
+  row.rv = 'server-latest-rv';
+  run.Mock.state.nsVars.default = { REMOTE: 'latest' };
+  editor.value = staleDoc;
+  await editor.fire('input');
+  await run.get('namespace-save').onclick();
+  await run.settle();
+  await run.settle();
+  assert.equal(editor.value, staleDoc, '409 保留用户草稿');
+  assert.match(run.get('namespace-revisions').textContent, /resourceVersion=server-latest-rv/);
+  assert.deepEqual(plain(JSON.parse(run.get('namespace-vars').value)), { REMOTE: 'latest' });
+  assert.match(run.get('namespace-yaml-text').textContent, /resourceVersion: "?server-latest-rv"?/);
+  assert.match(run.get('namespace-yaml-text').textContent, /REMOTE: latest/);
+  assert.match(b2Text(run.get('namespace-state')), /草稿完整保留/);
+  run.get('namespace-vars-add').onclick();
+  const editing = b2Find(run.get('namespace-effective-vars'), n => n && n.dataset && n.dataset.editing === 'true')[0];
+  assert.ok(editing, '表格新增行进入编辑态');
+  b2Find(editing, n => n && n.dataset && n.dataset.field === 'name')[0].value = 'TABLE_AFTER_409';
+  b2Find(editing, n => n && n.dataset && n.dataset.field === 'value')[0].value = 'ok';
+  b2Find(editing, n => n && n.dataset && n.dataset.act === 'vars-apply')[0].onclick();
+  await run.get('namespace-vars-save').onclick();
+  await run.settle();
+  await run.settle();
+  const puts = run.calls.filter(c => c.opts?.method === 'PUT');
+  assert.equal(puts.length, 2, '409 一次 + 表格保存一次');
+  assert.match(JSON.parse(puts.at(-1).opts.body).yaml, /resourceVersion:\s*"?server-latest-rv"?/, '表格保存使用最新 RV');
+  assert.equal(run.Mock.state.nsVars.default.TABLE_AFTER_409, 'ok');
+  assert.equal(run.Mock.state.nsVars.default.REMOTE, 'latest');
+});
+
+test("R1 namespace table save: PUT 在途时输入的新 YAML 草稿不被回填覆盖", async () => {
+  const run = await b2Page('namespace', '?name=default');
+  const original = run.sandbox.fetch;
+  const held = [];
+  run.sandbox.fetch = async (url, opts = {}) => {
+    const response = await original(url, opts);
+    if (String(url) === '/v1/namespaces/default/yaml' && opts.method === 'PUT') {
+      return new Promise(resolve => held.push({ response, resolve }));
+    }
+    return response;
+  };
+  const editor = run.get('namespace-yaml-editor');
+  run.get('namespace-vars-add').onclick();
+  const editing = b2Find(run.get('namespace-effective-vars'), n => n && n.dataset && n.dataset.editing === 'true')[0];
+  assert.ok(editing, '表格新增行进入编辑态');
+  b2Find(editing, n => n && n.dataset && n.dataset.field === 'name')[0].value = 'TABLE_INFLIGHT';
+  b2Find(editing, n => n && n.dataset && n.dataset.field === 'value')[0].value = 'table-inflight';
+  b2Find(editing, n => n && n.dataset && n.dataset.act === 'vars-apply')[0].onclick();
+  const saving = run.get('namespace-vars-save').onclick();
+  await run.settle();
+  assert.equal(held.length, 1, '表格 PUT 已在途');
+  const draft = editor.value + '\n# concurrent-yaml-draft\n';
+  editor.value = draft;
+  await editor.fire('input');
+  held[0].resolve(held[0].response);
+  await saving;
+  await run.settle();
+  assert.equal(editor.value, draft, '表格响应不得覆盖在途期间输入的新草稿');
+  assert.match(run.get('namespace-yaml-text').textContent, /TABLE_INFLIGHT: table-inflight/);
+  assert.equal(unloadWarns(run), true, '新草稿相对服务端新文档仍是脏的');
+  assert.equal(run.calls.filter(c => c.opts?.method === 'PUT').length, 1, '只有表格那一次 PUT');
+});
+
+test("R1 namespace YAML refresh: GET /yaml 在途时用户输入保留草稿并更新当前文档", async () => {
+  const run = await b2Page('namespace', '?name=default');
+  const original = run.sandbox.fetch;
+  const held = [];
+  run.sandbox.fetch = async (url, opts = {}) => {
+    const response = await original(url, opts);
+    if (String(url) === '/v1/namespaces/default/yaml' && !opts.method) {
+      return new Promise(resolve => held.push({ response, resolve }));
+    }
+    return response;
+  };
+  const row = run.Mock.state.namespaces.find(n => n.name === 'default');
+  row.rv = 'fresh-rv';
+  run.Mock.state.nsVars.default = { FRESH: 'server' };
+  const editor = run.get('namespace-yaml-editor');
+  const draft = editor.value + '\n# keep-this-draft\n';
+  const refreshing = run.get('namespace-reload').onclick();
+  await run.settle();
+  assert.equal(held.length, 1, 'GET /yaml 在途');
+  editor.value = draft;
+  await editor.fire('input');
+  held[0].resolve(held[0].response);
+  await refreshing;
+  await run.settle();
+  assert.equal(editor.value, draft, 'GET /yaml 返回不得覆盖在途期间的用户草稿');
+  assert.match(run.get('namespace-yaml-text').textContent, /resourceVersion: "?fresh-rv"?/);
+  assert.match(run.get('namespace-yaml-text').textContent, /FRESH: server/);
+  assert.equal(unloadWarns(run), true, '服务端新文档成为基准后旧草稿仍是脏的');
+});
+
+test("R1 namespace YAML reload/refresh: 校验失败后的字段错误在重载成功后清除", async () => {
+  const run = await b2Page('namespace', '?name=default');
+  const originalFetch = run.sandbox.fetch;
+  run.sandbox.fetch = async (url, opts = {}) => String(url) === '/v1/namespaces/default/yaml' && opts.method === 'PUT'
+    ? jsonResponse({ kind: 'Status', reason: 'value_invalid', details: { causes: [{ field: 'spec.vars', message: 'must be a map' }] } }, 400)
+    : originalFetch(url, opts);
+  const editor = run.get('namespace-yaml-editor');
+  const badDoc = editor.value.replace(/spec:\n[\s\S]*$/, 'spec:\n  vars: []\n');
+  editor.value = badDoc;
+  await editor.fire('input');
+  await run.get('namespace-save').onclick();
+  await run.settle();
+  assert.equal(b2Find(run.get('namespace-yaml-errors'), n => n && n.tagName === 'LI').length, 1, '校验失败列出字段错误');
+  await run.get('namespace-reload').onclick();
+  await run.settle();
+  await run.settle();
+  assert.equal(run.get('namespace-yaml-errors').hidden, true, '重载成功后清除旧字段错误');
+  assert.equal(b2Find(run.get('namespace-yaml-errors'), n => n && n.tagName === 'LI').length, 0);
+  editor.value = badDoc;
+  await editor.fire('input');
+  await run.get('namespace-save').onclick();
+  await run.settle();
+  assert.equal(b2Find(run.get('namespace-yaml-errors'), n => n && n.tagName === 'LI').length, 1, '再次失败重新列出错误');
+  await run.get('ns-refresh').onclick();
+  await run.settle();
+  await run.settle();
+  assert.equal(run.get('namespace-yaml-errors').hidden, true, '页头刷新成功后也清除旧字段错误');
+  assert.equal(b2Find(run.get('namespace-yaml-errors'), n => n && n.tagName === 'LI').length, 0);
+});
+
 test("R1 namespace locale: 四语言 YAML 编辑标题与保存生效时机文案齐全", () => {
   for (const lang of LANGS) {
     const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;

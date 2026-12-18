@@ -210,7 +210,7 @@
 		{"kind": "id", "token": "namespace-save"},
 		{"kind": "id", "token": "namespace-vars"},
 		{"kind": "id", "token": "namespace-vars-add"},
-		{"kind": "id", "token": "namespace-yaml-input"},
+		{"kind": "id", "token": "namespace-yaml-editor"},
 		{"kind": "id", "token": "namespace-yaml-text"},
 		{"kind": "id", "token": "new-key-copy"},
 		{"kind": "id", "token": "new-key-name"},

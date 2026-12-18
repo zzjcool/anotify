@@ -58,11 +58,6 @@
 		},
 		{
 			"kind": "unresolved",
-			"token": "namespace-yaml-input",
-			"why": "命名空间 YAML 只读（写入口是 vars 表与原始 JSON）；f3-node-retained 断言没有 YAML 编辑框"
-		},
-		{
-			"kind": "unresolved",
 			"token": "ev-filter",
 			"why": "筛选栏改成全即时查询后「应用筛选」按钮已删；f3-observability 与 events_paging 都断言 count 为 0"
 		},
