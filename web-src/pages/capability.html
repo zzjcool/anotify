@@ -77,6 +77,14 @@
         color: var(--text);
         overflow-wrap: anywhere;
       }
+      a.cap-kv-val {
+        color: var(--accent);
+        text-decoration: underline;
+        text-underline-offset: 2px;
+      }
+      a.cap-kv-val:hover {
+        color: var(--accent-strong);
+      }
       .cap-mono {
         font-family: var(--font-mono);
         font-size: 10.5px;
@@ -226,6 +234,19 @@
         color: var(--muted);
       }
       .cap-line:last-child {
+        border-bottom: 0;
+      }
+      .cap-task-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 0;
+        border-bottom: 1px dashed var(--line);
+        font-size: 11px;
+        color: var(--muted);
+      }
+      .cap-task-row:last-child {
         border-bottom: 0;
       }
       .cap-missing {
@@ -885,6 +906,20 @@
       let TEST = null; // {schema, form, selected}
       const AUDIT = { status: "idle", items: [], err: null };
       let VARS_WARN_SEQ = 0;
+      let RECENT_SEQ = 0;
+      let RECENT = { seq: 0, status: "idle", items: [], err: null, name: "", ns: "" };
+      const RECENT_TASK_LIMIT = 10;
+      const PHASE_BADGE = {
+        succeeded: "badge-success",
+        failed: "badge-error",
+        running: "badge-accent",
+        pending: "badge-warn",
+        assigned: "badge-warn",
+        acked: "badge-warn",
+        cancelled: "badge-neutral",
+        abandoned: "badge-neutral",
+        lease_expired: "badge-neutral",
+      };
 
       const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,62}$/;
       const REF_RE = /^[a-z0-9][a-z0-9._-]{0,62}(@[1-9][0-9]*)?$/;
@@ -940,6 +975,13 @@
         if (ns) qs.set("namespace", ns);
         qs.set("traceUID", uid == null ? "" : String(uid));
         return "trace.html?" + qs.toString();
+      }
+      function taskHref(id) {
+        const qs = new URLSearchParams();
+        const ns = resNs();
+        if (ns) qs.set("namespace", ns);
+        qs.set("id", id == null ? "" : String(id));
+        return "task.html?" + qs.toString();
       }
 
       // 子资源与写请求都走同一对 helper：先 await ready() 再拼 ns 路径。
@@ -1475,11 +1517,68 @@
         return wrap;
       }
 
+      function renderRecentTasks(host) {
+        if (!host) return;
+        host.replaceChildren();
+        host.append(txt("div", "cap-kv-key", t("caps.observed.recent_title", { n: RECENT_TASK_LIMIT }, "最近任务（最多 {n} 条）")));
+        if (RECENT.status === "error") {
+          host.append(txt("p", "cap-detail-empty", t("caps.observed.recent_error", "最近任务加载失败")));
+          const retry = el("button", { type: "button", class: "btn btn-ghost btn-sm", text: t("common.retry", "重试") });
+          retry.addEventListener("click", () => void loadRecentTasks(host));
+          host.append(retry);
+          return;
+        }
+        if (RECENT.status === "loading") {
+          host.append(txt("p", "cap-detail-empty", t("caps.observed.recent_loading", "正在加载最近任务…")));
+          return;
+        }
+        if (RECENT.status !== "ok") return;
+        if (!RECENT.items.length) {
+          host.append(txt("p", "cap-detail-empty", t("caps.observed.recent_empty", "这个能力还没有任务")));
+          return;
+        }
+        for (const task of RECENT.items) {
+          const meta = isObj(task && task.metadata) ? task.metadata : {};
+          const st = isObj(task && task.status) ? task.status : {};
+          const taskId = meta.name == null ? "" : String(meta.name);
+          const phase = st.phase == null ? "" : String(st.phase);
+          const row = el("div", { class: "cap-task-row", "data-task": taskId, "data-phase": phase });
+          row.append(
+            el("a", { class: "cap-kv-val mono", href: taskHref(taskId), text: taskId || "—" }),
+            txt("span", "badge " + (PHASE_BADGE[phase] || "badge-neutral"), phase ? A.codeLabel("phase", phase) || phase : "—"),
+            txt("span", "cap-mono", meta.creationTimestamp ? fmtTime(meta.creationTimestamp) : "—"),
+          );
+          host.append(row);
+        }
+      }
+      async function loadRecentTasks(host) {
+        if (!host || !RECENT.name || !RECENT.ns) return;
+        const seq = RECENT.seq;
+        RECENT.status = "loading";
+        RECENT.err = null;
+        renderRecentTasks(host);
+        try {
+          const qs = new URLSearchParams();
+          qs.set("capability", RECENT.name);
+          qs.set("limit", String(RECENT_TASK_LIMIT));
+          const res = await api("/v1/namespaces/" + encodeURIComponent(RECENT.ns) + "/tasks?" + qs.toString());
+          if (seq !== RECENT.seq) return;
+          RECENT.items = itemsOf(res);
+          RECENT.status = "ok";
+        } catch (e) {
+          if (seq !== RECENT.seq) return;
+          RECENT.err = e;
+          RECENT.status = "error";
+        }
+        if (seq === RECENT.seq) renderRecentTasks(host);
+      }
       /* ============================ 详情渲染 ============================ */
       function render(res) {
         CAP = res;
         META = model.capability(res);
         const m = META;
+        RECENT_SEQ += 1;
+        RECENT = { seq: RECENT_SEQ, status: "idle", items: [], err: null, name: m.name || "", ns: resNs() };
         hideVarsWarn();
         const root = $("cap-detail");
         root.setAttribute("data-cap", m.name || "");
@@ -1618,9 +1717,16 @@
         if (!hasObserved) {
           osec.append(txt("p", "cap-detail-empty", t("caps.observed.unavailable", "这个能力还没有运行记录（跑过一次就会出现）")));
         } else {
+          const taskLine = el("span", { class: "cap-kv" });
+          taskLine.append(txt("span", "cap-kv-key", t("caps.observed.task", "最近任务") + "："));
+          if (ob.taskId) {
+            taskLine.append(el("a", { class: "cap-kv-val mono", href: taskHref(ob.taskId), text: String(ob.taskId) }));
+          } else {
+            taskLine.append(txt("span", "cap-kv-val", "—"));
+          }
           const okv = el("div", { class: "cap-kv" });
           okv.append(
-            kvLine(t("caps.observed.task", "最近任务"), ob.taskId || "—", Boolean(ob.taskId)),
+            taskLine,
             kvLine(t("caps.observed.tasks", "任务总数"), obTasks.total == null ? "—" : obTasks.total),
             kvLine(t("caps.observed.tasks_failed", "失败"), obTasks.failed == null ? "—" : obTasks.failed),
           );
@@ -1628,6 +1734,9 @@
           /* tasks.total/failed 是**近 24h** 窗口（更早的任务不计入）：不写出窗口就等于
              把 24h 的数字说成全部历史。 */
           osec.append(txt("p", "cap-detail-empty", t("caps.observed.window", "计数是近 24 小时的窗口")));
+          const recentHost = el("div", { class: "cap-rows", "data-sec": "recent-tasks" });
+          osec.append(recentHost);
+          void loadRecentTasks(recentHost);
           /* 两个留痕块只在**有数据**时整块出现（标题也不渲染）：空态文字等于把
              「这次没派发」变成一屏固定内容，读者只记住两块空白。 */
           if (obEmits.length) {

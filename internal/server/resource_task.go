@@ -158,7 +158,7 @@ func (a *taskAPI) register(mux *http.ServeMux) {
 
 // list 列出命名空间内的任务（最新在前，OFFSET 分页无 cursor：store.ListTasks 的既有口径）。
 //
-// 过滤参数是显式白名单：`status` / `traceId` / `nodeId`（v3 console 与 §3.3 的现有参数名）。
+// 过滤参数是显式白名单：`status` / `traceId` / `nodeId` / `capability`（v3 console 与 §3.3 的现有参数名）。
 // 未知参数一律 400 `unknown_field`：静默忽略会让 `?phase=running` 这类旧写法拿到
 // **未过滤的全量列表**（客户端以为筛过了，最危险的一种错误成功）。
 func (a *taskAPI) list(w http.ResponseWriter, r *http.Request) {
@@ -168,7 +168,7 @@ func (a *taskAPI) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	if err := rejectUnknownQuery(r, "limit", "status", "traceId", "nodeId"); err != nil {
+	if err := rejectUnknownQuery(r, "limit", "status", "traceId", "nodeId", "capability"); err != nil {
 		writeAPIError(w, err)
 		return
 	}
@@ -178,10 +178,11 @@ func (a *taskAPI) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows, err := a.d.DB.ListTasks(r.Context(), ns, store.TaskFilter{
-		Phase:   strings.TrimSpace(q.Get("status")),
-		TraceID: strings.TrimSpace(q.Get("traceId")),
-		NodeID:  strings.TrimSpace(q.Get("nodeId")),
-		Limit:   limit,
+		Phase:      strings.TrimSpace(q.Get("status")),
+		TraceID:    strings.TrimSpace(q.Get("traceId")),
+		NodeID:     strings.TrimSpace(q.Get("nodeId")),
+		Capability: strings.TrimSpace(q.Get("capability")),
+		Limit:      limit,
 	})
 	if err != nil {
 		writeAPIError(w, err)
