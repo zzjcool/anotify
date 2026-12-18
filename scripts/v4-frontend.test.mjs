@@ -2986,10 +2986,11 @@ test('#1305 详情页最小面包屑：crumbBar 结构、task/trace 按 from 分
 
 test('#1305 全站链接生成处透传 from：trace→task/相关链路、capability→task/trace、node→task、index→trace/task', async () => {
 	const trace = await b2Page('trace', '?namespace=default&traceUID=trace_mock_t1');
-	const traceTaskHrefs = b2Find(trace.get('trace-tasks'), n => n.tagName === 'A').map(a => String(a.getAttribute('href')));
+	const traceTaskHrefs = b2Find(trace.get('trace-tasks'), n => n.tagName === 'A' && /^task\.html\?/.test(String(n.getAttribute('href'))))
+		.map(a => String(a.getAttribute('href')));
 	assert.ok(traceTaskHrefs.length >= 7, 'trace 任务行链接必须存在');
 	assert.ok(
-		traceTaskHrefs.every(h => /^task\.html\?namespace=default&id=tsk_mock_\d+&from=trace&name=trace_mock_t1$/.test(h)),
+		traceTaskHrefs.every(h => /^task\.html\?namespace=default&id=tsk_mock_\d+&from=trace&name=trace_mock_t1(?:#[a-z-]+)?$/.test(h)),
 		'trace→task 每个链接都带 from=trace&name=<traceUID>: ' + traceTaskHrefs.join(', '),
 	);
 
@@ -7243,9 +7244,9 @@ test("#1304 trace 观察行：本地化人话、链接受影响/兜底/续跑任
   const failedSentence = b2Find(failedRow, n => String(n.className || "").split(/\s+/).includes("tr-obs-sentence"))[0];
   assert.equal(b2Text(failedSentence).includes("task_failed"), false, "观察句不露裸 eventType");
   assert.deepEqual(taskLinks(failedRow).map(n => [n.getAttribute("data-task-link"), n.getAttribute("href")]), [
-    ["tsk_mock_4", "task.html?namespace=default&id=tsk_mock_4"],
-    ["tsk_mock_1", "task.html?namespace=default&id=tsk_mock_1"],
-    ["tsk_mock_2", "task.html?namespace=default&id=tsk_mock_2"],
+    ["tsk_mock_4", "task.html?namespace=default&id=tsk_mock_4&from=trace&name=trace_mock_t1"],
+    ["tsk_mock_1", "task.html?namespace=default&id=tsk_mock_1&from=trace&name=trace_mock_t1"],
+    ["tsk_mock_2", "task.html?namespace=default&id=tsk_mock_2&from=trace&name=trace_mock_t1"],
   ]);
   assert.deepEqual(rawPayload(failedRow).payload, failedPayload);
   assert.equal(rawPayload(failedRow).eventType, "task_failed");
@@ -7328,8 +7329,8 @@ test("#1304 trace 观察行：本地化人话、链接受影响/兜底/续跑任
       .map(n => [n.getAttribute("data-task-action"), [n.getAttribute("href"), n.textContent]]),
   );
   assert.deepEqual(actions, {
-    logs: ["task.html?namespace=default&id=tsk_mock_4#task-logs", zh["trace.task_actions.logs"]],
-    rerun: ["task.html?namespace=default&id=tsk_mock_4#task-rerun", zh["trace.task_actions.rerun"]],
+    logs: ["task.html?namespace=default&id=tsk_mock_4&from=trace&name=trace_mock_t1#task-logs", zh["trace.task_actions.logs"]],
+    rerun: ["task.html?namespace=default&id=tsk_mock_4&from=trace&name=trace_mock_t1#task-rerun", zh["trace.task_actions.rerun"]],
     capability: ["capability.html?namespace=default&name=run-tests", zh["trace.task_actions.capability"]],
   });
   const succeededTask = b2Find(run.get("trace-tasks"), n => n.getAttribute && n.getAttribute("data-task") === "tsk_mock_1")[0];
@@ -12487,7 +12488,7 @@ test("R1 graph clicks: baseGraph 页面的节点 id 是能力名，点击落到�
   const traceSpec = trace.get('trace-graph')._mountSpec;
   assert.equal(typeof traceSpec.onNodeClick, 'function');
   assertBaseGraph(traceSpec, 'trace page');
-  const taskIds = b2Find(trace.get('trace-tasks'), n => n.tagName === 'A')
+  const taskIds = b2Find(trace.get('trace-tasks'), n => n.tagName === 'A' && /^task\.html\?/.test(String(n.getAttribute('href'))))
     .map(a => String(a.getAttribute('href')).split('id=')[1].split('&')[0]);
   assert.ok(taskIds.length >= 7, 'trace 页仍列出全部逻辑任务');
   const capId = traceSpec.nodes.map(n => String(n.id)).find(id => id !== '__trigger__');
