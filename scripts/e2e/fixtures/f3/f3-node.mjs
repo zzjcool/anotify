@@ -322,16 +322,17 @@ export async function bringUpFixtureNode({ base, session, name, namespaces = ['d
   const frames = [];
   const node = new FixtureNode({ name, id: created.metadata?.uid || '', token: tokenDoc.token, conn, slots, frames });
   node.base = base;
-  conn.send(nodeHello({ name, token: tokenDoc.token, namespaces, capabilities: [], slots, localVars, localLimits, agentVersion }));
+  const effectiveLocalLimits = { total: slots, ...(localLimits || {}) };
+  conn.send(nodeHello({ name, token: tokenDoc.token, namespaces, capabilities: [], slots, localVars, localLimits: effectiveLocalLimits, agentVersion }));
   const welcome = await node.wait((f) => f.type === 'welcome', 8000);
   assert.ok(welcome, `节点 ${name} 没有收到 welcome`);
   node.configRevision = welcome.configRevision;
   node.localVars = localVars;
-  node.localLimits = localLimits;
+  node.localLimits = effectiveLocalLimits;
   conn.send({
     type: 'config.applied',
     revision: welcome.configRevision,
-    hash: appliedHash(welcome.nodeVars || vars, welcome.nodeLimits || limits, localVars, localLimits),
+    hash: appliedHash(welcome.nodeVars || vars, welcome.nodeLimits || limits, localVars, effectiveLocalLimits),
     instances: Array.from({ length: slots }, (_, slot) => ({ slot, busy: false })),
   });
   node.welcome = welcome;
