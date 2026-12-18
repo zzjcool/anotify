@@ -254,6 +254,25 @@ test('diffVars：改一个键 / 删一个键的差集口径', () => {
 	});
 });
 
+test('layerCounts：按三层来源统计，删除与无来源的行不计', () => {
+	const V = load();
+	assert.deepEqual(plain(V.layerCounts(null)), { local: 0, node: 0, namespace: 0 });
+	assert.deepEqual(plain(V.layerCounts([])), { local: 0, node: 0, namespace: 0 });
+	const rows = [
+		{ name: 'A', source: 'local' },
+		{ name: 'B', source: 'local' },
+		{ name: 'C', source: 'node' },
+		{ name: 'D', source: 'namespace' },
+		{ name: 'E', source: 'namespace' },
+		{ name: 'F', source: '' },
+		{ name: 'G', source: 'namespace', deleted: true },
+		{ name: 'H' },
+	];
+	assert.deepEqual(plain(V.layerCounts(rows)), { local: 2, node: 1, namespace: 2 });
+	const built = V.buildRows({ ...NODE_STATUS, required: V.requiredNames(CAPABILITIES), layer: 'node' });
+	assert.deepEqual(plain(V.layerCounts(built)), { local: 1, node: 1, namespace: 1 });
+});
+
 /* ------------------------------------------------------------------ *
  * ② 变异自证：把「缺但被要求」的判据改坏，上面的断言必须变红。
  * 不这样做的话，`missing: false` 恒成立也会绿 —— 那正是要拦的假绿。
@@ -402,6 +421,17 @@ test('静态守卫：两页只调用共享渲染，行构建器不许长回页�
 			assert.equal(new RegExp('function\\s+' + fn + '\\b').test(page), false, file + ' 不许再定义 ' + fn);
 		}
 	}
+});
+
+test('静态守卫：命名空间页高级编辑区以可编辑 YAML 为主、原始 JSON 只读', () => {
+  const page = readFileSync(path.join(ROOT, 'web-src/pages/namespace.html'), 'utf8');
+  const raw = page.match(/<textarea[^>]*id="namespace-vars"[^>]*>/);
+  assert.ok(raw, '命名空间页保留原始 JSON 预览');
+  assert.match(raw[0], /\breadonly\b/, '原始 JSON 不得再可编辑');
+  const yaml = page.match(/<textarea[^>]*id="namespace-yaml-editor"[^>]*>/);
+  assert.ok(yaml, '命名空间页必须提供可编辑 YAML');
+  assert.doesNotMatch(yaml[0], /\breadonly\b/, 'YAML 编辑框不能只读');
+  assert.doesNotMatch(page, /JSON\.parse\(saveDraft\)/, '保存不再解析原始 JSON 草稿');
 });
 
 test('truncatedBasis：能力列表到取数上限时判真，别处一律不谎报不全', () => {
