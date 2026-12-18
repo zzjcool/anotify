@@ -998,9 +998,9 @@
         if (!isObj(prop)) return "—";
         if (typeof prop.type === "string" && prop.type) return prop.type;
         if (Array.isArray(prop.type) && prop.type.length) return prop.type.join(" | ");
-        if (isObj(prop.oneOf)) return "oneOf";
-        if (isObj(prop.anyOf)) return "anyOf";
-        if (isObj(prop.allOf)) return "allOf";
+        if (Array.isArray(prop.oneOf) && prop.oneOf.length) return "oneOf";
+        if (Array.isArray(prop.anyOf) && prop.anyOf.length) return "anyOf";
+        if (Array.isArray(prop.allOf) && prop.allOf.length) return "allOf";
         return "any";
       }
       function reasonList(codes) {
@@ -2579,7 +2579,6 @@
           sbody.append(paramsRow);
         }
 
-        sbody.append(lcRow);
         sfold.append(sbody);
         ssec.append(sfold);
         body.append(ssec);

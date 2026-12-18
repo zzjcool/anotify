@@ -13427,7 +13427,13 @@ test('#1381 capability detail renders locks / join / resume / onFailure / params
       const res = await baseFetch(url, opts);
       if (String(url) === '/v1/namespaces/default/capabilities/fixer' && (!opts || !opts.method)) {
         const body = await res.json();
-        return jsonResponse(Object.assign({}, body, { warnings: ['这个能力关闭了幂等'] }), res.status);
+        return jsonResponse(
+          Object.assign({}, body, {
+            warnings: ['这个能力关闭了幂等'],
+            status: Object.assign({}, body.status, { warnings: ['节点版本落后：anode-laptop'] }),
+          }),
+          res.status,
+        );
       }
       return res;
     };
@@ -13450,9 +13456,22 @@ test('#1381 capability detail renders locks / join / resume / onFailure / params
   assert.match(text, /汇聚（join）/);
   assert.match(text, /all_settled/);
   assert.match(text, /subtree/);
-  const joinLink = b2Find(spec, (n) => n.tagName === 'A' && n.getAttribute('href') === 'capability.html?namespace=default&name=analyze-pr')[0];
+  const joinRow = b2Find(spec, (n) => n.tagName === 'DIV' && String(n.className || '').split(' ').includes('cap-kv') && b2Text(n).includes('汇聚到（to）'))[0];
+  assert.ok(joinRow, 'join.to row must render');
+  const joinLink = b2Find(joinRow, (n) => n.tagName === 'A' && n.getAttribute('href') === 'capability.html?namespace=default&name=analyze-pr')[0];
   assert.ok(joinLink, 'join.to must link to capability detail');
   assert.equal(joinLink.textContent, 'analyze-pr');
+
+  const lcRows = b2Find(
+    spec,
+    (n) => n.tagName === 'DIV' && String(n.className || '').split(' ').includes('cap-kv') && b2Text(n).includes('单节点并发上限（maxPerNode）') && b2Text(n).includes('幂等'),
+  );
+  assert.equal(lcRows.length, 1, 'lifecycle/concurrency row must render exactly once');
+  const lcParent = b2Find(spec, (n) => Array.isArray(n.children) && n.children.includes(lcRows[0]))[0];
+  assert.ok(lcParent, 'lc row must be attached to spec body');
+  const orderIndex = (needle) => lcParent.children.findIndex((c) => b2Text(c).includes(needle));
+  assert.ok(orderIndex('单节点并发上限（maxPerNode）') > orderIndex('下游（next）'), 'lc row must come after requires/next');
+  assert.ok(orderIndex('单节点并发上限（maxPerNode）') < orderIndex('并发锁（locks）'), 'lc row must come before locks');
 
   assert.match(text, /自动续跑（resume）/);
   assert.match(text, /script_failed/);
@@ -13463,6 +13482,14 @@ test('#1381 capability detail renders locks / join / resume / onFailure / params
   assert.match(text, /test -f \/tmp\/open/);
 
   assert.match(text, /失败兜底（onFailure）/);
+  const failureRow = b2Find(
+    spec,
+    (n) => n.tagName === 'DIV' && String(n.className || '').split(' ').includes('cap-kv') && b2Text(n).includes('兜底到（to）'),
+  )[0];
+  assert.ok(failureRow, 'onFailure.to row must render');
+  const failureLink = b2Find(failureRow, (n) => n.tagName === 'A' && n.getAttribute('href') === 'capability.html?namespace=default&name=analyze-pr')[0];
+  assert.ok(failureLink, 'onFailure.to must link to capability detail');
+  assert.equal(failureLink.textContent, 'analyze-pr');
   assert.match(text, /触发原因（reasons）/);
   assert.match(text, /timeout/);
   assert.match(text, /max_attempts_exceeded/);
@@ -13487,6 +13514,7 @@ test('#1381 capability detail renders locks / join / resume / onFailure / params
   const warnings = b2Find(body, (n) => n.getAttribute && n.getAttribute('data-sec') === 'warnings')[0];
   assert.ok(warnings, 'API warnings must render in their own section');
   assert.match(b2Text(warnings), /这个能力关闭了幂等/);
+  assert.match(b2Text(warnings), /节点版本落后：anode-laptop/, 'status.warnings must render in the warnings section');
 
   const hintTrigger = b2Find(spec, (n) => n.getAttribute && n.getAttribute('data-hint') === '并发锁（locks）')[0];
   assert.ok(hintTrigger, 'field label must carry a hint trigger');
