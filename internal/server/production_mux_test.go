@@ -75,6 +75,7 @@ func newProductionAppWithConfig(t *testing.T, mutate func(*Config)) *App {
 	t.Cleanup(func() {
 		cancel()
 		app.WaitBackground()
+		waitUntil(t, "后台写者归还 DB 连接", func() bool { return app.DB.Stats().InUse == 0 }, 5*time.Second)
 		postCloseGuard.CloseForTempDir(t, app.DB, dir)
 	})
 	return app
