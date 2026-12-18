@@ -1683,7 +1683,21 @@
 	//
 	// 全部在**读时**从事实算：capabilities.spec / nodes 上报 / deployments / tasks / events。
 	function capCandidates(ns) {
-		return state.nodes.filter((n) => nodeEffectiveNamespaces(n).indexOf(ns) >= 0);
+		return state.nodes.filter((n) => n.draining !== true && nodeEffectiveNamespaces(n).indexOf(ns) >= 0);
+	}
+
+	function deployExcludedNodes(ns) {
+		const allows = (list, name) => Array.isArray(list) && (list.indexOf("*") >= 0 || list.indexOf(name) >= 0);
+		const out = [];
+		for (const n of state.nodes) {
+			const declared = n.declared || [];
+			const authorized = n.spec && Array.isArray(n.spec.namespaces) ? n.spec.namespaces : ["*"];
+			if (n.draining === true) out.push({ name: n.name, reason: "draining" });
+			else if (!allows(declared, ns)) out.push({ name: n.name, reason: "namespace_not_declared" });
+			else if (!allows(authorized, ns)) out.push({ name: n.name, reason: "namespace_unauthorized" });
+		}
+		out.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+		return out;
 	}
 
 	function nodeHas(node, required) {
@@ -1774,6 +1788,21 @@
 				reason: "ValueMissing",
 				message: "没有节点能解析这些值：" + miss.join("、"),
 			};
+		}
+		const nodeReasonOf = (n) => {
+			if (!nodeOnline(n) || n.draining === true) return "NodeOffline";
+			if (nodeEffectiveNamespaces(n).indexOf(ns) < 0) return "NamespaceUnauthorized";
+			if (!nodeSynced(n)) return "ConfigPending";
+			if (missingCmds(n).length) return "CommandMissing";
+			if (missingVals(n).length) return "ValueMissing";
+			return "";
+		};
+		if (nodesCond.status === "False") {
+			const nodeReasons = state.nodes
+				.map((n) => ({ name: n.name, reason: nodeReasonOf(n) }))
+				.filter((x) => x.reason)
+				.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+			if (nodeReasons.length) nodesCond.nodeReasons = nodeReasons;
 		}
 		conditions.push(
 			Object.assign({ type: "NodesAvailable" }, nodesCond),
@@ -1885,6 +1914,7 @@
 			conditions: conditions,
 			nodes: nodeStates,
 			deployCandidates: candidates.map((n) => ({ name: n.name, online: nodeOnline(n) })),
+			deployExcluded: deployExcludedNodes(ns),
 			// resolved 的每条都是「解析结果」，不是原始引用：`ref` 只是内部拼装字段
 			resolved: {
 				next: resolvedNext.map((r) => {

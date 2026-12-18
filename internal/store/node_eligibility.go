@@ -254,72 +254,85 @@ func (d *DB) EligibleNodesForTask(ctx context.Context, t *Task) ([]*Node, map[st
 }
 
 func (d *DB) DeployCandidateNodes(ctx context.Context, namespaceID string) ([]*Node, error) {
+	candidates, _, err := d.DeployCandidates(ctx, namespaceID)
+	return candidates, err
+}
+
+func (d *DB) DeployCandidates(ctx context.Context, namespaceID string) ([]*Node, map[string]string, error) {
 	if err := requireNamespace(namespaceID); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	namespaceName, err := d.namespaceSlug(ctx, namespaceID)
 	if err != nil {
-		return nil, fmt.Errorf("deploy candidates: %w", err)
+		return nil, nil, fmt.Errorf("deploy candidates: %w", err)
 	}
 
 	nodes := []*Node{}
 	rows, err := d.queryContext(ctx, `SELECT `+nodeColumns+` FROM nodes ORDER BY name, id`)
 	if err != nil {
-		return nil, fmt.Errorf("deploy candidates: list nodes: %w", err)
+		return nil, nil, fmt.Errorf("deploy candidates: list nodes: %w", err)
 	}
 	for rows.Next() {
 		n, serr := scanNodeRow(rows)
 		if serr != nil {
 			rows.Close()
-			return nil, serr
+			return nil, nil, serr
 		}
 		nodes = append(nodes, n)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
-		return nil, fmt.Errorf("deploy candidates: iterate nodes: %w", err)
+		return nil, nil, fmt.Errorf("deploy candidates: iterate nodes: %w", err)
 	}
 	rows.Close()
 
 	authored := map[string][]string{}
 	crows, err := d.queryContext(ctx, `SELECT node_id, namespaces FROM node_configs`)
 	if err != nil {
-		return nil, fmt.Errorf("deploy candidates: read node configs: %w", err)
+		return nil, nil, fmt.Errorf("deploy candidates: read node configs: %w", err)
 	}
 	for crows.Next() {
 		var nodeID, rawNamespaces string
 		if err := crows.Scan(&nodeID, &rawNamespaces); err != nil {
 			crows.Close()
-			return nil, fmt.Errorf("deploy candidates: scan node config: %w", err)
+			return nil, nil, fmt.Errorf("deploy candidates: scan node config: %w", err)
 		}
 		decoded, derr := decodeStringList(rawNamespaces)
 		if derr != nil {
 			crows.Close()
-			return nil, fmt.Errorf("deploy candidates: %w", derr)
+			return nil, nil, fmt.Errorf("deploy candidates: %w", derr)
 		}
 		authored[nodeID] = decoded
 	}
 	if err := crows.Err(); err != nil {
 		crows.Close()
-		return nil, fmt.Errorf("deploy candidates: iterate node configs: %w", err)
+		return nil, nil, fmt.Errorf("deploy candidates: iterate node configs: %w", err)
 	}
 	crows.Close()
 
 	out := []*Node{}
+	excluded := map[string]string{}
 	for _, n := range nodes {
 		if n.Draining {
+			excluded[n.ID] = protocol.DeployExcludedDraining
+			continue
+		}
+		declared := normalizeNamespaceList(n.DeclaredNamespaces)
+		if !namespacesAllow(declared, namespaceName) {
+			excluded[n.ID] = protocol.DeployExcludedNamespaceNotDeclared
 			continue
 		}
 		authorized, ok := authored[n.ID]
 		if !ok {
 			authorized = []string{}
 		}
-		if !namespacesAllow(intersectNamespaces(authorized, n.DeclaredNamespaces), namespaceName) {
+		if !namespacesAllow(normalizeNamespaceList(authorized), namespaceName) {
+			excluded[n.ID] = protocol.DeployExcludedNamespaceUnauthorized
 			continue
 		}
 		out = append(out, n)
 	}
-	return out, nil
+	return out, excluded, nil
 }
 
 func (d *DB) namespaceSlug(ctx context.Context, namespaceID string) (string, error) {

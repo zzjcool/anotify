@@ -3445,6 +3445,8 @@ func parityPairs() []parityPair {
 		// ---- capability ----
 		{GoLabel: "capabilityStatus", File: "resource.yaml", Schema: "CapabilityStatus", Sample: capabilityStatus{}},
 		{GoLabel: "capabilityCondition", File: "resource.yaml", Schema: "CapabilityCondition", Sample: capabilityCondition{}},
+		{GoLabel: "capabilityNodeReason", File: "resource.yaml", Schema: "CapabilityNodeReason", Sample: capabilityNodeReason{}},
+		{GoLabel: "capabilityDeployExcluded", File: "resource.yaml", Schema: "CapabilityDeployExcluded", Sample: capabilityDeployExcluded{}},
 		{GoLabel: "capabilityNodeState", File: "resource.yaml", Schema: "CapabilityNodeState", Sample: capabilityNodeState{}},
 		{GoLabel: "capabilityResolved", File: "resource.yaml", Schema: "CapabilityResolved", Sample: capabilityResolved{}},
 		{GoLabel: "capabilityResolvedNext", File: "resource.yaml", Schema: "CapabilityResolvedNext", Sample: capabilityResolvedNext{}},

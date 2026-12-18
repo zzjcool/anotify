@@ -1308,6 +1308,13 @@ caps:
     act_test: 'Run for real'
     reason_label: 'Reason: '
     version: 'Version v{version}'
+  candidates:
+    excluded: 'Not candidates: {list}'
+    item: '{name} ({reason})'
+    reason:
+      draining: 'draining'
+      namespace_unauthorized: 'not authorized for this namespace'
+      namespace_not_declared: 'not declaring this namespace'
   cond:
     Deployed: 'Current version deployed'
     DownstreamResolved: 'Downstream resolved'
@@ -1319,7 +1326,13 @@ caps:
       Deployed: 'At least one node has the current version deployed (other nodes may still run an older version)'
       DownstreamResolved: 'Every downstream capability it sends to resolves'
       Implemented: 'Script uploaded and an entrypoint is declared'
-      NodesAvailable: 'At least one node declares it'
+      NodesAvailable: 'At least one node is online, authorized and declaring this namespace, has up-to-date machine config, has the current version deployed, and satisfies requires.commands and requires.values'
+    fix:
+      authorize: 'Authorize on the node page'
+      config: 'Apply config on the node page'
+      deploy: 'Deploy'
+      vars: 'Fill in values'
+      nodes: 'Open nodes'
   conflict:
     body: 'The server''s current version token is {rv}; your local input is still here. Reloading the latest discards local changes.'
     reload: 'Reload latest (discard local changes)'
@@ -1505,13 +1518,21 @@ caps:
     title: 'Next step'
     deploy: 'Deploy the new version to a node so the script actually runs locally'
     edit: 'Fill in the script and its entrypoint'
-    nodes: 'Have an online node declare this capability'
+    nodes: 'A node must be online, authorized for and declaring this namespace, with up-to-date config, the current version deployed, requires.commands found and requires.values resolved'
+    vars: 'Fill in the values required by requires.values (namespace default, node default or local value)'
     capabilities: 'Create the downstream capabilities it hands work to'
     test: 'Run it for real to confirm it works in your namespace'
     enable: 'Enable it so tasks are created again'
     none: 'Nothing to do right now; check again after the next run'
     nodes_btn: 'Open nodes'
     caps_btn: 'Open capabilities'
+  node_reason:
+    NotDeployed: 'This node does not have the current version deployed'
+    CommandMissing: 'This node is missing a command required by requires.commands'
+    ValueMissing: 'This node is missing a value required by requires.values'
+    ConfigPending: 'This node machine-level config is not in effect yet'
+    NodeOffline: 'This node is offline'
+    NamespaceUnauthorized: 'This node is not authorized for or does not declare this namespace'
   nodes:
     deployed: 'Current version deployed'
     held_empty: 'No node holds this capability yet (click "Deploy new version" to start)'
@@ -1642,9 +1663,9 @@ code:
     Valid: OK
     Invalid: Invalid definition
     NoMatchingNode: No node declares this capability
-    CommandMissing: No start command configured
+    CommandMissing: A node is missing a command required by requires.commands
     ValueMissing: A required value is missing
-    ConfigPending: Config not yet pushed to the node
+    ConfigPending: A node's machine-level config is not in effect yet
     NodeOffline: No online node can run it
     NamespaceUnauthorized: The node is not authorized for this namespace
     NotFound: The downstream capability does not exist
