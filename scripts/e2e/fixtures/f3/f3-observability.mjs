@@ -51,22 +51,36 @@ export async function observability(d, mode) {
      * （浏览器在失焦时补的就是这个事件）—— 断的就是「change 即查询」这条接线本身。 */
     assert.equal(await page.locator('#ev-filter').count(), 0, 'events 页不得再有「应用筛选」按钮');
     const fireChange = (sel) => page.locator(sel).dispatchEvent('change');
-    await page.locator('#ev-limit').selectOption('2');
-    await page.waitForFunction(() => document.querySelectorAll('#ev-list article').length === 2);
-    const first = (await calls()).findLast(call => call.url.includes('/console/events')).response;
-    assert.equal(first.kind, 'EventList'); assert.ok(first.metadata.continue);
-    // D-2 的反面：还有下一页时它必须真的看得见，否则下面的 click 就是点空气。
-    assert.equal(await page.locator('#ev-more').isVisible(), true, '还有下一页时「加载更多」必须可见');
-    await page.locator('#ev-more').click();
-    await page.waitForFunction(() => document.querySelectorAll('#ev-list article').length === 4);
+    const allEvents = await req('/v1/console/events?namespace=default&category=source&limit=100');
+    assert.equal(allEvents.kind, 'EventList');
+    const totalEvents = allEvents.items.length;
+    if (!d.mock) assert.ok(totalEvents > 10, '夹具必须在默认 ns 造出 >10 条事件覆盖两页，实际 ' + totalEvents);
+    const isLimit10 = call => /\/console\/events\?/.test(call.url) && /[?&]limit=10(?:&|$)/.test(call.url);
+    const beforeLimit = (await calls()).length;
+    await page.locator('#ev-limit').selectOption('10');
+    await page.waitForFunction((before) => window.__f3Calls.slice(before).some(call =>
+      /\/console\/events\?/.test(call.url) && /[?&]limit=10(?:&|$)/.test(call.url) && !!call.response), beforeLimit);
+    await settledList();
+    const first = (await calls()).findLast(call => isLimit10(call) && call.response).response;
+    assert.equal(first.kind, 'EventList');
+    assert.equal(await count('#ev-list article'), Math.min(10, totalEvents));
+    if (totalEvents > 10) {
+      assert.ok(first.metadata.continue);
+      // D-2 的反面：还有下一页时它必须真的看得见，否则下面的 click 就是点空气。
+      assert.equal(await page.locator('#ev-more').isVisible(), true, '还有下一页时「加载更多」必须可见');
+      await page.locator('#ev-more').click();
+      await page.waitForFunction((n) => document.querySelectorAll('#ev-list article').length === n, totalEvents);
+    } else {
+      assert.equal(first.metadata.continue || '', '');
+    }
     // D-2：这一页已经到底（所有事件都在）⇒「加载更多」整块 hidden，而不是只置灰占位。
     await page.waitForFunction(() => document.getElementById('ev-more').hidden === true);
     assert.equal(await page.locator('#ev-more').isVisible(), false, '到底后「加载更多」必须整块 hidden');
     await page.locator('#ev-refresh').click();
     await page.waitForFunction(() => !document.querySelector('#ev-refresh').disabled);
-    assert.equal(await count('#ev-list article'), 4);
+    assert.equal(await count('#ev-list article'), totalEvents);
     const uids = await page.locator('#ev-list article').evaluateAll(nodes => nodes.map(n => n.dataset.uid));
-    assert.equal(new Set(uids).size, 4);
+    assert.equal(new Set(uids).size, totalEvents);
     check('Actual EventList pagination and first-page UID refresh dedup');
     await page.locator('#ev-source').fill(d.fx('source'));
     await fireChange('#ev-source');

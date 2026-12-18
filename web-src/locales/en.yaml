@@ -1333,6 +1333,18 @@ events:
     show_all: "Show all"
     status_filtered_title: "Showing events with failed tasks"
     status_filtered: "Only events whose trace has at least one failed task are shown; switch the failure status filter to view all events."
+    replay: "Replay"
+    replay_dry: "Dry run"
+    replay_dry_hint: "Preview matches and prunes without writing anything"
+    replay_confirm_title: "Replay this event?"
+    replay_confirm_body: "Accepts the original event again with the current source configuration and may create new tasks; the original event stays unchanged."
+    replay_dry_result: "Dry run: {targets} target(s) matched, {pruned} pruned"
+    replay_done: "Replayed: new event {event}, {tasks} new task(s)"
+    replay_failed: "Replay failed: {msg}"
+    replay_bad_response: "Unexpected replay response shape"
+    prune_next: "Next step"
+    status_unsupported_title: "This page is not filtered by failure"
+    status_unsupported: "The event stream lists events, not task status, so the status parameter in this link has no effect; failed tasks are marked red inside each trace."
     details: "Dispatch / pruning / payload details"
     empty: "No events in this namespace and filter."
     empty_title: No events in this scope
@@ -1788,6 +1800,16 @@ code:
     dispatch_unreachable: Could not dispatch to a node
     resume_precheck_failed: Resume pre-check failed
     artifact_upload_failed: Artifact upload failed
+  route_reason:
+    task_failed: Task failed
+    downstream_missing: Downstream capability does not exist
+    auto_resumed: Resumed automatically
+    outcome_not_declared: Outcome is not declared
+    decision_already_taken: A decision was already recorded
+    no_decision: No outcome was decided
+    router_failed: Routing failed
+    outcome_dropped: Outcome has no downstream action
+    outcome_error: Outcome dispatch failed
 prune:
   no_target: 'The source has no targets'
   event_schema: 'The event payload does not match the payload contract the source declares'
@@ -1796,8 +1818,38 @@ prune:
   param_missing: missing required param
   capability_disabled: the target capability is disabled
   no_match: the event type is not in the target's match.types
+  concurrency_active: another task with the same concurrency key is already running
+  downstream_missing: the downstream capability does not exist
   max_hops: hop budget exhausted (chain too deep)
   budget: this trace hits its task budget
+  target_not_declared: the target is not declared in the parent capability's next
+state:
+  unknown: Unknown state
+  failed: 'Execution failed: {reason}'
+  failed_no_reason: Execution failed
+  pending: 'Pending · not dispatched yet'
+  pending_waiting: 'Pending: {reason}'
+  pruned: 'Pruned: {reason}'
+  action_logs: View this run's logs
+  action_nodes: View online nodes
+  action_config: Apply configuration
+  action_deploy: Open capability details to deploy
+  action_capability: View capability
+  action_source: View source
+  action_edit_source: Edit source configuration
+  action_edit_capability: Edit capability parameters
+  action_trace: View trace
+  action_open_task: Open affected task
+  action_open_resume_task: Open resumed task
+  action_rerun: Run again
+  route_task_failed: 'Task failed: {reason}'
+  route_downstream_missing: 'Downstream capability does not exist: {capability}'
+  route_auto_resumed: 'Resumed automatically (round {round}/{maxRounds})'
+  route_outcome_dropped: 'Outcome not dispatched: {outcome}'
+  route_outcome_error: 'Outcome dispatch failed: {reason}'
+  route_no_decision: Task succeeded without deciding an outcome
+  route_router_failed: Task did not succeed; outcome was not executed
+  route_observation: 'Route observation: {reason}'
 nodes:
   title: Nodes
   refresh: Refresh

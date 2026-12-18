@@ -1333,6 +1333,18 @@ events:
     show_all: "Ver todo"
     status_filtered_title: "Mostrando eventos con tareas fallidas"
     status_filtered: "Solo se muestran eventos cuya traza tiene al menos una tarea fallida; cambia el estado de fallo para ver todos los eventos."
+    replay: "Reproducir"
+    replay_dry: "Simulación"
+    replay_dry_hint: "Previsualiza las coincidencias y podas sin escribir nada"
+    replay_confirm_title: "¿Reproducir este evento?"
+    replay_confirm_body: "Vuelve a aceptar el evento original con la configuración actual del origen y puede crear tareas nuevas; el evento original no cambia."
+    replay_dry_result: "Simulación: {targets} destino(s) coinciden, {pruned} podados"
+    replay_done: "Reproducido: evento nuevo {event}, {tasks} tarea(s) nueva(s)"
+    replay_failed: "Error al reproducir: {msg}"
+    replay_bad_response: "La respuesta de reproducción tiene una forma inesperada"
+    prune_next: "Siguiente paso"
+    status_unsupported_title: "Esta página no está filtrada por fallo"
+    status_unsupported: "El flujo de eventos lista eventos, no estados de tarea, así que el parámetro status de este enlace no se aplica; las tareas fallidas se marcan en rojo dentro de cada traza."
     details: "Detalles de envío / poda / carga"
     empty: "No hay eventos en este espacio con estos filtros."
     empty_title: No hay eventos en este ámbito
@@ -1788,6 +1800,16 @@ code:
     dispatch_unreachable: No se pudo despachar a un nodo
     resume_precheck_failed: Falló la comprobación previa de reanudación
     artifact_upload_failed: Falló la subida del artefacto
+  route_reason:
+    task_failed: La tarea falló
+    downstream_missing: La capacidad de destino no existe
+    auto_resumed: Se reanudó automáticamente
+    outcome_not_declared: El desenlace no está declarado
+    decision_already_taken: Ya se registró una decisión
+    no_decision: No se decidió ningún desenlace
+    router_failed: Falló el enrutamiento
+    outcome_dropped: El desenlace no tiene acción posterior
+    outcome_error: Falló el despacho del desenlace
 prune:
   no_target: 'La fuente no tiene destinos'
   event_schema: 'El payload del evento no cumple el contrato que declara el origen'
@@ -1796,8 +1818,38 @@ prune:
   param_missing: falta un parámetro obligatorio
   capability_disabled: la capacidad destino está desactivada
   no_match: el tipo de evento no está en match.types del destino
+  concurrency_active: ya hay una tarea en ejecución con la misma clave de concurrencia
+  downstream_missing: la capacidad de destino no existe
   max_hops: presupuesto de saltos agotado (cadena demasiado profunda)
   budget: este trace superó su presupuesto de tareas
+  target_not_declared: el destino no está declarado en next de la capacidad padre
+state:
+  unknown: Estado desconocido
+  failed: 'La ejecución falló: {reason}'
+  failed_no_reason: La ejecución falló
+  pending: 'Pendiente · aún no despachada'
+  pending_waiting: 'Pendiente: {reason}'
+  pruned: 'Podado: {reason}'
+  action_logs: Ver los registros de esta ejecución
+  action_nodes: Ver nodos en línea
+  action_config: Aplicar configuración
+  action_deploy: Abrir la capacidad para desplegar
+  action_capability: Ver capacidad
+  action_source: Ver origen
+  action_edit_source: Editar la configuración del origen
+  action_edit_capability: Editar los parámetros de la capacidad
+  action_trace: Ver traza
+  action_open_task: Abrir la tarea afectada
+  action_open_resume_task: Abrir la tarea reanudada
+  action_rerun: Volver a ejecutar
+  route_task_failed: 'La tarea falló: {reason}'
+  route_downstream_missing: 'La capacidad de destino no existe: {capability}'
+  route_auto_resumed: 'Se reanudó automáticamente (ronda {round}/{maxRounds})'
+  route_outcome_dropped: 'Desenlace no despachado: {outcome}'
+  route_outcome_error: 'Falló el despacho del desenlace: {reason}'
+  route_no_decision: La tarea tuvo éxito pero no decidió un desenlace
+  route_router_failed: La tarea no tuvo éxito; el desenlace no se ejecutó
+  route_observation: 'Observación de ruta: {reason}'
 nodes:
   title: Nodos
   refresh: Actualizar

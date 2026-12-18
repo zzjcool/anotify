@@ -1334,6 +1334,18 @@ events:
     show_all: "查看全部"
     status_filtered_title: "正在只看含失败任务的事件"
     status_filtered: "当前只显示所在链路至少有一个失败任务的事件；切换「失败状态」可查看全部事件。"
+    replay: "重放"
+    replay_dry: "试运行"
+    replay_dry_hint: "只预览命中与剪枝，不写入"
+    replay_confirm_title: "重放这条事件？"
+    replay_confirm_body: "会按当前源配置再接收一次原事件并可能新建任务；原事件保持不变。"
+    replay_dry_result: "试运行：命中 {targets} 个目标，剪枝 {pruned} 个"
+    replay_done: "已重放：新事件 {event}，新建 {tasks} 个任务"
+    replay_failed: "重放失败：{msg}"
+    replay_bad_response: "重放响应形状不正确"
+    prune_next: "下一步"
+    status_unsupported_title: "这里没有按失败筛选"
+    status_unsupported: "事件流按事件列出，不按任务状态筛选 —— 这次打开带的 status 参数不生效；失败的任务在各条链路的详情里标红。"
     details: "派发 / 剪枝 / 载荷明细"
     empty: "此命名空间与筛选条件下没有事件。"
     empty_title: 此范围没有事件
@@ -1789,6 +1801,16 @@ code:
     dispatch_unreachable: 无法派发到节点
     resume_precheck_failed: 续跑前置检查未通过
     artifact_upload_failed: 产物上传失败
+  route_reason:
+    task_failed: 任务失败
+    downstream_missing: 下游能力不存在
+    auto_resumed: 已自动续跑
+    outcome_not_declared: 结局不在声明表
+    decision_already_taken: 已判决过
+    no_decision: 未判决结局
+    router_failed: 路由失败
+    outcome_dropped: 结局为空，没有下游动作
+    outcome_error: 结局派发失败
 prune:
   no_target: 源没有目标
   event_schema: 事件载荷不符合源声明的载荷契约
@@ -1797,8 +1819,38 @@ prune:
   param_missing: 缺必填参数
   capability_disabled: 目标能力已停用
   no_match: 事件类型不在目标的 match.types 里
+  concurrency_active: 同业务并发键已有任务在跑
+  downstream_missing: 下游能力不存在
   max_hops: 超出 hop 预算（链路太深）
   budget: 本次 trace 任务数超出预算
+  target_not_declared: 目标未在父能力的 next 中声明
+state:
+  unknown: 状态未知
+  failed: '执行失败：{reason}'
+  failed_no_reason: 执行失败
+  pending: 待执行 · 还没有派发出去
+  pending_waiting: '待执行：{reason}'
+  pruned: '已剪枝：{reason}'
+  action_logs: 看这次日志
+  action_nodes: 查看在线节点
+  action_config: 去应用配置
+  action_deploy: 去能力详情查看并部署
+  action_capability: 查看能力
+  action_source: 查看源
+  action_edit_source: 去源详情改配置
+  action_edit_capability: 去能力改参数
+  action_trace: 查看链路
+  action_open_task: 打开受影响任务
+  action_open_resume_task: 打开续跑任务
+  action_rerun: 重跑
+  route_task_failed: '任务失败：{reason}'
+  route_downstream_missing: '下游能力不存在：{capability}'
+  route_auto_resumed: '已自动续跑（第 {round}/{maxRounds} 轮）'
+  route_outcome_dropped: '结局未派发：{outcome}'
+  route_outcome_error: '结局派发失败：{reason}'
+  route_no_decision: 任务成功但没有判决结局
+  route_router_failed: 任务未成功，结局未执行
+  route_observation: '路由观察：{reason}'
 nodes:
   title: 节点
   refresh: 刷新

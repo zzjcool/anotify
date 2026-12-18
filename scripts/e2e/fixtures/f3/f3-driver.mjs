@@ -364,7 +364,7 @@ SCENARIOS.set('capability-actions', async (server, fixtures) => {
 });
 
 SCENARIOS.set('observe-events', async (server, fixtures) => {
-  // 分页要真的有两页：默认 ns 再投 3 条（连同基础夹具的 1 条 = 4），prod 再投 1 条
+  // 分页要真的有两页：默认 ns 投 12 条（含基础夹具与失败任务），prod 再投 1 条
   // （连同基础夹具 = 2）。事件/任务全部由真实入口产生，不插行。
   const s = fixtures.adminSession;
   const cap = await ensureCapability(server, s, DEFAULT_NS, MOCK_FIXTURES.capability);
@@ -379,7 +379,7 @@ SCENARIOS.set('observe-events', async (server, fixtures) => {
     error: { reason: 'script_failed', message: 'exit 1' }, exitCode: 1,
   });
   assert.ok(ack, '失败结果必须被 ack');
-  const extra = await fireMany(server, fixtures.sendKey, DEFAULT_NS, MOCK_FIXTURES.source, 2);
+  const extra = await fireMany(server, fixtures.sendKey, DEFAULT_NS, MOCK_FIXTURES.source, 10);
   await fireMany(server, fixtures.sendKey, PROD, MOCK_FIXTURES.source, 1);
   return { __holdNodes: [node], eventTasks: [failed.taskId, ...extra.map((x) => x.taskId)] };
 });

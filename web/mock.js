@@ -2170,6 +2170,7 @@
 				origin: ev.origin || "source",
 				eventType: ev.eventType || null,
 				deliveryId: ev.deliveryId || null,
+				replayedFromEventId: ev.replayedFromEventId || null,
 				payload: clone(ev.payload || {}),
 				signature: ev.signature ? clone(ev.signature) : null,
 			},
@@ -4922,6 +4923,7 @@
 			involvedObject: { kind: "Source", name: row.name, uid: "src_mock_" + row.name },
 			traceUID: "trace_mock_run" + (state.events.length + 1),
 			eventType: o.eventType || row.name,
+			origin: o.origin || "source",
 			deliveryId: deliveryId,
 			payload: payload,
 			signature: o.signature || null,
@@ -5436,6 +5438,60 @@
 			deliveryId: body.id || null,
 		});
 		return json(out);
+	});
+
+	on("POST", /^\/v1\/namespaces\/([^/]+)\/events\/([^/]+)\/replay$/, (ctx) => {
+		const ns = decodeURIComponent(ctx.m[1]);
+		const miss = nsMissing(ns);
+		if (miss) return miss;
+		const id = decodeURIComponent(ctx.m[2]);
+		const ev = state.events.find((e) => e.ns === ns && e.name === id);
+		if (!ev) return notFound("事件 ");
+		if (ev.reason !== "Ingested") return statusErr(409, "event_not_replayable", "事件 " + id + " 不可重放");
+		const sourceName = String((ev.involvedObject && ev.involvedObject.name) || "");
+		const row = findSource(ns, sourceName);
+		if (!row) return statusErr(409, "source_missing", "源 " + sourceName + " 不存在");
+		if (!row.enabled) return statusErr(409, "source_disabled", "源 " + row.name + " 已停用");
+		const dryRun = !!(ctx.body && ctx.body.dryRun);
+		if (dryRun) {
+			const plan = planDispatch(row, ev.payload || {});
+			const pruned = plan.pruned.map((p) => Object.assign(p.to ? { capability: p.to } : {}, { reason: p.reason, detail: p.detail }));
+			const targets = plan.tasks.map((t) => ({
+				capability: t.capability,
+				version: t.version,
+				params: clone(t.params),
+				state: "ready",
+			})).concat(plan.pruned.map((p) => Object.assign(
+				{ capability: p.to || "", params: {}, state: "pruned" },
+				Object.assign({}, p.reason ? { reason: p.reason } : {}, p.detail ? { detail: p.detail } : {}),
+			)));
+			return json({
+				dryRun: true,
+				replayedFromEventId: ev.name,
+				eventId: "",
+				traceId: "",
+				tasks: [],
+				pruned: clone(pruned),
+				targets: clone(targets),
+			});
+		}
+		const receipt = deliver(row, {
+			payload: ev.payload || {},
+			eventType: ev.eventType,
+			origin: ev.origin || "source",
+			deliveryId: null,
+		});
+		const replayEv = state.events.find((e) => e.ns === ns && e.name === receipt.eventId);
+		if (replayEv) replayEv.replayedFromEventId = ev.name;
+		return json({
+			dryRun: false,
+			replayedFromEventId: ev.name,
+			eventId: receipt.eventId,
+			traceId: receipt.traceId,
+			tasks: clone(receipt.tasks),
+			pruned: clone(receipt.pruned),
+			targets: [],
+		});
 	});
 
 	// ===== Trace（只读虚拟 kind：`{events,tasks,pruned}`）=====

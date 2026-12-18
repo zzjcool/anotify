@@ -1333,6 +1333,18 @@ events:
     show_all: "すべて表示"
     status_filtered_title: "失敗タスクを含むイベントのみ表示中"
     status_filtered: "トレースに失敗タスクが 1 件以上あるイベントのみ表示しています。失敗状態フィルターを切り替えると全イベントを表示します。"
+    replay: "再生"
+    replay_dry: "試行"
+    replay_dry_hint: "書き込まずに一致と剪枝だけを確認"
+    replay_confirm_title: "このイベントを再生しますか？"
+    replay_confirm_body: "元のイベントを現在のソース設定でもう一度受理し、新しいタスクを作成する場合があります。元のイベントは変更されません。"
+    replay_dry_result: "試行：一致 {targets} 件、剪枝 {pruned} 件"
+    replay_done: "再生しました：新イベント {event}、新規タスク {tasks} 件"
+    replay_failed: "再生に失敗しました：{msg}"
+    replay_bad_response: "再生レスポンスの形式が不正です"
+    prune_next: "次の操作"
+    status_unsupported_title: "このページは失敗で絞り込まれていません"
+    status_unsupported: "イベントストリームはイベントを並べるもので、タスクの状態では絞り込めません。このリンクの status パラメータは効きません。失敗したタスクは各トレースの詳細で赤く表示されます。"
     details: "送出 / 枝刈り / ペイロード詳細"
     empty: "この名前空間と条件に一致するイベントはありません。"
     empty_title: この範囲にイベントはありません
@@ -1788,6 +1800,16 @@ code:
     dispatch_unreachable: ノードへ配信できない
     resume_precheck_failed: 再開前チェックに失敗
     artifact_upload_failed: 成果物のアップロード失敗
+  route_reason:
+    task_failed: タスク失敗
+    downstream_missing: 下流能力が存在しません
+    auto_resumed: 自動再開しました
+    outcome_not_declared: 結末が宣言にありません
+    decision_already_taken: すでに判定済みです
+    no_decision: 結末が判定されていません
+    router_failed: ルーティングに失敗しました
+    outcome_dropped: 結末に下流アクションがありません
+    outcome_error: 結末の送出に失敗しました
 prune:
   no_target: 'ソースにターゲットがない'
   event_schema: 'イベントのペイロードがソースの宣言した契約に適合していません'
@@ -1796,8 +1818,38 @@ prune:
   param_missing: 必須パラメータがありません
   capability_disabled: 対象の能力が無効になっています
   no_match: イベント種別が対象の match.types にありません
+  concurrency_active: 同じ並行キーのタスクが実行中です
+  downstream_missing: 下流能力が存在しません
   max_hops: hop 予算を超過（チェーンが深すぎます）
   budget: この trace のタスク数が予算を超過しました
+  target_not_declared: ターゲットが親能力の next に宣言されていません
+state:
+  unknown: 状態不明
+  failed: '実行失敗：{reason}'
+  failed_no_reason: 実行失敗
+  pending: 待機中 · まだ送出されていません
+  pending_waiting: '待機中：{reason}'
+  pruned: '枝刈り済み：{reason}'
+  action_logs: この実行のログを見る
+  action_nodes: オンラインノードを見る
+  action_config: 設定を適用する
+  action_deploy: 能力詳細で配備を確認
+  action_capability: 能力を見る
+  action_source: ソースを見る
+  action_edit_source: ソース詳細で設定を修正
+  action_edit_capability: 能力のパラメータを修正
+  action_trace: トレースを見る
+  action_open_task: 影響タスクを開く
+  action_open_resume_task: 再開タスクを開く
+  action_rerun: 再実行
+  route_task_failed: 'タスク失敗：{reason}'
+  route_downstream_missing: '下流能力が存在しません：{capability}'
+  route_auto_resumed: '自動再開しました（{round}/{maxRounds} 回目）'
+  route_outcome_dropped: '結末が送出されていません：{outcome}'
+  route_outcome_error: '結末の送出に失敗しました：{reason}'
+  route_no_decision: タスクは成功しましたが結末が判定されていません
+  route_router_failed: タスクが成功せず、結末は実行されていません
+  route_observation: 'ルート観察：{reason}'
 nodes:
   title: ノード
   refresh: 更新
