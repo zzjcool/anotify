@@ -413,6 +413,8 @@ task:
     current: 当前
   v4:
     diagnostics: "执行诊断"
+    conclusion_failed: "任务失败"
+    conclusion_failed_reason: "任务失败：{reason}"
     pending_title: "待执行 · 还没有派发出去"
     pending_checking: "正在确认原因…"
     pending_reason_label: "原因："
@@ -422,6 +424,7 @@ task:
     pending_waiting_title: "待执行 · 正在等待"
     pending_next_nodes: "查看在线节点"
     pending_next_logs: "查看上一次执行日志"
+    pending_next_config: "去命名空间页应用配置"
     pending_waiting_hint: "等待条件满足后会自动派发，不需要手动重试。"
     waiting_reason_label: "等待原因"
     next_attempt_label: "下次尝试"

@@ -412,6 +412,8 @@ task:
     current: 現在
   v4:
     diagnostics: "実行診断"
+    conclusion_failed: "タスクに失敗しました"
+    conclusion_failed_reason: "タスクに失敗しました：{reason}"
     pending_title: "待機中 · まだ配信されていません"
     pending_checking: "原因を確認しています…"
     pending_reason_label: "原因："
@@ -421,6 +423,7 @@ task:
     pending_waiting_title: "待機中 · 待っています"
     pending_next_nodes: "オンラインノードを見る"
     pending_next_logs: "前回の実行ログを見る"
+    pending_next_config: "名前空間ページで設定を適用"
     pending_waiting_hint: "条件が満たされると自動で配信されます。手動で再試行する必要はありません。"
     waiting_reason_label: "待機理由"
     next_attempt_label: "次回試行"

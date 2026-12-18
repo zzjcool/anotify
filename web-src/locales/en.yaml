@@ -412,6 +412,8 @@ task:
     current: Current
   v4:
     diagnostics: "Execution diagnostics"
+    conclusion_failed: "Task failed"
+    conclusion_failed_reason: "Task failed: {reason}"
     pending_title: "Pending · not dispatched yet"
     pending_checking: "Checking the reason…"
     pending_reason_label: "Reason: "
@@ -421,6 +423,7 @@ task:
     pending_waiting_title: "Pending · waiting"
     pending_next_nodes: "See online nodes"
     pending_next_logs: "See the previous attempt's logs"
+    pending_next_config: "Open the namespace to apply config"
     pending_waiting_hint: "It is dispatched automatically once the condition clears; no manual retry is needed."
     waiting_reason_label: "Waiting reason"
     next_attempt_label: "Next attempt"
