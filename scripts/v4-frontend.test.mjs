@@ -4218,7 +4218,6 @@ test("graphs: sourceTopology 只吃 v4 字段（spec.next / spec.targets / edges
 	assert.ok(topo.edges.some((e) => e.from === "fixer" && e.to === "lint-fix"));
 	assert.ok(topo.edges.some((e) => e.from === "lint-fix" && e.to === "run-tests"));
 
-	// 未解析的引用画成 unknown（DownstreamResolved=False 在图上的样子）
 	const prod = await Promise.all([
 		req("/v1/namespaces/prod/capabilities"),
 		req("/v1/namespaces/prod/edges"),
@@ -4229,14 +4228,69 @@ test("graphs: sourceTopology 只吃 v4 字段（spec.next / spec.targets / edges
 		edges: prod[1].body.items,
 		sources: prod[2].body.items,
 	});
-	const ghost = prodTopo.nodes.find((n) => n.id === "ghost-cap");
-	assert.ok(ghost, "解析不到的 next 也要出现在图上");
-	assert.equal(ghost.unknown, true);
-	assert.equal(ghost.kind, "unknown");
+	assert.equal(prodTopo.nodes.some((n) => n.id === "ghost-cap"), false, "悬空引用不得画成节点");
+	assert.equal(prodTopo.edges.some((e) => e.to === "ghost-cap"), false, "悬空引用的边不得保留");
+	assert.ok(prodTopo.nodes.every((n) => !n.unknown));
 
 	// 空数据不抛（图库空态由页面负责）
 	assert.deepEqual(plain(G.sourceTopology({}).nodes), []);
 	assert.deepEqual(plain(G.sourceTopology({ capabilities: [], sources: [] }).edges), []);
+});
+
+test("graphs: sourceTopology 只取每个能力的最新版本，历史 next 与悬空引用不进图（#1379）", () => {
+	const { sandbox } = loadMock({ graphs: true });
+	const G = sandbox.AnotifyGraphs;
+	const caps = [
+		{ metadata: { name: "anotify-triage", version: 5 }, spec: { next: ["anotify-implement", "anotify-record"] } },
+		{ metadata: { name: "anotify-triage", version: 2 }, spec: { next: ["anotify-implement"] } },
+		{ metadata: { name: "anotify-triage", version: 27 }, spec: { next: ["anotify-implement-web", "anotify-record", "ghost-cap"] } },
+		{ metadata: { name: "anotify-implement-web", version: 11 }, spec: { next: [] } },
+		{ metadata: { name: "anotify-record", version: 1 }, spec: { next: [] } },
+	];
+	const src = {
+		metadata: { name: "hook" },
+		spec: { targets: [{ capability: "anotify-triage" }, { capability: "gone-target" }] },
+	};
+	const topo = G.sourceTopology({ sources: [src], source: src, capabilities: caps, edges: [] });
+	assert.deepEqual(
+		plain(topo.nodes.map((n) => n.id).sort()),
+		["anotify-implement-web", "anotify-record", "anotify-triage"],
+		"只保留当前版本可达的能力，已删旧名不进来",
+	);
+	assert.deepEqual(
+		plain(topo.edges.map((e) => e.from + "→" + e.to).sort()),
+		["anotify-triage→anotify-implement-web", "anotify-triage→anotify-record"],
+		"1 条当前 next 边 + 1 条悬空引用都被正确取舍",
+	);
+	assert.equal(topo.nodes.some((n) => n.id === "anotify-implement"), false);
+	assert.equal(topo.nodes.some((n) => n.unknown), false, "悬空引用不画节点");
+	assert.equal(topo.edges.some((e) => e.to === "ghost-cap" || e.to === "gone-target"), false);
+	assert.deepEqual(
+		plain(G.sourceTopology({
+			source: "hook",
+			capabilities: caps,
+			edges: [{ kind: "source", from: "hook", to: "ghost-cap" }],
+		}).edges),
+		[],
+		"只给边表时悬空引用同样不进图",
+	);
+
+	const host = sandbox.document.createElement("div");
+	G.capabilityFlow(host, {
+		src: { name: "hook", kind: "webhook" },
+		topology: topo,
+		t: stubT,
+	});
+	const spec = host._graphSpec;
+	assert.deepEqual(plain(spec.nodes.map((n) => n.id).sort()), [
+		"__source__",
+		"anotify-implement-web",
+		"anotify-record",
+		"anotify-triage",
+	]);
+	assert.equal(spec.nodes.filter((n) => n.unknown).length, 0, "图上 unknown 节点为 0");
+	assert.equal(spec.nodes.length, 4, "图头能力数 = 源 + 当前版本可达能力");
+	assert.equal(spec.edges.length, 3, "图头下游数 = 当前版 2 条下游 + 1 条源入口");
 });
 
 test("graphs: taskOf 用 v4 任务字段（phase 小写、parentTaskId、ISO 时间折算秒）", async () => {
@@ -4314,9 +4368,6 @@ test("graphs: capabilityFlow / taskChain 装配出 v4 spec（边无端口、任�
 	// 节拍按真实开始时间：根任务（fixer）第一
 	assert.equal(spec2.beats[0].cap, "fixer");
 	assert.equal(spec2.beats[0].port, "");
-	// 剪枝分支（配置里有、这次没走）留在图上，不是消失。
-	// 用 prod 那条 trace 验：底图里有 report.send → ghost-cap（解析不到的下游），
-	// 而 ghost-cap 这次当然没执行 → 必须作为 pruned 节点留在图上、副标题说明原因。
 	const [pSrc, pCap, pEdge, pTrace] = await Promise.all([
 		req("/v1/namespaces/prod/sources"),
 		req("/v1/namespaces/prod/capabilities"),
@@ -4330,9 +4381,27 @@ test("graphs: capabilityFlow / taskChain 装配出 v4 spec（边无端口、任�
 		capabilities: pCap.body.items,
 		edges: pEdge.body.items,
 	});
+	assert.equal(prodTopo.nodes.some((n) => n.id === "ghost-cap"), false, "悬空下游不进配置拓扑");
 	const host5 = sandbox.document.createElement("div");
 	G.taskChain(host5, { tasks: pTrace.body.tasks, baseGraph: prodTopo, sourceLabel: "prod-hook", t: stubT });
-	const ghost = host5._graphSpec.nodes.find((n) => n.id === "ghost-cap");
+	assert.ok(host5._graphSpec.nodes.some((n) => n.id === "report.send"));
+	assert.equal(host5._graphSpec.nodes.some((n) => n.id === "ghost-cap"), false);
+
+	// 剪枝分支（配置里有、这次没走）留在图上，不是消失。
+	const host6 = sandbox.document.createElement("div");
+	G.taskChain(host6, {
+		tasks: pTrace.body.tasks,
+		baseGraph: {
+			nodes: [
+				{ id: "report.send", label: "report.send", kind: "pipe", entry: true },
+				{ id: "ghost-cap", label: "ghost-cap", kind: "unknown", entry: false, unknown: true },
+			],
+			edges: [{ from: "report.send", to: "ghost-cap" }],
+		},
+		sourceLabel: "prod-hook",
+		t: stubT,
+	});
+	const ghost = host6._graphSpec.nodes.find((n) => n.id === "ghost-cap");
 	assert.ok(ghost, "配置里有、这次没走的分支必须留在图上");
 	assert.equal(ghost.kind, "pruned");
 	assert.equal(ghost.role, "unknown");
@@ -4361,8 +4430,13 @@ test("graphs: 已软删能力仍写原名 +（已删除）（#845），行被回
 	const { sandbox } = loadMock({ graphs: true });
 	const G = sandbox.AnotifyGraphs;
 	const t = stubT;
-	const src = { metadata: { name: "deploy-hook" }, spec: { targets: [{ capability: "implement" }] } };
-	const topo = G.sourceTopology({ source: src, sources: [src], capabilities: [] });
+	const src = {
+		metadata: { name: "deploy-hook" },
+		spec: { targets: [{ capability: "implement" }, { capability: "deploy" }] },
+	};
+	const caps = [{ metadata: { name: "deploy", version: 1 }, spec: { next: [] } }];
+	const topo = G.sourceTopology({ source: src, sources: [src], capabilities: caps });
+	assert.equal(topo.nodes.some((n) => n.id === "implement"), false, "悬空源目标不进配置拓扑");
 	const task = {
 		metadata: { name: "tsk_gone" },
 		spec: { capability: { name: "implement", version: 19 } },
@@ -4382,9 +4456,44 @@ test("graphs: 已软删能力仍写原名 +（已删除）（#845），行被回
 	assert.equal(node.label, "anotify 修复并提 PR（已删除）");
 	assert.match(node.sub, /failed/, "执行状态照旧");
 	assert.ok(!/不存在|已删除/.test(node.sub), "标题已经标了「已删除」，副标题不再重复一遍");
+	assert.ok(
+		host._graphSpec.edges.some((e) => e.from === "__trigger__" && e.to === "implement"),
+		"历史根任务仍连回触发器",
+	);
+
+	const parentTask = {
+		metadata: { name: "tsk_parent" },
+		spec: { capability: { name: "deploy", version: 1 } },
+		status: { phase: "succeeded", startedAt: "2026-11-01T00:00:00Z", finishedAt: "2026-11-01T00:00:05Z" },
+	};
+	const childTask = {
+		metadata: { name: "tsk_child" },
+		spec: { capability: { name: "implement", version: 19 }, parentTaskId: "tsk_parent" },
+		status: { phase: "failed", startedAt: "2026-11-01T00:00:06Z", finishedAt: "2026-11-01T00:00:10Z" },
+	};
+	const hostChild = sandbox.document.createElement("div");
+	G.taskChain(hostChild, {
+		tasks: [parentTask, childTask],
+		baseGraph: topo,
+		sourceLabel: "deploy-hook",
+		deletedCapabilities: [{ name: "implement", version: 19, displayName: "anotify 修复并提 PR" }],
+		t,
+	});
+	assert.ok(
+		hostChild._graphSpec.edges.some((e) => e.from === "deploy" && e.to === "implement"),
+		"历史已删子能力仍连回父能力",
+	);
 
 	const host2 = sandbox.document.createElement("div");
-	G.taskChain(host2, { tasks: [task], baseGraph: topo, sourceLabel: "deploy-hook", t });
+	G.taskChain(host2, {
+		tasks: [task],
+		baseGraph: {
+			nodes: [{ id: "implement", label: "implement", kind: "unknown", entry: true, unknown: true }],
+			edges: [],
+		},
+		sourceLabel: "deploy-hook",
+		t,
+	});
 	const fallback = host2._graphSpec.nodes.find((n) => n.id === "implement");
 	assert.equal(fallback.label, "implement");
 	assert.match(fallback.sub, /不存在/);

@@ -300,7 +300,14 @@
 		const o = input || {};
 		const sources = normSources(o);
 		const caps = (o.capabilities || []).filter((c) => c && c.metadata);
-		const capByName = new Map(caps.map((c) => [metaName(c), c]));
+		const capByName = new Map();
+		for (const c of caps) {
+			const name = metaName(c);
+			if (!name) continue;
+			const prev = capByName.get(name);
+			const version = Number(c.metadata.version) || 0;
+			if (!prev || version > (Number(prev.metadata.version) || 0)) capByName.set(name, c);
+		}
 		const only =
 			o.source && typeof o.source === "string" ? o.source : o.source ? metaName(o.source) : "";
 		const edgeList = Array.isArray(o.edges) ? o.edges : [];
@@ -354,10 +361,13 @@
 		// 边的 wire 形状是 v4 `{from, to, kind}`：没有 position/port 字段，
 		// 所以布局位置只按推导顺序给（稳定，不读服务端没给的字段）。
 		const pairs = [];
-		for (const cap of caps) {
+		for (const cap of capByName.values()) {
+			const from = metaName(cap);
 			for (const ref of nextOf(cap)) {
 				if (!ref) continue;
-				pairs.push({ fromIsSource: false, fromRef: metaName(cap), toRef: String(ref) });
+				const to = refName(ref);
+				if (!to || !capByName.has(to)) continue;
+				pairs.push({ fromIsSource: false, fromRef: from, toRef: String(ref) });
 			}
 		}
 		for (const src of sources) {
@@ -365,6 +375,8 @@
 			if (only && name !== only) continue;
 			for (const tgt of targetsOf(src)) {
 				if (!tgt || !tgt.capability) continue;
+				const to = refName(tgt.capability);
+				if (!to || !capByName.has(to)) continue;
 				pairs.push({ fromIsSource: true, fromRef: name, toRef: String(tgt.capability) });
 			}
 		}
@@ -373,6 +385,7 @@
 			for (const e of edgeList) {
 				if (!e || e.kind !== "source") continue;
 				if (only && String(e.from) !== only) continue;
+				if (!capByName.has(refName(e.to))) continue;
 				pairs.push({
 					fromIsSource: true,
 					fromRef: String(e.from),
@@ -1040,7 +1053,23 @@
 		if (base && base.nodes && base.nodes.length) {
 			// ------- 有底图：配置拓扑 + 执行染色 -------
 			nodes = [];
-			for (const n of base.nodes) {
+			const graphNodes = base.nodes.slice();
+			const graphIds = new Set(graphNodes.map((n) => n.id));
+			const injected = new Set();
+			for (const [cap, hits] of byCapability) {
+				if (graphIds.has(cap) || !goneCaps.has(cap) || !hits.length) continue;
+				graphIds.add(cap);
+				injected.add(cap);
+				graphNodes.push({
+					id: cap,
+					label: cap,
+					kind: "unknown",
+					entry: hits.some((tk) => !tk.parentTaskId),
+					cycle: false,
+					unknown: true,
+				});
+			}
+			for (const n of graphNodes) {
 				// 图标永远表达**结构身份**（pipe / end / unknown），
 				// 颜色和徽章表达**执行状态**。
 				const roleIcon = ICON[n.kind] || ICON.pipe;
@@ -1146,13 +1175,26 @@
 				walkCount.set(key, (walkCount.get(key) || 0) + 1);
 			}
 
+			const graphEdges = base.edges.slice();
+			const edgeKeys = new Set(graphEdges.map((e) => e.from + "\u0000" + e.to));
+			for (const tk of rows) {
+				const toCap = tk.capability && tk.capability.name;
+				if (!toCap || !injected.has(toCap)) continue;
+				const fromCap = tk.parentTaskId ? capOfTask.get(tk.parentTaskId) : "";
+				if (!fromCap || !graphIds.has(fromCap)) continue;
+				const key = fromCap + "\u0000" + toCap;
+				if (edgeKeys.has(key)) continue;
+				edgeKeys.add(key);
+				graphEdges.push({ from: fromCap, to: toCap, port: "", muted: false });
+			}
+
 			// 回边：环上的边（"这条路会回来"，所以它天然该比直线更实）
 			const backEdges = findBackEdges(
-				base.nodes.map((n) => n.id),
-				base.edges,
+				graphNodes.map((n) => n.id),
+				graphEdges,
 			);
 
-			edges = base.edges.map((e) => {
+			edges = graphEdges.map((e) => {
 				const from = expandFrom(e.from);
 				const to = expandTo(e.to);
 				const fromNode = nodeById.get(from);
@@ -1208,8 +1250,8 @@
 					root: true,
 				});
 				// 连向所有"源直接指向"的能力（没有 entry 标记的老底图退回无入边节点）
-				const hasIncoming = new Set(base.edges.map((e) => e.to));
-				const entries = base.nodes.filter((n) =>
+				const hasIncoming = new Set(graphEdges.map((e) => e.to));
+				const entries = graphNodes.filter((n) =>
 					n.entry !== undefined ? n.entry : !hasIncoming.has(n.id),
 				);
 				const executedCaps = new Set(
