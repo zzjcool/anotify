@@ -2829,7 +2829,7 @@ res:
     offline_since: '离线 · 最后在线 {ago}'
     online: '在线'
     offline: '离线'
-    applying_config: '在线 · 配置生效中…'
+    applying_config: '生效中'
     draining_online: '在线 · 排空中（人工置）'
     draining: '排空中（人工置）'
     pending_apply: '有新配置待应用'
@@ -2927,6 +2927,7 @@ shell:
 
 dev:
   summary: '开发者信息'
+  revisions_hint: '写入令牌用于并发校验；配置版本是中枢当前版本；已生效版本是节点最近回报的版本；命名空间默认值版本单独递增。'
   instance: '槽位 {n}'
   copy: '复制'
   raw: '查看原始 JSON'
@@ -3097,17 +3098,19 @@ namespace:
     node_offline: "离线"
     node_draining: "排空"
     node_online_draining: "在线（排空）"
-    node_status_applied: "配置已生效"
-    node_status_applying: "配置生效中…"
+    node_status_applied: "已生效"
+    node_status_applying: "生效中"
     node_status_pending: "尚未生效"
     revisions: "配置版本 {config} · 已生效 {effect}"
     revisions_pending: "配置版本 {config} · 尚未生效"
     advanced: "高级：以文档方式编辑"
     vars_table_title: "命名空间默认值"
     vars_table_scope: "下方折叠块显示按所选节点解析后的有效值；表格里保存的是命名空间默认层。"
-    vars_raw_title: "原始 JSON"
-    yaml_title: "命名空间 YAML（只读）"
+    vars_raw_title: "原始 JSON（只读）"
+    yaml_title: "命名空间 YAML"
     yaml_view: "当前文档"
+    saved: "已保存：新的任务会立即使用这份命名空间默认值，已接受的任务不受影响。"
+    vars_saved: "已保存：变量改动已写进这份 YAML 文档；新的任务立即使用，已接受的任务不受影响。"
     context_namespace: "命名空间上下文"
     pick_node: "选择一台节点，看它在这个命名空间下的有效值。"
     no_nodes: "还没有节点。"

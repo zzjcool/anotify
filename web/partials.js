@@ -7280,7 +7280,7 @@
 				occupancy: busy === null ? "unknown" : busy ? "occupied" : "idle",
 			};
 		}) : null;
-		return {
+		const node = {
 			name: meta.name ?? null, resourceVersion: meta.resourceVersion ?? null,
 			spec: { namespaces: arr(spec.namespaces), vars: obj(spec.vars), limits: nodeLimits, tags: arr(spec.tags) },
 			status: obj(st), machineVars: obj(st.machineVars), localVars: obj(st.localVars), nodeVars: obj(st.nodeVars),
@@ -7319,6 +7319,38 @@
 			namespaceVars: context ? obj(st.namespaceVars) : null,
 			effectiveVars: context ? obj(st.effectiveVars) : null,
 		};
+		node.configState = nodeConfigState(node);
+		return node;
+	}
+
+	function nodeConfigState(n) {
+		const connect = n && n.connectState;
+		if (connect === "never") return "never";
+		if (connect === "offline") return "offline";
+		if (connect !== "online" && connect !== "applying" && connect !== "draining") return "unknown";
+		const cfg = n && n.configRevision != null ? String(n.configRevision) : "";
+		const applied = n && n.appliedRevision != null ? String(n.appliedRevision) : "";
+		if (cfg === "" && applied === "") return "unknown";
+		if (cfg === applied) return "applied";
+		if (applied === "0" || applied === "") return "pending";
+		if (cfg === "") return "unknown";
+		return "applying";
+	}
+
+	const CONFIG_TONE = { applied: "badge-success", applying: "badge-warn", pending: "badge-warn" };
+	function nodeConfigTone(n) {
+		return CONFIG_TONE[nodeConfigState(n)] || "badge-neutral";
+	}
+	function nodeConfigLabel(n) {
+		const state = nodeConfigState(n);
+		if (state === "never") return t("res.common.never_connected");
+		if (state === "offline") {
+			return n && n.lastSeenAt ? t("res.common.offline_since", { ago: timeAgo(n.lastSeenAt) }) : t("res.common.offline");
+		}
+		if (state === "pending") return t("namespace.v4.node_status_pending");
+		if (state === "applying") return t("res.common.applying_config");
+		if (state === "unknown") return t("nodes.v4.unknown");
+		return t("namespace.v4.node_status_applied");
 	}
 
 	const CONNECT_TONE = { online: "badge-success", applying: "badge-warn", draining: "badge-warn" };
@@ -7771,6 +7803,9 @@
 		PLATFORM_META,
 		detectPlatform,
 		timeAgo,
+		nodeConfigLabel,
+		nodeConfigState,
+		nodeConfigTone,
 		nodeConnectLabel,
 		nodeConnectTone,
 		nodeDrainActive,

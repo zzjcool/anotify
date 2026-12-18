@@ -2828,7 +2828,7 @@ res:
     offline_since: 'オフライン · 最終オンライン {ago}'
     online: 'オンライン'
     offline: 'オフライン'
-    applying_config: 'オンライン · 設定を適用中…'
+    applying_config: '反映中'
     draining_online: 'オンライン · 排出中（手動）'
     draining: '排出中（手動）'
     pending_apply: '未適用の新しい設定があります'
@@ -2926,6 +2926,7 @@ shell:
 
 dev:
   summary: '開発者情報'
+  revisions_hint: '書き込みトークンは同時編集を守り、設定バージョンはハブの現在値、反映済みバージョンはノードが最後に報告した値、ネームスペース既定値のバージョンは別に進みます。'
   instance: 'スロット {n}'
   copy: 'コピー'
   raw: '元の JSON を表示'
@@ -3096,17 +3097,19 @@ namespace:
     node_offline: "オフライン"
     node_draining: "ドレイン中"
     node_online_draining: "オンライン（ドレイン中）"
-    node_status_applied: "設定は反映済み"
-    node_status_applying: "設定を反映中…"
-    node_status_pending: "まだ反映されていません"
+    node_status_applied: "反映済み"
+    node_status_applying: "反映中"
+    node_status_pending: "未適用"
     revisions: "設定リビジョン {config} · 反映済み {effect}"
     revisions_pending: "設定リビジョン {config} · まだ反映されていません"
     advanced: "上級：ドキュメントとして編集"
     vars_table_title: "名前空間既定値"
     vars_table_scope: "下の折りたたみは選択ノードで解決した有効値です。表の保存は名前空間既定層に書き込みます。"
-    vars_raw_title: "生 JSON"
-    yaml_title: "ネームスペース YAML（読み取り専用）"
+    vars_raw_title: "生 JSON（読み取り専用）"
+    yaml_title: "ネームスペース YAML"
     yaml_view: "現在のドキュメント"
+    saved: "保存しました：新しいタスクはこのネームスペースの既定値をすぐに使います。既に受け付けたタスクには影響しません。"
+    vars_saved: "保存しました：変数の変更をこの YAML 文書に書き込みました。新しいタスクにはすぐ反映され、既に受け付けたタスクには影響しません。"
     context_namespace: "ネームスペースのコンテキスト"
     pick_node: "ノードを選ぶと、このネームスペースでの有効値が表示されます。"
     no_nodes: "ノードがまだありません。"
