@@ -5135,6 +5135,8 @@
 		if (phase) list = list.filter((t) => t.phase === phase);
 		const cap = ctx.query.get("capability");
 		if (cap) list = list.filter((t) => t.capability === cap);
+		const nodeID = ctx.query.get("nodeId");
+		if (nodeID) list = list.filter((t) => (t.nodeId || mockNodeUID(t.nodeName)) === nodeID);
 		const node = ctx.query.get("nodeName");
 		if (node) list = list.filter((t) => t.nodeName === node);
 		const limit = Number(ctx.query.get("limit") || 100);

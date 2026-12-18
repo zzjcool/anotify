@@ -105,6 +105,7 @@ common:
     overview: 概要
     orphans: 滞留タスク
     events: イベントストリーム
+    tasks: タスク
     capabilities: 能力
     playbooks: "プレイブック"
     nodes: ノード
@@ -532,6 +533,32 @@ task:
       abandoned: "放棄済み"
       requeued: "再割り当て"
   unset: "未設定"
+
+tasks:
+  title: タスク
+  status_label: 状態
+  status_all: すべての状態
+  capability_label: 能力
+  capability_ph: 能力名で絞り込み
+  node_label: ノード
+  node_ph: ノード名または ID
+  trace_label: トレース ID
+  trace_ph: トレース ID
+  limit_label: 1 ページの件数
+  clear: 絞り込みを解除
+  refresh: 更新
+  loading: タスクを読み込み中…
+  copy_id: タスク ID をコピー
+  count: "タスク {n} 件"
+  truncated: "先頭 {n} 件のタスクのみ表示しています。絞り込みで範囲を狭めてください"
+  truncated_all: "一部の名前空間は先頭 {n} 件のタスクのみ表示しています。絞り込みで範囲を狭めてください"
+  empty_title: タスクはまだありません
+  empty_hint: 配信されたタスクがここに表示されます。
+  pager_prev: 前へ
+  pager_next: 次へ
+  page_of: "{page} / {pages} ページ"
+  attempt_label: 試行
+  created_label: 作成
 
 login:
   title: ログイン
