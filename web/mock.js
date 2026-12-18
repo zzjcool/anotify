@@ -5129,7 +5129,7 @@
 		const miss = nsMissing(ns);
 		if (miss) return miss;
 		let list = state.tasks.filter((t) => t.ns === ns);
-		const trace = ctx.query.get("traceUID");
+		const trace = ctx.query.get("traceId") || ctx.query.get("traceUID");
 		if (trace) list = list.filter((t) => t.traceUID === trace);
 		const phase = ctx.query.get("status") || ctx.query.get("phase");
 		if (phase) list = list.filter((t) => t.phase === phase);

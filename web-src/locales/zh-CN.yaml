@@ -1267,6 +1267,8 @@ events:
     received: "接收时间"
     dispatched: "已派发任务数"
     outcome_dispatched: '已派发 {n}'
+    outcome_failed: '含失败 {n}'
+    outcome_failed_hint: '查看这条链路里失败的任务'
     outcome_pruned: '已剪枝'
     status_unsupported_title: "这里没有按失败筛选"
     status_unsupported: "事件流按事件列出，不按任务状态筛选 —— 这次打开带的 status 参数不生效；失败的任务在各条链路的详情里标红。"
@@ -1549,6 +1551,10 @@ caps:
     fields: '字段：{f}'
     no_fields: '无字段'
     pruned: '剪枝留痕'
+    recent_empty: '这个能力还没有任务'
+    recent_error: '最近任务加载失败'
+    recent_loading: '正在加载最近任务…'
+    recent_title: '最近任务（最多 {n} 条）'
     task: '最近任务'
     tasks: '近 24h 任务'
     tasks_failed: '近 24h 失败'

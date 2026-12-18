@@ -66,6 +66,13 @@
     background: var(--warn-soft);
     color: var(--pill-warn-fg);
   }
+  .ev-chip-link {
+    text-decoration: none;
+    cursor: pointer;
+  }
+  .ev-chip-link:hover {
+    border-color: var(--warn);
+  }
   .ev-reason {
     min-width: 0;
     font-size: 11px;
@@ -407,6 +414,7 @@
         for (const event of doc.items) {
           if (!event.metadata?.uid || (namespace !== "*" && event.metadata.namespace !== namespace)) throw new Error("invalid Event identity/scope");
         }
+        scheduleFailedSnapshots(doc.items);
         return { items: doc.items, cursor: doc.metadata.continue || "" };
       },
       keyOf: (event) => event.metadata.uid,
@@ -483,6 +491,110 @@
       return frag;
     }
 
+    const FAILED_TASK_LIMIT = 500;
+    const failedSnapshots = new Map();
+    const failedPending = new Map();
+    let failedGeneration = 0;
+
+    function clearFailedSnapshots() {
+      failedGeneration += 1;
+      failedSnapshots.clear();
+      failedPending.clear();
+    }
+
+    async function fetchFailedSnapshot(ns) {
+      const doc = await api("/v1/namespaces/" + encodeURIComponent(ns) + "/tasks?status=failed&limit=" + FAILED_TASK_LIMIT);
+      if (doc.kind !== "TaskList" || !Array.isArray(doc.items)) throw new Error("malformed TaskList");
+      const byTrace = new Map();
+      for (const item of doc.items) {
+        const task = model.task(item);
+        if (task.phase !== "failed" || !task.traceUID) continue;
+        byTrace.set(task.traceUID, (byTrace.get(task.traceUID) || 0) + 1);
+      }
+      return { byTrace, complete: doc.items.length < FAILED_TASK_LIMIT, queried: new Set() };
+    }
+
+    async function fetchFailedCount(ns, traceUID) {
+      const doc = await api("/v1/namespaces/" + encodeURIComponent(ns) + "/tasks?status=failed&traceId=" + encodeURIComponent(traceUID) + "&limit=" + FAILED_TASK_LIMIT);
+      if (doc.kind !== "TaskList" || !Array.isArray(doc.items)) throw new Error("malformed TaskList");
+      return doc.items.filter((item) => {
+        const task = model.task(item);
+        return task.phase === "failed" && task.traceUID === traceUID;
+      }).length;
+    }
+
+    function loadFailedSnapshot(ns, gen) {
+      if (failedSnapshots.has(ns)) return Promise.resolve(false);
+      if (!failedPending.has(ns)) {
+        const pending = fetchFailedSnapshot(ns).then((snap) => {
+          if (gen !== failedGeneration) return false;
+          failedSnapshots.set(ns, snap);
+          return true;
+        }, () => false).finally(() => {
+          if (failedPending.get(ns) === pending) failedPending.delete(ns);
+        });
+        failedPending.set(ns, pending);
+      }
+      return failedPending.get(ns);
+    }
+
+    async function enrichFailedSnapshots(events, gen) {
+      const namespaces = [...new Set(events.map((item) => item?.metadata?.namespace).filter(Boolean))];
+      const loaded = await Promise.all(namespaces.map((ns) => loadFailedSnapshot(ns, gen)));
+      if (gen !== failedGeneration) return false;
+      let changed = loaded.some(Boolean);
+      const probes = [];
+      for (const ns of namespaces) {
+        const snap = failedSnapshots.get(ns);
+        if (!snap || snap.complete) continue;
+        for (const item of events) {
+          if (item?.metadata?.namespace !== ns) continue;
+          const trace = item?.spec?.traceUID;
+          if (!trace || snap.byTrace.has(trace) || snap.queried.has(trace)) continue;
+          snap.queried.add(trace);
+          probes.push(fetchFailedCount(ns, trace).then((n) => {
+            if (gen !== failedGeneration) return;
+            snap.byTrace.set(trace, n);
+            changed = true;
+          }, () => {
+            if (gen === failedGeneration) snap.queried.delete(trace);
+          }));
+        }
+      }
+      if (probes.length) await Promise.allSettled(probes);
+      return changed && gen === failedGeneration;
+    }
+
+    function scheduleFailedSnapshots(events) {
+      const gen = failedGeneration;
+      enrichFailedSnapshots(events, gen).then((changed) => {
+        if (changed && gen === failedGeneration) render();
+      }).catch(() => {});
+    }
+
+    function failedCountOf(event) {
+      if (!event.traceUID || !event.namespace) return 0;
+      const snap = failedSnapshots.get(event.namespace);
+      if (!snap) return 0;
+      return snap.byTrace.get(event.traceUID) || 0;
+    }
+
+    function failedChip(event) {
+      const n = failedCountOf(event);
+      if (n <= 0) return null;
+      const params = new URLSearchParams();
+      params.set("view", "failed");
+      params.set("namespace", event.namespace);
+      params.set("traceId", event.traceUID);
+      return el("a", {
+        class: "ev-chip ev-warn ev-chip-link",
+        href: "orphans.html?" + params.toString(),
+        "data-ev-failed": String(n),
+        title: t("events.v4.outcome_failed_hint", "查看这条链路里失败的任务"),
+        text: t("events.v4.outcome_failed", { n: n }, "含失败 {n}"),
+      });
+    }
+
     function outcomeChip(event) {
       if (event.prunedCount > 0 && event.pruned) {
         const more = event.prunedCount > 1 ? " +" + (event.prunedCount - 1) : "";
@@ -505,6 +617,7 @@
            它不是外部投递 —— 标记由 spec.origin 驱动，不看 source 字面量。 */
         event.origin === "test" ? el("span", { class: "badge badge-neutral badge-sm", text: t("common.origin_test") }) : null,
         outcomeChip(event),
+        failedChip(event),
         /* 正常投递的 reason 恒为 Ingested（信息量为零），不占药丸位；
            异常态（剪枝等）才出，并且显示人话而不是 wire 码。 */
         event.reason && event.reason !== "Ingested"
@@ -591,6 +704,7 @@
     }
 
     async function refresh() {
+      clearFailedSnapshots();
       try {
         await paging.load({ keep: true });
       } catch (error) {
@@ -600,6 +714,7 @@
     }
 
     async function reset() {
+      clearFailedSnapshots();
       filters = readFilters();
       // 收起态的「N 个生效」药丸与 filters 同源，随每次 reset 重画（含首屏与切换命名空间）。
       paintFilterCount();
