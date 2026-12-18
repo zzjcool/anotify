@@ -163,6 +163,8 @@ const YAML = { status: "idle", open: false, text: null, err: null };
 let RECENT_SEQ = 0; // 近期回执的请求序号：后发先至的旧响应不许覆盖新源
 const AUDIT = { status: "idle", open: false, items: [], err: null };
 let AUDIT_SEQ = 0;
+let REF_SEQ = 0;
+let REF = { seq: 0, status: "idle", rows: [], err: null, name: "", ns: "", targets: [] };
 const SECRET_HISTORY = { seq: 0 };
 
 /* ============================ 小工具 ============================ */
@@ -299,6 +301,15 @@ const traceHref = (res, uid) => {
   if (name) params.name = name;
   return withNs(linkNs(res), "trace.html", params);
 };
+function capRefBase(ref) {
+  const s = String(ref == null ? "" : ref).trim();
+  const at = s.indexOf("@");
+  return at > 0 ? s.slice(0, at) : s;
+}
+function referencedHref(ref, ns) {
+  const page = ref.kind === "source" ? "source-detail.html" : "capability.html";
+  return withNs(ns, page, { name: ref.name });
+}
 
 /* ============================ 区块构件 ============================ */
 function section(titleText, wire) {
@@ -826,6 +837,115 @@ async function drawGraph(name, res, host) {
   }
 }
 
+function paintReferences(sec) {
+  sec.replaceChildren(txt("h3", "sd-sec-title", t("source_detail.referenced_title", "被谁引用")));
+  sec.append(txt("p", "field-hint", t("source_detail.referenced_hint", "本源的目标能力还被哪些其他源或上游能力引用（不含本源自己）")));
+  if (REF.status === "error") {
+    sec.append(txt("p", "field-hint", t("source_detail.referenced_error", "引用方加载失败")));
+    const retry = el("button", { type: "button", class: "btn btn-ghost btn-sm", text: t("common.retry", "重试") });
+    retry.addEventListener("click", () => void loadReferences(sec, true));
+    sec.append(retry);
+    return;
+  }
+  if (REF.status !== "ok") {
+    sec.append(txt("p", "field-hint", t("source_detail.referenced_loading", "正在加载引用方…")));
+    return;
+  }
+  if (!REF.rows.length) {
+    sec.append(txt("p", "field-hint", t("source_detail.referenced_empty", "这个源没有目标能力，没有可反查的引用")));
+    return;
+  }
+  const rows = el("div", { class: "sd-rows" });
+  for (const row of REF.rows) {
+    const line = el("div", { class: "sd-line", "data-ref-target": row.base });
+    const target = el("a", { class: "btn btn-ghost btn-sm", href: withNs(row.ns, "capability.html", { name: row.base }) });
+    target.append(rawText(row.ref));
+    line.append(target);
+    if (!row.refs.length) {
+      line.append(txt("span", "field-hint", t("source_detail.referenced_none", "没有其他引用方")));
+    } else {
+      for (const ref of row.refs) {
+        const a = el("a", { class: "btn btn-ghost btn-sm", href: referencedHref(ref, row.ns) });
+        a.append(rawText(ref.displayName ? ref.displayName + " · " + ref.name : ref.name));
+        line.append(a);
+      }
+    }
+    rows.append(line);
+  }
+  sec.append(rows);
+}
+async function loadReferences(sec, force) {
+  if (!REF.name) return;
+  if (!force && (REF.status === "loading" || REF.status === "ok")) return;
+  const seq = ++REF_SEQ;
+  const sourceName = REF.name;
+  const ns = REF.ns;
+  const targets = Array.isArray(REF.targets) ? REF.targets : [];
+  REF.seq = seq;
+  REF.status = "loading";
+  REF.err = null;
+  REF.rows = [];
+  paintReferences(sec);
+  try {
+    const base = "/v1/namespaces/" + encodeURIComponent(ns) + "/";
+    const [edgeRes, sourceRes] = await Promise.all([
+      api(base + "edges"),
+      api(base + "sources?limit=500").catch(() => null),
+    ]);
+    if (seq !== REF.seq) return;
+    const edges = itemsOf(edgeRes);
+    const sourceItems = sourceRes && Array.isArray(sourceRes.items) ? sourceRes.items : [];
+    const sourceInfo = new Map();
+    for (const item of sourceItems) {
+      const meta = isObj(item) && isObj(item.metadata) ? item.metadata : {};
+      if (meta.name == null) continue;
+      sourceInfo.set(String(meta.name), {
+        displayName: meta.displayName == null ? "" : String(meta.displayName),
+      });
+    }
+    const targetsByBase = new Map();
+    for (const raw of targets) {
+      const ref = isObj(raw) ? raw.capability : raw;
+      const baseName = capRefBase(ref);
+      if (!baseName || targetsByBase.has(baseName)) continue;
+      targetsByBase.set(baseName, {
+        base: baseName,
+        ref: String(ref == null ? "" : ref).trim(),
+        ns: ns,
+        refs: new Map(),
+      });
+    }
+    for (const item of edges) {
+      const e = isObj(item) ? item : {};
+      const kind = e.kind === "source" || e.kind === "capability" ? e.kind : "";
+      const from = e.from == null ? "" : String(e.from).trim();
+      const to = capRefBase(e.to);
+      if (!kind || !from || !to) continue;
+      const row = targetsByBase.get(to);
+      if (!row) continue;
+      if (kind === "source" && from === sourceName) continue;
+      const key = kind + ":" + from;
+      if (row.refs.has(key)) continue;
+      row.refs.set(key, {
+        kind: kind,
+        name: from,
+        displayName: kind === "source" ? ((sourceInfo.get(from) || {}).displayName || "") : "",
+      });
+    }
+    REF.rows = [...targetsByBase.values()].map((row) => ({
+      base: row.base,
+      ref: row.ref,
+      ns: row.ns,
+      refs: [...row.refs.values()].sort((a, b) => (a.kind + ":" + a.name).localeCompare(b.kind + ":" + b.name)),
+    })).sort((a, b) => a.base.localeCompare(b.base));
+    REF.status = "ok";
+  } catch (e) {
+    if (seq !== REF.seq) return;
+    REF.err = e;
+    REF.status = "error";
+  }
+  if (seq === REF.seq) paintReferences(sec);
+}
 /* ============================ 详情渲染 ============================ */
 function render(res) {
   const m = model.source(res);
@@ -833,6 +953,8 @@ function render(res) {
   /* 本页所有链接（返回列表 / 编辑 / 链路）都用这条资源自己的 ns。 */
   CUR_RES = m;
   RAW_RES = res;
+  REF_SEQ += 1;
+  REF = { seq: REF_SEQ, status: "idle", rows: [], err: null, name: m.name || "", ns: linkNs(m), targets: Array.isArray(m.targets) ? m.targets : [] };
 
   const root = $("src-detail");
   root.setAttribute("data-source", m.name || "");
@@ -940,6 +1062,11 @@ function render(res) {
   }
   body.append(tSec);
 
+  const refSec = el("div", { class: "sd-sec" });
+  refSec.setAttribute("data-sec", "referenced-by");
+  body.append(refSec);
+  void loadReferences(refSec);
+
   const gSec = section(t("sources.v4.graph", "下游配置图"), "graph"); // 拓扑：源 → targets 能力 → 下游 next 展开
   const gHost = el("div", { class: "source-graph" });
   gHost.id = "src-detail-graph";
@@ -969,6 +1096,8 @@ function paintState(node) {
   const root = $("src-detail");
   CUR_RES = null;
   RAW_RES = null;
+  REF_SEQ += 1;
+  REF = { seq: REF_SEQ, status: "idle", rows: [], err: null, name: "", ns: "", targets: [] };
   root.removeAttribute("data-source");
   $("src-detail-edit").classList.add("hidden");
   const body = $("src-detail-body");

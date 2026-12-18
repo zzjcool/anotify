@@ -880,6 +880,7 @@ docs:
     params: パラメータの説明
   back_top: トップへ戻る
   toc:
+    object_model: オブジェクトモデルとイベントの経路
     agent: Agent 連携
     api: API 概要
     auth: 認証方法
@@ -895,6 +896,18 @@ docs:
     sources: 'ソースはイベントを生成し、対象の能力にパラメータを渡します。ソース詳細の下流構成図は参照関係を示すだけで、実行成功の証明ではありません。受信されたかはイベント一覧、実行されたかはタスク詳細で確認します。deliveryId は既定で 30 日間重複排除され、同じ id は「受信済み」だけを意味します。'
     playbooks: "playbook.yaml が唯一のルートマニフェストで、参照する能力・ソースのファイルはすべてプレイブック内に必要です。プレイブックページはプレイブックを保存するだけで、インストールもデプロイもしません。インストールは POST …/install、デプロイは能力の POST …/deploy です。"
     nodes: 'ノード設定はノードごとに編集できます。一括 API はノード単位で原子的で、部分成功を許します。保持期間の単位は秒で 0 は永久です。既定値はログ・成果物が 604800 秒、イベントと終端タスクが 2592000 秒で、活動中のタスクと参照保護は有効なまま、ユーザーの workDir は削除しません。設定バージョンと適用済みバージョンはサーバーの現在値を表示し、読めないときは「不明」と表示して既定値を入れません。'
+  object_model:
+    title: オブジェクトモデルと 1 件のイベントの旅
+    lede: 'まず対象を把握してから流れを追います。次の関係図は名前空間内のオブジェクトを結び、五つの定義で参照関係とイベントの経路を示します。'
+    glossary: 用語集
+    diagram_title: 'オブジェクトの関係とイベントの経路'
+    defs:
+      namespace: '<b class="doc-em">Namespace（名前空間）</b>：分離の境界。ケイパビリティ、ソース、プレイブック、タスク、イベントはすべてここに属します。'
+      node: '<b class="doc-em">Node（ノード）</b>：タスクを実行する本機（anode）。ハブに接続して実行可能なケイパビリティを宣言し、デプロイ済みのケイパビリティを受け取って実行します。'
+      capability: '<b class="doc-em">Capability（ケイパビリティ）</b>：実行スクリプトの定義。ノードへデプロイされて初めてタスクが実行されます。'
+      source: '<b class="doc-em">Source（ソース）</b>：イベントの入口。イベント種別に応じて下流のケイパビリティへ配信します。'
+      playbook: '<b class="doc-em">Playbook → Install → Deploy（プレイブック → インストール → デプロイ）</b>：プレイブックはインストール可能なマニフェスト。インストールでケイパビリティとソースを名前空間に書き込み、デプロイでケイパビリティをノードへ配置します。'
+    vars: '<b class="doc-em">Vars（三層の変数）</b>：<b class="doc-em">本機値 &gt; ノード既定値 &gt; 名前空間既定値</b> の順にキーごとに解決し、本機がノードを、ノードが名前空間を上書きします。本機値はノードの anode.yaml に由来します。'
   playbooks:
     title: プレイブックを書く（playbook.yaml）
     intro: 'プレイブックは 1 つのディレクトリです。唯一の入口 playbook.yaml がパッケージ内の能力・ソースファイルを列挙し、インストール時に values でパラメータを埋めます。以下は保存できる最小の例です。参照するファイルはすべて同じプレイブック内に置いてください。'
@@ -1305,6 +1318,16 @@ events:
     outcome_failed: '失敗 {n} 件'
     outcome_failed_hint: 'このトレースの失敗したタスクを開く'
     outcome_pruned: '枝刈り済み'
+    replay: "再生"
+    replay_dry: "試行"
+    replay_dry_hint: "書き込まずに一致と剪枝だけを確認"
+    replay_confirm_title: "このイベントを再生しますか？"
+    replay_confirm_body: "元のイベントを現在のソース設定でもう一度受理し、新しいタスクを作成する場合があります。元のイベントは変更されません。"
+    replay_dry_result: "試行：一致 {targets} 件、剪枝 {pruned} 件"
+    replay_done: "再生しました：新イベント {event}、新規タスク {tasks} 件"
+    replay_failed: "再生に失敗しました：{msg}"
+    replay_bad_response: "再生レスポンスの形式が不正です"
+    prune_next: "次の操作"
     status_unsupported_title: "このページは失敗で絞り込まれていません"
     status_unsupported: "イベントストリームはイベントを並べるもので、タスクの状態では絞り込めません。このリンクの status パラメータは効きません。失敗したタスクは各トレースの詳細で赤く表示されます。"
     details: "送出 / 枝刈り / ペイロード詳細"
@@ -1597,6 +1620,13 @@ caps:
     truncated: '直近 {n} 件のみ表示しています（それ以前は表示していません）'
     unavailable: 'この能力にはまだ実行記録がありません（一度実行すると表示されます）'
     window: '件数は直近 24 時間の範囲です'
+  referenced:
+    title: '参照元'
+    loading: '参照元を読み込み中…'
+    error: '参照元を読み込めませんでした'
+    empty: 'まだソースも上流能力もこれを参照していません'
+    sources: 'ソースから'
+    capabilities: '上流能力から'
   resolved:
     empty: '終端能力：実行後は終了し、下流に渡しません'
     missing: '解決できません'
@@ -1755,6 +1785,16 @@ code:
     dispatch_unreachable: ノードへ配信できない
     resume_precheck_failed: 再開前チェックに失敗
     artifact_upload_failed: 成果物のアップロード失敗
+  route_reason:
+    task_failed: タスク失敗
+    downstream_missing: 下流能力が存在しません
+    auto_resumed: 自動再開しました
+    outcome_not_declared: 結末が宣言にありません
+    decision_already_taken: すでに判定済みです
+    no_decision: 結末が判定されていません
+    router_failed: ルーティングに失敗しました
+    outcome_dropped: 結末に下流アクションがありません
+    outcome_error: 結末の送出に失敗しました
 prune:
   no_target: 'ソースにターゲットがない'
   event_schema: 'イベントのペイロードがソースの宣言した契約に適合していません'
@@ -1763,8 +1803,38 @@ prune:
   param_missing: 必須パラメータがありません
   capability_disabled: 対象の能力が無効になっています
   no_match: イベント種別が対象の match.types にありません
+  concurrency_active: 同じ並行キーのタスクが実行中です
+  downstream_missing: 下流能力が存在しません
   max_hops: hop 予算を超過（チェーンが深すぎます）
   budget: この trace のタスク数が予算を超過しました
+  target_not_declared: ターゲットが親能力の next に宣言されていません
+state:
+  unknown: 状態不明
+  failed: '実行失敗：{reason}'
+  failed_no_reason: 実行失敗
+  pending: 待機中 · まだ送出されていません
+  pending_waiting: '待機中：{reason}'
+  pruned: '枝刈り済み：{reason}'
+  action_logs: この実行のログを見る
+  action_nodes: オンラインノードを見る
+  action_config: 設定を適用する
+  action_deploy: 能力詳細で配備を確認
+  action_capability: 能力を見る
+  action_source: ソースを見る
+  action_edit_source: ソース詳細で設定を修正
+  action_edit_capability: 能力のパラメータを修正
+  action_trace: トレースを見る
+  action_open_task: 影響タスクを開く
+  action_open_resume_task: 再開タスクを開く
+  action_rerun: 再実行
+  route_task_failed: 'タスク失敗：{reason}'
+  route_downstream_missing: '下流能力が存在しません：{capability}'
+  route_auto_resumed: '自動再開しました（{round}/{maxRounds} 回目）'
+  route_outcome_dropped: '結末が送出されていません：{outcome}'
+  route_outcome_error: '結末の送出に失敗しました：{reason}'
+  route_no_decision: タスクは成功しましたが結末が判定されていません
+  route_router_failed: タスクが成功せず、結末は実行されていません
+  route_observation: 'ルート観察：{reason}'
 nodes:
   title: ノード
   refresh: 更新
@@ -3058,6 +3128,12 @@ source_detail:
   recent_loading: '最近の受信を読み込み中…'
   recent_empty: 'このソースにはまだ受信イベントがありません。'
   recent_error: '最近の受信を読み込めませんでした'
+  referenced_title: '参照元'
+  referenced_hint: 'このソースのターゲット能力を参照している他のソースや上流能力（このソース自身を除く）'
+  referenced_loading: '参照元を読み込み中…'
+  referenced_error: '参照元を読み込めませんでした'
+  referenced_empty: 'このソースにはターゲット能力がないため、逆引きできる参照がありません'
+  referenced_none: '他の参照元はありません'
   view_trace: 'トレースを見る'
   no_name_hint: 'ソース一覧から名前をクリックするか、アドレスに ?namespace=<ns>&name=<name> を付けてください。'
   audit_title: '最近の操作'

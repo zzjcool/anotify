@@ -929,6 +929,8 @@
       let VARS_WARN_SEQ = 0;
       let RECENT_SEQ = 0;
       let RECENT = { seq: 0, status: "idle", items: [], err: null, name: "", ns: "" };
+      let REF_SEQ = 0;
+      let REF = { seq: 0, status: "idle", sources: [], caps: [], err: null };
       const RECENT_TASK_LIMIT = 10;
       const PHASE_BADGE = {
         succeeded: "badge-success",
@@ -1013,6 +1015,18 @@
           qs.set("name", own);
         }
         return "task.html?" + qs.toString();
+      }
+      function capRefBase(ref) {
+        const s = String(ref == null ? "" : ref).trim();
+        const at = s.indexOf("@");
+        return at > 0 ? s.slice(0, at) : s;
+      }
+      function namedPageHref(page, name) {
+        const qs = new URLSearchParams();
+        const ns = resNs();
+        if (ns) qs.set("namespace", ns);
+        qs.set("name", name == null ? "" : String(name));
+        return page + "?" + qs.toString();
       }
 
       // 子资源与写请求都走同一对 helper：先 await ready() 再拼 ns 路径。
@@ -1740,6 +1754,93 @@
         }
         if (seq === RECENT.seq) renderRecentTasks(host);
       }
+      function paintReferences(sec) {
+        sec.replaceChildren(txt("div", "cap-sec-title", t("caps.referenced.title", "被谁引用")));
+        if (REF.status === "error") {
+          sec.append(txt("p", "cap-detail-empty", t("caps.referenced.error", "引用方加载失败")));
+          const retry = el("button", { type: "button", class: "btn btn-ghost btn-sm", text: t("common.retry", "重试") });
+          retry.addEventListener("click", () => void loadReferences(sec, true));
+          sec.append(retry);
+          return;
+        }
+        if (REF.status !== "ok") {
+          sec.append(txt("p", "cap-detail-empty", t("caps.referenced.loading", "正在加载引用方…")));
+          return;
+        }
+        if (!REF.sources.length && !REF.caps.length) {
+          sec.append(txt("p", "cap-detail-empty", t("caps.referenced.empty", "还没有源或上游能力引用它")));
+          return;
+        }
+        if (REF.sources.length) {
+          sec.append(txt("div", "cap-kv-key", t("caps.referenced.sources", "来自源")));
+          for (const s of REF.sources) {
+            const line = el("div", { class: "cap-line", "data-ref-kind": "source", "data-ref": s.name });
+            const a = el("a", { class: "cap-kv-val mono", href: namedPageHref("source-detail.html", s.name) });
+            a.append(rawSpan(s.name));
+            line.append(a);
+            if (s.displayName) line.append(rawSpan(s.displayName, "cap-kv-key"));
+            sec.append(line);
+          }
+        }
+        if (REF.caps.length) {
+          sec.append(txt("div", "cap-kv-key", t("caps.referenced.capabilities", "来自上游能力")));
+          for (const c of REF.caps) {
+            const line = el("div", { class: "cap-line", "data-ref-kind": "capability", "data-ref": c.name });
+            const a = el("a", { class: "cap-kv-val mono", href: namedPageHref("capability.html", c.name) });
+            a.append(rawSpan(c.name));
+            line.append(a);
+            sec.append(line);
+          }
+        }
+      }
+      async function loadReferences(sec, force) {
+        if (!META || !META.name) return;
+        if (!force && (REF.status === "loading" || REF.status === "ok")) return;
+        const seq = ++REF_SEQ;
+        const name = META.name;
+        const ns = resNs();
+        REF = { seq: seq, status: "loading", sources: [], caps: [], err: null };
+        paintReferences(sec);
+        try {
+          const base = "/v1/namespaces/" + encodeURIComponent(ns) + "/";
+          const [edgeRes, sourceRes] = await Promise.all([
+            api(base + "edges"),
+            api(base + "sources?limit=500").catch(() => null),
+          ]);
+          if (seq !== REF.seq) return;
+          const edges = itemsOf(edgeRes);
+          const sourceItems = sourceRes && Array.isArray(sourceRes.items) ? sourceRes.items : [];
+          const sourceInfo = new Map();
+          for (const item of sourceItems) {
+            const meta = isObj(item) && isObj(item.metadata) ? item.metadata : {};
+            if (meta.name == null) continue;
+            sourceInfo.set(String(meta.name), {
+              displayName: meta.displayName == null ? "" : String(meta.displayName),
+            });
+          }
+          const sources = new Map();
+          const caps = new Map();
+          for (const item of edges) {
+            const e = isObj(item) ? item : {};
+            const from = e.from == null ? "" : String(e.from).trim();
+            const to = capRefBase(e.to);
+            if (!from || !to || to !== name) continue;
+            if (e.kind === "source") {
+              sources.set(from, { name: from, displayName: (sourceInfo.get(from) || {}).displayName || "" });
+            } else if (e.kind === "capability") {
+              caps.set(from, { name: from });
+            }
+          }
+          REF.sources = [...sources.values()].sort((a, b) => a.name.localeCompare(b.name));
+          REF.caps = [...caps.values()].sort((a, b) => a.name.localeCompare(b.name));
+          REF.status = "ok";
+        } catch (e) {
+          if (seq !== REF.seq) return;
+          REF.err = e;
+          REF.status = "error";
+        }
+        if (seq === REF.seq) paintReferences(sec);
+      }
       /* ============================ 详情渲染 ============================ */
       function render(res) {
         CAP = res;
@@ -1747,6 +1848,8 @@
         const m = META;
         RECENT_SEQ += 1;
         RECENT = { seq: RECENT_SEQ, status: "idle", items: [], err: null, name: m.name || "", ns: resNs() };
+        REF_SEQ += 1;
+        REF = { seq: REF_SEQ, status: "idle", sources: [], caps: [], err: null };
         hideVarsWarn();
         const root = $("cap-detail");
         root.setAttribute("data-cap", m.name || "");
@@ -1866,6 +1969,11 @@
         }
         for (const r of m.resolvedNext) rsec.append(resolvedLine(r));
         body.append(rsec);
+
+        const refSec = el("div", { class: "cap-sec" });
+        refSec.setAttribute("data-sec", "referenced-by");
+        body.append(refSec);
+        void loadReferences(refSec);
 
         /* 近期调用记录（status.observed）——服务端按 24h 窗口给出**真实事实**
            （`internal/server/resource_capability.go` 的 observed 投影、CONTRACT-observed）：
@@ -2084,6 +2192,8 @@
       function renderGone() {
         CAP = null;
         META = null;
+        REF_SEQ += 1;
+        REF = { seq: REF_SEQ, status: "idle", sources: [], caps: [], err: null };
         hideDeployBanner();
         hideVarsWarn();
         const root = $("cap-detail");
@@ -3739,6 +3849,8 @@
           // reason / message 是英文协议串，不拼进页面文案（排查看请求 ID 与日志）。
           CAP = null;
           META = null;
+          REF_SEQ += 1;
+          REF = { seq: REF_SEQ, status: "idle", sources: [], caps: [], err: null };
           $("cap-badges").replaceChildren();
           $("cap-actions").replaceChildren();
           $("cap-body").replaceChildren();
