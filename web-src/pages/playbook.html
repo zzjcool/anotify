@@ -155,7 +155,7 @@
         {{/* #561：从安装详情页「从安装记录恢复」成功后回包页带 &restored=<release>，这里把
              那一行滚到视口中间、加 .pb-restored 高亮，然后用 replaceState 抹掉参数（刷新不再滚）。 */}}
         <div id="pb-installs" aria-live="polite"></div>
-        {{/* 动作结果（试装/安装/单次回执）是状态展示，不是第二个主操作：动作发生后
+        {{/* 动作结果（试运行/安装/单次回执）是状态展示，不是第二个主操作：动作发生后
              才出现，首屏与「只看清单」的路径上一直 hidden。 */}}
         <div id="pb-result" class="pb-section" hidden>
           <div id="pb-action-state" aria-live="polite"></div>
@@ -271,10 +271,7 @@
         <button id="pb-use-json" type="button" class="btn btn-ghost btn-sm">{{t "pb.v4.use_json"}}</button>
       </details>
       <div class="pb-section">
-        {{/* PB-6：可见文案缩成 2~4 个字，完整语义留在 title/aria-label，id 一个都没动（e2e 按 id 点）。 */}}
         <div class="page-actions">
-          <button id="btn-render" type="button" class="btn btn-ghost"
-            title="{{t "pb.v4.render"}}" aria-label="{{t "pb.v4.render"}}">{{t "work.render_short"}}</button>
           <button id="btn-dry-run" type="button" class="btn btn-ghost"
             title="{{t "pb.v4.dry_run"}}" aria-label="{{t "pb.v4.dry_run"}}">{{t "work.dry_run_short"}}</button>
         </div>
@@ -725,18 +722,6 @@
       }
       return result;
     }
-    function valueSecrets(sub, value, result = []) {
-      if (sub?.writeOnly && value != null) result.push(String(value));
-      if (value && typeof value === "object" && !Array.isArray(value)) for (const [key, child] of Object.entries(value)) valueSecrets(sub?.properties?.[key], child, result);
-      if (Array.isArray(value)) value.forEach(child => valueSecrets(sub?.items, child, result));
-      return result.filter(Boolean);
-    }
-    function previewMask(value, secrets) {
-      if (Array.isArray(value)) return value.map(v => previewMask(v, secrets));
-      if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, /^(token|secret)$/i.test(k) ? "***" : previewMask(v, secrets)]));
-      if (typeof value === "string") for (const secret of secrets) if (secret && value.includes(secret)) return "***";
-      return value;
-    }
     function receiptSummary(r) {
       const added = r.created.capabilities.length + r.created.sources.length;
       const reused = r.skipped.capabilities.length + r.skipped.sources.length;
@@ -862,7 +847,7 @@
       if (typeof node.scrollIntoView === "function") node.scrollIntoView({ block: "nearest" });
     }
     async function action(mode) {
-      const buttons = ["btn-render", "btn-dry-run", "btn-install"].map($);
+      const buttons = ["btn-dry-run", "btn-install"].map($);
       buttons.forEach(b => b.disabled = true);
       for (const field of fields) clearFieldHint(field.input, field.wrap);
       let input;
@@ -886,27 +871,20 @@
       $("pb-version-state").textContent = "";
       try {
         const release = $("pb-release").value;
-        /* 版本只对「真的装」有意义：渲染与试装仍按当前版本核对。 */
+        /* 版本只对「真的装」有意义：试运行仍按当前版本核对。 */
         const picked = mode === "install" ? Number($("pb-version-select").value) || currentVersion : currentVersion;
-        const body = mode === "render" ? { values: input } : { values: input, dryRun: mode === "dry" };
+        const body = { values: input, dryRun: mode === "dry" };
         if (release !== "") body.release = release;
         if (mode === "install" && picked !== currentVersion) body.version = picked;
-        const result = await api(path(mode === "render" ? "/render" : "/install"), { method: "POST", body: JSON.stringify(body) });
-        if (mode === "render") {
-          const secrets = valueSecrets(schema, input);
-          for (const id of ["pb-preview", "pb-drawer-preview"]) {
-            $(id).replaceChildren(el("h4", "card-title", t("pb.v4.rendered")), code(previewMask(result, secrets), t("work.code_rendered")));
-          }
-        } else {
-          receiptView(result, true);
-          if (mode === "install") {
-            if (body.version) $("pb-version-state").textContent = t("pb.v4.version_installed", { n: String(body.version) });
-            await refreshSummary(); await installs();
-            /* 装完就收抽屉：下一步要看的是「实例列表多了一组」。失败时不动抽屉（输入留着改）。 */
-            closeDrawer();
-          }
+        const result = await api(path("/install"), { method: "POST", body: JSON.stringify(body) });
+        receiptView(result, true);
+        if (mode === "install") {
+          if (body.version) $("pb-version-state").textContent = t("pb.v4.version_installed", { n: String(body.version) });
+          await refreshSummary(); await installs();
+          /* 装完就收抽屉：下一步要看的是「实例列表多了一组」。失败时不动抽屉（输入留着改）。 */
+          closeDrawer();
         }
-        setActionState(t(mode === "render" ? "pb.v4.rendered_hint" : mode === "dry" ? "pb.v4.dry_hint" : "pb.v4.installed_hint"));
+        setActionState(t(mode === "dry" ? "pb.v4.dry_hint" : "pb.v4.installed_hint"));
       } catch (error) {
         if (errorFacts(error).kind === "local") {
           $("pb-action-state").replaceChildren(localHintNode(errorMessage(error)));
@@ -1254,7 +1232,7 @@
        对不存在的预案，主按钮「安装 / 升级安装」（#pb-install-open，抽屉里的 #btn-install）
        以及渲染/试装都不应该有可点的入口 —— 那是错误操作的入口。 */
     function missingState(node) {
-      for (const id of ["btn-render", "btn-dry-run", "btn-install", "pb-install-open", "pb-save-template"]) {
+      for (const id of ["btn-dry-run", "btn-install", "pb-install-open", "pb-save-template"]) {
         const b = $(id);
         if (b) { b.disabled = true; b.setAttribute("aria-disabled", "true"); }
       }
@@ -1424,7 +1402,7 @@
       try {
         const response = await api(path("?resourceVersion=" + encodeURIComponent(resource.metadata.resourceVersion)), { method: "DELETE" });
         $("pb-delete-state").replaceChildren(el("h4", "card-title", t("pb.v4.deleted")), code(response));
-        for (const id of ["pb-save-template", "btn-render", "btn-dry-run", "btn-install", "btn-rescan", "pb-install-open"]) $(id).disabled = true;
+        for (const id of ["pb-save-template", "btn-dry-run", "btn-install", "btn-rescan", "pb-install-open"]) $(id).disabled = true;
         undoBar({
           message: t("common.undo.deleted", { name: snapshot.name }, "已删除「{name}」"),
           onUndo: async () => {
@@ -1441,7 +1419,6 @@
         $("pb-delete").disabled = false;
       }
     });
-    $("btn-render").addEventListener("click", () => action("render"));
     $("btn-dry-run").addEventListener("click", () => action("dry"));
     $("btn-install").addEventListener("click", () => action("install"));
     $("btn-rescan").addEventListener("click", load);

@@ -15,7 +15,7 @@ common:
   truncated: 先頭 {n} 件のみ表示しています（実際の件数はもっと多い）
   aux_failed: '取得できませんでした（{reason}）'
   save_failed_fields: '保存できませんでした：{n} か所の修正が必要です'
-  preview_failed_fields: '試行に失敗しました：{n} か所の修正が必要です'
+  preview_failed_fields: '試運転に失敗しました：{n} か所の修正が必要です'
   save_failed_raw: 'JSON 原文'
   save_failed_copy: 'コピー'
   unknown: '不明'
@@ -1363,6 +1363,12 @@ caps:
     warn_text: '{nodes} は v{old} を実行しています。裸の名前で参照しているソースと上流の能力は常に最新バージョンを配信します：それらの新しいタスクは新しいバージョンがデプロイされるまで実行されません。'
     warn_no_online: '現在オンラインのデプロイ候補がありません：保存後も参照元の新しいタスクは待ち続けます。'
     deploy_failed_title: 'デプロイに失敗しました：{reason}'
+  vars_missing:
+    title: '保存しましたが、まだ値のない変数があります'
+    body: 'これらの値は現在の三層のどこにもありません：{values}。ローカル値・ノード既定・名前空間既定はいずれも中枢に保存され、値がないままノードに配信されると欠落として報告されます。'
+    namespace_link: '名前空間既定を設定'
+    node_link: 'ノード既定を設定'
+    local_link: 'ローカル値の説明'
   detail:
     back: '能力一覧に戻る'
     btn: '詳細'
@@ -1415,7 +1421,7 @@ caps:
     env_add: '行を追加'
     env_del: '削除'
     env_empty: '環境変数はありません'
-    env_hint: 'vars.* は requires.values にも宣言が必要。値はノード上のみで、中枢は保存しません。'
+    env_hint: 'vars.* から取得するフィールドは requires.values に自動で入ります。値はローカル値 → ノード既定 → 名前空間既定の順に解決されます（三層とも中枢に保存）。'
     env_key: '名前'
     env_literal: 'リテラル'
     env_value: '値（空文字は空文字）'
@@ -1461,8 +1467,10 @@ caps:
     params_hint: 'JSON Schema オブジェクト。内容フィンガープリントに含まれ、変更すると新バージョンになります。'
     requires_commands: 'ノードのコマンド（1 行に 1 つ）'
     requires_hint: 'ノードにこれらのコマンドが必要です（LookPath で確認）。'
-    requires_values: 'ノードの値（1 行に vars.NAME）'
-    requires_values_hint: 'ノードがこれらの値を解決できる必要があります（ローカル → ノード既定 → 名前空間既定）。'
+    requires_values: '追加要件（1 行に vars.NAME）'
+    requires_values_hint: 'ノードがこれらの値を解決できる必要があります（ローカル値 → ノード既定 → 名前空間既定、三層とも中枢に保存）。run.env / workDir / concurrency.locks の vars.* 参照は自動派生するので、ここには追加要件だけを書きます。'
+    derived_values: '自動派生：{values}'
+    derived_values_none: '自動派生：なし'
     result_ttl: '結果保持（秒）'
     result_ttl_hint: '0 = 削除しない。'
     save: '保存'
@@ -2067,22 +2075,23 @@ sources:
     override: "今回のペイロード上書き（JSON、任意）"
     omitted: "空なら payload を省略します。cron/manual は設定値に浅い上書きを適用し、webhook の既定値は {}、sample はヒントのみです。"
     suggestions: "ペイロード候補（クリックで参照をコピー）"
-    suggest_dry: "今回のプレビュー入力から"
+    suggest_dry: "今回の試運転入力から"
     suggest_event: "最新の実イベントから"
     suggest_sample: '例のペイロードから（ヒントのみ）'
     suggest_schema: '契約に書かれたフィールドから'
     suggest_payload: '静的ペイロードから'
-    preview: "プレビュー結果（永続書き込みなし）"
-    receipt: "受付結果"
+    preview: "試運転の結果（書き込みなし）"
+    receipt: "受付結果（イベント書き込み済み）"
     accepted: "イベントを受け付けました。タスク成功を意味しません。"
     duplicate: '重複排除キーの重複：元のイベントとトレースを返し、再配信せず、タスク成功も保証しません。'
     dedup: '重複排除キーは既定で 30 日間保持します：同じソースの同じキーは「受信済み」を意味するだけで、下流の実行成功を保証しません。内容を変えた場合や再実行には新しいキーを使ってください。期間を過ぎれば同じキーも再受信できますが、再生はできません。'
     no_target: "対象なしも有効：イベント/trace を保持し no_target で枝刈り、タスクはなし。"
     event_id: "イベント ID"
     fire: "今すぐ実行"
-    saved_dry: "保存済みソースをプレビュー"
+    fire_submit: "今すぐ実行（イベントを書き込んで配信）"
+    saved_dry: "試運転（書き込みなし）"
     more: "その他の操作"
-    saved_dry_hint: "プレビューのみ（イベントを作成しません）。「今すぐ実行」はイベントを作成して配送します"
+    saved_dry_hint: "「試運転」は対象とパラメータを解決するだけで、イベントの書き込みもタスクの配信もしません。「今すぐ実行」はイベントを書き込んでタスクを配信します。"
     yaml: "元の YAML"
     yaml_hint: '読み取り専用：保存された定義から再構築。認証情報は書き込み専用。マスク済み config を含みます'
     yaml_loading: "YAML を生成中…"
@@ -2121,7 +2130,8 @@ sources:
     poll_secret_set: '書き込み専用です。空欄なら保存済みの値が維持され、空欄で上書きされることはありません'
     poll_cred_pair: '認証情報の名前とヘッダーは両方入力するか、両方空欄にしてください'
     poll_env_whole: '項目全体をペイロードにする'
-    draft_dry: "下書きをプレビュー（保存不要）"
+    draft_dry: "下書きを試運転（書き込みなし）"
+    draft_label: "下書き（未保存）"
     sender: "送信元"
     sender_hint: "外部システムの送り方と、こちらの読み取り方"
     sender_github: "GitHub webhook"
@@ -2589,8 +2599,7 @@ pb:
     values_json: "完全なパラメータ JSON 入力"
     values_json_hint: "フォームと同じパラメータオブジェクトを送ります。採用後にのみ使用します。"
     use_json: "JSON 値を採用"
-    render: "レンダー（純粋プレビュー）"
-    dry_run: "試行（競合確認、書き込みゼロ）"
+    dry_run: "試行（書き込みなし、競合確認あり）"
     install: "インストール（追加のみ）"
     install_new: "インストール（追加のみ）"
     install_upgrade: "v{n} にアップグレードインストール"
@@ -2598,7 +2607,7 @@ pb:
     install_reinstall: "再インストール"
     install_reinstall_hint: "このインストール名は過去にインストール済みで現在はアンインストールされています：この版で作り直します。"
     release_installed_version: "インストール時のバージョン v{n}"
-    actions_hint: "レンダーは競合状態を読みません。試行は受領書を保存せず、通常インストールは毎回新しい受領書を作ります。自動デプロイはありません。"
+    actions_hint: "試行は現在の競合状態を読み、プレイブック全体の競合確認を行います。何も書き込まず、受領書も保存しません。インストールは書き込みを行い新しい受領書を作ります。どちらも自動デプロイはしません。"
     open_install: "インストール / アップグレードインストール"
     drawer_title: "このプレイブックをインストール"
     version_pick: "インストールするバージョン"
@@ -2631,7 +2640,7 @@ pb:
     actual: "保存されている実際の値"
     omitted: '省略（既定値）'
     schema_loaded: '元ルートマニフェストから値定義を読み込みました。'
-    dry_receipt: "試行受領書（未保存）"
+    dry_receipt: "試行受領書（競合確認済み・未保存）"
     receipt: "単一のインストール受領書"
     created: "新規作成"
     skipped: "再利用"
@@ -2658,13 +2667,11 @@ pb:
     next_test: "試行"
     next_source: "トリガーソースを作成"
     next_trace: "実行トレースを見る"
-    rendered: "レンダー結果（試行ではありません）"
-    rendered_hint: "プレイブックとパラメータのみを読み込みます。競合判定・リソース書き込み・受領書はありません。"
-    dry_hint: "試行完了：状態は書き込まれず、インストール受領書も保存されません。"
-    dry_conclusion: "試行結果：{a} 件を新規・{r} 件を再利用、書き込みなし"
+    dry_hint: "試行完了：競合確認済み。状態は書き込まれず、インストール受領書も保存されません。"
+    dry_conclusion: "試行（競合確認済み）：{a} 件を新規・{r} 件を再利用、書き込みなし"
     installed_hint: "リソースを追加／再利用し新しい受領書を保存しました。自動デプロイはしません。未適用・未解決を確認してください。"
-    atomic_conflict: "プレイブック全体の競合：リソース・受領書の書き込みゼロ。"
-    release_conflict: "インストール名の競合：再利用する名前が別インストールのものです。今回の書き込みはゼロです。"
+    atomic_conflict: "競合確認で失敗：プレイブック全体の競合、リソース・受領書の書き込みゼロ。"
+    release_conflict: "競合確認で失敗：インストール名の競合、再利用する名前が別インストールのものです。今回の書き込みはゼロです。"
     release_conflict_owner: "所有元：{release}（インストール受領書 {id}）"
     dependency_missing: "依存関係が未充足です：先にこの名前空間でこれらの能力をインストールしてください。"
     invalid_installs: "サーバーの installs ビューが不正です。"
@@ -2880,11 +2887,9 @@ work:
   checkup_title: 点検
   note: 説明
   copy: コピー
-  render_short: プレビュー
-  dry_run_short: ドライラン
+  dry_run_short: 試行（書き込みなし）
   install_short: インストール
   code_json: JSON 原文
-  code_rendered: レンダー結果
   code_receipt: インストール受領書
 
 shell:

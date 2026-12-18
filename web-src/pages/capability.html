@@ -536,6 +536,12 @@
       <div id="cap-deploy-banner-actions" class="cap-banner-actions"></div>
     </div>
 
+    <div id="cap-vars-warn" class="cap-banner hidden" role="status">
+      <span id="cap-vars-warn-title" class="cap-banner-title"></span>
+      <span id="cap-vars-warn-text"></span>
+      <div id="cap-vars-warn-actions" class="cap-banner-actions"></div>
+    </div>
+
     <!-- 加载 / 错误 / 空态宿主：内容就绪后清空并隐藏 -->
     <div id="cap-state" class="cap-loading" aria-live="polite">{{t "caps.detail.loading"}}</div>
 
@@ -680,6 +686,7 @@
                 <label class="field-label" for="cap-requires-values">{{t "caps.form.requires_values"}}</label>
                 <textarea id="cap-requires-values" class="textarea mono" rows="3" spellcheck="false" placeholder="vars.SOURCE_ROOT"></textarea>
                 <p class="field-hint">{{t "caps.form.requires_values_hint"}}</p>
+                <p id="cap-derived-values" class="field-hint"></p>
               </div>
               <div class="field">
                 <label class="field-label" for="cap-idempotent">{{t "caps.form.lifecycle"}}</label>
@@ -877,6 +884,7 @@
          审计与脚本正文/YAML 一样是**独立的读**：失败只坏这一块，不把整页变成错误态。 */
       let TEST = null; // {schema, form, selected}
       const AUDIT = { status: "idle", items: [], err: null };
+      let VARS_WARN_SEQ = 0;
 
       const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,62}$/;
       const REF_RE = /^[a-z0-9][a-z0-9._-]{0,62}(@[1-9][0-9]*)?$/;
@@ -1472,6 +1480,7 @@
         CAP = res;
         META = model.capability(res);
         const m = META;
+        hideVarsWarn();
         const root = $("cap-detail");
         root.setAttribute("data-cap", m.name || "");
         root.setAttribute("data-version", m.version == null ? "" : String(m.version));
@@ -1799,6 +1808,7 @@
         CAP = null;
         META = null;
         hideDeployBanner();
+        hideVarsWarn();
         const root = $("cap-detail");
         root.setAttribute("data-cap", "");
         root.setAttribute("data-version", "");
@@ -1826,6 +1836,61 @@
           .split("\n")
           .map((s) => s.trim())
           .filter(Boolean);
+      }
+      function deriveRequiresValues(env, workDir, locks) {
+        const out = new Set();
+        const envObj = isObj(env) ? env : {};
+        for (const key of Object.keys(envObj)) {
+          const path = fieldPathOf(envObj[key]);
+          if (path && VALUE_REF_RE.test(path)) out.add(path);
+        }
+        for (const m of String(workDir || "").matchAll(/\$\(vars\.([A-Za-z_][A-Za-z0-9_]*)\)/g)) {
+          const key = m[1];
+          const val = Object.prototype.hasOwnProperty.call(envObj, key) ? envObj[key] : null;
+          const path = fieldPathOf(val);
+          if (path && VALUE_REF_RE.test(path)) out.add(path);
+        }
+        for (const lock of Array.isArray(locks) ? locks : []) {
+          const name = isObj(lock) && typeof lock.name === "string" ? lock.name : "";
+          for (const m of name.matchAll(/\$\(vars\.([A-Za-z_][A-Za-z0-9_]*)\)/g)) {
+            if (VALUE_REF_RE.test("vars." + m[1])) out.add("vars." + m[1]);
+          }
+        }
+        return out;
+      }
+      function mergeRequiresValues(derived, extra) {
+        const out = [];
+        const seen = new Set();
+        for (const item of [...(derived || []), ...(extra || [])]) {
+          if (seen.has(item)) continue;
+          seen.add(item);
+          out.push(item);
+        }
+        return out;
+      }
+      function envDraftFromRows() {
+        const env = {};
+        for (const row of ENV_ROWS) {
+          const key = String(row.key || "").trim();
+          if (!key) continue;
+          if (row.mode === "valueFrom") env[key] = { valueFrom: { fieldRef: { fieldPath: String(row.fieldPath || "").trim() } } };
+          else env[key] = String(row.value == null ? "" : row.value);
+        }
+        return env;
+      }
+      function currentLocks() {
+        const edited = EDIT && EDIT.res ? model.capability(EDIT.res) : {};
+        const spec = isObj(edited.spec) ? edited.spec : {};
+        const conc = isObj(spec.concurrency) ? spec.concurrency : {};
+        return Array.isArray(conc.locks) ? conc.locks : [];
+      }
+      function paintDerivedValues() {
+        const host = $("cap-derived-values");
+        if (!host) return;
+        const derived = [...deriveRequiresValues(envDraftFromRows(), $("cap-workdir").value, currentLocks())];
+        host.textContent = derived.length
+          ? t("caps.form.derived_values", { values: derived.join(", ") }, "自动派生：{values}")
+          : t("caps.form.derived_values_none", "自动派生：暂无");
       }
       function fileRowsFrom(files) {
         const rows = [];
@@ -1955,6 +2020,7 @@
           box.append(line);
         });
         if (!ENV_ROWS.length) box.append(txt("p", "cap-detail-empty", t("caps.form.env_empty", "没有环境变量")));
+        paintDerivedValues();
       }
 
       const STEP_OF_FIELD = {
@@ -2033,8 +2099,11 @@
         refreshEntrypointOptions(run.entrypoint || "");
         $("cap-workdir").value = run.workDir == null ? "" : String(run.workDir);
         const req = isObj(spec.requires) ? spec.requires : {};
+        const savedValues = Array.isArray(req.values) ? req.values : [];
+        const savedLocks = isObj(spec.concurrency) && Array.isArray(spec.concurrency.locks) ? spec.concurrency.locks : [];
+        const savedDerived = deriveRequiresValues(run.env, run.workDir, savedLocks);
         $("cap-requires-commands").value = (Array.isArray(req.commands) ? req.commands : []).join("\n");
-        $("cap-requires-values").value = (Array.isArray(req.values) ? req.values : []).join("\n");
+        $("cap-requires-values").value = savedValues.filter((v) => !savedDerived.has(v)).join("\n");
         const lc = isObj(spec.lifecycle) ? spec.lifecycle : {};
         $("cap-idempotent").checked = lc.idempotent === true;
         $("cap-max-attempts").value = lc.maxAttempts == null ? 3 : lc.maxAttempts;
@@ -2045,6 +2114,7 @@
 
         renderFiles();
         renderEnv();
+        paintDerivedValues();
         STEPS.step = 1;
         STEPS.paint();
         openModal($("cap-modal"));
@@ -2097,6 +2167,10 @@
           return { error: t("caps.form.err_entrypoint", "入口必须是 files 里的一个路径"), field: "entrypoint" };
         }
 
+        const editedResource = EDIT && EDIT.res ? model.capability(EDIT.res) : {};
+        const editedSourceSpec = isObj(editedResource.spec) ? editedResource.spec : {};
+        const lockList = isObj(editedSourceSpec.concurrency) && Array.isArray(editedSourceSpec.concurrency.locks) ? editedSourceSpec.concurrency.locks : [];
+        const workDir = String($("cap-workdir").value || "").trim();
         const env = {};
         for (const row of ENV_ROWS) {
           const key = String(row.key || "").trim();
@@ -2116,10 +2190,11 @@
         }
 
         const commands = linesOf($("cap-requires-commands").value);
-        const values = linesOf($("cap-requires-values").value);
-        for (const v of values) {
+        const extraValues = linesOf($("cap-requires-values").value);
+        for (const v of extraValues) {
           if (!VALUE_REF_RE.test(v)) return { error: t("caps.form.err_requires_value", { v }, "requires.values 只接受 vars.NAME 形状：{v}"), field: "requires" };
         }
+        const values = mergeRequiresValues(deriveRequiresValues(env, workDir, lockList), extraValues);
 
         const lcIdem = $("cap-idempotent").checked === true;
         const maxAttempts = intOr($("cap-max-attempts").value, 3, 1);
@@ -2160,7 +2235,6 @@
         const join = isObj(edited.spec) ? edited.spec.join : null;
         if (isObj(join)) spec.join = join;
         if (Object.keys(env).length) spec.run.env = env;
-        const workDir = String($("cap-workdir").value || "").trim();
         if (workDir) spec.run.workDir = workDir;
 
         return {
@@ -2273,6 +2347,117 @@
         if (banner) banner.classList.add("hidden");
         const box = $("cap-deploy-banner-actions");
         if (box) box.replaceChildren();
+      }
+      function clearVarsWarn() {
+        const box = $("cap-vars-warn");
+        if (box) box.className = "cap-banner hidden";
+        const title = $("cap-vars-warn-title");
+        if (title) title.textContent = "";
+        const text = $("cap-vars-warn-text");
+        if (text) text.textContent = "";
+        const actions = $("cap-vars-warn-actions");
+        if (actions) actions.replaceChildren();
+      }
+      function hideVarsWarn() {
+        VARS_WARN_SEQ += 1;
+        clearVarsWarn();
+      }
+      function varsWarnLink(href, label) {
+        return el("a", { class: "btn btn-ghost btn-sm", href: href, text: label });
+      }
+      function showVarsWarn(missing, ns, nodeNames) {
+        const box = $("cap-vars-warn");
+        if (!box) return;
+        box.className = "cap-banner is-warn";
+        $("cap-vars-warn-title").textContent = t("caps.vars_missing.title", "已保存，但还有节点值没有着落");
+        $("cap-vars-warn-text").textContent = t(
+          "caps.vars_missing.body",
+          { values: missing.join(", ") },
+          "这些值在当前三层里都没有：{values}。本机值、节点默认、命名空间默认都存在中枢，缺少的值在派发到节点时会报缺值。",
+        );
+        const actions = $("cap-vars-warn-actions");
+        actions.replaceChildren();
+        const nsQs = new URLSearchParams();
+        if (ns) nsQs.set("name", ns);
+        actions.append(
+          varsWarnLink(
+            "namespace.html" + (nsQs.toString() ? "?" + nsQs.toString() : "") + "#namespace-vars-card",
+            t("caps.vars_missing.namespace_link", "填命名空间默认值"),
+          ),
+        );
+        if (nodeNames.length) {
+          const nodeQs = new URLSearchParams();
+          nodeQs.set("id", nodeNames[0]);
+          if (ns) nodeQs.set("namespace", ns);
+          actions.append(
+            varsWarnLink(
+              "node.html?" + nodeQs.toString() + "#node-vars-card",
+              t("caps.vars_missing.node_link", "填节点默认"),
+            ),
+          );
+        } else {
+          const nodeQs = new URLSearchParams();
+          if (ns) nodeQs.set("namespace", ns);
+          actions.append(
+            varsWarnLink(
+              "nodes.html" + (nodeQs.toString() ? "?" + nodeQs.toString() : ""),
+              t("caps.vars_missing.node_link", "填节点默认"),
+            ),
+          );
+        }
+        actions.append(varsWarnLink("docs.html#node", t("caps.vars_missing.local_link", "本机值说明")));
+      }
+      async function checkVarsAfterSave(values) {
+        const seq = ++VARS_WARN_SEQ;
+        const refs = [];
+        for (const v of Array.isArray(values) ? values : []) if (VALUE_REF_RE.test(v) && refs.indexOf(v) < 0) refs.push(v);
+        if (!refs.length) {
+          clearVarsWarn();
+          return;
+        }
+        const ns = resNs();
+        if (!ns) {
+          clearVarsWarn();
+          return;
+        }
+        const have = new Set();
+        try {
+          const cfg = await api("/v1/namespaces/" + encodeURIComponent(ns) + "/config");
+          if (seq !== VARS_WARN_SEQ) return;
+          const vars = isObj(cfg && cfg.vars) ? cfg.vars : {};
+          for (const k of Object.keys(vars)) have.add(k);
+        } catch (e) {
+          if (seq === VARS_WARN_SEQ) clearVarsWarn();
+          return;
+        }
+        const names = [];
+        if (META) {
+          for (const n of Array.isArray(META.deployCandidates) ? META.deployCandidates : []) if (n && n.name != null) names.push(String(n.name));
+          for (const n of Array.isArray(META.nodes) ? META.nodes : []) if (n && n.name != null) names.push(String(n.name));
+        }
+        const nodeNames = names.filter((name, i) => names.indexOf(name) === i);
+        for (const nodeName of nodeNames) {
+          try {
+            const node = await api("/v1/nodes/" + encodeURIComponent(nodeName) + "?namespace=" + encodeURIComponent(ns));
+            if (seq !== VARS_WARN_SEQ) return;
+            const st = isObj(node && node.status) ? node.status : {};
+            const spec = isObj(node && node.spec) ? node.spec : {};
+            for (const map of [st.localVars, st.nodeVars, st.namespaceVars, st.machineVars, spec.vars]) {
+              if (!isObj(map)) continue;
+              for (const k of Object.keys(map)) have.add(k);
+            }
+          } catch (e) {
+            if (seq === VARS_WARN_SEQ) clearVarsWarn();
+            return;
+          }
+        }
+        if (seq !== VARS_WARN_SEQ) return;
+        const missing = refs.filter((ref) => !have.has(ref.slice(5)));
+        if (!missing.length) {
+          clearVarsWarn();
+          return;
+        }
+        showVarsWarn(missing, ns, nodeNames);
       }
 
       async function deployVersion(name, version, nodes) {
@@ -2508,6 +2693,7 @@
 
       async function submitEditor(mode) {
         if (BUSY || !EDIT) return;
+        hideVarsWarn();
         clearFieldErrors();
         hideBanner();
         const form = readForm();
@@ -2551,6 +2737,7 @@
             }
             closeEditor();
             await load();
+            try { await checkVarsAfterSave(form.spec.requires.values); } catch (e) {}
           } else {
             /* PATCH 的**全部**合法面只有 metadata.displayName 与 spec.next；
                把整份 spec 塞进 PATCH 会让「只改显示名」也被 400 拒掉。 */
@@ -2565,6 +2752,7 @@
             toast(t("caps.toast.saved", { name: form.name }, "已保存能力 {name}"));
             closeEditor();
             await load();
+            try { await checkVarsAfterSave(form.spec.requires.values); } catch (e) {}
           }
         } catch (e) {
           showWriteError(e); // 输入全部保留；不自动重试覆盖
@@ -3236,6 +3424,7 @@
           $("cap-back").href = listHref();
           if (!name) {
             // 缺 name："链接不完整"空态（含返回列表），不请求、不编 id。
+            hideVarsWarn();
             $("cap-badges").replaceChildren();
             $("cap-actions").replaceChildren();
             $("cap-body").replaceChildren();
@@ -3273,6 +3462,7 @@
           const state = $("cap-state");
           state.classList.remove("hidden");
           hideDeployBanner();
+          hideVarsWarn();
           if (err && err.status === 404) {
             state.replaceChildren(A.notFoundState({
               kind: t("common.notfound.kind.capability", "能力"),
@@ -3305,7 +3495,10 @@
         $("cap-step-back").addEventListener("click", () => goStep(STEPS.step - 1));
         $("cap-save-deploy").addEventListener("click", () => submitEditor("deploy"));
         for (const kind of ["input", "change", "click"]) {
-          $("cap-modal").addEventListener(kind, () => refreshSaveAffordance());
+          $("cap-modal").addEventListener(kind, () => {
+            refreshSaveAffordance();
+            paintDerivedValues();
+          });
         }
         $("cap-cancel").addEventListener("click", requestCloseEditor);
         $("cap-modal-close").addEventListener("click", requestCloseEditor);

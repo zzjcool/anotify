@@ -6914,6 +6914,169 @@ test('#1232 capability: 条件行不再同值两次——正常态只出现一�
   assert.equal(b2Text(badBody).includes('不满足 不满足'), false, '异常态也不得同值两次');
 });
 
+test("#1299 capability: requires.values 自动派生 env/workDir/locks 引用，额外要求仍可手填", async () => {
+  const locks = [{ name: "repo:$(vars.REPO_DIR)", mode: "exclusive" }];
+  const seed = ({ Mock }) => {
+    const cap = Mock.state.capabilities.find((c) => c.ns === "default" && c.name === "fixer");
+    cap.spec.run.env = {
+      ROOT: { valueFrom: { fieldRef: { fieldPath: "vars.SOURCE_ROOT" } } },
+      DIRECT_ROOT: { valueFrom: { fieldRef: { fieldPath: "vars.DIRECT_ROOT" } } },
+      EXTRA_WD: { valueFrom: { fieldRef: { fieldPath: "vars.EXTRA_WD" } } },
+      LITERAL: "plain",
+    };
+    cap.spec.run.workDir = "$(vars.ROOT)/$(vars.DIRECT_ROOT)/$(vars.UNDECLARED_WD)/$(vars.LITERAL)";
+    cap.spec.concurrency = { maxPerNode: 1, locks: plain(locks) };
+    cap.spec.requires = { commands: ["git"], values: ["vars.MANUAL_EXTRA"] };
+  };
+  const run = await b2Page("capability", "?namespace=default&name=fixer", seed);
+  const edit = b2Find(run.get("cap-actions"), (n) => n.getAttribute && n.getAttribute("data-act") === "edit")[0];
+  assert.ok(edit, "详情页必须有编辑按钮");
+  await edit.fire("click");
+  await run.settle();
+  assert.equal(run.get("cap-requires-values").value, "vars.MANUAL_EXTRA", "已自动派生的值不再回填到额外要求框，手填的额外要求保留");
+  const derivedText = run.get("cap-derived-values").textContent;
+  for (const ref of ["vars.SOURCE_ROOT", "vars.DIRECT_ROOT", "vars.EXTRA_WD", "vars.REPO_DIR"]) {
+    assert.ok(derivedText.includes(ref), "派生提示必须列出 " + ref + "：" + derivedText);
+  }
+  assert.equal(derivedText.includes("vars.UNDECLARED_WD"), false, "env 缺键时不得按 workDir 名字派生 vars.X：" + derivedText);
+  assert.equal(derivedText.includes("vars.LITERAL"), false, "env 字面量键不得派生 vars.X：" + derivedText);
+  run.get("cap-workdir").value = "$(vars.ROOT)/$(vars.DIRECT_ROOT)/$(vars.EXTRA_WD)/$(vars.UNDECLARED_WD)";
+  await run.get("cap-modal").fire("input");
+  assert.ok(run.get("cap-derived-values").textContent.includes("vars.EXTRA_WD"), "改 workDir 后派生提示随输入更新");
+  assert.equal(run.get("cap-derived-values").textContent.includes("vars.UNDECLARED_WD"), false, "改 workDir 后 env 缺键仍不得派生 vars.X");
+  run.get("cap-requires-values").value = "vars.MANUAL_EXTRA\nvars.SECOND_EXTRA";
+  await run.get("cap-submit").fire("click");
+  await run.settle();
+  const created = run.calls.filter((c) => c.opts && c.opts.method === "POST").at(-1);
+  assert.ok(created, "改内容必须 POST 新版本");
+  const spec = JSON.parse(created.opts.body).spec;
+  assert.deepEqual(
+    plain(spec.requires.values).slice().sort(),
+    ["vars.DIRECT_ROOT", "vars.EXTRA_WD", "vars.MANUAL_EXTRA", "vars.REPO_DIR", "vars.SECOND_EXTRA", "vars.SOURCE_ROOT"].sort(),
+    "requires.values 必须合并自动派生与额外要求，且 env 字面量不产生虚假引用",
+  );
+  assert.equal(plain(spec.requires.values).includes("vars.UNDECLARED_WD"), false, "env 缺键的 workDir 引用不得进入 requires.values");
+  assert.deepEqual(plain(spec.run.env).LITERAL, "plain");
+  assert.deepEqual(plain(spec.concurrency.locks), plain(locks));
+});
+
+test("#1299 capability: env/requires_values 提示统一为三层且都保存在中枢", () => {
+  const langs = ["zh-CN", "en", "ja", "es"];
+  const dicts = new Map(langs.map((lang) => [lang, Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales", lang + ".yaml"), "utf8"), lang).entries]
+      .map(([k, v]) => [k, v.value]),
+  )]));
+  const keys = [
+    "caps.form.env_hint",
+    "caps.form.requires_values",
+    "caps.form.requires_values_hint",
+    "caps.form.derived_values",
+    "caps.form.derived_values_none",
+    "caps.vars_missing.title",
+    "caps.vars_missing.body",
+    "caps.vars_missing.namespace_link",
+    "caps.vars_missing.node_link",
+    "caps.vars_missing.local_link",
+  ];
+  for (const lang of langs) {
+    for (const key of keys) assert.ok(String(dicts.get(lang)[key] || "").trim(), lang + " 缺少 " + key);
+  }
+  const zh = dicts.get("zh-CN");
+  for (const term of ["本机值", "节点默认", "命名空间默认", "中枢"]) {
+    assert.ok(zh["caps.form.env_hint"].includes(term), "env_hint 缺 " + term);
+    assert.ok(zh["caps.form.requires_values_hint"].includes(term), "requires_values_hint 缺 " + term);
+  }
+  assert.ok(!/中枢不保存|does not store|保存しません|no los guarda/.test(langs.map((l) => dicts.get(l)["caps.form.env_hint"] + " " + dicts.get(l)["caps.form.requires_values_hint"]).join(" ")), "提示不得再说值只在本机或中枢不保存");
+});
+
+test("#1299 capability: 保存后三层都缺 requires.values 给非阻塞警告与去填值深链", async () => {
+  const seed = ({ Mock }) => {
+    const cap = Mock.state.capabilities.find((c) => c.ns === "default" && c.name === "fixer");
+    cap.spec.run.env = { ROOT: { valueFrom: { fieldRef: { fieldPath: "vars.MISSING_XYZ" } } } };
+    cap.spec.requires = { commands: ["git"], values: [] };
+  };
+  const run = await b2Page("capability", "?namespace=default&name=fixer", seed);
+  const edit = b2Find(run.get("cap-actions"), (n) => n.getAttribute && n.getAttribute("data-act") === "edit")[0];
+  await edit.fire("click");
+  await run.settle();
+  await run.get("cap-submit").fire("click");
+  await run.settle();
+  const capModal = run.get("cap-modal");
+  assert.ok(capModal.classList.contains("hidden") || capModal.classList.contains("is-closing"), "缺值警告不阻塞保存：编辑器照常关闭");
+  assert.ok(run.Mock.state.capabilities.some((c) => c.ns === "default" && c.name === "fixer" && c.version === 2), "保存后新版本已落库");
+  const warn = run.get("cap-vars-warn");
+  assert.equal(warn.classList.contains("hidden"), false, "三层都没有值时保存后必须显示警告");
+  assert.match(run.get("cap-vars-warn-title").textContent + " " + run.get("cap-vars-warn-text").textContent, /vars\.MISSING_XYZ/, "警告必须点名缺的变量");
+  const links = b2Find(run.get("cap-vars-warn-actions"), (n) => n.tagName === "A").map((a) => a.getAttribute("href"));
+  assert.ok(links.includes("namespace.html?name=default#namespace-vars-card"), "必须有本命名空间默认值深链：" + JSON.stringify(links));
+  assert.ok(links.some((href) => href === "node.html?id=anode-1&namespace=default#node-vars-card"), "必须有节点默认深链：" + JSON.stringify(links));
+  assert.ok(links.includes("docs.html#node"), "必须有本机值说明深链：" + JSON.stringify(links));
+});
+
+test("#1299 capability: 缺值检查任一读取失败时不显示误导性警告", async () => {
+  const saveFixerWithFailure = async (failPath) => {
+    const run = await b2Page("capability", "?namespace=default&name=fixer", (run) => {
+      const cap = run.Mock.state.capabilities.find((c) => c.ns === "default" && c.name === "fixer");
+      cap.spec.run.env = { ROOT: { valueFrom: { fieldRef: { fieldPath: "vars.MISSING_XYZ" } } } };
+      cap.spec.requires = { commands: ["git"], values: [] };
+      const real = run.A.api;
+      run.A.api = async (url, opts) => {
+        if (failPath(String(url))) throw new Error("boom");
+        return real(url, opts);
+      };
+    });
+    const edit = b2Find(run.get("cap-actions"), (n) => n.getAttribute && n.getAttribute("data-act") === "edit")[0];
+    await edit.fire("click");
+    await run.settle();
+    await run.get("cap-submit").fire("click");
+    await run.settle();
+    return run;
+  };
+  const nsFailed = await saveFixerWithFailure((url) => url === "/v1/namespaces/default/config");
+  assert.equal(nsFailed.get("cap-vars-warn").classList.contains("hidden"), true, "命名空间默认读取失败时不得按三层都没有报警");
+  const nodeFailed = await saveFixerWithFailure((url) => url === "/v1/nodes/anode-2?namespace=default");
+  assert.equal(nodeFailed.get("cap-vars-warn").classList.contains("hidden"), true, "任一节点默认读取失败时不得按三层都没有报警");
+});
+
+test("#1299 capability: 三层任一层有值时不报缺值警告，PATCH 保存后同样检查", async () => {
+  const saveFixer = async (seed) => {
+    const run = await b2Page("capability", "?namespace=default&name=fixer", seed);
+    const edit = b2Find(run.get("cap-actions"), (n) => n.getAttribute && n.getAttribute("data-act") === "edit")[0];
+    await edit.fire("click");
+    await run.settle();
+    await run.get("cap-submit").fire("click");
+    await run.settle();
+    return run;
+  };
+  const missingSeed = ({ Mock }) => {
+    const cap = Mock.state.capabilities.find((c) => c.ns === "default" && c.name === "fixer");
+    cap.spec.run.env = { ROOT: { valueFrom: { fieldRef: { fieldPath: "vars.MISSING_XYZ" } } } };
+    cap.spec.requires = { commands: ["git"], values: [] };
+  };
+  const withLayer = {
+    namespace: ({ Mock }) => { missingSeed({ Mock }); Mock.state.nsVars.default.MISSING_XYZ = "ns"; },
+    node: ({ Mock }) => { missingSeed({ Mock }); Mock.state.nodes.find((n) => n.name === "anode-1").spec.vars.MISSING_XYZ = "node"; },
+    local: ({ Mock }) => { missingSeed({ Mock }); Mock.state.nodes.find((n) => n.name === "anode-1").facts.localVars.MISSING_XYZ = "local"; },
+  };
+  for (const [layer, seed] of Object.entries(withLayer)) {
+    const run = await saveFixer(seed);
+    assert.equal(run.get("cap-vars-warn").classList.contains("hidden"), true, layer + " 层有值时不应报缺值警告");
+  }
+  const patched = await b2Page("capability", "?namespace=default&name=deploy-preview");
+  const edit = b2Find(patched.get("cap-actions"), (n) => n.getAttribute && n.getAttribute("data-act") === "edit")[0];
+  await edit.fire("click");
+  await patched.settle();
+  patched.get("cap-display-name").value = "预览部署（改名）";
+  await patched.get("cap-submit").fire("click");
+  await patched.settle();
+  const writes = patched.calls.filter((c) => c.opts && c.opts.method && c.opts.method !== "GET");
+  assert.equal(writes.length, 1, "只改显示名走一次 PATCH");
+  assert.equal(writes[0].opts.method, "PATCH");
+  const warn = patched.get("cap-vars-warn");
+  assert.equal(warn.classList.contains("hidden"), false, "PATCH 保存后也要检查缺值");
+  assert.match(patched.get("cap-vars-warn-title").textContent + " " + patched.get("cap-vars-warn-text").textContent, /vars\.SLACK_WEBHOOK/);
+});
+
 test('#1233 playbooks: 条目按能力/源分组只写一次标题，行内只留 name@rev，正常态不渲染状态词', async () => {
   const has = (node, cls) => String(node?.className || '').split(/\s+/).includes(cls);
   const zh = () => Object.fromEntries(
@@ -9723,12 +9886,14 @@ test("R1 namespace deep link: empty storage + ?namespace=prod reads/renders/inst
   assert.equal(bookCalls().some(c => c.url.includes('/namespaces/default/')), false, 'persisted default must never be addressed');
   assert.ok(bookCalls().some(c => /includeBody=true$/.test(c.url)));
 
-  // render：读 prod 包的 schema 后渲染（不写事实）
+  // 试运行：读 prod 包的 schema 后 dry-run（不写事实）
   page.get('pb-values-json').value = JSON.stringify({ project: 'a' });
   await page.get('pb-use-json').fire('click');
-  await page.get('btn-render').fire('click'); await page.settle();
-  assert.equal(page.calls.at(-1).url, '/v1/namespaces/prod/playbooks/project-chain/render');
-  assert.match(b2Text(page.get('pb-preview')), /a-review/);
+  await page.get('btn-dry-run').fire('click'); await page.settle();
+  const dryRun = page.calls.filter(c => c.url.endsWith('/install')).at(-1);
+  assert.equal(dryRun.url, '/v1/namespaces/prod/playbooks/project-chain/install');
+  assert.equal(JSON.parse(dryRun.opts.body).dryRun, true);
+  assert.match(b2Text(page.get('pb-receipt')), /a-review/);
 
   // install：真实写进 prod；default 那份同名包一条事实都不能多
   await page.get('btn-install').fire('click'); await page.settle();
@@ -9757,49 +9922,63 @@ test("R1 namespace deep link: empty storage + ?namespace=prod reads/renders/inst
   assert.equal(stored().namespace, undefined, 'the deep link leaves the persisted global scope untouched');
 });
 
-test("#1285 playbook drawer shows render/dry results and errors inside the drawer and clears stale feedback", async () => {
+test("#1298 playbook unified dry-run entry checks conflicts and clears stale feedback", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
   const page = await b2Page('playbook', '?namespace=default&id=project-chain', async run => {
+    run.sandbox.AnotifyI18n = zh;
     await pbCreate(run.req, playbookFiles(), 'default');
   });
   const source = readFileSync(path.join(ROOT, 'web-src/pages/playbook.html'), 'utf8');
   const drawerStart = source.indexOf('id="pb-install-drawer"');
   const drawerMarkup = source.slice(drawerStart, source.indexOf('{{end}}', drawerStart));
-  const renderAt = drawerMarkup.indexOf('id="btn-render"');
-  assert.ok(renderAt > 0, 'render button belongs to the install drawer');
-  assert.ok(drawerMarkup.slice(0, renderAt).lastIndexOf('<details') < drawerMarkup.slice(0, renderAt).lastIndexOf('</details>'), 'render button is not hidden inside a collapsed details block');
+  const dryAt = drawerMarkup.indexOf('id="btn-dry-run"');
+  assert.ok(dryAt > 0, 'dry-run button belongs to the install drawer');
+  assert.ok(drawerMarkup.slice(0, dryAt).lastIndexOf('<details') < drawerMarkup.slice(0, dryAt).lastIndexOf('</details>'), 'dry-run button is not hidden inside a collapsed details block');
+  assert.equal(drawerMarkup.includes('id="btn-render"'), false, 'render preview and dry-run are merged into one entry');
+  assert.equal(drawerMarkup.includes('{{t "pb.v4.render"}}'), false, 'render action markup is gone');
+  assert.ok(drawerMarkup.includes('{{t "work.dry_run_short"}}'), 'single action uses the unified dry-run label');
+  assert.ok(drawerMarkup.includes('{{t "pb.v4.dry_run"}}'), 'single action carries the dry-run title and aria label');
   assert.equal(drawerMarkup.includes('pb.v4.advanced'), false, 'advanced fold has been removed');
   assert.ok(drawerMarkup.includes('id="pb-drawer-result"'), 'drawer owns an independent result area');
   assert.ok(drawerMarkup.includes('id="pb-drawer-action-state"'));
   assert.ok(drawerMarkup.includes('id="pb-drawer-preview"'));
   assert.ok(drawerMarkup.includes('id="pb-drawer-receipt"'));
+  assert.match(zh['pb.v4.dry_run'], /冲突检查/);
+  assert.match(zh['pb.v4.actions_hint'], /冲突检查/);
+  assert.match(zh['pb.v4.actions_hint'], /不写入/);
 
-  await page.get('btn-render').fire('click'); await page.settle();
+  await page.get('btn-dry-run').fire('click'); await page.settle();
   assert.equal(page.get('pb-drawer-result').hidden, false, 'drawer result area opens on failure');
   assert.ok(b2Find(page.get('pb-drawer-action-state'), n => n && n.getAttribute && n.getAttribute('data-raw-content') != null).length >= 1, 'drawer shows the error detail');
   assert.ok(b2Text(page.get('pb-action-state')).trim().length > 0, 'page result keeps the error');
+  assert.equal(page.calls.some(c => String(c.url).endsWith('/render')), false, 'unified entry never calls the old render endpoint');
 
   page.get('pb-values-json').value = JSON.stringify({ project: 'a' });
   await page.get('pb-use-json').fire('click');
-  await page.get('btn-render').fire('click'); await page.settle();
-  assert.match(b2Text(page.get('pb-drawer-preview')), /a-review/, 'drawer shows the render result');
-  assert.match(b2Text(page.get('pb-preview')), /a-review/, 'page result keeps the render result');
-  assert.equal(b2Find(page.get('pb-drawer-action-state'), n => n && n.getAttribute && n.getAttribute('data-raw-content') != null).length, 0, 'previous error cleared on success');
-  assert.ok(b2Text(page.get('pb-drawer-action-state')).trim().length > 0, 'drawer shows the render hint');
-
   await page.get('btn-dry-run').fire('click'); await page.settle();
-  assert.equal(page.get('pb-dry-summary').hidden, false, 'dry conclusion is visible');
-  assert.ok(b2Text(page.get('pb-dry-summary')).trim().length > 0);
-  assert.match(b2Text(page.get('pb-drawer-receipt')), /a-review/, 'drawer shows the dry receipt');
-  assert.ok(b2Find(page.get('pb-drawer-receipt'), n => n && n.dataset && n.dataset.receiptAxis === 'created').length >= 1, 'drawer receipt renders axis sections');
+  const dryCall = page.calls.filter(c => String(c.url).endsWith('/install')).at(-1);
+  assert.equal(JSON.parse(dryCall.opts.body).dryRun, true, 'unified entry performs a dry-run install request');
+  const receipt = page.get('pb-drawer-receipt');
+  assert.match(b2Text(receipt), /a-review/, 'drawer shows the dry-run receipt');
+  assert.match(b2Text(receipt), /已做冲突检查/, 'result header states the conflict check was performed');
+  assert.match(b2Text(page.get('pb-dry-summary')), /已做冲突检查/, 'summary states the conflict check was performed');
+  assert.match(b2Text(page.get('pb-drawer-action-state')), /已做冲突检查/, 'action status states the conflict check was performed');
+  assert.match(b2Text(page.get('pb-receipt')), /a-review/, 'page result keeps the dry-run receipt');
+  assert.ok(b2Find(receipt, n => n && n.dataset && n.dataset.receiptAxis === 'created').length >= 1, 'receipt renders axis sections');
+  assert.equal(b2Find(page.get('pb-drawer-action-state'), n => n && n.getAttribute && n.getAttribute('data-raw-content') != null).length, 0, 'previous error cleared on success');
+  assert.equal(page.get('btn-dry-run').disabled, false, 'dry-run button is re-enabled after success');
 
   page.get('pb-values-json').value = '{}';
   await page.get('pb-use-json').fire('click');
-  await page.get('btn-render').fire('click'); await page.settle();
-  assert.equal(page.get('pb-dry-summary').hidden, true, 'stale dry conclusion is hidden after failure');
-  assert.equal(page.get('pb-dry-summary').textContent, '', 'stale dry conclusion is cleared after failure');
+  await page.get('btn-dry-run').fire('click'); await page.settle();
+  assert.equal(page.get('pb-dry-summary').hidden, true, 'stale dry-run summary is hidden after failure');
+  assert.equal(page.get('pb-dry-summary').textContent, '', 'stale dry-run summary is cleared after failure');
   assert.equal(b2Text(page.get('pb-drawer-receipt')).trim(), '', 'stale drawer receipt is cleared after failure');
   assert.ok(b2Find(page.get('pb-drawer-action-state'), n => n && n.getAttribute && n.getAttribute('data-raw-content') != null).length >= 1, 'new failure lands in the drawer');
-  assert.equal(page.get('btn-render').disabled, false, 'render button is re-enabled after failure');
+  assert.equal(page.get('btn-dry-run').disabled, false, 'dry-run button is re-enabled after failure');
 });
 
 test("#1294 playbook receipt/deploy-all: 回执与详情都给部署全部按钮，顺序部署逐能力反馈、失败可重试", async () => {
@@ -9986,6 +10165,7 @@ test("#1294 playbook dry-run receipt: 只给人工部署入口，不出现部署
   await page.settle();
   await page.settle();
   const receipt = page.get("pb-receipt");
+  assert.match(b2Text(receipt), /已做冲突检查/, "试运行结果头写明已做冲突检查");
   assert.equal(b2Find(receipt, n => n.getAttribute && n.getAttribute("data-pb-deploy-all") != null).length, 0, "试装回执没有部署全部按钮");
   assert.match(b2Text(receipt), /请到能力页选版本与节点，人工部署/);
   assert.equal(b2Text(receipt).includes("部署全部"), false, "试装回执的提示不得指向不存在的部署全部按钮");
@@ -10162,15 +10342,15 @@ test("#1289 playbook values JSON and nested field parse failures are field-level
   assert.ok(payload, "object field control exists");
   payload.value = "{bad";
   await payload.fire("input");
-  const rendersBefore = page.calls.filter(c => String(c.url).includes("/render")).length;
-  await page.get("btn-render").fire("click"); await page.settle();
+  const installCallsBefore = page.calls.filter(c => String(c.url).endsWith("/install")).length;
+  await page.get("btn-dry-run").fire("click"); await page.settle();
   errors = b2Find(valuesBox, n => n.classList && n.classList.contains("field-error"));
   assert.equal(errors.length, 1, "nested field parse error is shown on that field");
   assert.match(b2Text(errors[0]), /payload/);
   assert.equal(payload.classList.contains("is-invalid"), true);
   assert.equal(payload.getAttribute("aria-invalid"), "true");
-  assert.equal(page.calls.filter(c => String(c.url).includes("/render")).length, rendersBefore, "invalid field JSON does not call render");
-  assert.equal(page.get("btn-render").disabled, false, "local validation failure re-enables action buttons");
+  assert.equal(page.calls.filter(c => String(c.url).endsWith("/install")).length, installCallsBefore, "invalid field JSON does not call install");
+  assert.equal(page.get("btn-dry-run").disabled, false, "local validation failure re-enables action buttons");
   assert.equal(b2Find(page.get("pb-action-state"), n => n.getAttribute && (n.getAttribute("data-raw-content") || n.getAttribute("data-err-action"))).length, 0);
   assert.equal(b2Find(page.get("pb-drawer-action-state"), n => n.getAttribute && (n.getAttribute("data-raw-content") || n.getAttribute("data-err-action"))).length, 0);
 
@@ -10182,16 +10362,16 @@ test("#1289 playbook values JSON and nested field parse failures are field-level
 
   payload.value = "Network error";
   await payload.fire("input");
-  const rendersBeforeNetwork = page.calls.filter(c => String(c.url).includes("/render")).length;
-  await page.get("btn-render").fire("click"); await page.settle();
+  const installCallsBeforeNetwork = page.calls.filter(c => String(c.url).endsWith("/install")).length;
+  await page.get("btn-dry-run").fire("click"); await page.settle();
   errors = b2Find(valuesBox, n => n.classList && n.classList.contains("field-error"));
   assert.equal(errors.length, 1, "network-like JSON parse text still renders on the nested field");
   assert.match(b2Text(errors[0]), /payload/);
   assert.equal(payload.classList.contains("is-invalid"), true);
   assert.equal(payload.getAttribute("aria-invalid"), "true");
-  assert.equal(page.calls.filter(c => String(c.url).includes("/render")).length, rendersBeforeNetwork, "network-like local text does not call render");
+  assert.equal(page.calls.filter(c => String(c.url).endsWith("/install")).length, installCallsBeforeNetwork, "network-like local text does not call install");
   assert.equal(b2Find(page.get("pb-action-state"), n => n.getAttribute && (n.getAttribute("data-raw-content") || n.getAttribute("data-err-action"))).length, 0);
-  assert.equal(page.get("btn-render").disabled, false);
+  assert.equal(page.get("btn-dry-run").disabled, false);
 
   payload.value = "";
   await payload.fire("input");
@@ -10209,9 +10389,10 @@ test("#1289 playbook values JSON and nested field parse failures are field-level
   assert.ok(project, "project field control exists");
   project.value = "from-form";
   await project.fire("input");
-  await page.get("btn-render").fire("click"); await page.settle();
-  const lastRender = page.calls.filter(c => String(c.url).includes("/render")).at(-1);
-  assert.equal(JSON.parse(lastRender.opts.body).values.project, "from-form", "failed use-json clears the previously applied JSON values");
+  await page.get("btn-dry-run").fire("click"); await page.settle();
+  const lastDryRun = page.calls.filter(c => String(c.url).endsWith("/install")).at(-1);
+  assert.equal(JSON.parse(lastDryRun.opts.body).values.project, "from-form", "failed use-json clears the previously applied JSON values");
+  assert.equal(JSON.parse(lastDryRun.opts.body).dryRun, true, "unified action stays a dry run");
 });
 
 test("#1289 playbook load, reload and save local branches stay field-level", async () => {
@@ -11581,7 +11762,7 @@ test('R1b persisted default before partials: URLprod read/render/install/save/de
   }, { storage: { 'anotify.scope': JSON.stringify({ namespace: 'default' }) } });
   assert.equal(page.A.readScope().namespace, 'prod');
   page.get('pb-values-json').value = '{"project":"a"}'; await page.get('pb-use-json').fire('click');
-  await page.get('btn-render').fire('click'); await page.settle();
+  await page.get('btn-dry-run').fire('click'); await page.settle();
   await page.get('btn-install').fire('click'); await page.settle();
   await page.get('pb-save-template').fire('click'); await page.settle();
   await page.get('pb-delete').fire('click'); await page.settle();
@@ -11806,6 +11987,54 @@ test('R1b sources LIST real fire receipt opens Trace exact returned ID in same n
     Mock.state.tasks.push(...plain(list.Mock.state.tasks.filter(t => t.traceUID === traceID)));
   });
   assert.ok(target.fetches.some(c => c.url === '/v1/namespaces/prod/traces/' + traceID));
+});
+test('#1298 source fire modal and draft dry-run state write consequences and label draft results', async () => {
+  const expected = {
+    'zh-CN': { dry: '试运行（不写入）', fire: '立即运行（写事件并派发）', preview: '试运行结果（不写入）', receipt: '接收回执（已写入事件）', draft: '试运行草稿（不写入）', draftLabel: '草稿（未保存）', hintActions: ['试运行', '立即运行'] },
+    en: { dry: 'Dry run (no writes)', fire: 'Run now (write event and dispatch)', preview: 'Dry run result (no writes)', receipt: 'Acceptance receipt (event written)', draft: 'Dry run draft (no writes)', draftLabel: 'Draft (unsaved)', hintActions: ['Dry run', 'Run now'] },
+    es: { dry: 'Simular (sin escrituras)', fire: 'Ejecutar ahora (escribe evento y despacha)', preview: 'Resultado de la simulación (sin escrituras)', receipt: 'Recibo de aceptación (evento escrito)', draft: 'Simular borrador (sin escrituras)', draftLabel: 'Borrador (sin guardar)', hintActions: ['Simular', 'Ejecutar ahora'] },
+    ja: { dry: '試運転（書き込みなし）', fire: '今すぐ実行（イベントを書き込んで配信）', preview: '試運転の結果（書き込みなし）', receipt: '受付結果（イベント書き込み済み）', draft: '下書きを試運転（書き込みなし）', draftLabel: '下書き（未保存）', hintActions: ['試運転', '今すぐ実行'] },
+  };
+  const locales = {};
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, 'web-src/locales', lang + '.yaml'), 'utf8'), lang).entries;
+    locales[lang] = Object.fromEntries([...entries].map(([k, v]) => [k, v.value]));
+    const want = expected[lang];
+    assert.equal(locales[lang]['sources.v4.saved_dry'], want.dry, lang + ' source fire modal dry action states no writes');
+    assert.equal(locales[lang]['sources.v4.fire_submit'], want.fire, lang + ' source fire submit states event write and dispatch');
+    assert.equal(locales[lang]['sources.v4.preview'], want.preview, lang + ' dry-run result states no writes');
+    assert.equal(locales[lang]['sources.v4.receipt'], want.receipt, lang + ' fire receipt states event written');
+    assert.equal(locales[lang]['sources.v4.draft_dry'], want.draft, lang + ' draft dry-run states no writes');
+    assert.equal(locales[lang]['sources.v4.draft_label'], want.draftLabel, lang + ' draft result is marked unsaved');
+    for (const action of want.hintActions) assert.ok(locales[lang]['sources.v4.saved_dry_hint'].includes(action), lang + ' fire modal consequence hint names ' + action);
+  }
+  const html = readFileSync(path.join(ROOT, 'web-src/pages/sources.html'), 'utf8');
+  const modal = html.slice(html.indexOf('<div id="fire-modal"'), html.indexOf('<div id="src-yaml-modal"'));
+  assert.match(modal, /<button id="fire-dry"[\s\S]*?\{\{t "sources\.v4\.saved_dry"\}\}/, 'fire modal dry button uses the no-write label');
+  assert.match(modal, /<button id="fire-submit"[\s\S]*?\{\{t "sources\.v4\.fire_submit"\}\}/, 'fire modal submit button states event write and dispatch');
+  assert.match(modal, /\{\{t "sources\.v4\.saved_dry_hint"\}\}/, 'fire modal explains both consequences before the buttons');
+  const editor = readFileSync(path.join(ROOT, 'web/source-editor.js'), 'utf8');
+  assert.match(editor, /<button id="btn-dry"[\s\S]*?\$\{A\.t\("sources\.v4\.draft_dry"\)\}/, 'source editor dry button uses the no-write label');
+  assert.match(editor, /const note=\[t\("draft_label"\)\];/, 'source editor annotated draft results');
+  assert.match(editor, /preview\(\$\("form-result"\),await request\("dry-run",out\),note\.join\(" · "\)\);/, 'draft dry-run result carries the draft annotation');
+  const zh = locales['zh-CN'];
+  const run = await b2Page('sources', '?namespace=prod', ({ sandbox }) => { sandbox.AnotifyI18n = zh; });
+  const fire = b2Find(run.get('src-list'), n => n.tagName === 'BUTTON' && n.textContent === zh['sources.v4.fire'])[0];
+  assert.ok(fire, 'source row exposes fire action');
+  await fire.onclick(); await run.settle();
+  const before = JSON.stringify(run.Mock.state);
+  await run.get('fire-dry').onclick(); await run.settle();
+  assert.equal(JSON.stringify(run.Mock.state), before, 'fire modal dry action makes zero writes');
+  const dryText = b2Text(run.get('fire-result'));
+  assert.ok(dryText.includes(zh['sources.v4.preview']), 'fire modal dry result is labelled no-write preview');
+  assert.equal(dryText.includes(zh['sources.v4.receipt']), false, 'dry result is not labelled as a written-event receipt');
+  assert.ok(run.calls.some(c => c.url.endsWith('/dry-run')));
+  await run.get('fire-submit').onclick(); await run.settle();
+  const fireText = b2Text(run.get('fire-result'));
+  assert.ok(fireText.includes(zh['sources.v4.receipt']), 'fire result is labelled as a written-event receipt');
+  assert.equal(fireText.includes(zh['sources.v4.preview']), false, 'fire receipt is not labelled as a dry run');
+  assert.ok(run.calls.some(c => c.url.endsWith('/fire')));
+  assert.notEqual(JSON.stringify(run.Mock.state), before, 'fire action writes state');
 });
 
 for (const stage of ['sameNS edit ABA', 'refresh GET']) {
@@ -14655,6 +14884,7 @@ test('R2 A1 capability editor: 只改 displayName 不走新版本、也不丢 co
 	const locks = [{ name: 'repo:$(vars.REPO_DIR)', mode: 'exclusive' }];
 	const seed = ({ Mock }) => {
 		const cap = Mock.state.capabilities.find((c) => c.ns === 'default' && c.name === 'fixer');
+		cap.spec.requires = { commands: ['git'], values: ['vars.REPO_DIR'] };
 		cap.spec.concurrency = { maxPerNode: 2, locks: plain(locks) };
 	};
 	const openEditorOf = async (run) => {
@@ -17790,6 +18020,35 @@ test('#1296 playbook: 安装入口统一「安装 / 升级安装」且版本说�
   assert.equal(bannedTermHit('es', 'pb.v4.open_install', 'Instalar / actualizar')?.hit, 'Instalar / actualizar', '守卫捕获旧的西文安装入口措辞');
 });
 
+test("#1298 playbook: 渲染预览与试装合并为单一「试运行」入口，结果头写清冲突检查", () => {
+  const expected = {
+    'zh-CN': { short: '试运行（不写入）', conflictCheck: /冲突检查/, actionsHint: [/冲突检查/, /不写入/] },
+    en: { short: 'Dry run (no writes)', conflictCheck: /conflict check/i, actionsHint: [/conflict check/i, /without writing/i] },
+    ja: { short: '試行（書き込みなし）', conflictCheck: /競合確認/, actionsHint: [/競合確認/, /書き込まず/] },
+    es: { short: 'Simulación (sin escritura)', conflictCheck: /conflictos/i, actionsHint: [/conflictos/i, /sin escribir/i] },
+  };
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+    const val = key => entries.get(key)?.value ?? '';
+    const want = expected[lang];
+    assert.equal(val('work.dry_run_short'), want.short, lang + ': 入口统一叫试运行（不写入）');
+    assert.match(val('pb.v4.dry_run'), want.conflictCheck, lang + ': 试运行入口说明含冲突检查');
+    assert.match(val('pb.v4.actions_hint'), want.conflictCheck, lang + ': 后果说明写清冲突检查');
+    for (const re of want.actionsHint) assert.match(val('pb.v4.actions_hint'), re, lang + ': 后果说明固定写清写入后果');
+    for (const key of ['pb.v4.dry_receipt', 'pb.v4.dry_hint', 'pb.v4.dry_conclusion']) {
+      assert.match(val(key), want.conflictCheck, lang + ' ' + key + ': 结果头/结果提示写清已做冲突检查');
+    }
+    for (const key of ['pb.v4.render', 'pb.v4.rendered', 'pb.v4.rendered_hint', 'work.render_short', 'work.code_rendered']) {
+      assert.equal(entries.has(key), false, lang + ': 旧渲染入口文案已移除 ' + key);
+    }
+  }
+  const page = readFileSync(path.join(ROOT, 'web-src/pages/playbook.html'), 'utf8');
+  const drawer = page.slice(page.indexOf('id="pb-install-drawer"'));
+  assert.equal(drawer.includes('id="btn-render"'), false, '抽屉不再有独立渲染预览按钮');
+  assert.equal((drawer.match(/id="btn-dry-run"/g) || []).length, 1, '抽屉只有一个试运行按钮');
+  assert.equal(page.includes('/render'), false, '页面不再调用旧渲染接口');
+});
+
 test('#1286 playbook: 升级深链预填 release 并只开一次安装抽屉', async () => {
   const zh = () => Object.fromEntries(
     [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
@@ -17945,7 +18204,7 @@ test('#1290 术语与导航一致性：orphans 四语言同名、docs 目录对�
   assert.doesNotMatch(val(ja, 'docs.design.playbooks'), /プリセット（Playbook）/);
   const receiptKeys = [
     'pb.v4.last_install', 'pb.v4.last_install_open', 'pb.v4.actions_hint', 'pb.v4.instances_hint',
-    'pb.v4.dry_receipt', 'pb.v4.receipt', 'pb.v4.rendered_hint', 'pb.v4.dry_hint', 'pb.v4.installed_hint',
+    'pb.v4.dry_receipt', 'pb.v4.receipt', 'pb.v4.dry_hint', 'pb.v4.installed_hint',
     'pb.v4.atomic_conflict', 'pb.v4.release_conflict_owner', 'pb.v4.single_receipt', 'pb.v4.delete_confirm',
     'pb.v4.uninstall_confirm', 'pb.v4.version_installed', 'work.code_receipt', 'release.receipt', 'release.no_receipt',
   ];

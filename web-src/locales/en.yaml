@@ -1363,6 +1363,12 @@ caps:
     warn_text: '{nodes} run v{old}. Sources and upstream capabilities that reference it by bare name always dispatch the newest version: their new tasks wait until it is deployed.'
     warn_no_online: 'No deploy candidate is online right now: after saving, referencing tasks will wait too.'
     deploy_failed_title: 'Deploy failed: {reason}'
+  vars_missing:
+    title: 'Saved, but some variable values are still unset'
+    body: 'These values are missing from all three layers: {values}. Local values, node defaults, and namespace defaults all live in the hub; tasks will report a missing value until one layer provides it.'
+    namespace_link: 'Set namespace default'
+    node_link: 'Set node default'
+    local_link: 'About local values'
   detail:
     back: 'Back to capabilities'
     btn: 'Details'
@@ -1415,7 +1421,7 @@ caps:
     env_add: 'Add row'
     env_del: 'Delete'
     env_empty: 'No environment variables'
-    env_hint: 'vars.* must also be declared in requires.values; values stay on the node, the hub does not store them.'
+    env_hint: 'Fields taken from vars.* are added to requires.values automatically; values resolve through local value -> node default -> namespace default (all three layers live in the hub).'
     env_key: 'Name'
     env_literal: 'Literal'
     env_value: 'Value (empty string is empty string)'
@@ -1461,8 +1467,10 @@ caps:
     params_hint: 'JSON Schema object; it is part of the content fingerprint, so changing it creates a new version.'
     requires_commands: 'Node commands (one per line)'
     requires_hint: 'Nodes must have these commands installed (checked with LookPath).'
-    requires_values: 'Node values (vars.NAME per line)'
-    requires_values_hint: 'Nodes must resolve these values (local -> node default -> namespace default).'
+    requires_values: 'Extra requirements (vars.NAME per line)'
+    requires_values_hint: 'Nodes must resolve these values (local value -> node default -> namespace default; all three layers live in the hub). vars.* references in run.env / workDir / concurrency.locks are derived automatically, so only add extra requirements here.'
+    derived_values: 'Derived automatically: {values}'
+    derived_values_none: 'Derived automatically: none yet'
     result_ttl: 'Result retention (s)'
     result_ttl_hint: '0 = never cleaned up.'
     save: 'Save'
@@ -2067,22 +2075,23 @@ sources:
     override: "Payload override (JSON object, optional)"
     omitted: "Blank omits payload. Cron/manual use configured payload with shallow overrides. Webhook defaults to {}; sample is hints only."
     suggestions: "Payload suggestions (click to copy reference)"
-    suggest_dry: "From this preview payload"
+    suggest_dry: "From this dry-run input"
     suggest_event: "From the latest real event"
     suggest_sample: 'Taken from the sample payload (hints only)'
     suggest_schema: 'Taken from the contract''s fields'
     suggest_payload: 'Taken from the static payload'
-    preview: "Preview results (zero persistent writes)"
-    receipt: "Acceptance receipt"
+    preview: "Dry run result (no writes)"
+    receipt: "Acceptance receipt (event written)"
     accepted: "Event accepted; this does not mean tasks succeeded."
     duplicate: 'Duplicate dedup key: the original event and trace come back, nothing is re-dispatched, and task success is not guaranteed.'
     dedup: 'The dedup key is kept for 30 days by default: the same key from the same source only means accepted, not that the downstream work succeeded. Changed content or a rerun needs a new key. After the window the same key is accepted again; replaying is not supported.'
     no_target: "No targets is legal: keep event/trace with no_target prune and no tasks."
     event_id: "Event ID"
     fire: "Run now"
-    saved_dry: "Saved source preview"
+    fire_submit: "Run now (write event and dispatch)"
+    saved_dry: "Dry run (no writes)"
     more: "More actions"
-    saved_dry_hint: "Preview only — no event written; “Run now” writes an event and dispatches"
+    saved_dry_hint: "“Dry run” only resolves targets and params — it writes no event and dispatches no tasks; “Run now” writes an event and dispatches tasks."
     yaml: "Raw YAML"
     yaml_hint: 'Read-only: rebuilt from the stored definition; credentials are write-only; includes the sanitized config'
     yaml_loading: "Generating YAML…"
@@ -2121,7 +2130,8 @@ sources:
     poll_secret_set: 'Write-only: leaving it empty keeps the stored value, an empty box never overwrites it'
     poll_cred_pair: 'Fill in both the credential name and the header, or leave both empty'
     poll_env_whole: 'Use the whole item as the payload'
-    draft_dry: "Draft preview (no save needed)"
+    draft_dry: "Dry run draft (no writes)"
+    draft_label: "Draft (unsaved)"
     sender: "Sender"
     sender_hint: "How the external system sends and how this side reads it"
     sender_github: "GitHub webhook"
@@ -2589,8 +2599,7 @@ pb:
     values_json: "Complete parameters JSON input"
     values_json_hint: "Sends the same parameters object as the form; used only after selecting Apply."
     use_json: "Apply JSON values"
-    render: "Render (pure preview)"
-    dry_run: "Dry-run (conflict check, zero writes)"
+    dry_run: "Dry run (no writes, includes conflict check)"
     install: "Install (add only)"
     install_new: "Install (add only)"
     install_upgrade: "Upgrade installation to v{n}"
@@ -2598,7 +2607,7 @@ pb:
     install_reinstall: "Reinstall"
     install_reinstall_hint: "This installation name was used before and is currently uninstalled: installing again recreates it from this version."
     release_installed_version: "Installed version v{n}"
-    actions_hint: "Render does not read conflict state. Dry-run stores no receipt. Every normal install creates a new receipt. None auto-deploys."
+    actions_hint: "Dry run reads the current conflict state and performs a conflict check on the whole playbook without writing resources or saving a receipt; Install writes and creates a new receipt. Neither deploys automatically."
     open_install: "Install / upgrade installation"
     drawer_title: "Install this playbook"
     version_pick: "Version to install"
@@ -2631,7 +2640,7 @@ pb:
     actual: "Actual stored value"
     omitted: 'Omitted (default)'
     schema_loaded: 'Values definition loaded from the raw root manifest.'
-    dry_receipt: "Dry-run receipt (not saved)"
+    dry_receipt: "Dry-run result (conflict check done, not saved)"
     receipt: "Single install receipt"
     created: "Created"
     skipped: "Reused"
@@ -2658,13 +2667,11 @@ pb:
     next_test: "Run a test"
     next_source: "Create a source"
     next_trace: "View traces"
-    rendered: "Rendered playbook (not dry-run)"
-    rendered_hint: "Playbook + parameters only; no conflict checks, resource writes or receipt."
-    dry_hint: "Dry run complete: no state was written and no install record was saved."
-    dry_conclusion: "Dry run: {a} objects added, {r} reused, nothing written"
+    dry_hint: "Dry run complete: conflict check done; no state was written and no install record was saved."
+    dry_conclusion: "Dry run (conflict check done): {a} objects added, {r} reused, nothing written"
     installed_hint: "Resources added/reused and a new receipt stored; not auto-deployed. Review unapplied and pending details."
-    atomic_conflict: "Atomic playbook conflict: zero resource or receipt writes."
-    release_conflict: "Installation name conflict: the names to reuse belong to another installation. Nothing was written."
+    atomic_conflict: "Conflict check failed: atomic playbook conflict; zero resource or receipt writes."
+    release_conflict: "Conflict check failed: installation name conflict; the names to reuse belong to another installation. Nothing was written."
     release_conflict_owner: "Owned by {release} (install receipt {id})"
     dependency_missing: "Dependencies not satisfied: install these capabilities in this namespace first."
     invalid_installs: "Server did not return a valid grouped installs view."
@@ -2880,11 +2887,9 @@ work:
   checkup_title: Checkup
   note: Details
   copy: Copy
-  render_short: Render preview
-  dry_run_short: Dry run
+  dry_run_short: Dry run (no writes)
   install_short: Install
   code_json: Raw JSON
-  code_rendered: Rendered output
   code_receipt: Install receipt
 
 shell:
