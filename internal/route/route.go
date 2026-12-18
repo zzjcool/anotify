@@ -196,7 +196,7 @@ func (r *Router) PlanFromSource(ctx context.Context, src *store.Source, traceID,
 		return nil, fmt.Errorf("route: nil source")
 	}
 	if traceID == "" {
-		traceID = store.NewEventID()
+		traceID = store.NewTraceID()
 	}
 	plan := &Plan{NamespaceID: src.NamespaceID, TraceID: traceID}
 	if len(src.Targets) == 0 {

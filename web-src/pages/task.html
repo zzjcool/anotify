@@ -328,7 +328,7 @@
       if (raw === "waiting_for_config")
         return { href: "namespace.html?name=" + encodeURIComponent(task.namespace), text: t("task.v4.pending_next_config", "去命名空间页应用配置") };
       if (raw === "waiting_for_predecessor" && task.traceUID)
-        return { href: "trace.html?namespace=" + encodeURIComponent(task.namespace) + "&traceUID=" + encodeURIComponent(task.traceUID), text: t("events.v4.trace", "查看链路") };
+        return { href: "trace.html?namespace=" + encodeURIComponent(task.namespace) + "&traceId=" + encodeURIComponent(task.traceUID), text: t("events.v4.trace", "查看链路") };
       return { href: capabilityHref, text: t("task.v4.pending_next", "到能力详情查看并部署") };
     };
     function failedAttemptNumber() {
@@ -810,7 +810,7 @@
       node("msg-sub").textContent = task.namespace + " · " + task.name;
       const trace = node("msg-trace");
       trace.hidden = !task.traceUID;
-      if (task.traceUID) trace.href = "trace.html?namespace=" + encodeURIComponent(task.namespace) + "&traceUID=" + encodeURIComponent(task.traceUID);
+      if (task.traceUID) trace.href = "trace.html?namespace=" + encodeURIComponent(task.namespace) + "&traceId=" + encodeURIComponent(task.traceUID);
       const facts = section(t("task.v4.diagnostics"), "task-facts");
       paintFacts(facts);
       const params = section(t("task.v4.params"), "task-params");

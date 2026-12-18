@@ -57,6 +57,7 @@ func base62Encode(data []byte) string {
 func NewUserID() string         { return newID("usr") }
 func NewSessionID() string      { return newID("sess") }
 func NewEventID() string        { return newID("evt") }
+func NewTraceID() string        { return newID("trc") }
 func NewCliAuthID() string      { return newID("cas") }
 func NewRecoveryCodeID() string { return newID("rc") }
 

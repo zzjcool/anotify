@@ -3026,7 +3026,7 @@ test('#1305 全站链接生成处透传 from：trace→task/相关链路、capab
 	await capTrace.settle();
 	const receiptHrefs = b2Find(capTrace.get('test-result'), n => n.tagName === 'A').map(a => String(a.getAttribute('href')));
 	assert.ok(
-		receiptHrefs.some(h => /^trace\.html\?namespace=default&traceUID=evt_mock_\d+&from=capability&name=analyze-pr$/.test(h)),
+		receiptHrefs.some(h => /^trace\.html\?namespace=default&traceUID=trc_mock_\d+&from=capability&name=analyze-pr$/.test(h)),
 		'capability→trace 回执链接带 from=capability&name: ' + receiptHrefs.join(', '),
 	);
 
@@ -5336,21 +5336,25 @@ function assertBaseGraph(spec, label) {
 
 test("F2b2 events controller: actual filter/page/refresh/scope clicks reset opaque cursor and dedup UID", async () => {
   const urls = [];
-  const run = await b2Page('events', '?namespace=default', ({ sandbox }) => {
+  const run = await b2Page('events', '?namespace=default', ({ sandbox, Mock }) => {
     sandbox.history = { replaceState: (_state, _title, url) => { urls.push(String(url)); } };
     sandbox.sessionStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+    for (let i = 0; i < 8; i++) {
+      const src = Mock.state.events[0];
+      Mock.state.events.push({ ...src, name: 'evt_page_probe_' + i, createdAt: new Date(Date.parse(src.createdAt) - (i + 1) * 1000).toISOString() });
+    }
   });
   const eventCalls = () => run.calls.filter(c => String(c.url).includes('/console/events'));
-  run.get('ev-limit').value = '2';
+  run.get('ev-limit').value = '10';
   await run.get('ev-filters').fire('submit'); await run.settle();
-  assert.match(urls.at(-1), /limit=2/, '#585：每页数量写进 URL');
-  assert.equal(run.get('ev-list').children.length, 2);
+  assert.match(urls.at(-1), /limit=10/, '#585：每页数量写进 URL');
+  assert.equal(run.get('ev-list').children.length, 10);
   await run.get('ev-more').fire('click'); await run.settle();
-  assert.equal(run.get('ev-list').children.length, 4);
+  assert.equal(run.get('ev-list').children.length, 12);
   assert.match(eventCalls().at(-1).url, /continue=/);
   await run.get('ev-refresh').fire('click'); await run.settle();
-  assert.equal(run.get('ev-list').children.length, 4);
-  assert.equal(new Set(run.get('ev-list').children.map(n => n.getAttribute('data-uid'))).size, 4);
+  assert.equal(run.get('ev-list').children.length, 12);
+  assert.equal(new Set(run.get('ev-list').children.map(n => n.getAttribute('data-uid'))).size, 12);
   run.get('ev-source').value = 'deploy-hook';
   run.get('ev-trace').value = 'trace_mock_t1';
   await run.get('ev-filters').fire('submit'); await run.settle();
@@ -5634,6 +5638,168 @@ test("F2b2 events controller: 带筛选深链进场时首屏就画「N 个生效
   assert.equal(bare.get('ev-filters-active').getAttribute('hidden'), '', '无筛选时药丸保持隐藏');
 });
 
+test("#1303 events filters: default exclusion is explicit, category/range/status/show-all are wired", async () => {
+  const page = readFileSync(path.join(ROOT, 'web-src/pages/events.html'), 'utf8');
+  assert.match(page, /id="ev-category"/);
+  assert.match(page, /id="ev-range"/);
+  assert.match(page, /id="ev-status"/);
+  assert.match(page, /id="ev-show-all"/);
+  assert.doesNotMatch(page, /<option value="2">2<\/option>/);
+  assert.match(page, /events\.v4\.default_note/);
+  assert.match(page, /events\.v4\.filter_hint/);
+  const run = await b2Page('events', '?namespace=default');
+  const eventUrl = r => String(r.calls.filter(c => String(c.url).includes('/console/events')).at(-1).url);
+  assert.match(eventUrl(run), /[?&]category=source(&|$)/, '默认发给接口的类别是外部投递');
+  assert.equal(run.get('ev-status-notice').hidden, true);
+  run.get('ev-category').value = 'route';
+  await run.get('ev-category').fire('change'); await run.settle();
+  assert.match(eventUrl(run), /[?&]category=route(&|$)/);
+  run.get('ev-range').value = '24h';
+  await run.get('ev-range').fire('change'); await run.settle();
+  assert.match(eventUrl(run), /[?&]range=24h(&|$)/);
+  run.get('ev-status').value = 'failed';
+  await run.get('ev-status').fire('change'); await run.settle();
+  assert.match(eventUrl(run), /[?&]status=failed(&|$)/);
+  assert.equal(run.get('ev-status-notice').hidden, false);
+  await run.get('ev-show-all').fire('click'); await run.settle();
+  assert.match(eventUrl(run), /[?&]category=all(&|$)/, '一键查看全部必须落到查询');
+  assert.equal(run.get('ev-status').value, 'failed', '查看全部只改类别，不清除其它筛选');
+  const legacyRoute = await b2Page('events', '?namespace=default&source=route');
+  assert.match(eventUrl(legacyRoute), /[?&]category=route(&|$)/, '旧 source=route 深链仍直接看到剪枝行');
+  assert.equal(legacyRoute.get('ev-category').value, 'route', '旧 source=route 进场归一为 category=route');
+  assert.equal(legacyRoute.get('ev-source').value, '', '旧 source=route 不留在来源输入框');
+  await legacyRoute.get('ev-show-all').fire('click'); await legacyRoute.settle();
+  assert.match(eventUrl(legacyRoute), /[?&]category=all(&|$)/);
+  assert.doesNotMatch(eventUrl(legacyRoute), /[?&]source=route(&|$)/, '查看全部后不残留 source=route');
+});
+
+test("#1303 mock event filters mirror store origin/category/range/status semantics", async () => {
+  const { req, Mock } = loadMock();
+  const sample = Mock.state.events[0];
+  const base = Date.now();
+  const at = sec => new Date(base + sec * 1000).toISOString();
+  const add = (name, source, opts = {}) => {
+    const row = {
+      ...sample,
+      name,
+      ns: 'default',
+      reason: opts.reason || 'Ingested',
+      involvedObject: { kind: 'Source', name: source, uid: 'src_mock_' + source },
+      traceUID: opts.traceUID === undefined ? null : opts.traceUID,
+      eventType: opts.eventType || 'probe',
+      deliveryId: null,
+      payload: {},
+      signature: null,
+      prunedCount: 0,
+      createdAt: opts.createdAt || at(0),
+    };
+    delete row.origin;
+    if (opts.origin) row.origin = opts.origin;
+    Mock.state.events.push(row);
+  };
+  add('evt_filter_route', 'route', { traceUID: 'trc_filter_route', reason: 'Pruned', eventType: 'param_missing', createdAt: at(-30) });
+  add('evt_filter_test', 'capability', { traceUID: 'trc_filter_test', origin: 'test', createdAt: at(-20) });
+  add('evt_filter_recent', 'filter-src', { traceUID: 'trc_filter_failed', createdAt: at(-10) });
+  add('evt_filter_old', 'filter-src', { traceUID: 'trc_filter_old', createdAt: at(-90000) });
+  const failedSample = Mock.state.tasks.find(t => t.phase === 'failed');
+  Mock.state.tasks.push({ ...failedSample, name: 'tsk_filter_failed', traceUID: 'trc_filter_failed', ns: 'default' });
+  const ids = async query => {
+    const res = await req('/v1/console/events?namespace=default&' + query);
+    assert.equal(res.status, 200, query);
+    return res.body.items.map(i => i.metadata.name).filter(id => id.startsWith('evt_filter_')).sort();
+  };
+  assert.deepEqual(await ids('category=route'), ['evt_filter_route']);
+  assert.deepEqual(await ids('category=test'), ['evt_filter_test']);
+  assert.deepEqual(await ids('origin=test'), ['evt_filter_test'], '显式 origin=test 不得被默认排除分支清零');
+  assert.deepEqual(await ids('origin=source'), ['evt_filter_old', 'evt_filter_recent', 'evt_filter_route'], '显式 origin=source 保留 origin=source 的 route 行');
+  assert.deepEqual(await ids('category=all&range=1h'), ['evt_filter_recent', 'evt_filter_route', 'evt_filter_test']);
+  assert.deepEqual(await ids('category=all&status=failed'), ['evt_filter_recent']);
+  const tested = await req('/v1/namespaces/default/capabilities/run-tests/test', jsonInit('POST', {}));
+  assert.equal(tested.status, 200);
+  assert.match(tested.body.traceId, /^trc_/, '试跑回执 traceId 使用真实 trc_ 前缀');
+});
+
+test("#1303 events reserved sources do not link to source-detail", async () => {
+  const run = await b2Page('events', '?namespace=default&category=all', ({ Mock }) => {
+    const sample = Mock.state.events[0];
+    for (const source of ['route', 'hub', 'capability', 'deploy-hook']) {
+      Mock.state.events.push({
+        ...sample,
+        name: 'evt_res_' + source.replace('-', '_'),
+        ns: 'default',
+        reason: 'Ingested',
+        involvedObject: { kind: 'Source', name: source, uid: 'src_mock_' + source },
+        traceUID: null,
+        eventType: 'probe',
+        deliveryId: null,
+        payload: {},
+        signature: null,
+        prunedCount: 0,
+        createdAt: new Date().toISOString(),
+      });
+    }
+  });
+  const rowOf = uid => b2Find(run.get('ev-list'), n => n.getAttribute && n.getAttribute('data-uid') === uid)[0];
+  for (const source of ['route', 'hub', 'capability']) {
+    const row = rowOf('evt_mock_uid_evt_res_' + source);
+    assert.ok(row, source + ' 行必须渲染');
+    assert.equal(b2Find(row, n => n.getAttribute && n.getAttribute('data-ev-source') != null).length, 0, source + ' 是保留来源，不得生成 source-detail 链接');
+    assert.ok(b2Text(row).includes(source), source + ' 名称仍可见');
+  }
+  const real = rowOf('evt_mock_uid_evt_res_deploy_hook');
+  assert.ok(real, '真实源行必须渲染');
+  assert.equal(b2Find(real, n => n.getAttribute && n.getAttribute('data-ev-source') === 'deploy-hook').length, 1, '真实源仍链到 source-detail');
+});
+
+test("#1303 events rows: trace ID copy, failed chip links to failed tasks, source links to source detail", async () => {
+  const copied = [];
+  const run = await b2Page('events', '?namespace=default', ({ sandbox }) => {
+    sandbox.navigator.clipboard = { writeText: async (text) => { copied.push(text); } };
+    sandbox.sessionStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+  });
+  const rows = run.get('ev-list').children.filter(n => n.tagName === 'ARTICLE');
+  assert.ok(rows.length > 0);
+  const first = rows[0];
+  const uid = first.getAttribute('data-uid');
+  const ev = run.Mock.state.events.find(e => 'evt_mock_uid_' + e.name === uid);
+  assert.ok(ev && ev.traceUID);
+  const copyBtn = b2Find(first, n => n.getAttribute && n.getAttribute('data-ev-copy') === 'trace')[0];
+  assert.ok(copyBtn, '行上必须有复制链路 ID 按钮');
+  await copyBtn.fire('click');
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(copied, [ev.traceUID], '复制按钮写进剪贴板的是链路 ID，不是事件 ID');
+  assert.equal(b2Text(first).includes('链路 ID'), true, '行上使用统一的「链路 ID」表述');
+  const detail = b2Find(first, n => n.tagName === 'DETAILS')[0];
+  assert.ok(detail, '事件 ID 折进详情');
+  assert.ok(b2Text(detail).includes(uid), '事件 ID 在详情里');
+  assert.ok(b2Find(detail, n => n.tagName === 'BUTTON' && /复制/.test(n.textContent)).length >= 1, '事件 ID 可复制');
+  const srcLink = b2Find(first, n => n.getAttribute && n.getAttribute('data-ev-source'))[0];
+  assert.ok(srcLink, '源名必须是指向源详情的链接');
+  assert.equal(srcLink.getAttribute('href'), 'source-detail.html?namespace=default&name=' + encodeURIComponent(ev.involvedObject.name));
+  const failed = b2Find(run.get('ev-list'), n => n.getAttribute && n.getAttribute('data-ev-failed'))[0];
+  assert.ok(failed, '失败任务所在链路必须显示「含失败 N」');
+  assert.match(b2Text(failed), /含失败 1/);
+  const href = String(failed.getAttribute('href'));
+  assert.equal(href, 'orphans.html?view=failed&namespace=default&traceId=' + encodeURIComponent(ev.traceUID));
+  const targetRun = await b2Page('orphans', '?' + href.split('?')[1]);
+  const targetRows = b2Find(targetRun.get('orp-list'), n => String(n.className || '').includes('orp-id'));
+  assert.deepEqual(targetRows.map(n => n.textContent), ['tsk_mock_4'], '落点页按 namespace + traceId 列出该链路的失败任务');
+  assert.ok(targetRun.calls.some(c => /\/v1\/namespaces\/default\/tasks\?status=failed&limit=500&traceId=trace_mock_t1$/.test(String(c.url))), '失败落点必须带 traceId 精确过滤');
+  assert.ok(rows.some(row => {
+    const a = b2Find(row, n => n.tagName === 'A' && /Open trace|查看链路|events\.v4\.trace/.test(n.textContent))[0];
+    return a && String(a.getAttribute('href')).includes('traceId=') && !String(a.getAttribute('href')).includes('traceUID=');
+  }), '查看链路链接统一用 traceId');
+});
+
+test("#1303 trace page: taskStatus=failed lands on failed tasks only", async () => {
+  const all = await b2Page('trace', '?namespace=default&traceId=trace_mock_t1');
+  const expectedFailed = all.Mock.state.tasks.filter(t => t.traceUID === 'trace_mock_t1' && t.phase === 'failed').length;
+  assert.ok(expectedFailed > 0);
+  assert.equal(all.get('trace-tasks').children.length, 7);
+  const failed = await b2Page('trace', '?namespace=default&traceId=trace_mock_t1&taskStatus=failed');
+  assert.equal(failed.get('trace-tasks').children.length, expectedFailed, '含失败链路直达时只显示失败任务');
+});
+
 test("stateProjection: shared state→conclusion/severity/action covers task/pending/prune/route", () => {
   const { A, sandbox } = loadAnotify();
   const zh = Object.fromEntries(
@@ -5660,7 +5826,7 @@ test("stateProjection: shared state→conclusion/severity/action covers task/pen
   }).action.href, "namespace.html?name=prod");
   assert.equal(A.stateProjection("task", {
     phase: "pending", waitingReason: "waiting_for_predecessor", namespace: "prod", traceUID: "tr-1",
-  }).action.href, "trace.html?namespace=prod&traceUID=tr-1");
+  }).action.href, "trace.html?namespace=prod&traceId=tr-1");
   assert.equal(A.stateProjection("task", {
     phase: "pending", waitingReason: "not_deployed", namespace: "prod", capability: { name: "review" },
   }).action.href, "capability.html?namespace=prod&name=review");
@@ -5708,7 +5874,7 @@ test("stateProjection: shared state→conclusion/severity/action covers task/pen
   });
   assert.equal(tracePrune.conclusion, "已剪枝：" + zh["code.route_reason.outcome_error"]);
   assert.equal(tracePrune.action.id, "trace");
-  assert.equal(tracePrune.action.href, "trace.html?namespace=prod&traceUID=tr-9");
+  assert.equal(tracePrune.action.href, "trace.html?namespace=prod&traceId=tr-9");
   const routeSourcePrune = A.stateProjection("prune", { reason: "no_target", namespace: "prod", source: "route" });
   assert.equal(routeSourcePrune.action.id, "sources");
   assert.equal(routeSourcePrune.action.href, "sources.html?namespace=prod");
@@ -5772,7 +5938,7 @@ test("events prune chip: next-step actions and replay dry-run/replay endpoints",
     [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
       .map(([k, v]) => [k, v.value]),
   );
-  const run = await b2Page("events", "?namespace=default", ({ sandbox }) => {
+  const run = await b2Page("events", "?namespace=default&category=all", ({ sandbox }) => {
     sandbox.AnotifyI18n = zh;
   });
   const rows = () => b2Find(run.get("ev-list"), (n) => n.tagName === "ARTICLE" && n.getAttribute("data-uid"));
@@ -5783,7 +5949,7 @@ test("events prune chip: next-step actions and replay dry-run/replay endpoints",
   assert.ok(next, "prune chip carries a next-step action");
   assert.equal(next.getAttribute("href"), "capability.html?namespace=default&name=run-tests");
   assert.equal(b2Text(next), zh["state.action_edit_capability"]);
-  const sourcePrune = await b2Page("events", "?namespace=prod&traceId=trace_mock_src", ({ sandbox, Mock }) => {
+  const sourcePrune = await b2Page("events", "?namespace=prod&traceId=trace_mock_src&category=all", ({ sandbox, Mock }) => {
     sandbox.AnotifyI18n = zh;
     Mock.state.prunes.push({
       ns: "prod", traceUID: "trace_mock_src", task: null, event: "evt_mock_src_prune",
@@ -5836,7 +6002,7 @@ test("events route observation rows: human reason labels, trace/task next steps,
     [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
       .map(([k, v]) => [k, v.value]),
   );
-  const run = await b2Page("events", "?namespace=prod&traceId=trace_mock_route_rows", ({ sandbox, Mock }) => {
+  const run = await b2Page("events", "?namespace=prod&traceId=trace_mock_route_rows&category=all", ({ sandbox, Mock }) => {
     sandbox.AnotifyI18n = zh;
     const at = new Date().toISOString();
     Mock.state.prunes.push(
@@ -6817,7 +6983,7 @@ test('#1304 task failure conclusion promotes primary logs action and reuses wait
     ['no_eligible_node', 'nodes.html', 'task.v4.pending_next_nodes'],
     ['waiting_for_config', 'namespace.html?name=default', 'task.v4.pending_next_config'],
     ['not_deployed', 'capability.html?namespace=default&name=notify', 'task.v4.pending_next'],
-    ['waiting_for_predecessor', 'trace.html?namespace=default&traceUID=trace_mock_t1', 'events.v4.trace'],
+    ['waiting_for_predecessor', 'trace.html?namespace=default&traceId=trace_mock_t1', 'events.v4.trace'],
   ];
   for (const [reason, href, labelKey] of cases) {
     const page = await zhPage('?namespace=default&id=tsk_mock_7', ({ Mock }) => {
@@ -7553,28 +7719,28 @@ test("TRACE missing-id (#582): the empty state names the parameter and the prefi
   assert.equal(run.traceCalls(), 0, 'no id means no Trace GET');
   assert.deepEqual(run.replacements, [], 'an id-less link has nothing to normalize');
   const text = b2Text(run.get('trace-error'));
-  assert.match(text, /\?traceUID=evt_…/, 'the hint names the real parameter and the real prefix: ' + text);
-  assert.doesNotMatch(text, /traceId=|trace_xxx/, 'the hint must not teach a URL shape this page cannot open: ' + text);
+  assert.match(text, /\?traceId=trc_…/, 'the hint names the canonical parameter and the real trc_ prefix: ' + text);
+  assert.doesNotMatch(text, /traceUID=|evt_…|trace_xxx/, 'the hint must not teach a legacy/unroutable URL shape: ' + text);
 });
 
-test("TRACE alias (#582): ?traceId= opens the trace and the address is normalized to traceUID", async () => {
-  const run = traceStartup({ // 场景：从 API 文档 / CLI 回执拿到 traceId，手动拼 ?traceId=…（页面实际只读 traceUID）
-    graphs: true, pathname: '/trace.html', search: '?namespace=default&traceId=trace_mock_t1',
+test("TRACE alias (#582): ?traceUID= opens the trace and the address is normalized to traceId", async () => {
+  const run = traceStartup({
+    graphs: true, pathname: '/trace.html', search: '?namespace=default&traceUID=trace_mock_t1',
   });
   await run.settle();
   await run.fireDomReady();
   await run.settle();
-  assert.equal(run.traceCalls(), 1, 'the alias really drives the Trace GET');
-  assert.equal(run.get('trace-tasks').children.length, 7, 'an ?traceId= link renders the trace instead of the missing-id state');
+  assert.equal(run.traceCalls(), 1, 'the legacy alias really drives the Trace GET');
+  assert.equal(run.get('trace-tasks').children.length, 7, 'a ?traceUID= link renders the trace instead of the missing-id state');
   assert.equal(b2Text(run.get('trace-error')), '', 'no missing-id empty state for the alias');
   assert.deepEqual(
     run.replacements,
-    ['/trace.html?namespace=default&traceUID=trace_mock_t1'],
-    'the address is rewritten to the canonical traceUID and keeps the other params',
+    ['/trace.html?namespace=default&traceId=trace_mock_t1'],
+    'the address is rewritten to the canonical traceId and keeps the other params',
   );
-  assert.equal(run.sandbox.location.search, '?namespace=default&traceUID=trace_mock_t1');
-  const canonical = traceStartup({ // 规范形（traceUID）不得再改写一次 —— 否则每次刷新都会 replaceState
-    graphs: true, pathname: '/trace.html', search: '?namespace=default&traceUID=trace_mock_t1',
+  assert.equal(run.sandbox.location.search, '?namespace=default&traceId=trace_mock_t1');
+  const canonical = traceStartup({
+    graphs: true, pathname: '/trace.html', search: '?namespace=default&traceId=trace_mock_t1',
   });
   await canonical.settle();
   await canonical.fireDomReady();
@@ -7583,7 +7749,7 @@ test("TRACE alias (#582): ?traceId= opens the trace and the address is normalize
   assert.equal(canonical.get('trace-tasks').children.length, 7);
 });
 
-test("TRACE copy (#582): all four locales point at ?traceUID=evt_… and never at the unroutable ?traceId=trace_xxx", async () => {
+test("TRACE copy (#582): all four locales point at ?traceId=trc_… and never at a legacy/unroutable shape", async () => {
   const { LANGS, parseLocale } = await import(path.join(ROOT, 'scripts', 'check-i18n-keys.mjs'));
   for (const lang of LANGS) {
     const file = path.join(ROOT, 'web-src/locales', lang + '.yaml');
@@ -7591,9 +7757,9 @@ test("TRACE copy (#582): all four locales point at ?traceUID=evt_… and never a
     const noId = entries.get('trace.no_id');
     const title = entries.get('trace.no_id_title');
     assert.ok(noId && title, lang + ': trace.no_id / trace.no_id_title must exist');
-    assert.match(noId.value, /\?traceUID=evt_…/, lang + ': the hint must name traceUID with the real evt_ prefix: ' + noId.value);
-    assert.doesNotMatch(noId.value, /traceId=|trace_xxx/, lang + ': the old hint taught a URL this page cannot open: ' + noId.value);
-    assert.doesNotMatch(title.value, /traceId|trace_xxx/, lang + ': the title must not name the unroutable parameter: ' + title.value);
+    assert.match(noId.value, /\?traceId=trc_…/, lang + ': the hint must name traceId with the real trc_ prefix: ' + noId.value);
+    assert.doesNotMatch(noId.value, /traceUID=|evt_…|trace_xxx|Trace UID/, lang + ': the old hint taught a legacy/unroutable shape: ' + noId.value);
+    assert.doesNotMatch(title.value, /traceUID|trace_xxx/, lang + ': the title must not name a legacy parameter: ' + title.value);
   }
 });
 
@@ -7683,11 +7849,13 @@ test("F2b2 four-page/four-language keys and forbidden old UI guard complement be
   }
 });
 
-test("F2b2 events status notice: a legacy ?status= is explained, never silently dropped (#601)", async () => {
+test("F2b2 events status notice: ?status=failed is effective and explained (#601/#1303)", async () => {
   const withStatus = await b2Page('events', '?namespace=default&status=failed');
-  assert.equal(withStatus.get('ev-status-notice').hidden, false, '#601：带 status 进来必须解除提示条的 hidden');
+  assert.equal(withStatus.get('ev-status-notice').hidden, false, '#1303：带 status=failed 进来显示生效说明');
+  const lastUrl = withStatus.calls.filter(c => String(c.url).includes('/console/events')).at(-1).url;
+  assert.match(String(lastUrl), /[?&]status=failed(&|$)/, '#1303：status=failed 必须真的进查询');
   const plain = await b2Page('events', '?namespace=default');
-  assert.ok(!plain.get('ev-status-notice').hidden, '#601：没有 status 参数时不多占一行');
+  assert.equal(plain.get('ev-status-notice').hidden, true, '#601：没有 status 参数时不占位');
 });
 
 test("F2b2 controllers: offline/error/empty are distinct, never automatic mock fallback", async () => {
@@ -8991,7 +9159,7 @@ test('#1302 tasks 列表：status=failed 深链直接列出失败任务并链接
   assert.equal(hrefOf(textLink('tsk_mock_4')), 'task.html?namespace=default&id=tsk_mock_4');
   assert.equal(hrefOf(textLink('run-tests@3')), 'capability.html?namespace=default&name=run-tests');
   assert.equal(hrefOf(textLink('anode-1')), 'node.html?namespace=default&id=anode-1');
-  assert.equal(hrefOf(textLink('trace_mock_t1')), 'trace.html?namespace=default&traceUID=trace_mock_t1');
+  assert.equal(hrefOf(textLink('trace_mock_t1')), 'trace.html?namespace=default&traceId=trace_mock_t1');
   assert.equal(run.get('tasks-clear').hidden, false, 'active filter exposes clear');
   assert.equal(run.get('tasks-prev').disabled, true);
   assert.equal(run.get('tasks-next').disabled, true);
@@ -14306,7 +14474,7 @@ test('R1b sources LIST real fire receipt opens Trace exact returned ID in same n
   assert.ok(emitted, 'receipt links the exact Trace emitted by the actual fire request');
   const link = b2Find(list.get('fire-result'), n => n.tagName === 'A')[0]; assert.ok(link);
   const query = new URL(link.href, 'http://localhost').searchParams;
-  assert.equal(query.get('namespace'), 'prod'); assert.equal(query.get('traceUID'), traceID);
+  assert.equal(query.get('namespace'), 'prod'); assert.equal(query.get('traceId'), traceID);
   const target = await b2Page('trace', '?' + link.href.split('?')[1], ({ Mock }) => {
     Mock.state.events.push(...plain(list.Mock.state.events.filter(e => e.traceUID === traceID)));
     Mock.state.tasks.push(...plain(list.Mock.state.tasks.filter(t => t.traceUID === traceID)));
@@ -15489,7 +15657,7 @@ test('#1267 登录回跳白名单只来自 window.AnotifyPages：partials 与登
   const user = { id: 'usr_mock_demo', username: 'demo', displayName: 'demo', role: 'admin', disabled: false, createdAt: 123 };
   const deepLinks = [
     ['admin.html', '?section=users'],
-    ['trace.html', '?traceUID=evt_probe&from=events'],
+    ['trace.html', '?traceId=trc_probe&from=events'],
     ['sources.html', '?namespace=default&q=probe'],
     ['source-detail.html', '?namespace=default&name=src_probe'],
     ['capability.html', '?namespace=default&name=cap_probe'],
@@ -17119,7 +17287,7 @@ for (const synthetic of [true, false]) {
       assert.equal(d.documentId, d.snapshot.documentId);
       assert.ok(d.responses.every(r => r.documentId === d.documentId), 'Do not bind another document response');
     }
-    assert.match(doc.snapshot.actualDocumentURL, /\/es\/trace\.html\?namespace=default&traceUID=trace_mock_t1$/);
+    assert.match(doc.snapshot.actualDocumentURL, /\/es\/trace\.html\?namespace=default&traceId=trace_mock_t1$/);
     assert.equal(doc.documentId, doc.snapshot.documentId);
     assert.equal(doc.snapshot.currentNamespace, 'default');
     assert.equal(doc.snapshot.documentLang, 'es');

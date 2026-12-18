@@ -287,7 +287,7 @@
       if (view === "failed") {
         const result = await failedTasks(scope);
         if (current !== generation) return;
-        summary.textContent = t("failed_count", { n: String(result.items.length) }, "失败任务 {n} 条") + (result.truncated ? " · " + t("failed_truncated", { n: String(FAILED_LIMIT) }, "仅显示前 {n} 条失败任务") : "");
+        summary.textContent = t("failed_count", { n: String(result.items.length) }, "失败任务 {n} 条") + (result.truncated ? " · " + t("failed_truncated", { n: String(FAILED_LIMIT) }, "仅显示前 {n} 条失败任务") : "") + (TRACE_ID ? " · " + A.t("events.v4.trace_id", null, "链路 ID") + " " + TRACE_ID : "");
         list.replaceChildren();
         if (!result.items.length) {
           list.append(A.emptyNode({

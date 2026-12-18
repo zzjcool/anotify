@@ -99,7 +99,7 @@ export function query(page, f = {}, guest) {
   if (page !== "login") p.set("namespace", "default");
   if (!guest) {
     if (page === "task" && f.task) p.set("id", f.task);
-    if (page === "trace" && f.traceUID) p.set("traceUID", f.traceUID);
+    if (page === "trace" && f.traceUID) p.set("traceId", f.traceUID);
     // 源只读详情页的深链形状与列表名称链接一致：?namespace=<ns>&name=<source>。
     if (page === "source-detail" && f.source) p.set("name", f.source);
     if (page === "node" && f.node) p.set("id", f.node);

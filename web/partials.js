@@ -126,7 +126,7 @@
 		const taskHref = (ns, id, hash) =>
 			id ? "task.html?" + query([ns ? "namespace=" + enc(ns) : "", "id=" + enc(id)]) + (hash || "") : "";
 		const traceHref = (ns, uid) =>
-			uid ? "trace.html?" + query([ns ? "namespace=" + enc(ns) : "", "traceUID=" + enc(uid)]) : "";
+			uid ? "trace.html?" + query([ns ? "namespace=" + enc(ns) : "", "traceId=" + enc(uid)]) : "";
 		const sourceHref = (ns, name) =>
 			name ? "source-detail.html?" + query([ns ? "namespace=" + enc(ns) : "", "name=" + enc(name)]) : "sources.html";
 		const capabilityHref = (ns, name) =>
@@ -7786,6 +7786,7 @@
 			/* EventSpec 没有 signature（events.yaml）：签名事实不在事件信封里。
 			 * 之前页面把它印进「查看原始 JSON」的 `"signature": null`，删掉。 */
 			dispatched: Number.isFinite(Number(st.dispatched)) ? Number(st.dispatched) : 0,
+			failedCount: Number.isFinite(Number(st.failedCount)) ? Number(st.failedCount) : 0,
 			prunedCount: Number.isFinite(Number(st.prunedCount)) ? Number(st.prunedCount) : 0,
 			// pruned 原样透传（对象 `{reason,detail}` 或 null）：不转计数、不转数组。
 			pruned: st.pruned == null ? null : deepCopy(st.pruned),

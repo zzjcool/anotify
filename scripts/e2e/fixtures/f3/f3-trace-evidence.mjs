@@ -26,7 +26,7 @@ export function installTraceEvidence(makeTools) {
   const data = { documentId: String(performance.timeOrigin) + ':' + location.pathname, responses: [], events: [] };
   const state = () => {
     const url = new URL(location.href), query = new URLSearchParams();
-    for (const key of ['namespace', 'traceUID']) if (url.searchParams.has(key)) query.set(key, url.searchParams.get(key));
+    for (const key of ['namespace', 'traceId', 'traceUID']) if (url.searchParams.has(key)) query.set(key, url.searchParams.get(key));
     let currentNamespace;
     try { currentNamespace = window.Anotify?.readScope?.().namespace; } catch { /* observation only */ }
     return { documentId: data.documentId, atMs: performance.now(), timeOrigin: performance.timeOrigin, actualDocumentURL: url.origin + url.pathname + (query.size ? '?' + query : ''), readyState: document.readyState, documentLang: document.documentElement.lang, locale: navigator.language, currentNamespace, busy: !!document.querySelector('[aria-busy="true"]'), traceBusy: document.getElementById('trace-content')?.getAttribute('aria-busy') || null, contentMounted: !!document.getElementById('trace-content'), contentChildren: document.getElementById('trace-content')?.childElementCount ?? null, headerMounted: !!document.getElementById('trace-sub'), anchorCount: document.querySelectorAll('#trace-tasks').length, taskRows: document.querySelectorAll('#trace-tasks [data-task]').length, errorText: T.clean(document.getElementById('trace-error')?.textContent || ''), errorStateText: T.clean(document.getElementById('trace-error-state')?.textContent || document.getElementById('trace-state')?.textContent || '') };

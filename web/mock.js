@@ -2167,20 +2167,23 @@
 				 * 把「真实数据里这个 chip 是空的」这个 bug 一路藏到现在。 */
 				involvedObject: clone(ev.involvedObject || {}),
 				traceUID: ev.traceUID || null,
-				eventType: ev.eventType || null,
 				origin: ev.origin || "source",
+				eventType: ev.eventType || null,
 				deliveryId: ev.deliveryId || null,
 				replayedFromEventId: ev.replayedFromEventId || null,
 				payload: clone(ev.payload || {}),
 				signature: ev.signature ? clone(ev.signature) : null,
 			},
 			status: (() => {
-				const tasks = state.tasks.filter((t) => t.traceUID === ev.traceUID && t.ns === ev.ns).length;
+				const traceTasks = state.tasks.filter((t) => t.traceUID === ev.traceUID && t.ns === ev.ns);
+				const tasks = traceTasks.length;
+				const failedCount = traceTasks.filter((t) => t.phase === "failed").length;
 				const facts = state.prunes.filter((p) => p.traceUID === ev.traceUID && p.ns === ev.ns);
 				const own = facts.find((p) => p.event === ev.name) || facts[0];
 				const show = facts.length > 0 && (!(opts && opts.ownPruneOnly) || ev.reason === "Pruned");
 				return {
 					dispatched: tasks,
+					failedCount: failedCount,
 					pruned: show ? { reason: own.reason, detail: own.detail } : null,
 					prunedCount: facts.length,
 					deliveredAt: ev.deliveredAt || null,
@@ -4515,7 +4518,7 @@
 		const target =
 			version === row.version ? row : pbVersions(row).find((v) => v.version === version);
 		if (!target) return notFound("能力版本 ");
-		const traceId = "evt_mock_" + (state.tasks.length + capAudits.length + 1);
+		const traceId = "trc_mock_" + (state.tasks.length + capAudits.length + 1);
 		const taskId = "tsk_mock_" + (state.tasks.length + capAudits.length + 1);
 		appendCapAudit(ns, row.name, "test", { traceId: traceId, version: target.version });
 		// 有没有机器能跑：与 status.nodes 同一份派生事实（持有所需 digest 的在线节点）。
@@ -5347,18 +5350,77 @@
 	});
 
 	// ===== 事件（ns 私有，只读资源 + 投递入口）=====
+	function filterEventRows(rows, query, allowTraceAlias) {
+		const trace = query.get("traceId") || (allowTraceAlias ? query.get("trace") : "") || "";
+		const source = query.get("source") || "";
+		let origin = String(query.get("origin") || "").toLowerCase();
+		let category = String(query.get("category") || query.get("kind") || "").toLowerCase();
+		if (origin === "all") { if (!category) category = "all"; origin = ""; }
+		else if (origin === "route") { if (!category) category = "route"; origin = ""; }
+		else if (origin === "external" || origin === "delivery") { if (!category) category = "source"; origin = ""; }
+		const status = String(query.get("status") || "").toLowerCase();
+		const nowSec = Math.floor(Date.now() / 1000);
+		let since = 0, until = 0;
+		const range = String(query.get("range") || "").toLowerCase();
+		if (range && range !== "all") {
+			const m = /^(\d+)([hdm])$/.exec(range);
+			if (m) since = nowSec - Number(m[1]) * (m[2] === "d" ? 86400 : m[2] === "h" ? 3600 : 60);
+		}
+		const timePoint = (raw) => {
+			if (!raw) return 0;
+			if (/^\d+$/.test(raw)) return Number(raw);
+			const ms = Date.parse(raw);
+			return Number.isFinite(ms) ? Math.floor(ms / 1000) : 0;
+		};
+		const sRaw = query.get("since") || query.get("from") || "";
+		const uRaw = query.get("until") || query.get("to") || "";
+		if (sRaw) since = Math.max(since, timePoint(sRaw) || (nowSec - (/^\d+[hdm]$/.test(sRaw) ? Number(sRaw.slice(0, -1)) * (sRaw.endsWith("d") ? 86400 : sRaw.endsWith("h") ? 3600 : 60) : 0)));
+		if (uRaw) until = timePoint(uRaw);
+		let list = rows.filter((e) => {
+			const eSource = (e.involvedObject || {}).name || "";
+			const eOrigin = e.origin || "source";
+			if (trace && e.traceUID !== trace) return false;
+			if (source && eSource !== source) return false;
+			if (!category) {
+				if (!trace && !source && !origin) {
+					if (eSource === "route" || eOrigin === "test") return false;
+				}
+			} else if (category === "route") {
+				if (eSource !== "route") return false;
+			} else if (category === "test") {
+				if (eOrigin !== "test") return false;
+			} else if (category === "source") {
+				if (eSource === "route" || eOrigin === "test") return false;
+			}
+			if (origin === "test" && eOrigin !== "test") return false;
+			if (origin === "source" && eOrigin !== "source") return false;
+			if (status === "failed") {
+				const hasFailed = state.tasks.some((t) => t.ns === e.ns && t.traceUID === e.traceUID && t.phase === "failed");
+				if (!hasFailed) return false;
+			}
+			const at = Math.floor(Date.parse(e.createdAt) / 1000);
+			if (since && at < since) return false;
+			if (until && at > until) return false;
+			return true;
+		});
+		list.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)) || String(b.name).localeCompare(String(a.name)));
+		return list;
+	}
+	function eventQueryBinding(query, extra) {
+		return JSON.stringify(["events", extra, query.get("source") || "", query.get("traceId") || "",
+			query.get("origin") || "", query.get("category") || query.get("kind") || "",
+			query.get("range") || "", query.get("since") || query.get("from") || "",
+			query.get("until") || query.get("to") || "", query.get("status") || ""]);
+	}
 	on("GET", /^\/v1\/namespaces\/([^/]+)\/events$/, (ctx) => {
 		const ns = decodeURIComponent(ctx.m[1]);
 		const miss = nsMissing(ns);
 		if (miss) return miss;
-		const limit = Number(ctx.query.get("limit") || 100);
-		/* `?source=` 按 involvedObject.name 过滤（api/events.yaml · NamespaceEvents）：
-			源详情页的「近期回执」用它；不实现会把别的源的事件算到当前源头上（假事实）。 */
+		const limitRaw = ctx.query.get("limit");
+		const limit = limitRaw == null ? 50 : Number(limitRaw);
+		if (!Number.isInteger(limit) || limit < 1) return badRequest("BadRequest", "limit must be a positive integer");
 		const source = ctx.query.get("source");
-		const list = state.events
-			.filter((e) => e.ns === ns && (!source || (e.involvedObject || {}).name === source))
-			.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
-			.slice(0, limit);
+		const list = filterEventRows(state.events.filter((e) => e.ns === ns), ctx.query, true).slice(0, Math.min(limit, 500));
 		return json(listOf("EventList", list.map(eventResource)));
 	});
 
@@ -5522,11 +5584,8 @@
 		const source = ctx.query.get("source") || "";
 		/* `namespace=*` = 全部命名空间（服务端原生支持）：不再要求一个具体 ns，
 		 * 事件行仍各自带自己的 metadata.namespace（首页的全部模式靠它画徽标）。 */
-		let list = state.events.filter(e => want.ns === "*" || e.ns === want.ns);
-		if (trace) list = list.filter(e => e.traceUID === trace);
-		if (source) list = list.filter(e => e.involvedObject && e.involvedObject.name === source);
-		list.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)) || b.name.localeCompare(a.name));
-		const page = pageFacts(list, ctx.query, JSON.stringify(["events", want.ns, source, trace]));
+		const list = filterEventRows(state.events.filter(e => want.ns === "*" || e.ns === want.ns), ctx.query, false);
+		const page = pageFacts(list, ctx.query, eventQueryBinding(ctx.query, want.ns));
 		if (page.err) return page.err;
 		/* 按 trace 查时观察行就在同一份响应里 → 投递行不再借「代表」（与服务端同一判据）。 */
 		const rows = page.items.map((e) => eventResource(e, { ownPruneOnly: Boolean(trace) }));

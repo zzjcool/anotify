@@ -173,7 +173,7 @@ paths:
         汇总读）；缺参数是 400，绝不回退默认命名空间。
 
         分页是 **keyset**（不是 OFFSET）：`continue` 是不透明游标，绑定
-        `namespace + source + traceId + origin`——拿另一个 ns/另一组筛选条件的游标来读会 400，
+        `namespace + source + traceId + origin + category + range/since/until + status`——拿另一个 ns/另一组筛选条件的游标来读会 400，
         而不是被当成"第一页"静默回退（那会让翻页莫名跳回最新）。
 
         响应是 `EventList`：`metadata.continue` 只在还有更旧的行时出现；`items[]` 每项是
@@ -181,7 +181,7 @@ paths:
         否则回显请求的命名空间。
 
         每条的 `status` 与 `GET /v1/namespaces/{namespace}/events` **同一份投影**：
-        `dispatched`（该 trace 的任务数）+ `prunedCount`（纯剪枝条数）+ `pruned`（首条代表）。
+        `dispatched`（该 trace 的任务数）+ `failedCount`（失败任务数）+ `prunedCount`（纯剪枝条数）+ `pruned`（首条代表）。
         代表只在响应**看不到观察行**时给（带 `traceId` 时观察行就在同一份响应里，再给代表
         等于同一份剪枝事实投影两遍）；显式给 `source=route` 时每行报自己的原因，代表无意义。
         事件中心页面（events.html）读的就是这个端点——两侧口径分叉等于「API 说有剪枝、
@@ -208,9 +208,75 @@ paths:
           description: |
             按事件的**来源类别**过滤（`source` 外部投递 / `test` 人工试跑）。省略 = 自动口径
             （事件流不含试跑）。**游标同样绑定它**：拿另一组筛选的游标来翻页会 400。
+            也接受 `all` / `route`（等价于 `category=all` / `category=route`）。
           schema:
             type: string
-            enum: [source, test]
+            enum: [source, test, all, route]
+        - name: category
+          in: query
+          required: false
+          description: |
+            按事件的来源类别过滤（显式给时覆盖默认排除规则）：`all` = 全部事件（含试跑与
+            剪枝/观察行），`source` = 外部投递，`test` = 试跑，`route` = 剪枝/观察行
+            （`source=route`）。省略时沿用默认口径（事件流排除 `source=route` 与
+            `origin=test`）。非法值 → 400。兼容别名：`external`/`delivery` → `source`，
+            `observation`/`prune` → `route`。
+          schema:
+            type: string
+            enum: [all, source, test, route]
+        - name: kind
+          in: query
+          required: false
+          deprecated: true
+          description: "`category` 的历史别名（等价；`category` 优先）。"
+          schema:
+            type: string
+        - name: range
+          in: query
+          required: false
+          description: |
+            相对时间范围：`1h` / `24h` / `7d` / `30d` 或 `all`。按事件的
+            `metadata.creationTimestamp` 筛选（>= now - range）。非法值 → 400。
+          schema:
+            type: string
+        - name: since
+          in: query
+          required: false
+          description: |
+            时间下界（含）：Unix 秒 / RFC3339，或相对时长（如 `24h`、`7d`）。与 `range`
+            同时给时取更严格的下界。非法值 → 400。
+          schema:
+            type: string
+        - name: until
+          in: query
+          required: false
+          description: |
+            时间上界（含）：Unix 秒 / RFC3339。非法值或早于 `since` → 400。
+          schema:
+            type: string
+        - name: from
+          in: query
+          required: false
+          deprecated: true
+          description: "`since` 的历史别名（等价；`since` 优先）。"
+          schema:
+            type: string
+        - name: to
+          in: query
+          required: false
+          deprecated: true
+          description: "`until` 的历史别名（等价；`until` 优先）。"
+          schema:
+            type: string
+        - name: status
+          in: query
+          required: false
+          description: |
+            事件流状态筛选：`failed` = 只保留所在 trace 至少有一个 `phase=failed` 任务的事件；
+            `all` 或省略 = 不筛选。非法值 → 400。
+          schema:
+            type: string
+            enum: [all, failed]
         - $ref: './resource.yaml#/components/parameters/LimitQuery'
         - $ref: './resource.yaml#/components/parameters/ContinueQuery'
       responses:
@@ -393,7 +459,7 @@ components:
           不是请求路径的字符串回填。
 
           每条的 `status` 带**trace 级**派发结果（#638）：`dispatched` = 该 trace 建成的
-          任务数，`prunedCount` = 纯剪枝条数，`pruned` = 首条剪枝代表。事件流（无 `traceId`）
+          任务数，`failedCount` = 其中 `phase=failed` 的任务数，`prunedCount` = 纯剪枝条数，`pruned` = 首条剪枝代表。事件流（无 `traceId`）
           只回投递行（剪枝观察行被过滤），不聚合的话每条都是 `pruned:null` —— 对一条因为
           缺必填参数、一个任务都没派发的事件，那是**错误的事实**。代表只在这种「响应里
           看不到观察行」的窗口里给；`?traceId=` 时观察行就在同一份响应里，`pruned` 只属于
@@ -429,10 +495,76 @@ components:
               按事件的**来源类别**过滤：`source` = 外部投递，`test` = 人工试跑
               （`POST …/capabilities/{name}/test` 建的事件）。省略 = 不表态：事件流**不含**
               试跑（人工动作不该冒充外部输入）；按 `traceId` / `source` 查时保留（试跑是真实运行，
-              trace 全景必须完整）。非法值 → 400。
+              trace 全景必须完整）。也接受 `all` / `route`（等价于 `category=all` /
+              `category=route`）。非法值 → 400。
             schema:
               type: string
-              enum: [source, test]
+              enum: [source, test, all, route]
+          - name: category
+            in: query
+            required: false
+            description: |
+              按事件的来源类别过滤（显式给时覆盖默认排除规则）：`all` = 全部事件（含试跑与
+              剪枝/观察行），`source` = 外部投递，`test` = 试跑，`route` = 剪枝/观察行
+              （`source=route`）。省略时沿用默认口径（事件流排除 `source=route` 与
+              `origin=test`）。非法值 → 400。兼容别名：`external`/`delivery` → `source`，
+              `observation`/`prune` → `route`。
+            schema:
+              type: string
+              enum: [all, source, test, route]
+          - name: kind
+            in: query
+            required: false
+            deprecated: true
+            description: "`category` 的历史别名（等价；`category` 优先）。"
+            schema:
+              type: string
+          - name: range
+            in: query
+            required: false
+            description: |
+              相对时间范围：`1h` / `24h` / `7d` / `30d` 或 `all`。按事件的
+              `metadata.creationTimestamp` 筛选（>= now - range）。非法值 → 400。
+            schema:
+              type: string
+          - name: since
+            in: query
+            required: false
+            description: |
+              时间下界（含）：Unix 秒 / RFC3339，或相对时长（如 `24h`、`7d`）。与 `range`
+              同时给时取更严格的下界。非法值 → 400。
+            schema:
+              type: string
+          - name: until
+            in: query
+            required: false
+            description: |
+              时间上界（含）：Unix 秒 / RFC3339。非法值或早于 `since` → 400。
+            schema:
+              type: string
+          - name: from
+            in: query
+            required: false
+            deprecated: true
+            description: "`since` 的历史别名（等价；`since` 优先）。"
+            schema:
+              type: string
+          - name: to
+            in: query
+            required: false
+            deprecated: true
+            description: "`until` 的历史别名（等价；`until` 优先）。"
+            schema:
+              type: string
+          - name: status
+            in: query
+            required: false
+            description: |
+              事件流状态筛选：`failed` = 只保留所在 trace 至少有一个 `phase=failed` 任务的事件；
+              `all` 或省略 = 不筛选。非法值 → 400。
+            schema:
+              type: string
+              enum: [all, failed]
           - $ref: './resource.yaml#/components/parameters/LimitQuery'
         responses:
           '200':
@@ -583,13 +715,13 @@ components:
       type: object
       description: |
         事件的派生状态：行级的剪枝事实 + **trace 级**的派发结果（`dispatched` /
-        `prunedCount`）。
+        `failedCount` / `prunedCount`）。
 
         为什么要有 trace 级聚合：一次投递会扇出到多个能力，「建了几个任务」记在同 trace 的
         Task 行上，「哪几条边被剪」记在 `source=route` 的观察行上。事件流只回投递行
         （观察行被过滤），不聚合的话每一行都是 `pruned:null`——对一条因缺必填参数、
         一个任务都没派发的事件，那是**错误的事实**（用户得逐条点进 trace 才知道原因）。
-      required: [dispatched, pruned, prunedCount]
+      required: [dispatched, failedCount, pruned, prunedCount]
       properties:
         dispatched:
           type: integer
@@ -597,6 +729,11 @@ components:
             该事件所在 trace **建成的任务数**（含 running / failed / abandoned：都是真的建过的）。
             `0` 且 `prunedCount`>0 = 一条都没派发出去；两者都是 0 = 这次投递没留下任务也没有
             剪枝留痕（例如任务行已被保留期清理）。
+        failedCount:
+          type: integer
+          description: |
+            该事件所在 trace 中 `phase=failed` 的任务数；0 = 这条链路没有失败任务。
+            事件行据此显示「含失败 N」并可跳转到该 trace 的失败任务。
         pruned:
           oneOf:
             - $ref: '#/components/schemas/EventPruneFact'

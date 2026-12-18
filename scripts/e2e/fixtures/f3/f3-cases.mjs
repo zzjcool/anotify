@@ -337,7 +337,7 @@ add('auth-route-guards',async d=>{
 ]});
 // 深链里的对象身份来自当前权威：mock 是固定事实，real 是 bootstrap 用真实 API 造出来的同一角色。
 // 名字类（source/playbook）两边一致，只有中枢生成的 id（任务/追踪/节点）需要经 d.fx 取。
-const queryFor=(file,d)=>file==='namespace'?'namespace=default&name=default':file==='task'?'namespace=default&id='+d.fx('msgTask'):file==='trace'?'namespace=default&traceUID='+d.fx('defaultTrace'):file==='node'?'namespace=default&id='+d.fx('node'):file==='source'?'namespace=default&name='+d.fx('source'):file==='source-detail'?'namespace=default&name='+d.fx('source'):file==='playbook'?'namespace=default&id=f3-page-package':file==='capability'?'namespace=default&name='+d.fx('capability'):'namespace=default';
+const queryFor=(file,d)=>file==='namespace'?'namespace=default&name=default':file==='task'?'namespace=default&id='+d.fx('msgTask'):file==='trace'?'namespace=default&traceId='+d.fx('defaultTrace'):file==='node'?'namespace=default&id='+d.fx('node'):file==='source'?'namespace=default&name='+d.fx('source'):file==='source-detail'?'namespace=default&name='+d.fx('source'):file==='playbook'?'namespace=default&id=f3-page-package':file==='capability'?'namespace=default&name='+d.fx('capability'):'namespace=default';
 const pageAnchors={'404':'.nf-page',admin:'#kpi-messages',orphans:'#orp-list',capabilities:'[data-cap="fixer"]',capability:'#cap-name','cli-auth':'#code-input',docs:'#endpoints',events:'#ev-list article',index:'#kpi-total',keys:'#keys-body tr',task:'#task-facts',namespace:'#ns-counts .ns-count',namespaces:'#ns-list [data-ns]',node:'#node-machine-vars [data-key]',nodes:'[data-node="anode-1"]','passkey-enroll':'#code-input',playbook:'#pb-installs',playbooks:'#pb-grid [data-slug]',release:'#rd-gone-panel',security:'#passkey-list',source:'#src-name',
   // 源只读详情页：data-source 只在真的读到一个源之后才落盘（空态/404 不带它）。
   'source-detail':'#src-detail[data-source]',
@@ -437,7 +437,7 @@ add('node-deployments',async d=>{
 add('graph-prod-node-click',async d=>{
   const traceUID=d.fx('prodTrace'),taskId=d.fx('prodTask');
   assert.ok(taskId,'Graph click requires a real prod Task identity (bootstrap fires a prod event, never a fabricated node)');
-  await d.goto('trace','namespace=prod&traceUID='+traceUID);
+  await d.goto('trace','namespace=prod&traceId='+traceUID);
   // 底图（源的配置拓扑）上线后，trace 图的节点 id 是**能力名**（配置拓扑的身份），
   // 不再是任务名 —— 图里有触发器节点 __trigger__ + 这次执行的能力节点。这里点那个
   // 能力节点，并断言它仍然落到这条 trace 的**那个任务**（id 空间变了，链接语义没变）。

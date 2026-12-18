@@ -1320,9 +1320,30 @@ events:
     received: "受信時刻"
     dispatched: "送出されたタスク"
     outcome_dispatched: '{n} 件を送信済み'
-    outcome_failed: '失敗 {n} 件'
-    outcome_failed_hint: 'このトレースの失敗したタスクを開く'
     outcome_pruned: '枝刈り済み'
+    outcome_failed: "失敗 {n}"
+    outcome_failed_hint: "このトレースの失敗タスクを見る"
+    category: "ソース種別"
+    category_all: "すべてのイベント"
+    category_source: "外部配信"
+    category_test: "テスト実行"
+    category_route: "剪枝・観察行"
+    range: "期間"
+    range_all: "全期間"
+    range_1h: "直近 1 時間"
+    range_24h: "直近 24 時間"
+    range_7d: "直近 7 日"
+    range_30d: "直近 30 日"
+    status: "失敗状態"
+    status_all: "すべてのイベント"
+    status_failed: "失敗タスクあり"
+    trace_id: "トレース ID"
+    copy_trace: "トレース ID をコピー"
+    filter_hint: "時刻は受信時刻で絞り込みます。1 ページ 10–100 件、API の上限は 1 リクエスト 500 件です。"
+    default_note: "既定では外部配信イベントのみ表示し、テスト実行と剪枝・観察行は表示しません。"
+    show_all: "すべて表示"
+    status_filtered_title: "失敗タスクを含むイベントのみ表示中"
+    status_filtered: "トレースに失敗タスクが 1 件以上あるイベントのみ表示しています。失敗状態フィルターを切り替えると全イベントを表示します。"
     replay: "再生"
     replay_dry: "試行"
     replay_dry_hint: "書き込まずに一致と剪枝だけを確認"
@@ -2511,7 +2532,7 @@ trace:
   back_overview: 概要に戻る
   refresh: 更新
   loading: トレースを読み込み中…
-  no_id: 'イベント一覧の「トレースを開く」から開くか、アドレスに ?traceUID=evt_…（各イベントの Trace UID）を追加してください。'
+  no_id: "イベント一覧の「トレースを開く」から開くか、アドレスに ?traceId=trc_…（各イベントのトレース ID）を追加してください。"
   no_id_title: リンクにトレース ID がありません
   copy: コピー
   copied: コピーしました
@@ -2594,7 +2615,7 @@ trace:
     empty: "このトレースから送出されたタスクはありません。"
     no_pruned: "保持されている枝刈り記録はありません。"
     autorefresh: "自動更新中（{n} 秒ごと）"
-    missing: "URL にトレース ID がありません（?traceId=trace_xxx）。"
+    missing: "URL にトレース ID がありません（?traceId=trc_…）。"
 
 srcpage:
   vars: "変数"

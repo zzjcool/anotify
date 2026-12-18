@@ -296,7 +296,7 @@ const listHref = (res = CUR_RES) =>
   // 列表带了筛选就回那份筛选；没有来源时回资源自己的 ns（不带筛选的干净链接）
   A.listBackHref("sources.html", { fallback: withNs(linkNs(res), "sources.html"), namespace: linkNs(res) });
 const traceHref = (res, uid) => {
-  const params = { traceUID: uid, from: "source" };
+  const params = { traceId: uid, from: "source" };
   const name = srcName(res);
   if (name) params.name = name;
   return withNs(linkNs(res), "trace.html", params);

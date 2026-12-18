@@ -1321,9 +1321,30 @@ events:
     received: "接收时间"
     dispatched: "已派发任务数"
     outcome_dispatched: '已派发 {n}'
-    outcome_failed: '含失败 {n}'
-    outcome_failed_hint: '查看这条链路里失败的任务'
     outcome_pruned: '已剪枝'
+    outcome_failed: "含失败 {n}"
+    outcome_failed_hint: "查看这条链路里失败的任务"
+    category: "来源类别"
+    category_all: "全部事件"
+    category_source: "外部投递"
+    category_test: "试跑"
+    category_route: "剪枝 · 观察行"
+    range: "时间范围"
+    range_all: "全部时间"
+    range_1h: "最近 1 小时"
+    range_24h: "最近 24 小时"
+    range_7d: "最近 7 天"
+    range_30d: "最近 30 天"
+    status: "失败状态"
+    status_all: "全部事件"
+    status_failed: "含失败任务"
+    trace_id: "链路 ID"
+    copy_trace: "复制链路 ID"
+    filter_hint: "时间按接收时间筛选；每页可选 10–100 条，接口单次上限 500 条。"
+    default_note: "默认只看外部投递事件，不含试跑与剪枝 · 观察行。"
+    show_all: "查看全部"
+    status_filtered_title: "正在只看含失败任务的事件"
+    status_filtered: "当前只显示所在链路至少有一个失败任务的事件；切换「失败状态」可查看全部事件。"
     replay: "重放"
     replay_dry: "试运行"
     replay_dry_hint: "只预览命中与剪枝，不写入"
@@ -2512,7 +2533,7 @@ trace:
   back_overview: 返回总览
   refresh: 刷新
   loading: 正在加载链路…
-  no_id: 从事件流点「查看链路」打开，或在地址后加上 ?traceUID=evt_…（事件流每行的 Trace UID）。
+  no_id: "从事件流点「查看链路」打开，或在地址后加上 ?traceId=trc_…（事件流每行的链路 ID）。"
   no_id_title: 链接里缺少链路 ID
   copy: 复制
   copied: 已复制
@@ -2595,7 +2616,7 @@ trace:
     empty: "这条链路没有派发任务。"
     no_pruned: "没有保留的剪枝记录。"
     autorefresh: "自动刷新中（每 {n} 秒）"
-    missing: "地址里缺少链路 ID（?traceId=trace_xxx）。"
+    missing: "地址里缺少链路 ID（?traceId=trc_…）。"
 
 srcpage:
   vars: "变量"

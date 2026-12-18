@@ -1065,8 +1065,7 @@ func (a *taskAPI) events(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
-	q := r.URL.Query()
-	if err := rejectUnknownQuery(r, "limit", "traceId", "trace", "source", "origin"); err != nil {
+	if err := rejectUnknownQuery(r, "limit", "traceId", "trace", "source", "origin", "category", "kind", "range", "since", "until", "from", "to", "status"); err != nil {
 		writeAPIError(w, err)
 		return
 	}
@@ -1075,17 +1074,12 @@ func (a *taskAPI) events(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
-	origin, err := eventOriginQuery(r)
+	ef, err := parseEventQueryFilter(r, taskNowSeconds(a.d), true)
 	if err != nil {
 		writeAPIError(w, err)
 		return
 	}
-	traceID := strings.TrimSpace(q.Get("traceId"))
-	if traceID == "" {
-		traceID = strings.TrimSpace(q.Get("trace"))
-	}
-	source := strings.TrimSpace(q.Get("source"))
-	rows, err := a.d.DB.ListEventsWithOrigin(r.Context(), ns, traceID, source, origin, limit)
+	rows, err := a.d.DB.ListEventsFiltered(r.Context(), ns, ef.Filter, limit)
 	if err != nil {
 		writeAPIError(w, err)
 		return
@@ -1100,7 +1094,7 @@ func (a *taskAPI) events(w http.ResponseWriter, r *http.Request) {
 		// metadata.namespace 是**对象自身**的命名空间（§3.2）：逐条解析，不拿路径/查询的
 		// ns 去覆盖它（`*` 汇总时那是唯一能归属每条事件的信息）。
 		items = append(items, eventEnvelope(e, a.d.namespaceDisplay(r.Context(), e.NamespaceID),
-			sums[e.TraceID], eventWantsRepresentativePrune(traceID, source)))
+			sums[e.TraceID], eventWantsRepresentativePrune(ef.Filter)))
 	}
 	writeList(w, http.StatusOK, "EventList", listMeta{}, items)
 }
@@ -1168,7 +1162,13 @@ func (a *taskAPI) trace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view.DeletedCapabilities = gone
-	summary := store.TraceSummary{Tasks: len(tasks), RouteEvents: make([]*store.Event, 0, len(rows))}
+	failedTasks := 0
+	for _, t := range tasks {
+		if t.Phase == store.TaskFailed {
+			failedTasks++
+		}
+	}
+	summary := store.TraceSummary{Tasks: len(tasks), Failed: failedTasks, RouteEvents: make([]*store.Event, 0, len(rows))}
 	for _, e := range rows {
 		if e.Source == store.EventPruneSource {
 			summary.RouteEvents = append(summary.RouteEvents, e)
@@ -1244,19 +1244,17 @@ func (a *taskAPI) consoleEvents(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
-	if err := rejectUnknownQuery(r, "namespace", "source", "traceId", "origin", "limit", "continue"); err != nil {
+	if err := rejectUnknownQuery(r, "namespace", "source", "traceId", "origin", "limit", "continue", "category", "kind", "range", "since", "until", "from", "to", "status"); err != nil {
 		writeAPIError(w, err)
 		return
 	}
 	q := r.URL.Query()
-	source := strings.TrimSpace(q.Get("source"))
-	traceID := strings.TrimSpace(q.Get("traceId"))
 	limit, err := pageLimit(r, pageLimitClamp)
 	if err != nil {
 		writeAPIError(w, err)
 		return
 	}
-	origin, err := eventOriginQuery(r)
+	ef, err := parseEventQueryFilter(r, taskNowSeconds(a.d), false)
 	if err != nil {
 		writeAPIError(w, err)
 		return
@@ -1267,11 +1265,9 @@ func (a *taskAPI) consoleEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	// 游标绑 ns + 筛选条件：**origin 也是条件**（只看试跑与看全部是两种窗口，
 	// 拿另一组筛选的游标来翻页会直接跳过一半行且无从发现）。
-	binding := eventCursorBinding(ns, source, traceID)
-	if origin != "" {
-		binding += "|origin=" + origin
-	}
-	beforeID, beforeAt, err := decodeCursor(q.Get("continue"), binding)
+	binding := eventCursorBinding(ns, ef.Filter.Source, ef.Filter.TraceID)
+	binding = appendEventCursorBinding(binding, ef)
+	binding, beforeID, beforeAt, err := decodeEventCursor(q.Get("continue"), binding, &ef)
 	if err != nil {
 		writeAPIError(w, err)
 		return
@@ -1286,9 +1282,9 @@ func (a *taskAPI) consoleEvents(w http.ResponseWriter, r *http.Request) {
 
 	var rows []*store.Event
 	if beforeID != "" {
-		rows, err = a.d.DB.ListEventsBeforeInNamespaces(r.Context(), nsIDs, traceID, source, origin, beforeAt, beforeID, fetch)
+		rows, err = a.d.DB.ListEventsBeforeFilteredInNamespaces(r.Context(), nsIDs, ef.Filter, beforeAt, beforeID, fetch)
 	} else {
-		rows, err = a.d.DB.ListEventsInNamespaces(r.Context(), nsIDs, traceID, source, origin, fetch)
+		rows, err = a.d.DB.ListEventsFilteredInNamespaces(r.Context(), nsIDs, ef.Filter, fetch)
 	}
 	if err != nil {
 		writeAPIError(w, err)
@@ -1330,19 +1326,33 @@ func (a *taskAPI) consoleEvents(w http.ResponseWriter, r *http.Request) {
 		}
 		items = append(items, eventEnvelope(e, display,
 			sums[eventTraceKey{namespaceID: e.NamespaceID, traceID: e.TraceID}],
-			eventWantsRepresentativePrune(traceID, source)))
+			eventWantsRepresentativePrune(ef.Filter)))
 	}
 	writeList(w, http.StatusOK, "EventList", meta, items)
 }
 
 // eventWantsRepresentativePrune：只在响应里看不到观察行时才给投递行「代表剪枝」。
 // 代表值是列表端点为「一条都没派发」的行补的原因（事件流会过滤掉 source=route）；
-// 按 trace 查时观察行就在同一份响应里，再给代表 = 同一份事实投影两遍（按行计数会翻倍）。
-func eventWantsRepresentativePrune(traceID, source string) bool {
-	if traceID == "" {
+// 按 trace / category=all / category=route 查时观察行就在同一份响应里，再给代表 =
+// 同一份事实投影两遍（按行计数会翻倍）。
+func eventWantsRepresentativePrune(filter store.EventFilter) bool {
+	if filter.Source != "" && filter.Source != store.EventPruneSource {
 		return true
 	}
-	return source != "" && source != store.EventPruneSource
+	if filter.Origin == store.EventOriginTest {
+		return true
+	}
+	if filter.Source == store.EventPruneSource {
+		return filter.Category != "" && filter.Category != store.EventCategoryAll && filter.Category != store.EventCategoryRoute
+	}
+	switch filter.Category {
+	case store.EventCategoryAll, store.EventCategoryRoute:
+		return false
+	case store.EventCategorySource, store.EventCategoryTest:
+		return true
+	default:
+		return filter.TraceID == "" && filter.Origin == ""
+	}
 }
 
 type eventTraceKey struct {
@@ -1686,6 +1696,7 @@ type eventObjectRef struct {
 // eventStatusDoc 是 Event.status：行级剪枝事实 + trace 级派发结果（#638）。
 type eventStatusDoc struct {
 	Dispatched  int           `json:"dispatched"`
+	FailedCount int           `json:"failedCount"`
 	Pruned      *pruneFactDoc `json:"pruned"`
 	PrunedCount int           `json:"prunedCount"`
 }
@@ -1737,7 +1748,7 @@ func eventEnvelope(e *store.Event, nsDisplay string, sum store.TraceSummary, rep
 }
 
 func eventStatusOf(e *store.Event, sum store.TraceSummary, representative bool) eventStatusDoc {
-	st := eventStatusDoc{Dispatched: sum.Tasks}
+	st := eventStatusDoc{Dispatched: sum.Tasks, FailedCount: sum.Failed}
 	for _, row := range sum.RouteEvents {
 		if fact := eventPruneFactOf(row); fact != nil {
 			st.PrunedCount++
@@ -1934,22 +1945,243 @@ func taskQueryInt(r *http.Request, name string, def int) (int, error) {
 	return n, nil
 }
 
-// eventOriginQuery 解析 `?origin=`（事件的来源类别：`source` 外部投递 / `test` 人工试跑）。
-//
-// 空 = 不表态，交给 store 的自动口径（事件流不含试跑；按 trace / source 查时保留）。
-// 非法值 → 400：静默忽视为「看全部」会把一个写错的筛选变成「少了一半行」，与
-// `?source=` 的 400 口径保持一致。
-func eventOriginQuery(r *http.Request) (string, error) {
-	raw := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("origin")))
+// eventQueryFilter 是事件查询筛选的解析结果（含游标绑定需要的原始参数）。
+// 空 origin 交给 store 的自动口径；非法值 → 400，不静默降级成「看全部」。
+type eventQueryFilter struct {
+	Filter          store.EventFilter
+	RangeRaw        string
+	SinceRaw        string
+	UntilRaw        string
+	Status          string
+	OriginForBind   string
+	CategoryForBind string
+}
+
+func parseEventQueryFilter(r *http.Request, nowSec int64, allowTraceAlias bool) (eventQueryFilter, error) {
+	q := r.URL.Query()
+	var out eventQueryFilter
+	traceID := strings.TrimSpace(q.Get("traceId"))
+	if traceID == "" && allowTraceAlias {
+		traceID = strings.TrimSpace(q.Get("trace"))
+	}
+	out.Filter.TraceID = traceID
+	out.Filter.Source = strings.TrimSpace(q.Get("source"))
+
+	catRaw := strings.ToLower(strings.TrimSpace(q.Get("category")))
+	if catRaw == "" {
+		catRaw = strings.ToLower(strings.TrimSpace(q.Get("kind")))
+	}
+	originRaw := strings.ToLower(strings.TrimSpace(q.Get("origin")))
+	if originRaw != "" && !store.IsEventOrigin(originRaw) {
+		switch originRaw {
+		case "all", "any":
+			if catRaw == "" {
+				catRaw = "all"
+			}
+			originRaw = ""
+		case "route", "observation", "observations", "prune", "pruned":
+			if catRaw == "" {
+				catRaw = "route"
+			}
+			originRaw = ""
+		case "external", "delivery", "external_delivery":
+			if catRaw == "" {
+				catRaw = "source"
+			}
+			originRaw = ""
+		}
+	}
+	if originRaw != "" {
+		if !store.IsEventOrigin(originRaw) {
+			return out, errStatus(http.StatusBadRequest, reasonValueInvalid,
+				fmt.Sprintf("origin must be one of %s / %s, got %q",
+					store.EventOriginSource, store.EventOriginTest, originRaw))
+		}
+		out.Filter.Origin = originRaw
+		out.OriginForBind = originRaw
+	}
+	if catRaw != "" {
+		switch catRaw {
+		case "all", "any":
+			catRaw = store.EventCategoryAll
+		case "source", "external", "delivery", "external_delivery":
+			catRaw = store.EventCategorySource
+		case "test", "trial", "test_run":
+			catRaw = store.EventCategoryTest
+		case "route", "observation", "observations", "prune", "pruned":
+			catRaw = store.EventCategoryRoute
+		default:
+			if !store.IsEventCategory(catRaw) {
+				return out, errStatus(http.StatusBadRequest, reasonValueInvalid,
+					fmt.Sprintf("category must be one of %s / %s / %s / %s, got %q",
+						store.EventCategoryAll, store.EventCategorySource, store.EventCategoryTest,
+						store.EventCategoryRoute, catRaw))
+			}
+		}
+		out.Filter.Category = catRaw
+		out.CategoryForBind = catRaw
+	}
+
+	statusRaw := strings.ToLower(strings.TrimSpace(q.Get("status")))
+	switch statusRaw {
+	case "", "all":
+	case "failed", "failure":
+		out.Filter.FailedOnly = true
+		out.Status = "failed"
+	default:
+		return out, errStatus(http.StatusBadRequest, reasonValueInvalid,
+			fmt.Sprintf("status must be one of all / failed, got %q", statusRaw))
+	}
+
+	rangeRaw := strings.ToLower(strings.TrimSpace(q.Get("range")))
+	if rangeRaw != "" && rangeRaw != "all" {
+		dur, ok := parseEventRangeDuration(rangeRaw)
+		if !ok {
+			return out, errStatus(http.StatusBadRequest, reasonValueInvalid,
+				fmt.Sprintf("range must be a positive duration like 1h / 24h / 7d or all, got %q", rangeRaw))
+		}
+		out.Filter.Since = nowSec - dur
+		out.RangeRaw = rangeRaw
+	}
+
+	rawSince := strings.TrimSpace(q.Get("since"))
+	if rawSince == "" {
+		rawSince = strings.TrimSpace(q.Get("from"))
+	}
+	if rawSince != "" {
+		at, perr := parseEventTimePoint(rawSince, nowSec, true)
+		if perr != nil {
+			return out, errStatus(http.StatusBadRequest, reasonValueInvalid,
+				fmt.Sprintf("since must be Unix seconds or RFC3339, got %q", rawSince))
+		}
+		if out.Filter.Since == 0 || at > out.Filter.Since {
+			out.Filter.Since = at
+		}
+		out.SinceRaw = strings.ToLower(rawSince)
+	}
+	rawUntil := strings.TrimSpace(q.Get("until"))
+	if rawUntil == "" {
+		rawUntil = strings.TrimSpace(q.Get("to"))
+	}
+	if rawUntil != "" {
+		at, perr := parseEventTimePoint(rawUntil, nowSec, false)
+		if perr != nil {
+			return out, errStatus(http.StatusBadRequest, reasonValueInvalid,
+				fmt.Sprintf("until must be Unix seconds or RFC3339, got %q", rawUntil))
+		}
+		out.Filter.Until = at
+		out.UntilRaw = strings.ToLower(rawUntil)
+	}
+	if out.Filter.Since > 0 && out.Filter.Until > 0 && out.Filter.Until < out.Filter.Since {
+		return out, errStatus(http.StatusBadRequest, reasonValueInvalid, "until must not be earlier than since")
+	}
+	return out, nil
+}
+
+func parseEventRangeDuration(raw string) (int64, bool) {
+	raw = strings.ToLower(strings.TrimSpace(raw))
+	if raw == "" || raw == "0" {
+		return 0, false
+	}
+	if strings.HasSuffix(raw, "d") {
+		n, err := strconv.ParseInt(strings.TrimSuffix(raw, "d"), 10, 64)
+		if err != nil || n <= 0 {
+			return 0, false
+		}
+		return n * 86400, true
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d <= 0 {
+		return 0, false
+	}
+	if d < time.Second {
+		return 0, false
+	}
+	return int64(d / time.Second), true
+}
+
+func parseEventTimePoint(raw string, nowSec int64, allowRelative bool) (int64, error) {
+	raw = strings.TrimSpace(raw)
+	if n, err := strconv.ParseInt(raw, 10, 64); err == nil {
+		if n <= 0 {
+			return 0, fmt.Errorf("timestamp must be positive")
+		}
+		if n > 1000000000000 {
+			n /= 1000
+		}
+		return n, nil
+	}
+	if t, err := time.Parse(time.RFC3339, raw); err == nil {
+		if t.Unix() <= 0 {
+			return 0, fmt.Errorf("timestamp must be positive")
+		}
+		return t.Unix(), nil
+	}
+	if allowRelative {
+		if dur, ok := parseEventRangeDuration(raw); ok {
+			return nowSec - dur, nil
+		}
+	}
+	return 0, fmt.Errorf("invalid timestamp")
+}
+
+func appendEventCursorBinding(binding string, ef eventQueryFilter) string {
+	if ef.OriginForBind != "" {
+		binding += "|origin=" + ef.OriginForBind
+	}
+	if ef.CategoryForBind != "" {
+		binding += "|category=" + ef.CategoryForBind
+	}
+	if ef.RangeRaw != "" {
+		binding += "|range=" + ef.RangeRaw
+	}
+	if ef.SinceRaw != "" {
+		binding += "|since=" + ef.SinceRaw
+	}
+	if ef.UntilRaw != "" {
+		binding += "|until=" + ef.UntilRaw
+	}
+	if ef.Status != "" {
+		binding += "|status=" + ef.Status
+	}
+	return binding
+}
+
+func eventCursorAbsBinding(binding string, ef eventQueryFilter) string {
+	return binding + "|sinceAbs=" + strconv.FormatInt(ef.Filter.Since, 10) +
+		"|untilAbs=" + strconv.FormatInt(ef.Filter.Until, 10)
+}
+
+func decodeEventCursor(raw, stable string, ef *eventQueryFilter) (string, string, int64, error) {
+	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return "", nil
+		return eventCursorAbsBinding(stable, *ef), "", 0, nil
 	}
-	if !store.IsEventOrigin(raw) {
-		return "", errStatus(http.StatusBadRequest, reasonValueInvalid,
-			fmt.Sprintf("origin must be one of %s / %s, got %q",
-				store.EventOriginSource, store.EventOriginTest, raw))
+	env, err := decodeCursorRaw(raw)
+	if err != nil {
+		return "", "", 0, err
 	}
-	return raw, nil
+	prefix := stable + "|sinceAbs="
+	if !strings.HasPrefix(env.B, prefix) {
+		return "", "", 0, errStatus(http.StatusBadRequest, reasonBadRequest, "continue token does not belong to this query")
+	}
+	rest := env.B[len(prefix):]
+	const sep = "|untilAbs="
+	idx := strings.Index(rest, sep)
+	if idx < 0 {
+		return "", "", 0, errStatus(http.StatusBadRequest, reasonBadRequest, "continue token is malformed")
+	}
+	since, serr := strconv.ParseInt(rest[:idx], 10, 64)
+	until, uerr := strconv.ParseInt(rest[idx+len(sep):], 10, 64)
+	if serr != nil || uerr != nil || since < 0 || until < 0 || (since > 0 && until > 0 && until < since) {
+		return "", "", 0, errStatus(http.StatusBadRequest, reasonBadRequest, "continue token is malformed")
+	}
+	if env.I == "" || env.T <= 0 {
+		return "", "", 0, errStatus(http.StatusBadRequest, reasonBadRequest, "continue token is malformed")
+	}
+	ef.Filter.Since = since
+	ef.Filter.Until = until
+	return env.B, env.I, env.T, nil
 }
 
 func taskQueryBool(r *http.Request, name string) bool {

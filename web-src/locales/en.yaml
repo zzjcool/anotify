@@ -1320,9 +1320,30 @@ events:
     received: "Received at"
     dispatched: "Dispatched tasks"
     outcome_dispatched: 'Dispatched {n}'
-    outcome_failed: '{n} failed'
-    outcome_failed_hint: 'Open this trace’s failed tasks'
     outcome_pruned: 'Pruned'
+    outcome_failed: "{n} failed"
+    outcome_failed_hint: "View failed tasks in this trace"
+    category: "Source category"
+    category_all: "All events"
+    category_source: "External delivery"
+    category_test: "Test run"
+    category_route: "Prune / observation"
+    range: "Time range"
+    range_all: "All time"
+    range_1h: "Last hour"
+    range_24h: "Last 24 hours"
+    range_7d: "Last 7 days"
+    range_30d: "Last 30 days"
+    status: "Failure status"
+    status_all: "All events"
+    status_failed: "Has failed tasks"
+    trace_id: "Trace ID"
+    copy_trace: "Copy trace ID"
+    filter_hint: "Time filters by received time; page size is 10–100 per page, API cap is 500 per request."
+    default_note: "By default only external delivery events are shown; test runs and prune/observation rows are hidden."
+    show_all: "Show all"
+    status_filtered_title: "Showing events with failed tasks"
+    status_filtered: "Only events whose trace has at least one failed task are shown; switch the failure status filter to view all events."
     replay: "Replay"
     replay_dry: "Dry run"
     replay_dry_hint: "Preview matches and prunes without writing anything"
@@ -2511,7 +2532,7 @@ trace:
   back_overview: Back to overview
   refresh: Refresh
   loading: Loading trace…
-  no_id: 'Open it from "Open trace" in the event stream, or add ?traceUID=evt_… (the trace ID shown on each event).'
+  no_id: "Open it from \"Open trace\" in the event stream, or add ?traceId=trc_… (the trace ID shown on each event)."
   no_id_title: The link is missing a trace ID
   copy: Copy
   copied: Copied
@@ -2594,7 +2615,7 @@ trace:
     empty: "This trace dispatched no tasks."
     no_pruned: "No retained pruning facts."
     autorefresh: "Auto-refreshing (every {n}s)"
-    missing: "The URL is missing the Trace ID (?traceId=trace_xxx)."
+    missing: "The URL is missing the Trace ID (?traceId=trc_…)."
 
 srcpage:
   vars: "Variables"

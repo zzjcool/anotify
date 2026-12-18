@@ -93,7 +93,7 @@ async function waitTraceSettled(d, timeout = 4500) {
   );
 }
 
-const traceURL = (d) => d.base + '/trace.html?namespace=default&traceUID=' + encodeURIComponent(d.fx('defaultTrace'));
+const traceURL = (d) => d.base + '/trace.html?namespace=default&traceId=' + encodeURIComponent(d.fx('defaultTrace'));
 const results = [];
 
 async function runCase(id, fn) {
@@ -219,17 +219,17 @@ async function loadedPage(d) {
   return { observed };
 }
 
-async function traceIdAlias(d) { // case 4：#582 别名参数 —— 照 API / CLI 的叫法拼 ?traceId=… 也要能打开，地址规范成 traceUID
-  await d.page.goto(d.base + '/trace.html?namespace=default&traceId=' + encodeURIComponent(d.fx('defaultTrace')), { waitUntil: 'domcontentloaded', timeout: 7000 });
+async function traceIdAlias(d) {
+  await d.page.goto(d.base + '/trace.html?namespace=default&traceUID=' + encodeURIComponent(d.fx('defaultTrace')), { waitUntil: 'domcontentloaded', timeout: 7000 });
   await d.page.waitForFunction((want) => document.querySelectorAll('#trace-tasks [data-task]').length === want, Number(d.fx('chainTasks')) || 7, { timeout: 4500 });
   const observed = await scene(d);
   console.log('TRACE-STARTUP SCENE traceId-alias ' + JSON.stringify(observed));
-  assert.equal(observed.rows, observed.response?.taskCount, 'an ?traceId= link renders the real trace');
+  assert.equal(observed.rows, observed.response?.taskCount, 'an ?traceUID= link renders the real trace');
   assert.equal(observed.error, '', 'no missing-id empty state for the alias: ' + observed.error);
   const landed = new URL(d.page.url());
   assert.equal(landed.pathname, '/trace.html');
-  assert.equal(landed.searchParams.get('traceUID'), d.fx('defaultTrace'), 'the address was normalized to traceUID: ' + d.page.url());
-  assert.equal(landed.searchParams.has('traceId'), false, 'the alias must not stay in the address: ' + d.page.url());
+  assert.equal(landed.searchParams.get('traceId'), d.fx('defaultTrace'), 'the address was normalized to traceId: ' + d.page.url());
+  assert.equal(landed.searchParams.has('traceUID'), false, 'the legacy alias must not stay in the address: ' + d.page.url());
   assert.equal(landed.searchParams.get('namespace'), 'default', 'the other params survive normalization');
   await d.finish();
   return { observed, landed: landed.pathname + landed.search };
