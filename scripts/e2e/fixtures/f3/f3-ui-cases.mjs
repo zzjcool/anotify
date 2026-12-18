@@ -608,10 +608,10 @@ async function sidebarNavFit(c) {
       await d.page.setViewportSize({ width: 1280, height });
       await settle(1280, height);
       const state = await audit();
-      assertFit(state, "admin 1280×" + height, { minLinks: 11, scrolls: height <= 780, fits: height === 900 });
+      assertFit(state, "admin 1280×" + height, { minLinks: 12, scrolls: height <= 780, fits: height === 900 });
       heights.push({ height, links: state.links.length, clientHeight: state.scroll.clientHeight, scrollHeight: state.scroll.scrollHeight });
     }
-    d.check("admin sidebar 1280×{700..900}: 11 links (incl. 管理后台) pairwise disjoint and each centre point hits itself");
+    d.check("admin sidebar 1280×{700..900}: 12 links (incl. 管理后台) pairwise disjoint and each centre point hits itself");
     views.push({ page: "index", lang: c.lang, theme: "light", viewport: "desktop-1280-heights", attempted: true, ok: true, heights });
     await d.page.evaluate(() => sessionStorage.removeItem("f3-member"));
     await d.page.reload({ waitUntil: "domcontentloaded" });
@@ -630,10 +630,10 @@ async function sidebarNavFit(c) {
         return m === "none" || m === "matrix(1, 0, 0, 1, 0, 0)";
       }, null, { timeout: 5000 });
       const state = await audit();
-      assertFit(state, "drawer " + vp.width + "×" + vp.height, { minLinks: 11, scrolls: vp.height === 640 });
+      assertFit(state, "drawer " + vp.width + "×" + vp.height, { minLinks: 12, scrolls: vp.height === 640 });
       drawers.push({ width: vp.width, height: vp.height, links: state.links.length });
     }
-    d.check("mobile drawer 390×844 / 360×640: all 11 links scroll into view and receive their own centre point");
+    d.check("mobile drawer 390×844 / 360×640: all 12 links scroll into view and receive their own centre point");
     views.push({ page: "index", lang: c.lang, theme: "light", viewport: "mobile-drawer", attempted: true, ok: true, drawers });
     if (d.mock) await d.page.evaluate(() => sessionStorage.setItem("f3-member", "1"));
     else {
@@ -652,8 +652,8 @@ async function sidebarNavFit(c) {
       await settle(1280, height);
       const state = await audit();
       assert.equal(state.adminHidden, true, "member 1280×" + height + ": the admin group stays hidden");
-      assert.equal(state.links.length, 11, "member 1280×" + height + ": exactly the 11 primary links (incl. orphans), no admin entry");
-      assertFit(state, "member 1280×" + height, { minLinks: 10, scrolls: height === 700 });
+      assert.equal(state.links.length, 12, "member 1280×" + height + ": exactly the 12 primary links (incl. orphans), no admin entry");
+      assertFit(state, "member 1280×" + height, { minLinks: 11, scrolls: height === 700 });
       memberHeights.push({ height, links: state.links.length });
     }
     d.check("member sidebar 1280×{700,780}: no admin group, no overlap, every link clickable");
@@ -685,13 +685,13 @@ async function sidebarNavFit(c) {
       const label = "collapsed " + vp.width + "×" + vp.height;
       assert.equal(probe.collapsed, "true", label + ": the shell reports a collapsed sidebar");
       assert.equal(probe.width, 76, label + ": collapsed sidebar is 76px wide");
-      assert.ok(probe.count >= 11, label + ": every nav link still rendered (" + probe.count + " < 11)");
+      assert.ok(probe.count >= 12, label + ": every nav link still rendered (" + probe.count + " < 12)");
       assert.deepEqual(probe.missing, [], label + ": every collapsed link falls back to its title");
       assert.equal(probe.adminTitle, "管理后台", label + ": the late-injected admin link gets a title too");
       assert.equal(probe.visibleHints, 0, label + ": the gloss leaves no visible trace in the icon rail");
       collapsed.push({ width: vp.width, height: vp.height, links: probe.count, adminTitle: probe.adminTitle });
     }
-    d.check("collapsed 76px 1440×900 / 1280×700: all 11 links (incl. the late-injected admin link) keep a title fallback");
+    d.check("collapsed 76px 1440×900 / 1280×700: all 12 links (incl. the late-injected admin link) keep a title fallback");
     views.push({ page: "index", lang: c.lang, theme: "light", viewport: "desktop-collapsed-titles", attempted: true, ok: true, collapsed });
     await d.finish(); count.inc();
     return ok(count.n, views);

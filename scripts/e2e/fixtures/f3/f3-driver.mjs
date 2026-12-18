@@ -30,7 +30,7 @@ export function withDeadline(label, promise, ms = WAIT_DEADLINE_MS) {
   });
 }
 export const LANGS = ['zh-CN', 'en', 'ja', 'es'];
-export const PAGES = ['404','admin','capabilities','capability','cli-auth','docs','events','index','keys','login','task','namespace','namespaces','node','nodes','orphans','passkey-enroll','playbook','playbooks','release','security','source-detail','sources','trace'];
+export const PAGES = ['404','admin','capabilities','capability','cli-auth','docs','events','index','keys','login','task','namespace','namespaces','node','nodes','orphans','passkey-enroll','playbook','playbooks','release','security','source-detail','sources','tasks','trace'];
 export const GUARDED = ['index','keys','security','task','events','sources','capabilities','capability','nodes'];
 export const isMock = () => process.env.E2E_MOCK_ONLY === '1';
 export function chromePath() {
