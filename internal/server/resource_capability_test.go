@@ -1608,3 +1608,124 @@ func TestCapabilityStatusNodesReasonForRejectedDeployment(t *testing.T) {
 		t.Fatalf("部署成功的节点不该带 reason，得到 %q", got)
 	}
 }
+
+func TestCapabilityStatusNodeReasons(t *testing.T) {
+	env := newCapTestEnv(t)
+	ctx := context.Background()
+	body := capabilityBody("node-reasons", 0, "#!/bin/sh\necho ok\n")
+	body["spec"].(map[string]any)["requires"] = map[string]any{
+		"commands": []string{"git"},
+		"values":   []string{"vars.SRC"},
+	}
+	rec := env.do(t, http.MethodPost, env.capPath(env.nsA, "", ""), body)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	capRow, err := env.db.GetCapability(ctx, env.nsA, "node-reasons", 1)
+	if err != nil {
+		t.Fatalf("get capability: %v", err)
+	}
+	env.deployNode(t, "node-offline", "", []string{"*"})
+	env.deployNode(t, "node-unauth", store.NodeStatusOnline, []string{"other-ns"})
+	cfgNode := env.deployNode(t, "node-config", store.NodeStatusOnline, []string{"*"})
+	cfg, err := env.db.GetNodeConfig(ctx, cfgNode.ID)
+	if err != nil {
+		t.Fatalf("get node config: %v", err)
+	}
+	cfg.Vars = map[string]string{"K": "v"}
+	if err := env.db.PutNodeConfig(ctx, cfg); err != nil {
+		t.Fatalf("put node config: %v", err)
+	}
+	env.deployNode(t, "node-notdeployed", store.NodeStatusOnline, []string{"*"})
+	cmdNode := env.deployNode(t, "node-cmd", store.NodeStatusOnline, []string{"*"})
+	env.deployVersion(t, env.nsA, "node-reasons", 1, "node-cmd")
+	env.markDeploymentApplied(t, env.nsA, "node-reasons", 1, "node-cmd")
+	if err := env.db.MergeDeclaredCapability(ctx, cmdNode.ID, store.DeclaredCapability{
+		Name: capRow.Name, Version: capRow.Version, Digest: capRow.Digest,
+		Commands: []protocol.HelloCommand{{Name: "git", Found: false}},
+	}); err != nil {
+		t.Fatalf("merge declared: %v", err)
+	}
+	valNode := env.deployNode(t, "node-value", store.NodeStatusOnline, []string{"*"})
+	env.deployVersion(t, env.nsA, "node-reasons", 1, "node-value")
+	env.markDeploymentApplied(t, env.nsA, "node-reasons", 1, "node-value")
+	if err := env.db.MergeDeclaredCapability(ctx, valNode.ID, store.DeclaredCapability{
+		Name: capRow.Name, Version: capRow.Version, Digest: capRow.Digest,
+		Commands: []protocol.HelloCommand{{Name: "git", Found: true}},
+	}); err != nil {
+		t.Fatalf("merge declared: %v", err)
+	}
+
+	status := env.capabilityStatus(t, env.nsA, "node-reasons")
+	cond := capConditionOf(t, status, "NodesAvailable")
+	if cond["status"] != "False" || capString(t, cond, "reason") != "NamespaceUnauthorized" {
+		t.Fatalf("NodesAvailable = %#v", cond)
+	}
+	got := make([]string, 0)
+	for _, raw := range capArray(t, cond["nodeReasons"], "NodesAvailable.nodeReasons") {
+		item := capObject(t, raw, "nodeReasons[]")
+		got = append(got, capString(t, item, "name")+"="+capString(t, item, "reason"))
+	}
+	want := []string{
+		"node-cmd=CommandMissing",
+		"node-config=ConfigPending",
+		"node-notdeployed=NotDeployed",
+		"node-offline=NodeOffline",
+		"node-unauth=NamespaceUnauthorized",
+		"node-value=ValueMissing",
+	}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("nodeReasons = %v, want %v", got, want)
+	}
+	for _, item := range capArray(t, status["conditions"], "status.conditions") {
+		c := capObject(t, item, "condition")
+		if capString(t, c, "type") == "NodesAvailable" {
+			continue
+		}
+		if _, ok := c["nodeReasons"]; ok {
+			t.Fatalf("只有 NodesAvailable 带逐节点原因: %#v", c)
+		}
+	}
+}
+
+func TestCapabilityStatusDeployExcluded(t *testing.T) {
+	env := newCapTestEnv(t)
+	ctx := context.Background()
+	env.createCapability(t, env.nsA, "cand-excl", "#!/bin/sh\necho ok\n")
+	env.deployNode(t, "node-cand", store.NodeStatusOnline, []string{"*"})
+	draining := env.deployNode(t, "node-draining", store.NodeStatusOnline, []string{"*"})
+	if _, err := env.db.SetNodeDraining(ctx, draining.ID, true, "test"); err != nil {
+		t.Fatalf("drain: %v", err)
+	}
+	unauth := env.deployNode(t, "node-unauth", store.NodeStatusOnline, []string{"*"})
+	grantNodeNamespaces(t, env.db, unauth.ID, "other-ns")
+	env.deployNode(t, "node-notdeclared", store.NodeStatusOnline, []string{"other-ns"})
+
+	status := env.capabilityStatus(t, env.nsA, "cand-excl")
+	cands := capArray(t, status["deployCandidates"], "status.deployCandidates")
+	if len(cands) != 1 || capString(t, capObject(t, cands[0], "candidate"), "name") != "node-cand" {
+		t.Fatalf("deployCandidates = %#v", cands)
+	}
+	got := []string{}
+	for _, raw := range capArray(t, status["deployExcluded"], "status.deployExcluded") {
+		item := capObject(t, raw, "deployExcluded[]")
+		got = append(got, capString(t, item, "name")+"="+capString(t, item, "reason"))
+	}
+	want := []string{
+		"node-draining=draining",
+		"node-notdeclared=namespace_not_declared",
+		"node-unauth=namespace_unauthorized",
+	}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("deployExcluded = %v, want %v", got, want)
+	}
+}
+
+func TestCapabilityStatusDeployExcludedEmptyArray(t *testing.T) {
+	env := newCapTestEnv(t)
+	env.createCapability(t, env.nsA, "no-nodes", "#!/bin/sh\necho ok\n")
+	status := env.capabilityStatus(t, env.nsA, "no-nodes")
+	if got := capArray(t, status["deployExcluded"], "status.deployExcluded"); len(got) != 0 {
+		t.Fatalf("deployExcluded = %#v, want []", got)
+	}
+}

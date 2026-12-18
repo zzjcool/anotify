@@ -1293,6 +1293,8 @@ events:
     received: "Recibido"
     dispatched: "Tareas enviadas"
     outcome_dispatched: '{n} enviadas'
+    outcome_failed: '{n} fallidas'
+    outcome_failed_hint: 'Ver las tareas fallidas de este rastro'
     outcome_pruned: 'Podado'
     status_unsupported_title: "Esta página no está filtrada por fallo"
     status_unsupported: "El flujo de eventos lista eventos, no estados de tarea, así que el parámetro status de este enlace no se aplica; las tareas fallidas se marcan en rojo dentro de cada traza."
@@ -1335,6 +1337,13 @@ caps:
     act_test: 'Ejecutar de verdad'
     reason_label: 'Motivo: '
     version: 'Versión v{version}'
+  candidates:
+    excluded: 'No candidatos: {list}'
+    item: '{name} ({reason})'
+    reason:
+      draining: 'en drenaje'
+      namespace_unauthorized: 'sin autorización para este espacio de nombres'
+      namespace_not_declared: 'no declara este espacio de nombres'
   cond:
     Deployed: 'Versión actual desplegada'
     DownstreamResolved: 'Destinos resueltos'
@@ -1346,7 +1355,13 @@ caps:
       Deployed: 'Al menos un nodo tiene desplegada la versión actual (otros nodos pueden seguir con una versión anterior)'
       DownstreamResolved: 'Todas las capacidades destino a las que emite se resuelven'
       Implemented: 'Script subido y punto de entrada declarado'
-      NodesAvailable: 'Al menos un nodo declara poder ejecutarla'
+      NodesAvailable: 'Al menos un nodo en línea, autorizado y declarando este espacio de nombres, con la configuración de máquina aplicada, la versión actual desplegada y requires.commands y requires.values satisfechos'
+    fix:
+      authorize: 'Autorizar en la página del nodo'
+      config: 'Aplicar configuración en la página del nodo'
+      deploy: 'Desplegar'
+      vars: 'Rellenar valores'
+      nodes: 'Abrir nodos'
   conflict:
     body: 'El token de versión actual del servidor es {rv}; tus datos locales siguen aquí. Recargar lo último descarta los cambios locales.'
     reload: 'Recargar lo último (descartar cambios locales)'
@@ -1532,13 +1547,21 @@ caps:
     title: 'Siguiente paso'
     deploy: 'Despliega la nueva versión en un nodo para que el script se ejecute de verdad en local'
     edit: 'Completa el script y su punto de entrada'
-    nodes: 'Haz que un nodo en línea declare esta capacidad'
+    nodes: 'Se necesita un nodo en línea, autorizado y declarando este espacio de nombres, con la configuración aplicada, la versión actual desplegada y requires.commands y requires.values satisfechos'
+    vars: 'Rellena los valores de requires.values (valor predeterminado del espacio, del nodo o local)'
     capabilities: 'Crea antes las capacidades destino a las que entrega trabajo'
     test: 'Ejecútalo de verdad para confirmar que funciona en este espacio'
     enable: 'Actívalo para que vuelva a crear tareas'
     none: 'Nada que hacer ahora; revisa tras la próxima comprobación'
     nodes_btn: 'Abrir nodos'
     caps_btn: 'Abrir capacidades'
+  node_reason:
+    NotDeployed: 'Este nodo no tiene desplegada la versión actual'
+    CommandMissing: 'A este nodo le falta un comando requerido por requires.commands'
+    ValueMissing: 'A este nodo le falta un valor requerido por requires.values'
+    ConfigPending: 'La configuración de nivel máquina de este nodo no se ha aplicado'
+    NodeOffline: 'Este nodo está fuera de línea'
+    NamespaceUnauthorized: 'Este nodo no está autorizado para este espacio de nombres ni lo declara'
   nodes:
     deployed: 'Versión actual desplegada'
     held_empty: 'Ningún nodo tiene todavía esta capacidad (pulsa «Desplegar nueva versión» para empezar)'
@@ -1554,6 +1577,10 @@ caps:
     fields: 'Campos: {f}'
     no_fields: 'Sin campos'
     pruned: 'Rastro de poda'
+    recent_empty: 'Esta capacidad aún no tiene tareas'
+    recent_error: 'No se pudieron cargar las tareas recientes'
+    recent_loading: 'Cargando tareas recientes…'
+    recent_title: 'Tareas recientes (hasta {n})'
     task: 'Última tarea'
     tasks: 'Tareas en las últimas 24 h'
     tasks_failed: 'Fallidas en las últimas 24 h'
@@ -1669,9 +1696,9 @@ code:
     Valid: Correcto
     Invalid: Definición no válida
     NoMatchingNode: Ningún nodo declara esta capacidad
-    CommandMissing: No hay comando de arranque configurado
+    CommandMissing: A un nodo le falta un comando requerido por requires.commands
     ValueMissing: Falta un valor obligatorio
-    ConfigPending: La configuración aún no llegó al nodo
+    ConfigPending: La configuración de nivel máquina del nodo aún no se aplicó
     NodeOffline: Ningún nodo en línea puede ejecutarla
     NamespaceUnauthorized: El nodo no está autorizado en este espacio de nombres
     NotFound: La capacidad de destino no existe

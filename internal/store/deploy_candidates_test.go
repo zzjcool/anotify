@@ -146,3 +146,55 @@ func TestMergeDeclaredCapability(t *testing.T) {
 		t.Fatal("空 name 必须报错")
 	}
 }
+
+func TestDeployCandidatesReportExclusions(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	mk := func(name string, declared, authorized []string) *Node {
+		t.Helper()
+		n := &Node{Name: name, Status: NodeStatusOnline, DeclaredNamespaces: declared}
+		if _, err := db.CreateNode(ctx, n); err != nil {
+			t.Fatalf("create node %q: %v", name, err)
+		}
+		putV4NodeCfg(t, db, n.ID, authorized, nil, nil)
+		return n
+	}
+	cand := mk("cand", []string{"*"}, []string{"*"})
+	notDeclared := mk("excl-not-declared", []string{"other"}, []string{"*"})
+	unauthorized := mk("excl-unauthorized", []string{"*"}, []string{"other"})
+	draining := mk("excl-draining", []string{"*"}, []string{"*"})
+	if _, err := db.SetNodeDraining(ctx, draining.ID, true, "test"); err != nil {
+		t.Fatalf("drain: %v", err)
+	}
+
+	candidates, excluded, err := db.DeployCandidates(ctx, nsID)
+	if err != nil {
+		t.Fatalf("deploy candidates: %v", err)
+	}
+	if len(candidates) != 1 || candidates[0].ID != cand.ID {
+		t.Fatalf("candidates = %+v, want only %s", candidates, cand.ID)
+	}
+	if got := excluded[notDeclared.ID]; got != protocol.DeployExcludedNamespaceNotDeclared {
+		t.Fatalf("not-declared exclusion = %q", got)
+	}
+	if got := excluded[unauthorized.ID]; got != protocol.DeployExcludedNamespaceUnauthorized {
+		t.Fatalf("unauthorized exclusion = %q", got)
+	}
+	if got := excluded[draining.ID]; got != protocol.DeployExcludedDraining {
+		t.Fatalf("draining exclusion = %q", got)
+	}
+	if _, ok := excluded[cand.ID]; ok {
+		t.Fatalf("candidate must not be reported as excluded: %v", excluded)
+	}
+	legacy, err := db.DeployCandidateNodes(ctx, nsID)
+	if err != nil || len(legacy) != 1 || legacy[0].ID != cand.ID {
+		t.Fatalf("DeployCandidateNodes diverged: %+v err=%v", legacy, err)
+	}
+	if _, _, err := db.DeployCandidates(context.Background(), ""); err == nil {
+		t.Fatal("empty namespace must be rejected")
+	}
+	if _, _, err := db.DeployCandidates(context.Background(), AllNamespaces); err == nil {
+		t.Fatal("AllNamespaces must be rejected")
+	}
+}
