@@ -243,6 +243,11 @@
 		return "var(--accent)"; // 管道：会继续往下派发
 	}
 
+	function silkEdgeStartColor(node, preview) {
+		if (!preview && (node.root || node.kind === "trigger")) return "var(--accent)";
+		return preview ? silkPreviewColor(node.kind) : silkStatusColor(node.kind);
+	}
+
 	/** 回放时钟：<10s 给一位小数（6.8s），再长就整秒（31s）—— 与演示页一致。 */
 	function silkFmtClock(sec) {
 		const s = Number(sec) || 0;
@@ -1086,14 +1091,18 @@
 				x2: "0",
 				y2: "0",
 			});
-			const endColor = preview
+			let startColor = silkEdgeStartColor(e.fromNode, preview);
+			let endColor = preview
 				? silkPreviewColor(e.toNode.kind)
 				: e.loopback
 					? "var(--st-acked)"
 					: silkStatusColor(e.toNode.kind);
+			if (startColor === endColor) {
+				if (preview && endColor === "var(--accent)") endColor = "var(--st-acked)";
+				else startColor = endColor === "var(--accent)" ? "var(--st-acked)" : "var(--accent)";
+			}
 			for (const [off, color, op] of [
-				["0", "var(--accent)", ".22"],
-				[".58", "var(--accent)", ".85"],
+				["0", startColor, ".5"],
 				["1", endColor, ".95"],
 			]) {
 				grad.appendChild(svg("stop", { offset: off, "stop-color": color, "stop-opacity": op }));
