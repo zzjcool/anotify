@@ -13647,6 +13647,10 @@ test('#1381 capability detail renders locks / join / resume / onFailure / params
   assert.match(tableText, /仓库地址/);
   assert.match(tableText, /mode/);
   assert.match(tableText, /否/);
+  assert.ok(String(table.className || '').split(' ').includes('data-cards'), 'params table must collapse to cards on mobile');
+  const paramCells = b2Find(table, (n) => n.tagName === 'TD');
+  assert.equal(paramCells.length, 8);
+  assert.ok(paramCells.every((td) => td.getAttribute('data-label')), 'every mobile card cell needs a data-label');
 
   const identityText = b2Text(body);
   assert.match(identityText, /创建时间/);

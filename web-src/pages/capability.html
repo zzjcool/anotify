@@ -2196,7 +2196,7 @@
         sbody.append(paramsHead);
         if (paramNames.length) {
           const tableWrap = el("div", { class: "table-wrap" });
-          const table = el("table", { class: "data-table" });
+          const table = el("table", { class: "data-table data-cards" });
           const thead = el("thead");
           const headRow = el("tr");
           headRow.append(
@@ -2210,15 +2210,15 @@
           for (const name of paramNames) {
             const prop = isObj(paramsProps[name]) ? paramsProps[name] : {};
             const tr = el("tr");
-            const nameCell = el("td");
+            const nameCell = el("td", { "data-label": t("caps.spec.param_name", "参数") });
             nameCell.append(rawSpan(name, "cap-mono"));
-            const typeCell = el("td");
+            const typeCell = el("td", { "data-label": t("caps.spec.param_type", "类型") });
             typeCell.append(txt("span", "cap-mono", schemaTypeLabel(prop)));
-            const reqCell = el("td");
+            const reqCell = el("td", { "data-label": t("caps.spec.param_required", "必填") });
             reqCell.append(
               txt("span", null, paramsRequired.has(name) ? t("caps.spec.required_yes", "是") : t("caps.spec.required_no", "否")),
             );
-            const descCell = el("td");
+            const descCell = el("td", { "data-label": t("caps.spec.param_description", "说明") });
             if (typeof prop.description === "string" && prop.description.trim()) descCell.append(rawSpan(prop.description));
             else descCell.append(txt("span", "cap-detail-empty", "—"));
             tr.append(nameCell, typeCell, reqCell, descCell);
