@@ -4834,9 +4834,13 @@ async function b2Page(pageName, search, setup = () => {}, options = {}) {
   run.sandbox.document.createDocumentFragment = () => element('fragment');
   run.sandbox.document.getElementById = id => {
     if (!nodes.has(id)) {
-      const node = element('div');
+      const node = element(id === 'tasks-limit' ? 'select' : 'div');
       node.setAttribute('id', id);
       if (id === 'ev-limit') node.value = '20';
+      if (id === 'tasks-limit') {
+        node.options = ['20', '50', '100', '200'].map(value => ({ value }));
+        node.value = '50';
+      }
     }
     return nodes.get(id);
   };
@@ -7722,11 +7726,11 @@ test('#1302 tasks 分页：page/limit 读回、上下页切页、筛后回第一
   const seed = ({ Mock, sandbox }) => {
     urls.push('');
     const now = Date.now();
-    Mock.state.tasks = [0, 1, 2, 3, 4].map(i => ({
+    Mock.state.tasks = Array.from({ length: 25 }, (_, i) => ({
       ns: 'default',
       name: 'tsk_page_' + i,
       traceUID: 'trace_page',
-      capability: i === 4 ? 'cap-b' : 'cap-a',
+      capability: i < 22 ? 'cap-a' : 'cap-b',
       capabilityVersion: 1,
       params: {},
       phase: 'succeeded',
@@ -7751,38 +7755,134 @@ test('#1302 tasks 分页：page/limit 读回、上下页切页、筛后回第一
     };
   };
   const urls = [];
-  const run = await b2Page('tasks', '?namespace=default&limit=2&page=2', seed, { pathname: '/tasks.html' });
+  const run = await b2Page('tasks', '?namespace=default&limit=20&page=2', seed, { pathname: '/tasks.html' });
   const rows = () => b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task).map(n => n.dataset.task);
-  assert.deepEqual(rows(), ['tsk_page_2', 'tsk_page_3'], 'page 2 shows the second slice');
-  assert.equal(run.get('tasks-page').textContent, '第 2 / 3 页');
+  assert.equal(run.get('tasks-limit').value, '20');
+  assert.deepEqual(rows(), ['tsk_page_20', 'tsk_page_21', 'tsk_page_22', 'tsk_page_23', 'tsk_page_24'], 'page 2 shows the second slice');
+  assert.equal(run.get('tasks-page').textContent, '第 2 / 2 页');
   assert.equal(run.get('tasks-prev').disabled, false);
-  assert.equal(run.get('tasks-next').disabled, false);
-  assert.equal(run.get('tasks-summary').textContent, '任务 5 条');
-  await run.get('tasks-next').fire('click');
-  assert.deepEqual(rows(), ['tsk_page_4']);
-  assert.equal(run.get('tasks-page').textContent, '第 3 / 3 页');
   assert.equal(run.get('tasks-next').disabled, true);
-  assert.equal(new URL(urls.at(-1), 'https://x.test').searchParams.get('page'), '3');
+  assert.equal(run.get('tasks-summary').textContent, '任务 25 条');
   await run.get('tasks-prev').fire('click');
-  assert.deepEqual(rows(), ['tsk_page_2', 'tsk_page_3']);
+  assert.equal(rows().length, 20);
+  assert.equal(rows()[0], 'tsk_page_0');
+  assert.equal(rows().at(-1), 'tsk_page_19');
+  assert.equal(run.get('tasks-page').textContent, '第 1 / 2 页');
+  assert.equal(run.get('tasks-prev').disabled, true);
+  assert.equal(run.get('tasks-next').disabled, false);
+  assert.equal(new URL(urls.at(-1), 'https://x.test').searchParams.has('page'), false, 'default page is removed from the URL');
+  await run.get('tasks-next').fire('click');
+  assert.deepEqual(rows(), ['tsk_page_20', 'tsk_page_21', 'tsk_page_22', 'tsk_page_23', 'tsk_page_24']);
   assert.equal(new URL(urls.at(-1), 'https://x.test').searchParams.get('page'), '2');
 
   run.get('tasks-capability').value = 'cap-a';
   await run.get('tasks-capability').fire('change');
   await run.settle();
-  assert.deepEqual(rows(), ['tsk_page_0', 'tsk_page_1'], 'filter change resets to page 1');
+  assert.equal(rows().length, 20, 'filter change resets to page 1');
+  assert.equal(rows()[0], 'tsk_page_0');
   assert.equal(run.get('tasks-page').textContent, '第 1 / 2 页');
-  assert.equal(run.get('tasks-summary').textContent, '任务 4 条');
+  assert.equal(run.get('tasks-summary').textContent, '任务 22 条');
   const lastUrl = new URL(urls.at(-1), 'https://x.test');
   assert.equal(lastUrl.searchParams.get('capability'), 'cap-a');
   assert.equal(lastUrl.searchParams.has('page'), false, 'default page is removed from the URL');
+  await run.get('tasks-next').fire('click');
+  assert.deepEqual(rows(), ['tsk_page_20', 'tsk_page_21']);
+  assert.equal(run.get('tasks-page').textContent, '第 2 / 2 页');
+  assert.equal(run.get('tasks-next').disabled, true);
 
   urls.length = 0;
-  const clamped = await b2Page('tasks', '?namespace=default&limit=2&page=99', seed, { pathname: '/tasks.html' });
+  const clamped = await b2Page('tasks', '?namespace=default&limit=20&page=99', seed, { pathname: '/tasks.html' });
   const clampedRows = b2Find(clamped.get('tasks-list'), n => n.dataset && n.dataset.task).map(n => n.dataset.task);
-  assert.deepEqual(clampedRows, ['tsk_page_4']);
-  assert.equal(clamped.get('tasks-page').textContent, '第 3 / 3 页');
-  assert.equal(new URL(urls.at(-1), 'https://x.test').searchParams.get('page'), '3', 'out-of-range page clamps to the last page and writes back');
+  assert.deepEqual(clampedRows, ['tsk_page_20', 'tsk_page_21', 'tsk_page_22', 'tsk_page_23', 'tsk_page_24']);
+  assert.equal(clamped.get('tasks-page').textContent, '第 2 / 2 页');
+  assert.equal(new URL(urls.at(-1), 'https://x.test').searchParams.get('page'), '2', 'out-of-range page clamps to the last page and writes back');
+});
+
+test('#1302 tasks 非法 limit 回落默认选项并清理 URL', async () => {
+  const urls = [];
+  const seed = ({ Mock, sandbox }) => {
+    urls.push('');
+    const now = Date.now();
+    Mock.state.tasks = Array.from({ length: 25 }, (_, i) => ({
+      ns: 'default',
+      name: 'tsk_badlimit_' + i,
+      traceUID: 'trace_limit',
+      capability: 'cap-a',
+      capabilityVersion: 1,
+      params: {},
+      phase: 'succeeded',
+      attempt: 1,
+      maxAttempts: 3,
+      nodeName: 'anode-1',
+      instanceId: 1,
+      startedAt: new Date(now - i * 1000 - 500).toISOString(),
+      finishedAt: new Date(now - i * 1000).toISOString(),
+      createdAt: new Date(now - i * 1000).toISOString(),
+      envDiagnostics: [],
+      result: { summary: null, artifacts: [], error: null },
+      attempts: [],
+    }));
+    sandbox.history = {
+      replaceState: (_state, _title, url) => {
+        const written = String(url);
+        urls.push(written);
+        const at = written.indexOf('?');
+        sandbox.location.search = at >= 0 ? written.slice(at) : '';
+      },
+    };
+  };
+  const run = await b2Page('tasks', '?namespace=default&limit=2', seed, { pathname: '/tasks.html' });
+  assert.equal(run.get('tasks-limit').value, '50', 'invalid limit falls back to select default');
+  const rows = b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task);
+  assert.equal(rows.length, 25, 'default page size shows all 25 rows');
+  assert.equal(run.get('tasks-page').textContent, '第 1 / 1 页');
+  assert.equal(run.get('tasks-summary').textContent, '任务 25 条');
+  assert.equal(new URL(urls.at(-1), 'https://x.test').searchParams.has('limit'), false, 'invalid limit is removed from URL');
+});
+
+test('#1302 tasks 节点过滤：信任服务端 nodeId，历史 nodeName 或空 nodeName 不丢行', async () => {
+  const run = await b2Page('tasks', '?namespace=default&nodeId=anode-1', ({ Mock }) => {
+    const uid = 'node_uid_renamed';
+    Mock.state.nodes.find(n => n.name === 'anode-1').uid = uid;
+    for (const task of Mock.state.tasks) {
+      if (task.ns !== 'default') continue;
+      task.nodeId = uid;
+      task.nodeName = task.name === 'tsk_mock_4' ? null : 'old-anode-name';
+    }
+  });
+  const taskCall = run.calls.filter(c => /\/v1\/namespaces\/default\/tasks\?/.test(String(c.url))).at(-1);
+  assert.equal(new URL(String(taskCall.url), 'https://x.test').searchParams.get('nodeId'), 'node_uid_renamed');
+  const ids = b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task).map(n => n.dataset.task);
+  assert.ok(ids.includes('tsk_mock_3'), 'historical nodeName stays listed when server nodeId matched');
+  assert.ok(ids.includes('tsk_mock_4'), 'task with empty nodeName stays listed when server nodeId matched');
+});
+
+test('#1302 tasks 节点过滤：节点接口失败时直接按输入的 nodeId 过滤', async () => {
+  const uid = 'node_mock_anode-1';
+  const run = await b2Page('tasks', '?namespace=default&nodeId=' + uid, ({ A }) => {
+    const base = A.api;
+    A.api = (url, opts) => String(url).startsWith('/v1/nodes') ? Promise.reject(new Error('nodes offline')) : base(url, opts);
+  });
+  const taskCall = run.calls.filter(c => /\/v1\/namespaces\/default\/tasks\?/.test(String(c.url))).at(-1);
+  assert.equal(new URL(String(taskCall.url), 'https://x.test').searchParams.get('nodeId'), uid);
+  const ids = b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task).map(n => n.dataset.task);
+  assert.ok(ids.includes('tsk_mock_4'));
+  assert.equal(ids.includes('tsk_mock_7'), false);
+});
+
+test('#1302 tasks 节点过滤：列表未命中时按名称精确解析 uid', async () => {
+  const run = await b2Page('tasks', '?namespace=default&nodeId=anode-1', ({ A }) => {
+    const base = A.api;
+    A.api = (url, opts) => String(url) === '/v1/nodes?limit=500'
+      ? Promise.resolve({ kind: 'NodeList', items: [] })
+      : base(url, opts);
+  });
+  assert.ok(run.calls.some(c => String(c.url) === '/v1/nodes/anode-1'));
+  const taskCall = run.calls.filter(c => /\/v1\/namespaces\/default\/tasks\?/.test(String(c.url))).at(-1);
+  assert.equal(new URL(String(taskCall.url), 'https://x.test').searchParams.get('nodeId'), 'node_mock_anode-1');
+  const ids = b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task).map(n => n.dataset.task);
+  assert.ok(ids.includes('tsk_mock_4'));
+  assert.equal(ids.includes('tsk_mock_7'), false);
 });
 
 test('#1302 tasks 能力参数兼容：旧服务端 400 unknown_field 时重试且仍按能力过滤', async () => {
@@ -7816,6 +7916,7 @@ test('#1302 tasks 空态、无匹配与失败路径都收口 busy 且可重试',
   assert.match(b2Text(empty.get('tasks-list')), /还没有任务/);
   assert.match(b2Text(empty.get('tasks-list')), /任务派发后会出现在这里/);
   assert.equal(empty.get('tasks-summary').textContent, '任务 0 条');
+  assert.equal(empty.get('tasks-page').textContent, '');
   assert.equal(empty.get('tasks-list').getAttribute('aria-busy'), null);
   assert.equal(empty.get('tasks-refresh').disabled, false);
   assert.equal(empty.get('tasks-prev').disabled, true);
@@ -7823,6 +7924,7 @@ test('#1302 tasks 空态、无匹配与失败路径都收口 busy 且可重试',
 
   const noMatch = await b2Page('tasks', '?namespace=default&capability=no-such-capability');
   assert.match(b2Text(noMatch.get('tasks-list')), /没有符合筛选条件的条目/);
+  assert.equal(noMatch.get('tasks-page').textContent, '');
   assert.equal(noMatch.get('tasks-clear').hidden, false);
   const inlineClear = b2Find(noMatch.get('tasks-list'), n => n.tagName === 'BUTTON')[0];
   assert.ok(inlineClear, 'no-match state offers a clear action');
@@ -13686,11 +13788,11 @@ test('G1 M3 condition provenance masks a private versioned-next derived name wit
 });
 
 // F3b2a locale registrations and aggregate anti-degeneration (original 141 retained).
-test('F3b2a both locale suites register all twenty-four pages in each of four languages and retained interactions', async () => {
+test('F3b2a both locale suites register all twenty-five pages in each of four languages and retained interactions', async () => {
   const { casesFor, pageBatches } = await import('./e2e/fixtures/f3/f3-i18n-cases.mjs');
   const { PAGES, LANGS } = await import('./e2e/fixtures/f3/f3-driver.mjs');
   // 页面集新增 orphans（孤儿任务）与 release（安装详情）：快照跟着 PAGES 走，删页即红。
-  assert.equal(pageBatches.flat().length, 24);
+  assert.equal(pageBatches.flat().length, 25);
   for (const suite of ['i18n', 'i18n_coverage']) {
     const cases = casesFor(suite); assert.equal(new Set(cases.map(x => x.id)).size, cases.length);
     for (const lang of LANGS) {
@@ -14220,12 +14322,12 @@ test("#1269 Passkey 登录失败文案同时指出「用密码登录」与恢复
 	assert.equal(localized.nodes("password-login-toggle").classList.contains("btn-primary"), true);
 });
 
-// F3b2b: last two suites — truthful 384-view registry, retained UX19–23 and
+// F3b2b: last two suites — truthful 400-view registry, retained UX19–23 and
 // aggregate rules that cannot be satisfied by a partial or retried run.
-test('F3b2b ui_shift registers every one of the 384 page views exactly once with an anonymous login view', async () => {
+test('F3b2b ui_shift registers every one of the 400 page views exactly once with an anonymous login view', async () => {
   const { casesFor, registeredViews } = await import('./e2e/fixtures/f3/f3-ui-cases.mjs');
   const { PAGES, LANGS, THEMES, VIEWPORTS, KEY_PAGES, MATRIX_VIEWS } = await import('./e2e/fixtures/f3/f3-ui-helper.mjs');
-  assert.deepEqual(PAGES.map(x => x), ['404','admin','capabilities','capability','cli-auth','docs','events','index','keys','login','task','namespace','namespaces','node','nodes','orphans','passkey-enroll','playbook','playbooks','release','security','source-detail','sources','trace']);
+  assert.deepEqual(PAGES.map(x => x), ['404','admin','capabilities','capability','cli-auth','docs','events','index','keys','login','task','namespace','namespaces','node','nodes','orphans','passkey-enroll','playbook','playbooks','release','security','source-detail','sources','tasks','trace']);
   assert.deepEqual(LANGS.map(x => x), ['zh-CN','en','ja','es']);
   assert.deepEqual(THEMES.map(x => x), ['light','dark']);
   assert.deepEqual(Object.keys(VIEWPORTS), ['desktop','mobile']);
@@ -14234,13 +14336,13 @@ test('F3b2b ui_shift registers every one of the 384 page views exactly once with
   assert.equal(new Set(cases.map(x => x.id)).size, cases.length, 'unique registered ids');
   const grid = cases.filter(x => x.kind === 'grid');
   const cells = grid.flatMap(c => c.pages.map(page => [page, c.lang, c.theme, c.viewport].join('|')));
-  assert.equal(cells.length, MATRIX_VIEWS, '384 registered matrix views');
-  assert.equal(new Set(cells).size, 384, 'no duplicated page/lang/theme/viewport cell');
+  assert.equal(cells.length, MATRIX_VIEWS, '400 registered matrix views');
+  assert.equal(new Set(cells).size, 400, 'no duplicated page/lang/theme/viewport cell');
   for (const lang of LANGS) for (const theme of THEMES) for (const viewport of Object.keys(VIEWPORTS)) {
     const slice = grid.filter(c => c.lang === lang && c.theme === theme && c.viewport === viewport);
     assert.deepEqual(slice.flatMap(c => c.pages).sort(), PAGES.slice().sort(), `complete page coverage for ${lang}/${theme}/${viewport}`);
   }
-  assert.equal(registeredViews('ui_shift').matrix, 384);
+  assert.equal(registeredViews('ui_shift').matrix, 400);
   // login is a genuine guest form view in the matrix (no session), and never a duplicate of index.
   const loginViews = grid.filter(c => c.pages.includes('login')).length;
   assert.equal(loginViews, 16, 'login is registered in all sixteen lang/theme/viewport combinations');

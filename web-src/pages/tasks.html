@@ -290,10 +290,11 @@
 
   function paintView() {
     const pageSize = view.pageSize || 50;
-    const total = Math.max(1, Math.ceil(view.items.length / pageSize));
+    const total = Math.ceil(view.items.length / pageSize);
     let page = Number.parseInt(String(state.get("page") || ""), 10);
     if (!Number.isFinite(page) || page < 1) page = 1;
-    if (page > total) page = total;
+    const maxPage = Math.max(1, total);
+    if (page > maxPage) page = maxPage;
     if (String(page) !== state.get("page")) state.set("page", String(page));
     view.totalPages = total;
     view.page = page;
@@ -323,8 +324,7 @@
 
   async function resolveNode(value) {
     if (!value) return null;
-    try {
-      const doc = await A.api("/v1/nodes?limit=500");
+    const pick = doc => {
       if (!doc || doc.kind !== "NodeList" || !Array.isArray(doc.items)) return null;
       const hit = doc.items.find(item => {
         const meta = item && item.metadata;
@@ -333,19 +333,29 @@
       if (!hit) return null;
       const meta = hit.metadata;
       return { id: String(meta.uid || meta.name), name: String(meta.name || value) };
+    };
+    let doc = null;
+    try {
+      doc = await A.api("/v1/nodes?limit=500");
+    } catch (e) {
+      doc = null;
+    }
+    const hit = pick(doc);
+    if (hit) return hit;
+    try {
+      const one = await A.api("/v1/nodes/" + encodeURIComponent(value));
+      const meta = one && one.metadata;
+      if (meta) return { id: String(meta.uid || meta.name || value), name: String(meta.name || value) };
     } catch (e) {
       return null;
     }
+    return null;
   }
 
-  function matches(task, filters, node) {
+  function matches(task, filters) {
     if (filters.status && task.phase !== filters.status) return false;
     if (filters.capability && String((task.capability && task.capability.name) || "") !== filters.capability) return false;
     if (filters.traceId && String(task.traceUID || "") !== filters.traceId) return false;
-    if (filters.nodeId) {
-      const want = node ? node.name : filters.nodeId;
-      if (String(task.nodeName || "") !== want) return false;
-    }
     return true;
   }
 
@@ -354,7 +364,7 @@
     if (filters.status) params.set("status", filters.status);
     if (filters.capability) params.set("capability", filters.capability);
     if (filters.traceId) params.set("traceId", filters.traceId);
-    if (filters.nodeId && node) params.set("nodeId", node.id);
+    if (filters.nodeId) params.set("nodeId", node ? node.id : filters.nodeId);
     return params;
   }
 
@@ -384,7 +394,7 @@
       for (const item of items) {
         const task = A.model.task(item);
         task.namespace = task.namespace || ns;
-        if (matches(task, filters, node)) tasks.push(task);
+        if (matches(task, filters)) tasks.push(task);
       }
     };
     if (!ALL_NS) {
