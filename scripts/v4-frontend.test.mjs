@@ -6383,6 +6383,100 @@ test('#1282 task/trace: protocol labels and codes render in human language with 
   assert.equal(b2Text(rowNext).includes('T'), false);
 });
 
+test('#1304 task failure conclusion promotes primary logs action and reuses waiting reason guidance', async () => {
+  const dict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const zhPage = (search, setup) => b2Page('task', search, ({ sandbox, Mock }) => {
+    sandbox.AnotifyI18n = { ...dict };
+    if (setup) setup({ Mock, sandbox });
+  });
+  const failed = await zhPage('?namespace=default&id=tsk_mock_4');
+  const conclusion = failed.get('task-conclusion');
+  assert.ok(conclusion, 'failed task renders a conclusion block');
+  assert.ok(String(conclusion.className).includes('is-error'), 'failure conclusion uses the error tone');
+  const conclusionText = b2Text(conclusion);
+  assert.ok(conclusionText.includes(dict['task.v4.conclusion_failed_reason'].replace('{reason}', dict['code.task_reason.max_attempts_exceeded'])));
+  assert.equal(conclusionText.includes('max_attempts_exceeded'), false, 'conclusion humanizes the failure reason');
+  const viewLogs = failed.get('task-view-logs');
+  assert.ok(viewLogs, 'conclusion exposes the logs action');
+  assert.ok(String(viewLogs.className).includes('btn-primary'), 'logs action is the primary button');
+  assert.equal(b2Text(viewLogs), dict['task.v4.attempt_logs']);
+  const logs = failed.get('task-logs');
+  const scrolls = [];
+  logs.scrollIntoView = opts => { scrolls.push(opts); };
+  await viewLogs.fire('click');
+  await failed.settle();
+  const logCall = failed.calls.filter(c => /\/logs\?/.test(String(c.url))).at(-1);
+  assert.match(String(logCall.url), /[?&]attempt=3(&|$)/, 'primary logs action opens the failed attempt');
+  assert.match(b2Text(failed.get('logs-output')), /attempt 3: max_attempts_exceeded/);
+  assert.equal(failed.get('logs-previous').value, 'attempt:3');
+  assert.equal(scrolls.length, 1, 'primary logs action scrolls the logs card into view');
+  assert.equal(scrolls[0].block, 'start');
+  assert.ok(logs.classList.contains('task-logs-flash'), 'primary logs action highlights the logs card');
+
+  const unknown = await zhPage('?namespace=default&id=tsk_mock_4', ({ Mock }) => {
+    Mock.state.tasks.find(t => t.name === 'tsk_mock_4').result.error.reason = 'not_a_known_code';
+  });
+  const unknownText = b2Text(unknown.get('task-conclusion'));
+  assert.ok(unknownText.includes(dict['task.v4.conclusion_failed']));
+  assert.equal(unknownText.includes('not_a_known_code'), false, 'unknown failure codes are not leaked raw');
+
+  const never = await zhPage('?namespace=default&id=tsk_mock_4', ({ Mock }) => {
+    const task = Mock.state.tasks.find(t => t.name === 'tsk_mock_4');
+    task.attempt = 0;
+    task.startedAt = null;
+    task.finishedAt = '2026-11-24T22:50:00Z';
+    task.result.error = { reason: 'timeout', message: 'timeout' };
+  });
+  assert.ok(never.get('task-view-logs'), 'a failed task that never ran still exposes the logs action');
+  const before = never.calls.filter(c => /\/logs\?/.test(String(c.url))).length;
+  await never.get('task-view-logs').fire('click');
+  await never.settle();
+  assert.equal(never.calls.filter(c => /\/logs\?/.test(String(c.url))).length, before, 'never-run failed task does not request logs');
+  assert.match(b2Text(never.get('logs-output')), /任务已结束，且从未执行/);
+
+  const cases = [
+    ['retry_backoff', '#task-logs', 'task.v4.pending_next_logs'],
+    ['waiting_for_slot', 'nodes.html', 'task.v4.pending_next_nodes'],
+    ['no_eligible_node', 'nodes.html', 'task.v4.pending_next_nodes'],
+    ['waiting_for_config', 'namespace.html?name=default', 'task.v4.pending_next_config'],
+    ['not_deployed', 'capability.html?namespace=default&name=notify', 'task.v4.pending_next'],
+    ['waiting_for_predecessor', 'trace.html?namespace=default&traceUID=trace_mock_t1', 'events.v4.trace'],
+  ];
+  for (const [reason, href, labelKey] of cases) {
+    const page = await zhPage('?namespace=default&id=tsk_mock_7', ({ Mock }) => {
+      Mock.state.tasks.find(t => t.name === 'tsk_mock_7').waitingReason = reason;
+    });
+    const diag = page.get('task-pending-diagnosis');
+    assert.ok(diag, reason + ' must render pending diagnosis');
+    assert.ok(b2Text(diag).includes(dict['task.v4.waiting_reason.' + reason]), reason + ' must render the human waiting reason');
+    assert.ok(b2Text(diag).includes(reason), reason + ' keeps its raw code beside the human label');
+    const fact = b2Find(page.get('task-facts'), n => n.getAttribute && n.getAttribute('data-field') === 'waitingReason')[0];
+    assert.ok(fact && b2Text(fact).includes(dict['task.v4.waiting_reason.' + reason]), reason + ' reuses the same human label in facts');
+    const link = b2Find(diag, n => n.tagName === 'A')[0];
+    assert.equal(link.getAttribute('href'), href, reason + ' points at its next step');
+    assert.equal(b2Text(link), dict[labelKey]);
+  }
+  const noTrace = await zhPage('?namespace=default&id=tsk_mock_7', ({ Mock }) => {
+    const task = Mock.state.tasks.find(t => t.name === 'tsk_mock_7');
+    task.waitingReason = 'waiting_for_predecessor';
+    task.traceUID = null;
+  });
+  assert.equal(
+    b2Find(noTrace.get('task-pending-diagnosis'), n => n.tagName === 'A')[0].getAttribute('href'),
+    'capability.html?namespace=default&name=notify',
+    'predecessor without a trace falls back to the capability',
+  );
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+    for (const key of ['task.v4.conclusion_failed', 'task.v4.conclusion_failed_reason', 'task.v4.pending_next_config']) {
+      assert.ok(entries.get(key)?.value, `${lang} missing ${key}`);
+    }
+  }
+});
+
 test('#1283 task logs/emissions: human labels, distinct reload, aligned tail default, 20 per emissions page', async () => {
   const zh = () => Object.fromEntries(
     [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]

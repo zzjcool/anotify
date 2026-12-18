@@ -149,6 +149,30 @@
     align-items: center;
     gap: 8px;
   }
+  .task-conclusion {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    padding: 10px 12px;
+    border: 1px solid color-mix(in srgb, var(--error) 35%, transparent);
+    border-radius: var(--r-sm);
+    background: var(--error-soft);
+    color: var(--pill-error-fg);
+  }
+  .task-conclusion-title {
+    min-width: 0;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+  .task-conclusion-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
   .task-logs-flash {
     border-radius: var(--r-md);
     animation: task-logs-flash calc(var(--dur-slow) * 3) var(--ease-out);
@@ -289,9 +313,57 @@
     let rerunHasOptions = false;
 
     const waitingReasonText = code => {
-      const label = t("task.v4.waiting_reason." + code, code);
-      return label && label !== code ? label + " · " + code : String(code);
+      const raw = code == null ? "" : String(code);
+      const label = A.codeLabel("waitingReason", raw);
+      return label && label !== raw ? label + " · " + raw : raw;
     };
+    const waitingReasonNext = code => {
+      const raw = code == null ? "" : String(code);
+      const capabilityHref = "capability.html?namespace=" + encodeURIComponent(task.namespace) +
+        "&name=" + encodeURIComponent(task.capability.name);
+      if (raw === "retry_backoff")
+        return { href: "#task-logs", text: t("task.v4.pending_next_logs", "查看上一次执行日志") };
+      if (raw === "waiting_for_slot" || raw === "no_eligible_node")
+        return { href: "nodes.html", text: t("task.v4.pending_next_nodes", "查看在线节点") };
+      if (raw === "waiting_for_config")
+        return { href: "namespace.html?name=" + encodeURIComponent(task.namespace), text: t("task.v4.pending_next_config", "去命名空间页应用配置") };
+      if (raw === "waiting_for_predecessor" && task.traceUID)
+        return { href: "trace.html?namespace=" + encodeURIComponent(task.namespace) + "&traceUID=" + encodeURIComponent(task.traceUID), text: t("events.v4.trace", "查看链路") };
+      return { href: capabilityHref, text: t("task.v4.pending_next", "到能力详情查看并部署") };
+    };
+    function failedAttemptNumber() {
+      if (Number.isInteger(task.attempt) && task.attempt > 0) return task.attempt;
+      const nums = task.attempts.map(a => a.attempt).filter(n => Number.isInteger(n) && n > 0);
+      return nums.length ? Math.max(...nums) : 0;
+    }
+    function jumpToLogs(attempt) {
+      stopFollow();
+      followStopped = true;
+      if (attempt > 0) selectLogsAttempt(attempt);
+      else {
+        const select = node("logs-previous");
+        if (select) select.value = "false";
+      }
+      syncFollowAvailability();
+      flashLogs();
+      loadLogs(attempt > 0 ? attempt : 0);
+    }
+    function failureConclusion() {
+      const box = el("div", { class: "task-conclusion is-error", id: "task-conclusion", role: "alert" });
+      const error = task.result && task.result.error;
+      const rawReason = error && typeof error.reason === "string" ? error.reason : "";
+      const reason = rawReason ? A.codeLabel("taskReason", rawReason) : "";
+      const title = reason && reason !== rawReason
+        ? t("task.v4.conclusion_failed_reason", { reason: reason }, "任务失败：{reason}")
+        : t("task.v4.conclusion_failed", "任务失败");
+      box.append(el("p", { class: "task-conclusion-title", id: "task-conclusion-title", text: title }));
+      const actions = el("div", { class: "task-conclusion-actions" });
+      const viewLogs = el("button", { type: "button", class: "btn btn-primary btn-sm", id: "task-view-logs", text: t("task.v4.attempt_logs") });
+      viewLogs.addEventListener("click", () => jumpToLogs(failedAttemptNumber()));
+      actions.append(viewLogs);
+      box.append(actions);
+      return box;
+    }
     // value 可以是节点：时间字段传 <time datetime title>，只有节点才能带悬停信息
     function field(label, value, fieldName) {
       const dd = el("dd", { class: "mono b2-wrap" });
@@ -680,16 +752,8 @@
     function pendingDiagnosis() {
       const box = el("div", { class: "grid gap-4", id: "task-pending-diagnosis" });
       const reason = el("p", { class: "card-sub" });
-      const capabilityHref = "capability.html?namespace=" + encodeURIComponent(task.namespace) +
-        "&name=" + encodeURIComponent(task.capability.name);
       const waiting = task.waitingReason || "";
-      const next = waiting === "retry_backoff"
-        ? { href: "#task-logs", text: t("task.v4.pending_next_logs", "查看上一次执行日志") }
-        : (waiting === "waiting_for_slot" || waiting === "no_eligible_node")
-          ? { href: "nodes.html", text: t("task.v4.pending_next_nodes", "查看在线节点") }
-          : (waiting === "waiting_for_predecessor" && task.traceUID)
-            ? { href: "trace.html?namespace=" + encodeURIComponent(task.namespace) + "&traceUID=" + encodeURIComponent(task.traceUID), text: t("events.v4.trace", "查看链路") }
-            : { href: capabilityHref, text: t("task.v4.pending_next", "到能力详情查看并部署") };
+      const next = waitingReasonNext(waiting);
       const link = el("a", { class: "btn btn-ghost btn-sm", href: next.href, text: next.text });
       const delayed = !!waiting || task.attempt > 0;
       box.append(
@@ -845,7 +909,12 @@
         cancelBadge.setAttribute("title", t("task.v4.cancelling_hint"));
         badges.push(cancelBadge);
       }
-      body.append(...badges,
+      const conclusion = task.phase === "failed"
+        ? failureConclusion()
+        : task.phase === "pending"
+          ? pendingDiagnosis()
+          : null;
+      body.append(...badges, ...(conclusion ? [conclusion] : []),
         el("dl", { class: "grid b2-facts gap-4" }, ...filled.map(x => field(x.label, x.value, x.key))));
       if (unset.length) {
         const row = el("p", { class: "msg-unset" }, el("b", { text: t("task.unset", "未设置") + " " }));
@@ -856,7 +925,6 @@
         body.append(row);
       }
       body.append(devFold(devEntries));
-      if (task.phase === "pending") body.append(pendingDiagnosis());
       const actions = el("div", { class: "flex flex-wrap gap-2" });
       if (terminal.has(task.phase)) {
         const rerun = el("button", { id: "task-rerun", class: "btn", type: "button", text: t("task.v4.rerun") });
@@ -916,14 +984,7 @@
           el("span", { class: "attempt-slot", text: t("task.v4.slot_label") + " " + (fact.slot == null ? "—" : fact.slot) }),
           el("span", { class: "attempt-duration", text: attemptDuration(fact) }));
         const logsButton = el("button", { class: "btn btn-ghost btn-sm", type: "button", text: t("task.v4.attempt_logs") });
-        logsButton.addEventListener("click", () => {
-          stopFollow();
-          followStopped = true;
-          selectLogsAttempt(fact.attempt);
-          syncFollowAvailability();
-          flashLogs();
-          loadLogs(fact.attempt);
-        });
+        logsButton.addEventListener("click", () => jumpToLogs(fact.attempt));
         const actions = el("div", { class: "attempt-actions" },
           el("span", { class: "badge " + (PHASE_BADGE[fact.phase] || "badge-neutral"), text: t("task.v4.phase." + fact.phase) }),
           logsButton);

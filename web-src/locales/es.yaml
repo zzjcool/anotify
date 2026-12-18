@@ -419,6 +419,8 @@ task:
     current: Actual
   v4:
     diagnostics: "Diagnóstico de ejecución"
+    conclusion_failed: "La tarea falló"
+    conclusion_failed_reason: "La tarea falló: {reason}"
     pending_title: "En espera · aún sin despachar"
     pending_checking: "Comprobando el motivo…"
     pending_reason_label: "Motivo: "
@@ -428,6 +430,7 @@ task:
     pending_waiting_title: "Pendiente · en espera"
     pending_next_nodes: "Ver nodos en línea"
     pending_next_logs: "Ver los registros del intento anterior"
+    pending_next_config: "Abrir el espacio de nombres para aplicar la configuración"
     pending_waiting_hint: "Se despachará automáticamente cuando se cumpla la condición; no hace falta reintentar a mano."
     waiting_reason_label: "Motivo de espera"
     next_attempt_label: "Próximo intento"
