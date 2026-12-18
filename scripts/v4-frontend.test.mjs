@@ -11761,6 +11761,55 @@ test('R1 A2d capability detail observed: taskId/24h 计数/emits(ok)/pruned/50 �
   );
 });
 
+test('#1302 capability detail: observed taskId links to task page and recent tasks filter by capability', async () => {
+  const run = await b2Page('capability', '?namespace=default&name=run-tests');
+  const observed = b2Find(run.get('cap-body'), n => n.getAttribute && n.getAttribute('data-sec') === 'observed')[0];
+  assert.ok(observed, 'observed section must render');
+  const observedLink = b2Find(observed, n => n.tagName === 'A' && n.getAttribute('href') === 'task.html?namespace=default&id=tsk_mock_5')[0];
+  assert.ok(observedLink, 'observed taskId must link to task detail with namespace');
+  const taskCall = run.calls.find(c => /\/v1\/namespaces\/default\/tasks\?/.test(String(c.url)));
+  assert.ok(taskCall, 'recent tasks must load from /tasks');
+  const parsed = new URL(taskCall.url, 'http://fixture');
+  assert.equal(parsed.searchParams.get('capability'), 'run-tests');
+  assert.equal(parsed.searchParams.get('limit'), '10');
+  const recent = b2Find(observed, n => n.getAttribute && n.getAttribute('data-sec') === 'recent-tasks')[0];
+  assert.ok(recent, 'recent tasks entry must render');
+  assert.match(b2Text(recent), /最近任务（最多 10 条）/);
+  assert.deepEqual(
+    b2Find(recent, n => n.tagName === 'A').map(a => a.getAttribute('href')).sort(),
+    ['task.html?namespace=default&id=tsk_mock_4', 'task.html?namespace=default&id=tsk_mock_5'],
+  );
+  const failedRow = b2Find(recent, n => n.getAttribute && n.getAttribute('data-task') === 'tsk_mock_4')[0];
+  assert.ok(failedRow, 'failed task row must appear in recent tasks');
+  assert.equal(failedRow.getAttribute('data-phase'), 'failed');
+});
+
+test('#1302 capability detail: recent tasks failure clears on retry', async () => {
+  let attempts = 0;
+  const run = await b2Page('capability', '?namespace=default&name=fixer', (r) => {
+    const orig = r.A.api;
+    r.A.api = async (url, opts) => {
+      if (String(url).includes('/tasks?')) {
+        attempts += 1;
+        if (attempts === 1) throw new Error('tasks offline');
+      }
+      return orig(url, opts);
+    };
+  });
+  const observed = b2Find(run.get('cap-body'), n => n.getAttribute && n.getAttribute('data-sec') === 'observed')[0];
+  const recent = b2Find(observed, n => n.getAttribute && n.getAttribute('data-sec') === 'recent-tasks')[0];
+  assert.match(b2Text(recent), /最近任务加载失败/);
+  assert.equal(b2Find(recent, n => n.tagName === 'A').length, 0, 'failed load must not render stale rows');
+  const retry = b2Find(recent, n => n.tagName === 'BUTTON')[0];
+  assert.ok(retry, 'failure state must offer retry');
+  await retry.fire('click');
+  await run.settle();
+  assert.equal(attempts, 2);
+  assert.match(b2Text(recent), /最近任务（最多 10 条）/);
+  assert.ok(b2Find(recent, n => n.tagName === 'A').some(a => a.getAttribute('href') === 'task.html?namespace=default&id=tsk_mock_1'));
+  assert.equal(b2Text(recent).includes('最近任务加载失败'), false);
+});
+
 test('#1294 capability detail: 在线节点更新汇总、逐节点状态与按 nodes 的更新落后节点动作', async () => {
   const zh = () => Object.fromEntries(
     [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
