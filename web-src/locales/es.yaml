@@ -1266,6 +1266,8 @@ events:
     received: "Recibido"
     dispatched: "Tareas enviadas"
     outcome_dispatched: '{n} enviadas'
+    outcome_failed: '{n} fallidas'
+    outcome_failed_hint: 'Ver las tareas fallidas de este rastro'
     outcome_pruned: 'Podado'
     status_unsupported_title: "Esta página no está filtrada por fallo"
     status_unsupported: "El flujo de eventos lista eventos, no estados de tarea, así que el parámetro status de este enlace no se aplica; las tareas fallidas se marcan en rojo dentro de cada traza."

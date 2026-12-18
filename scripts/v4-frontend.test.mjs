@@ -8,7 +8,7 @@
 //
 // 跑法：`node --test scripts/v4-frontend.test.mjs`
 
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
@@ -5018,20 +5018,21 @@ test("F2b2 events controller: actual filter/page/refresh/scope clicks reset opaq
     sandbox.history = { replaceState: (_state, _title, url) => { urls.push(String(url)); } };
     sandbox.sessionStorage = { getItem: () => null, setItem() {}, removeItem() {} };
   });
+  const eventCalls = () => run.calls.filter(c => String(c.url).includes('/console/events'));
   run.get('ev-limit').value = '2';
   await run.get('ev-filters').fire('submit'); await run.settle();
   assert.match(urls.at(-1), /limit=2/, '#585：每页数量写进 URL');
   assert.equal(run.get('ev-list').children.length, 2);
   await run.get('ev-more').fire('click'); await run.settle();
   assert.equal(run.get('ev-list').children.length, 4);
-  assert.match(run.calls.at(-1).url, /continue=/);
+  assert.match(eventCalls().at(-1).url, /continue=/);
   await run.get('ev-refresh').fire('click'); await run.settle();
   assert.equal(run.get('ev-list').children.length, 4);
   assert.equal(new Set(run.get('ev-list').children.map(n => n.getAttribute('data-uid'))).size, 4);
   run.get('ev-source').value = 'deploy-hook';
   run.get('ev-trace').value = 'trace_mock_t1';
   await run.get('ev-filters').fire('submit'); await run.settle();
-  const filtered = run.calls.at(-1).url;
+  const filtered = eventCalls().at(-1).url;
   assert.match(filtered, /source=deploy-hook/);
   assert.match(filtered, /traceId=trace_mock_t1/);
   assert.equal(filtered.includes('continue='), false);
@@ -5055,8 +5056,8 @@ test("F2b2 events controller: actual filter/page/refresh/scope clicks reset opaq
   const clear = b2Find(run.get('ev-list'), n => n.tagName === 'BUTTON' && /清除筛选|paging\.clear_filters/.test(n.textContent));
   assert.equal(clear.length, 1, '筛出 0 条必须给「清除筛选」按钮（#585）');
   await clear[0].fire('click'); await run.settle();
-  assert.equal(run.calls.at(-1).url.includes('source='), false, '清除筛选后请求不再带 source');
-  assert.equal(run.calls.at(-1).url.includes('traceId='), false, '清除筛选后请求不再带 traceId');
+  assert.equal(eventCalls().at(-1).url.includes('source='), false, '清除筛选后请求不再带 source');
+  assert.equal(eventCalls().at(-1).url.includes('traceId='), false, '清除筛选后请求不再带 traceId');
   assert.equal(urls.at(-1).includes('source='), false, '清除筛选同时退出 URL');
 });
 
@@ -5087,6 +5088,219 @@ test("F2b2 events controller: 刷新用同 uid 的新事实替换已列出的行
     before + 1,
     '刷新必须把同 uid 的行换成服务端最新事实（老实现 rows.set(uid, event)）',
   );
+});
+
+test("events failure marker: 投递行标出该 trace 的失败任务数并链到可用的失败任务列表", async () => {
+  const run = await b2Page('events', '?namespace=default');
+  const rows = b2Find(run.get('ev-list'), n => n.tagName === 'ARTICLE' && n.getAttribute('data-uid'));
+  assert.ok(rows.length > 0, '事件流必须先渲染出行');
+  const failedTask = run.Mock.state.tasks.find(t => t.ns === 'default' && t.traceUID === 'trace_mock_t1' && t.phase === 'failed');
+  assert.ok(failedTask, '种子 trace_mock_t1 必须有 failed 任务');
+  const row = rows.find(n => n.getAttribute('data-uid') === 'evt_mock_uid_evt_mock_1');
+  assert.ok(row, 'trace_mock_t1 的投递行要在首屏');
+  const link = b2Find(row, n => n.tagName === 'A' && n.getAttribute('data-ev-failed') != null)[0];
+  assert.ok(link, '失败任务必须标在行上');
+  assert.equal(link.getAttribute('data-ev-failed'), '1');
+  const href = link.getAttribute('href');
+  assert.equal(href, 'orphans.html?view=failed&namespace=default&traceId=trace_mock_t1');
+  const target = href.split('?')[0];
+  assert.ok(existsSync(path.join(ROOT, 'web-src/pages', target)), '失败标记的落点页必须真实存在：' + target);
+  const targetRun = await b2Page('orphans', '?' + href.split('?')[1]);
+  const targetRows = b2Find(targetRun.get('orp-list'), n => String(n.className || '').includes('orp-id'));
+  assert.deepEqual(targetRows.map(n => n.textContent), ['tsk_mock_4'], '落点页按 namespace + traceId 列出该链路的失败任务');
+  assert.equal(b2Text(link).trim(), '含失败 1');
+  const noFailed = rows.find(n => n.getAttribute('data-uid') === 'evt_mock_uid_evt_mock_4');
+  assert.ok(noFailed, '无 trace 的事件行也在列表里');
+  assert.equal(
+    b2Find(noFailed, n => n.tagName === 'A' && n.getAttribute('data-ev-failed') != null).length,
+    0,
+    '没有失败任务的 trace 不得显示失败标记',
+  );
+  const taskCalls = run.calls.filter(c => /\/tasks\?/.test(c.url));
+  assert.equal(taskCalls.length, 1, '首屏每个命名空间只拉一次失败任务列表');
+  assert.match(taskCalls[0].url, /^\/v1\/namespaces\/default\/tasks\?status=failed&limit=500$/);
+});
+
+test("events failure marker: 刷新重取失败事实并更新计数，不沿用旧快照", async () => {
+  const run = await b2Page('events', '?namespace=default');
+  const rowOf = uid => b2Find(run.get('ev-list'), n => n.getAttribute && n.getAttribute('data-uid') === uid)[0];
+  const failedOf = row => b2Find(row, n => n.tagName === 'A' && n.getAttribute('data-ev-failed') != null)[0];
+  assert.equal(failedOf(rowOf('evt_mock_uid_evt_mock_1')).getAttribute('data-ev-failed'), '1');
+  const sample = run.Mock.state.tasks.find(t => t.phase === 'failed');
+  run.Mock.state.tasks.push({ ...sample, name: 'tsk_mock_failed_probe', traceUID: 'trace_mock_t1' });
+  await run.get('ev-refresh').fire('click');
+  await run.settle();
+  assert.equal(failedOf(rowOf('evt_mock_uid_evt_mock_1')).getAttribute('data-ev-failed'), '2');
+});
+
+test("events failure marker: 全部命名空间下按事件自己的 ns 取失败数并链到该 ns 任务列表", async () => {
+  const run = await b2Page('events', '?namespace=*', ({ Mock }) => {
+    const sample = Mock.state.tasks.find(t => t.phase === 'failed');
+    Mock.state.tasks.push({ ...sample, ns: 'prod', name: 'tsk_mock_prod_failed', traceUID: 'trace_mock_t2' });
+  });
+  const rows = b2Find(run.get('ev-list'), n => n.tagName === 'ARTICLE' && n.getAttribute('data-uid'));
+  const prodRow = rows.find(n => n.getAttribute('data-uid') === 'evt_mock_uid_evt_mock_5');
+  assert.ok(prodRow, 'prod 事件要在全部命名空间视图里');
+  const link = b2Find(prodRow, n => n.tagName === 'A' && n.getAttribute('data-ev-failed') != null)[0];
+  assert.ok(link);
+  assert.equal(link.getAttribute('data-ev-failed'), '1');
+  const href = link.getAttribute('href');
+  assert.equal(href, 'orphans.html?view=failed&namespace=prod&traceId=trace_mock_t2');
+  assert.ok(existsSync(path.join(ROOT, 'web-src/pages', href.split('?')[0])), '失败标记落点必须是仓库里存在的页面');
+  const targetRun = await b2Page('orphans', '?' + href.split('?')[1], ({ Mock }) => {
+    const sample = Mock.state.tasks.find(t => t.phase === 'failed');
+    Mock.state.tasks.push({ ...sample, ns: 'prod', name: 'tsk_mock_prod_failed', traceUID: 'trace_mock_t2' });
+  });
+  const targetRows = b2Find(targetRun.get('orp-list'), n => String(n.className || '').includes('orp-id'));
+  assert.deepEqual(targetRows.map(n => n.textContent), ['tsk_mock_prod_failed'], '落点页按事件自己的 ns 列出失败任务');
+  const taskCalls = run.calls.filter(c => /\/tasks\?/.test(c.url));
+  assert.equal(taskCalls.some(c => /\/v1\/namespaces\/\*\/tasks/.test(c.url)), false, '不得拿 * 当命名空间');
+  assert.ok(taskCalls.some(c => /\/v1\/namespaces\/prod\/tasks\?status=failed&limit=500$/.test(c.url)));
+});
+
+test("events failure marker: 失败任务读取失败不拖垮事件流且不留 busy", async () => {
+  const run = await b2Page('events', '?namespace=default', ({ sandbox }) => {
+    const inner = sandbox.fetch;
+    sandbox.fetch = async (url, init) => {
+      if (String(url).includes('/tasks?')) {
+        return jsonResponse({ apiVersion: 'anotify/v1', kind: 'Status', status: 'Failure', code: 500, reason: 'internal', message: 'boom' }, 500);
+      }
+      return inner(url, init);
+    };
+  });
+  const rows = b2Find(run.get('ev-list'), n => n.tagName === 'ARTICLE' && n.getAttribute('data-uid'));
+  assert.ok(rows.length > 0, '任务接口挂掉时事件行仍要渲染');
+  assert.equal(
+    b2Find(run.get('ev-list'), n => n.getAttribute && n.getAttribute('data-ev-failed') != null).length,
+    0,
+    '取不到失败数就不显示标记',
+  );
+  assert.equal(run.get('ev-list').getAttribute('aria-busy'), null, 'busy 必须被收尾');
+  assert.equal(run.get('ev-refresh').disabled, false);
+});
+
+test("events failure marker: 慢失败任务请求不阻塞事件流，返回后补上标记", async () => {
+  let releaseTasks = null;
+  const run = await b2Page('events', '?namespace=default', ({ sandbox }) => {
+    const inner = sandbox.fetch;
+    sandbox.fetch = (url, init) => {
+      if (String(url).includes('/tasks?')) {
+        const response = inner(url, init);
+        return new Promise(resolve => { releaseTasks = () => resolve(response); });
+      }
+      return inner(url, init);
+    };
+  });
+  const rows = b2Find(run.get('ev-list'), n => n.tagName === 'ARTICLE' && n.getAttribute('data-uid'));
+  assert.ok(rows.length > 0, '失败任务接口还没返回时事件行已经渲染');
+  assert.equal(run.get('ev-list').getAttribute('aria-busy'), null, '慢失败查询不得把事件列表留在 busy');
+  assert.equal(run.get('ev-refresh').disabled, false, '慢失败查询不得禁用刷新');
+  assert.equal(
+    b2Find(run.get('ev-list'), n => n.getAttribute && n.getAttribute('data-ev-failed') != null).length,
+    0,
+    '失败数返回前先不显示标记',
+  );
+  assert.ok(releaseTasks, '事件页必须已经发起失败任务查询');
+  releaseTasks();
+  await run.settle();
+  const row = b2Find(run.get('ev-list'), n => n.getAttribute && n.getAttribute('data-uid') === 'evt_mock_uid_evt_mock_1')[0];
+  const link = b2Find(row, n => n.tagName === 'A' && n.getAttribute('data-ev-failed') != null)[0];
+  assert.ok(link, '失败查询返回后要补上标记');
+  assert.equal(link.getAttribute('data-ev-failed'), '1');
+});
+
+test("events failure marker: 失败任务命中 500 上限时按 traceId 精确补查", async () => {
+  const run = await b2Page('events', '?namespace=default', ({ Mock }) => {
+    const sample = Mock.state.tasks.find(t => t.phase === 'failed');
+    const newest = new Date(Date.now() + 60000).toISOString();
+    for (let i = 0; i < 500; i++) {
+      Mock.state.tasks.push({ ...sample, name: 'tsk_mock_bulk_' + i, traceUID: 'trace_bulk_' + i, createdAt: newest });
+    }
+  });
+  const row = b2Find(run.get('ev-list'), n => n.getAttribute && n.getAttribute('data-uid') === 'evt_mock_uid_evt_mock_1')[0];
+  const link = b2Find(row, n => n.tagName === 'A' && n.getAttribute('data-ev-failed') != null)[0];
+  assert.ok(link, '快照不完整时缺失 trace 要精确补查并补上标记');
+  assert.equal(link.getAttribute('data-ev-failed'), '1');
+  const calls = run.calls.map(c => String(c.url));
+  assert.ok(calls.some(u => /\/v1\/namespaces\/default\/tasks\?status=failed&limit=500$/.test(u)), '先拉满 500 条失败快照');
+  assert.equal(
+    calls.filter(u => /\/v1\/namespaces\/default\/tasks\?status=failed&traceId=trace_mock_t1&limit=500$/.test(u)).length,
+    1,
+    '同一 trace 的精确补查去重，只发一次',
+  );
+});
+
+test("events failure marker: 精确补查失败后允许下一轮重试", async () => {
+  let attempts = 0;
+  const run = await b2Page('events', '?namespace=default&limit=2', ({ Mock, sandbox }) => {
+    const sample = Mock.state.tasks.find(t => t.phase === 'failed');
+    const newest = new Date(Date.now() + 60000).toISOString();
+    for (let i = 0; i < 500; i++) {
+      Mock.state.tasks.push({ ...sample, name: 'tsk_mock_bulk_' + i, traceUID: 'trace_bulk_' + i, createdAt: newest });
+    }
+    const inner = sandbox.fetch;
+    sandbox.fetch = (url, init) => {
+      if (String(url).includes('/tasks?') && String(url).includes('traceId=trace_mock_t1')) {
+        attempts += 1;
+        if (attempts === 1) {
+          return Promise.resolve(jsonResponse({ apiVersion: 'anotify/v1', kind: 'Status', status: 'Failure', code: 500, reason: 'internal', message: 'boom' }, 500));
+        }
+      }
+      return inner(url, init);
+    };
+  });
+  const failedOf = () => {
+    const row = b2Find(run.get('ev-list'), n => n.getAttribute && n.getAttribute('data-uid') === 'evt_mock_uid_evt_mock_1')[0];
+    return row ? b2Find(row, n => n.tagName === 'A' && n.getAttribute('data-ev-failed') != null)[0] : null;
+  };
+  assert.equal(attempts, 1, '首屏必须尝试精确补查');
+  assert.equal(failedOf(), null, '瞬时失败不伪造失败数');
+  await run.get('ev-more').fire('click');
+  await run.settle();
+  assert.equal(attempts, 2, '下一轮加载必须重试同一条 trace 的精确补查');
+  const link = failedOf();
+  assert.ok(link);
+  assert.equal(link.getAttribute('data-ev-failed'), '1');
+});
+
+test("events failure marker: 刷新后旧一代失败任务响应被丢弃", async () => {
+  let releaseFirst = null;
+  let first = true;
+  const run = await b2Page('events', '?namespace=default', ({ sandbox }) => {
+    const inner = sandbox.fetch;
+    sandbox.fetch = (url, init) => {
+      if (String(url).includes('/tasks?') && first) {
+        first = false;
+        const response = inner(url, init);
+        return new Promise(resolve => { releaseFirst = () => resolve(response); });
+      }
+      return inner(url, init);
+    };
+  });
+  assert.ok(releaseFirst, '首屏失败任务请求已发出并挂起');
+  const sample = run.Mock.state.tasks.find(t => t.phase === 'failed');
+  run.Mock.state.tasks.push({ ...sample, name: 'tsk_mock_failed_after_refresh', traceUID: 'trace_mock_t1' });
+  await run.get('ev-refresh').fire('click');
+  await run.settle();
+  const failedOf = () => {
+    const row = b2Find(run.get('ev-list'), n => n.getAttribute && n.getAttribute('data-uid') === 'evt_mock_uid_evt_mock_1')[0];
+    return b2Find(row, n => n.tagName === 'A' && n.getAttribute('data-ev-failed') != null)[0];
+  };
+  assert.equal(failedOf().getAttribute('data-ev-failed'), '2', '刷新后的新一代响应生效');
+  releaseFirst();
+  await run.settle();
+  assert.equal(failedOf().getAttribute('data-ev-failed'), '2', '旧一代延迟响应必须丢弃');
+});
+
+test("events failure marker: 翻页沿用同 ns 的失败任务快照，不重复请求", async () => {
+  const run = await b2Page('events', '?namespace=default');
+  const taskCalls = () => run.calls.filter(c => /\/tasks\?/.test(c.url)).length;
+  assert.equal(taskCalls(), 1);
+  run.get('ev-limit').value = '2';
+  await run.get('ev-filters').fire('submit'); await run.settle();
+  assert.equal(taskCalls(), 2, '改筛选重新取事实');
+  await run.get('ev-more').fire('click'); await run.settle();
+  assert.equal(taskCalls(), 2, '加载更多同 ns 不重拉失败快照');
 });
 
 test("F2b2 events controller: 带筛选深链进场时首屏就画「N 个生效」药丸（#385）", async () => {
