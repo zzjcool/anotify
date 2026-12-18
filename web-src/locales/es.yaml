@@ -2809,7 +2809,7 @@ res:
     offline_since: 'Sin conexión · visto por última vez {ago}'
     online: 'En línea'
     offline: 'Sin conexión'
-    applying_config: 'En línea · aplicando configuración…'
+    applying_config: 'Aplicando'
     draining_online: 'En línea · vaciando (manual)'
     draining: 'Vaciando (manual)'
     pending_apply: 'Hay configuración nueva sin aplicar'
@@ -2907,6 +2907,7 @@ shell:
 
 dev:
   summary: 'Información para desarrolladores'
+  revisions_hint: 'El token de escritura protege las ediciones concurrentes; la versión de configuración es la actual del hub; la versión vigente es la última que informó el nodo; la versión de los valores por defecto del namespace avanza por separado.'
   instance: 'Ranura {n}'
   copy: 'Copiar'
   raw: 'Ver JSON original'
@@ -3077,9 +3078,9 @@ namespace:
     node_offline: "Sin conexión"
     node_draining: "Drenando"
     node_online_draining: "En línea (drenando)"
-    node_status_applied: "configuración aplicada"
-    node_status_applying: "aplicando configuración…"
-    node_status_pending: "aún no está en vigor"
+    node_status_applied: "Aplicada"
+    node_status_applying: "Aplicando"
+    node_status_pending: "Aún no aplicada"
     revisions: "Revisión de configuración {config} · en vigor {effect}"
     revisions_pending: "Revisión de configuración {config} · aún no está en vigor"
     advanced: "Avanzado: editar como documento"

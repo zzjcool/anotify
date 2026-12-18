@@ -2810,7 +2810,7 @@ res:
     offline_since: '离线 · 最后在线 {ago}'
     online: '在线'
     offline: '离线'
-    applying_config: '在线 · 配置生效中…'
+    applying_config: '生效中'
     draining_online: '在线 · 排空中（人工置）'
     draining: '排空中（人工置）'
     pending_apply: '有新配置待应用'
@@ -2908,6 +2908,7 @@ shell:
 
 dev:
   summary: '开发者信息'
+  revisions_hint: '写入令牌用于并发校验；配置版本是中枢当前版本；已生效版本是节点最近回报的版本；命名空间默认值版本单独递增。'
   instance: '槽位 {n}'
   copy: '复制'
   raw: '查看原始 JSON'
@@ -3078,8 +3079,8 @@ namespace:
     node_offline: "离线"
     node_draining: "排空"
     node_online_draining: "在线（排空）"
-    node_status_applied: "配置已生效"
-    node_status_applying: "配置生效中…"
+    node_status_applied: "已生效"
+    node_status_applying: "生效中"
     node_status_pending: "尚未生效"
     revisions: "配置版本 {config} · 已生效 {effect}"
     revisions_pending: "配置版本 {config} · 尚未生效"
