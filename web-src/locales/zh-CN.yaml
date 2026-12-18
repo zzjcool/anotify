@@ -12,6 +12,7 @@ common:
   server_error: '服务端错误 HTTP {code}'
   request_rejected: '请求被拒绝 HTTP {code}'
   request_failed: '请求失败'
+  invalid_json: '不是合法 JSON：{msg}'
   truncated: 仅显示前 {n} 条，完整数量更大
   aux_failed: '未取到（{reason}）'
   save_failed_fields: '保存失败：{n} 处需要修改'
@@ -32,6 +33,7 @@ common:
       server: 服务端出错
       offline: 连不上服务端
       failed: 请求失败
+      local: 输入有误
     hint:
       unauthorized: 会话已失效。重新登录后会回到这一页。
       forbidden: 这是权限，不是故障。命名空间内的资源找命名空间所有者，本站级设置找管理员。
@@ -44,6 +46,7 @@ common:
       server: 不是你操作的问题。等几秒再重试；一直失败就把详情发给管理员。
       offline: 检查网络，或服务端进程是否在运行，然后重试。
       failed: 稍后再试；一直失败就把详情发给管理员。
+      local: 请检查填写的内容后再试。
     go_login: 去登录
     back_to_list: 返回列表
     reload: 重新加载
@@ -114,8 +117,8 @@ common:
     logout: 退出登录
     menu: 菜单
     notification: 通知
-    notification_count: '通知：{n} 条新异常'
-    notification_quiet: '通知：没有新的失败任务'
+    notification_count: '通知：{n} 条新阻塞任务'
+    notification_quiet: '通知：没有新的阻塞任务'
     notification_unavailable: 通知暂时取不到
     admin_section: 管理
     admin: 管理后台
@@ -231,7 +234,7 @@ index:
     running: 进行中
     running_sub: "排队中 + 执行中 · 本命名空间"
     running_sub_all: "全部命名空间的排队中 + 执行中"
-    failed: 异常任务
+    failed: 阻塞任务
     failed_sub: "执行失败 · 本命名空间"
     failed_sub_all: "全部命名空间的执行失败"
     failed_none: 没有失败任务
@@ -271,20 +274,23 @@ index:
       title: "接入一个 Agent（登录授权）"
       desc: "在本机跑一条命令完成登录授权，它写下的凭证就是后面上报事件用的。"
       state: "第 1 步 · 命令在下方「更多接入方式」里"
-    source:
-      title: "建一个源"
-      desc: "事件的入口：定时、Webhook 或手动触发。"
     capability:
       title: "建一个能力"
       desc: "事件到达后要跑什么（脚本与参数）。"
     node:
-      title: "登记一个节点"
-      desc: "真正执行能力的地方，登记后拿令牌安装。"
+      title: "登记并上线一个节点"
+      desc: "真正执行能力的地方；登记后按令牌安装，节点在线才算完成。"
+    deploy:
+      title: "部署能力到节点"
+      desc: "在能力页把当前版本部署到在线节点；未部署时新任务会一直等待。"
+    source:
+      title: "建一个源"
+      desc: "事件的入口：定时、Webhook 或手动触发，指向已部署的能力。"
     state_done: "已完成"
     state_current: "现在做这一步"
     state_todo: "等待上一步"
     state_unknown: "暂时取不到，无法判断"
-    all_done: "三步都齐了 —— 去源页面点「立即运行」，就会写出第一条事件。"
+    all_done: "五步都齐了 —— 去源页面点「立即运行」写出第一条事件；事件会先写入，任务在能力部署到在线节点后才执行。"
     all_done_link: "去源页面 →"
   quickstart:
     cta: 接入新 Agent
@@ -302,9 +308,13 @@ index:
 
       1. 运行 curl -fsSL {base}/agent-login.sh | ANOTIFY_BASE_URL={base} sh，按提示在浏览器批准授权，凭证会写到本机
 
-      2. 在 sources.html 新建一个手动源，名字用 agent
+      2. 在 capabilities.html 新建一个能力（脚本与参数）
 
-      3. 按 docs.html#agent 里的示例，在 Agent 结束时上报一条事件
+      3. 在 nodes.html 登记一个节点并按令牌安装，等节点在线
+
+      4. 在能力详情页把当前版本部署到在线节点
+
+      5. 在 sources.html 新建一个手动源，名字用 agent 并指向已部署的能力；再按 docs.html#agent 的示例，在 Agent 结束时上报一条事件
 
       '
   flow:
@@ -341,12 +351,14 @@ scope:
   new_ns_create: "创建"
   new_ns_taken: "已经有叫 {name} 的命名空间了。"
   new_ns_created: "已创建命名空间 {name}"
-  deployment_wide: "全部署通用"
-  deployment_wide_hint: "这一页的内容不随命名空间切换变化"
+  deployment_wide: "全局"
+  deployment_wide_hint: "此页不随命名空间切换变化"
   all_namespaces: "全部命名空间"
   all_sub: "所有命名空间汇总"
-  deployment_scope: "全部署"
-  no_namespace_here: "这一页不分命名空间"
+  deployment_scope: "全局"
+  no_namespace_here: "此页不随命名空间切换变化"
+  deep_link_notice: "本页已切到命名空间 {ns}（全站默认范围未改变）"
+  back_all: "回到全部"
   healed: "你之前所在的命名空间已被删除，已切换到 {ns}"
   shared_note: "这个部署里的命名空间由所有成员共用"
   sync_deferred: "另一个标签页切换了命名空间：此页有未保存的修改，保存或放弃后再刷新即可同步"
@@ -390,7 +402,7 @@ task:
   task_title: 任务详情
   chain_title: 链路
   back_events: '返回事件流'
-  back_orphans: '返回卡住的任务'
+  back_orphans: '返回阻塞任务'
   missing_id_hint: 深链需要带上任务 id，例如 task.html?id=tsk_xxx。
   not_found_hint: 任务不存在——可能已被清理，或不属于当前命名空间。
   node:
@@ -502,7 +514,7 @@ task:
     logs_tail_label: "最后 N 行（0–5000）"
     logs_since_label: "最近 N 秒（空=全部）"
     logs_reload: "重新读取日志"
-    emissions: "emit 事实（含被拒绝的调用）"
+    emissions: "产出事实（含被拒绝的调用）"
     missing: "URL 缺少任务 id。"
     not_found: "任务不存在、已清理或不属于此命名空间。"
     artifact_download: "下载托管产物"
@@ -838,7 +850,7 @@ docs:
     auth: 认证方式
     stream: WebSocket 接收
     events: POST /v1/namespaces/{namespace}/events
-    node: 节点协议
+    node: "anode：本机执行与配置"
     playbooks: 编写预案
     endpoints: 全部端点
     design: "行为与边界"
@@ -906,7 +918,7 @@ docs:
     note: 事件入库即返回 200。即使派发失败也是 200——事件不会因为下游出错而丢失，你可以稍后重放。
     curl:
       title: curl 示例
-      prereq: '示例里的源 <code class="doc-code">agent</code> 必须先建好（见「接入 Agent」第 1 步），否则照抄会得到 404 source not found。'
+      prereq: '示例里的源 <code class="doc-code">agent</code> 必须先建好（见「接入 Agent」第 5 步），否则照抄会得到 404 source not found。'
   node:
     intro: '节点是跑代码的地方。它主动连中枢、声明自己能跑哪些能力，然后接收 assign 帧干活。'
     connect:
@@ -922,13 +934,22 @@ docs:
   your_domain: hub.example.com
   agent:
     title: 接入 Agent
-    intro: Anotify 的核心场景：<b class="doc-em">Agent 完成任务后，这条完成事件进入事件流</b>，并沿源的下游表派发给能力。接入只需两步——先建源和上报 Key，然后在任务结束时发一个 POST 请求。
+    intro: 'Anotify 的核心场景：<b class="doc-em">Agent 完成任务后，这条完成事件进入事件流</b>，并沿源的下游表派发给能力。完整路径共五步——接入 Agent 授权、建能力、登记并上线节点、部署能力到节点、建源并上报；任务只有在能力部署到在线节点后才会执行。'
     step1:
-      title: 创建源与上报 Key
-      desc: 到 <a href="sources.html" class="doc-link">源</a> 页新建一个手动源（示例用 <code class="doc-code">agent</code>）；再到 <a href="keys.html" class="doc-link">API Keys</a> 页新建一个 <code class="doc-code">notify:send</code> 权限的 Key，立即保存。
+      title: 接入 Agent（登录授权）
+      desc: 到本机运行下面的登录命令并在浏览器批准授权；凭证会写到 <code class="doc-code">~/.config/anotify/credentials.json</code>，后续上报事件与代建 Key 都用它。
     step2:
-      title: 任务结束时上报
-      desc: 在 Agent 结束事件（如 pi 的 <code class="doc-code">agent_settled</code>）或脚本末尾，携带 Key 发 <code class="doc-code">POST /v1/namespaces/{namespace}/events</code>（namespace 换成你的命名空间）。
+      title: 建一个能力
+      desc: 到 <a href="capabilities.html" class="doc-link">能力</a> 页新建一个能力，填好要跑的脚本与参数。
+    step3:
+      title: 登记并上线节点
+      desc: 到 <a href="nodes.html" class="doc-link">节点</a> 页登记一个节点，按提示用令牌安装，等节点状态变为在线。
+    step4:
+      title: 部署能力到节点
+      desc: 打开能力详情页，把当前版本部署到在线的节点；未部署时新任务会一直等待。
+    step5:
+      title: 建源并上报事件
+      desc: 到 <a href="sources.html" class="doc-link">源</a> 页新建一个手动源（示例用 <code class="doc-code">agent</code>）并指向刚部署的能力；再到 <a href="keys.html" class="doc-link">API Keys</a> 页新建一个 <code class="doc-code">notify:send</code> 权限的 Key，立即保存。在 Agent 结束事件（如 pi 的 <code class="doc-code">agent_settled</code>）或脚本末尾，携带 Key 发 <code class="doc-code">POST /v1/namespaces/{namespace}/events</code>（namespace 换成你的命名空间）。
     login:
       title: 也可以用脚本代建 Key
       note: '在本机运行下面的命令并在浏览器里批准，凭证会写到 <code class="doc-code">~/.config/anotify/credentials.json</code>。<code class="doc-code">ANOTIFY_BASE_URL</code> 与命令里的域名都换成你的中枢地址（两处一致）——脚本只从它或第一个位置参数取地址，缺了就退出。'
@@ -973,6 +994,9 @@ docs:
     node_note: "先登记 Node，再签发长期身份令牌。本机申报与授权取交集；install 不自动注册。"
     resource: '命名空间资源（含保存冲突保护）'
     resource_note: '读取资源列表；创建时提交 apiVersion、kind、metadata 与定义字段。编辑只提交可写字段与版本令牌：缺令牌返回 400，过期返回 409 并保留草稿；删除用 query 里的版本令牌。'
+    config_read_only: '端点清单里的 <code class="doc-code">/config</code> 端点只提供读投影（当前生效的配置值）；节点与命名空间的配置写入统一走对应的 <code class="doc-code">/yaml</code> 端点，提交整份 YAML 文档。<code class="doc-code">GET /v1/system/config</code> 读取系统保留期，管理员写面是 <code class="doc-code">PUT /v1/system/config</code>，系统 YAML 只读。'
+    config_read_only_tag: '← 仅读投影'
+    yaml_write_tag: '← 写面（YAML）'
 
 cliauth:
   title: CLI 设备授权
@@ -1188,7 +1212,7 @@ admin:
     load_messages: 加载事件失败
     load_sessions: 加载会话失败
     network: 网络错误
-  scopeChip: '全部署'
+  scopeChip: '全局'
   usersEmptySub: '还没有用户注册'
   messagesEmptySub: '源产生的事件会逐条出现在这里'
   sessionsEmptySub: '没有活跃的登录会话'
@@ -1272,28 +1296,28 @@ caps:
   act:
     enable: '启用'
     disable: '停用'
-    test: '试跑'
+    test: '真跑一次'
     disable_title: '停用能力 {name}'
-    disable_body: '停用「{name}」后，源事件与上游 emit 都不再为它建任务（留一条 capability_disabled 剪枝事实）。已排队与进行中的任务不受影响；部署、建版本与试跑照旧可用。'
+    disable_body: '停用「{name}」后，源事件与上游能力的产出都不再为它建任务（只留一条「目标能力已停用」的剪枝记录）。已排队与进行中的任务不受影响；部署新版本、建版本与真跑一次照旧可用。'
   audit:
     title: '最近操作'
     loading: '正在读取最近操作…'
-    empty: '还没有人工操作记录：启用 / 停用 / 试跑会记在这里。'
+    empty: '还没有人工操作记录：启用 / 停用 / 真跑一次会记在这里。'
     actor_none: '非会话主体（CLI / 系统）'
     act_enable: '启用'
     act_disable: '停用'
-    act_test: '试跑'
+    act_test: '真跑一次'
     reason_label: '理由：'
     version: '版本 v{version}'
   cond:
-    Deployed: '已部署'
+    Deployed: '当前版本已部署'
     DownstreamResolved: '下游可解析'
     Implemented: '已实现'
     NodesAvailable: '节点可用'
     none: '服务端没有返回条件'
     title: '能不能跑'
     hint:
-      Deployed: '至少一台节点已持有这一版'
+      Deployed: '至少一台节点已部署当前版本（其他节点可能运行较早版本）'
       DownstreamResolved: '它派出的事件，下游能力都解析得到'
       Implemented: '脚本已上传，并写好了执行入口'
       NodesAvailable: '至少一个节点声明能跑它'
@@ -1306,7 +1330,7 @@ caps:
     body: '确认删除「{name}」？删除只删这个能力本身，不级联改引用方：其它能力或源引用它会解析不到（由 status 报缺失）。'
     conflict: '这个能力刚被别人改过（409）。已重新载入最新版本令牌 {rv}；请确认后再点一次删除，不会自动重试。'
     deleting: '删除中…'
-    locked: '被这些预案依赖，先卸载对应 release 再删'
+    locked: '被这些预案依赖，先卸载对应安装再删'
     rv: '当前版本令牌：{rv}'
     submit: '删除'
     title: '删除能力'
@@ -1319,26 +1343,38 @@ caps:
     deploy_none: '没有节点可部署（0 台）：先确认节点已授权到本命名空间并在线。'
     pushed: '已部署'
     result_title: '部署结果'
-    submit: '确认部署'
+    submit: '部署新版本'
     submitting: '部署中…'
-    title: '人工部署 {name}'
-    version: '目标版本'
+    title: '为 {name} 部署新版本'
+    version: '要部署的版本'
+    version_hint: '部署新版本 v{v}：所选节点之后的新任务会使用 v{v}；已有任务不受影响。'
+    rollback_option: 'v{v} · 回滚'
+    rollback_hint: '回滚到 v{v}：所选节点会改跑较早版本 v{v}；能力页仍以最新版本 v{current} 为基准，这些节点会继续显示「运行较早版本」。'
+    submit_rollback: '回滚到 v{v}'
     banner_title: 'v{v} 还没有部署到任何节点'
-    banner_body: '用裸名引用它的源与上游能力总是解析到最新版本：它们的新任务会一直等待，直到这个版本被部署。'
-    banner_deploy: '部署 v{v}'
+    banner_body: '用裸名引用它的源与上游能力总是解析到最新版本：它们的新任务会一直等待，直到新版本部署到节点。'
+    banner_deploy: '部署新版本 v{v}'
     pick_nodes: '选择节点…'
+    stale_body: '当前版本已部署到至少一台在线节点；落后节点仍运行较早版本。部署新版本不会影响已部署当前版本的节点。'
+    update_failed_body: '落后节点还没有部署当前版本，请重试。'
   save:
-    and_deploy: '保存并部署到 {n} 台节点'
-    only: '只保存（暂不部署）'
+    and_deploy: '保存并部署新版本到 {n} 台节点'
+    only: '只保存新版本（暂不部署）'
     warn_title: '保存会生成新版本：节点上跑的仍是当前版本'
     warn_text: '{nodes} 上跑的是 v{old}。引用它的源与上游能力总是派发最新版本：它们的新任务会等新版本部署后才执行。'
     warn_no_online: '当前没有在线的部署候选节点：保存后引用方的新任务也会一直等待。'
     deploy_failed_title: '部署没有成功：{reason}'
+  vars_missing:
+    title: '已保存，但还有变量值没有着落'
+    body: '这些值在当前三层里都没有：{values}。本机值、节点默认、命名空间默认都存在中枢，缺少的值在派发到节点时会报缺值。'
+    namespace_link: '填命名空间默认值'
+    node_link: '填节点默认'
+    local_link: '本机值说明'
   detail:
     back: '返回能力列表'
     btn: '详情'
     delete: '删除'
-    deploy: '部署'
+    deploy: '部署新版本'
     edit: '编辑'
     gone: '能力已删除'
     gone_hint: '需要的话用底部的撤销条恢复；也可以回列表看看别的能力。'
@@ -1386,7 +1422,7 @@ caps:
     env_add: '加一行'
     env_del: '删除'
     env_empty: '没有环境变量'
-    env_hint: 'vars.* 必须同时写进 requires.values；值只在本机，中枢不保存。'
+    env_hint: '从 vars.* 取的字段会自动写进 requires.values；值按本机值 → 节点默认 → 命名空间默认解析（三层都存在中枢）。'
     env_key: '名字'
     env_literal: '字面量'
     env_value: '值（空串就是空串）'
@@ -1432,8 +1468,10 @@ caps:
     params_hint: 'JSON Schema 对象；它参与内容指纹，改它会产生新版本。'
     requires_commands: '节点命令（每行一个）'
     requires_hint: '节点必须装好这些命令（LookPath 探测）。'
-    requires_values: '节点值（每行一个 vars.NAME）'
-    requires_values_hint: '节点要能解析出这些值（本机 → 节点默认 → 命名空间默认）。'
+    requires_values: '额外要求（每行一个 vars.NAME）'
+    requires_values_hint: '节点要能解析出这些值（本机值 → 节点默认 → 命名空间默认，三层都存在中枢）。run.env / workDir / concurrency.locks 里的 vars.* 引用会自动派生，这里只需补额外要求。'
+    derived_values: '自动派生：{values}'
+    derived_values_none: '自动派生：暂无'
     result_ttl: '结果保留（秒）'
     result_ttl_hint: '0 = 永不清理。'
     save: '保存'
@@ -1466,21 +1504,24 @@ caps:
     nodes: '节点 {total}'
   next:
     title: '下一步'
-    deploy: '部署到节点，脚本才会真的在本地跑起来'
+    deploy: '部署新版本到节点，脚本才会真的在本地跑起来'
     edit: '先补全脚本与执行入口'
     nodes: '让一台在线节点声明这个能力'
     capabilities: '先补上它要交给的下游能力'
-    test: '试跑一次，确认在你的命名空间里能跑通'
+    test: '真跑一次，确认在你的命名空间里能跑通'
     enable: '启用后才会再为它建任务'
     none: '暂时没有可做的：等下一次检查'
     nodes_btn: '打开节点'
     caps_btn: '打开能力列表'
   nodes:
-    deployed: '已同步'
-    held_empty: '还没有节点持有这份能力（点「部署」开始）'
-    missing: '未部署'
-    stale: '版本落后'
-    title: '节点上的状态'
+    deployed: '已部署当前版本'
+    held_empty: '还没有节点持有这份能力（点「部署新版本」开始）'
+    missing: '当前版本未部署'
+    stale: '运行较早版本'
+    title: '节点上的部署状态'
+    rollout: '{updated}/{total} 台在线节点已部署当前版本 v{v}'
+    rollout_behind: '，{n} 台未部署当前版本'
+    update_stale: '部署新版本到落后节点'
   observed:
     emits: '派出记录'
     empty: '没有保留历史（清理后 observed 为空，不杜撰时间）'
@@ -1533,10 +1574,10 @@ caps:
     enabled: '已启用'
     disabled: '已停用'
   test:
-    title: '试跑一次'
-    title_named: '试跑能力 {name}'
+    title: '真跑一次'
+    title_named: '真跑一次：{name}'
     rerun_from: "已带入任务 {task} 的参数；版本默认当前版本。"
-    hint: '试跑会真的建任务并派发（不是预览）：事件带 origin=test 标记，统计口径不计入。'
+    hint: '真跑一次（写入并派发，不是预览）：真的建任务、真的派发，并写一条审计；事件带 origin=test 标记，不计入统计口径。'
     version: '版本'
     version_hint: '默认当前 live 版本；显式版本必须已存在。'
     params: '参数（按定义渲染）'
@@ -1545,28 +1586,30 @@ caps:
     params_degraded: '这份参数契约（oneOf / allOf / $ref 等）抽不出表单，直接填 JSON。'
     params_empty: '这个能力不需要参数。'
     params_invalid: 'params 必须是 JSON 对象'
-    nodes: '限定节点'
-    nodes_hint: '留空 = 所有持有该版本的在线节点；候选来自部署候选。'
-    nodes_none: '没有部署候选节点（留空 = 服务端自行挑选）。'
-    submit: '试跑'
+    nodes: '诊断节点（只影响提醒，不影响派发）'
+    nodes_hint: '留空 = 不限定诊断范围；选了只用这些节点判断回执里「有没有节点能跑」的提醒（候选来自部署候选）。任务最终派到哪个节点由调度决定，不受这里影响。'
+    nodes_none: '没有部署候选节点（留空 = 不限定诊断范围）。'
+    submit: '真跑一次'
     submitting: '提交中…'
     trace: '链路 ID：'
     tasks: '任务'
     tasks_none: '这次没有建出任务（见下面的提醒与剪枝）。'
     pruned: '剪枝'
     warnings: '提醒'
-    failed: '试跑失败'
+    failed: '真跑一次失败'
     err_version: '版本必须是 ≥1 的整数'
   toast:
     enabled: '已启用能力 {name}'
     disabled: '已停用能力 {name}'
-    test_sent: '已提交试跑'
+    test_sent: '真跑一次已提交'
     created: '已创建能力 {name}'
     deleted: '已删除能力 {name}'
-    deployed: '已部署（{n} 台）'
+    deployed: '已部署新版本（{n} 台）'
+    rolled_back: '已回滚到 v{v}（{n} 台）'
     saved: '已保存能力 {name}'
   verdict:
     ready: '可以跑：四项条件都满足'
+    ready_behind: '可以跑：{updated}/{total} 台在线节点已部署当前版本 v{v}，{n} 台未部署当前版本'
     blocked: '还不能跑：{cond} 未满足（{reason}）'
     disabled: '条件都满足，但它已停用：不会再为它建任务'
     unknown: '服务端没返回条件，暂时判断不了能不能跑'
@@ -1682,14 +1725,14 @@ nodes:
     version_unknown: 未知（老版本）
     stale_hint: 有新版本可用
     latest: 已是最新
-    btn: 升级
-    sending: 升级中…
-    confirm: 升级 {name} 上的 agent？会替换节点上的二进制并重启 agent；正在跑的任务会等完（grace 20s）。
-    sent: '已发出升级，节点重启后生效（稍后刷新可看到新版本）'
-    failed: '升级失败：'
-    ack_failed: '节点上的升级没成功：'
+    btn: 更新节点程序
+    sending: 正在更新节点程序…
+    confirm: 更新 {name} 上的节点程序？会替换节点上的二进制并重启 agent；正在跑的任务会等完（grace 20s）。
+    sent: '已发出更新节点程序，节点重启后生效（稍后刷新可看到新版本）'
+    failed: '更新节点程序失败：'
+    ack_failed: '节点上的节点程序更新没成功：'
     ack_stale: 节点未回复（可能已断线）
-    no_binary_hint: 中枢没有配置 ANOTIFY_AGENT_BIN，自升级不可用；请在节点上跑 anotify-agent upgrade，或重跑安装脚本
+    no_binary_hint: 中枢没有配置 ANOTIFY_AGENT_BIN，无法更新节点程序；请在节点上跑 anotify-agent upgrade，或重跑安装脚本
     err:
       need_root: '需要 root 权限，在节点上执行：sudo anotify-agent upgrade'
       bad_sha: 服务端二进制可能被改动，已拒绝
@@ -1733,8 +1776,8 @@ nodes:
     name: '节点名'
     name_ph: '例如 my-mbp'
     name_hint: '小写字母、数字、点（.）、下划线（_）、短横线（-），1–63 个字符，且以字母或数字开头'
-    instances: "安装（release）"
-    instances_hint: "一次安装一份：列表按 release 聚合（同一 release 用多套参数装过会显示「N 组」），点进去看对象、回执、YAML 与卸载。"
+    instances: "安装"
+    instances_hint: "一次安装一行：同一安装用多套参数装过时合成一行，并标出参数组数；点进去看对象、回执、YAML 与卸载。"
     submit: '注册'
     cancel: '取消'
     submitting: '注册中…'
@@ -1816,8 +1859,8 @@ nodes:
     rotate_confirm: "轮换 {name} 的身份令牌？轮换后这台节点会立刻断开，直到你用新令牌重装或更新 anode.yaml 并重启。"
     bootstrap_title: "一条命令安装节点"
     setup_hint: '先保存 anode.yaml，再运行 install 或 serve；安装使用已签发的令牌，不会自动登记。ANOTIFY_ARTIFACT_DIR 由节点提供，诊断只展示名字/来源，不导出绝对路径。'
-    copy_emit: "复制 emit 命令"
-    emit_hint: "这一行用的是本安装已存在的「{cap}」。emit 由节点上的 agent 在任务内执行（会自动带上任务令牌），不要在你的终端直接跑。"
+    copy_emit: "复制产出命令"
+    emit_hint: "这一行用的是本安装已存在的「{cap}」。产出命令由节点上的 agent 在任务内执行（会自动带上任务令牌），不要在你的终端直接跑。"
     emit_none: "这次安装还没有能力 —— 先建一个，这条命令才有意义。"
     emit_create: "去建一个能力 →"
     online: "在线"
@@ -1857,20 +1900,21 @@ nodes:
     revision: '配置与应用事实'
     override_stale: '下层默认值已更新，但本机覆盖仍生效'
     context: '有效值的命名空间上下文'
-    effective_vars: '有效 vars（本机覆盖 > 节点默认，每键标明来源）'
-    machine_vars: '节点实际生效的 vars（不含命名空间默认）'
-    vars_table_title: "变量总览（值 / 来源 / 谁需要）"
+    effective_vars: '有效值（本机值覆盖节点默认，每键标明来源）'
+    machine_vars: '本机值与节点默认（节点实际生效，不含命名空间默认）'
+    vars_table_title: "节点默认与命名空间默认的有效值（值 / 来源 / 谁需要）"
+    vars_ns: "{ns}：节点默认与命名空间默认的有效值（值 / 来源 / 谁需要）"
     vars_truncated_basis: "必填判定只基于前 {n} 个能力，超出的没有计入"
     vars_col_name: "名字"
     vars_col_value: "值"
     vars_col_source: "来源"
     vars_col_used: "被哪些能力用到"
     vars_col_ops: "操作"
-    vars_source_local: "本机快照"
+    vars_source_local: "本机值"
     vars_source_node: "节点默认"
-    vars_source_namespace: "命名空间"
-    vars_overridden_namespace: "命名空间默认值被{source}覆盖（改这里不生效）"
-    vars_overridden_node: "节点默认值被{source}覆盖（改这里不生效）"
+    vars_source_namespace: "命名空间默认"
+    vars_overridden_namespace: "命名空间默认被{source}覆盖（改这里不生效）"
+    vars_overridden_node: "节点默认被{source}覆盖（改这里不生效）"
     vars_missing_value: "（缺）"
     vars_required_badge: "必填"
     vars_used_by_n: "{n} 个能力"
@@ -1898,12 +1942,15 @@ nodes:
     vars_err_value: "值不能为空；不需要这一项请直接删除。"
     vars_err_dup: "这个名字已经在表里了。"
     vars_rename_impact: "{n} 个能力引用了 {name}；改名后它们将解析不到这个值。"
-    vars_locked_local: "本机快照（anode.yaml）由节点自己提供，中枢改不了。"
-    vars_shadowed: "当前有效值来自 {source}；写命名空间默认值不会改变它。"
-    vars_other_layer: "当前有效值来自 {source}；编辑会新增本节点默认值（不是改那一层）。"
-    vars_no_context: "缺少命名空间上下文：先选一个命名空间，才能判断能力要求与缺口。"
-    vars_missing_summary: "{n} 个变量被能力要求但没有生效值。"
+    vars_locked_local: "本机值由节点上的 anode.yaml 提供，中枢改不了；到节点页查看。"
+    vars_shadowed: "当前有效值来自 {source}；写命名空间默认不会改变它。"
+    vars_other_layer: "当前有效值来自 {source}；编辑会新增本节点默认（不是改那一层）。"
+    vars_no_context: "缺少命名空间上下文：先在侧栏选一个命名空间，才能判断能力要求与缺口。"
+    vars_missing_summary: "{n} 个变量被能力要求但没有有效值。"
     vars_name_hint: "名字：字母或下划线开头，仅字母 / 数字 / 下划线；服务端要求大写开头且不超过 64 字符。"
+    vars_local_note: "本机值由节点上的 anode.yaml 提供（安装 / 重装节点时写入），中枢只读、改不了。"
+    vars_local_link: "前往节点页"
+    vars_layers_line: "本机值 {local} · 节点默认 {node} · 命名空间默认 {namespace}"
     source: "来源"
     key: "名字 / 叶字段"
     value: "值"
@@ -1923,35 +1970,36 @@ nodes:
     not_draining: "这台节点已经不在排空中了。"
     drained_by: "操作人 {actor}"
     drained_at: "排空于 {time}"
-    upgrade: "请求升级"
-    upgrade_title: "升级 {name}？"
-    upgrade_confirm: "节点会下载中枢自带的新版本并自动重启，重启期间（通常不到 10 秒）不接新任务，手上的任务不受影响。"
+    upgrade: "更新节点程序"
+    upgrade_title: "更新 {name} 的节点程序？"
+    upgrade_confirm: "节点会下载中枢自带的节点程序并重启 agent；运行中的任务会等完，重启期间（通常不到 10 秒）不接新任务。"
     upgrade_latest: "已是最新"
-    latest_hint: "这台节点已经是最新版本 {version}。"
-    upgrade_offline_hint: "{name} 离线，连上后才能升级。"
-    upgrade_up_to_date: "已是最新版本 {version}。"
-    upgrade_sent: "已通知 {name} 升级到 {version}，节点会自动重启。"
-    upgrade_no_binary: "这个中枢没有携带节点二进制，无法远程升级。"
-    upgrade_failed: "升级没有完成（{error}），节点会继续按当前版本工作。"
-    upgrading: "升级中…"
-    upgrade_timeout: "升级没有在 2 分钟内完成：节点可能还在下载，也可能已经失败。可以重试。"
-    upgrade_timeline: "升级进度"
+    upgrade_available: "可更新到 v{version}"
+    latest_hint: "这台节点的节点程序已是最新版本 {version}。"
+    upgrade_offline_hint: "{name} 离线，连上后才能更新节点程序。"
+    upgrade_up_to_date: "节点程序已是最新版本 {version}。"
+    upgrade_sent: "已通知 {name} 更新节点程序到 {version}，节点会自动重启。"
+    upgrade_no_binary: "这个中枢没有携带节点程序，无法远程更新。"
+    upgrade_failed: "更新节点程序没有完成（{error}），节点会继续按当前版本工作。"
+    upgrading: "正在更新节点程序…"
+    upgrade_timeout: "更新节点程序没有在 2 分钟内完成：节点可能还在下载，也可能已经失败。可以重试。"
+    upgrade_timeline: "更新节点程序进度"
     upgrade_phase_downloaded: "已下载"
     upgrade_phase_verified: "已校验"
     upgrade_phase_drained: "已停止接单"
     upgrade_phase_replaced: "已替换二进制"
     upgrade_phase_restarting: "正在重启"
     upgrade_phase_reconnected: "已用新版本重连"
-    upgrade_status_sent: "升级进行中"
-    upgrade_status_ok: "升级完成"
-    upgrade_status_failed: "升级失败"
+    upgrade_status_sent: "节点程序更新中"
+    upgrade_status_ok: "节点程序更新完成"
+    upgrade_status_failed: "节点程序更新失败"
     upgrade_status_stuck: "需要人工重启"
     upgrade_failed_reason: "停在「{phase}」：{reason}"
     upgrade_failed_only_reason: "失败原因：{reason}"
     upgrade_stuck_hint: "二进制已替换，但进程没有用新版本重启。请登录节点重启 anode（systemctl restart anode，或重新拉起进程）。"
     upgrade_from_to: "{from} → {to}"
     upgrade_supervisor_none: "无进程管理器"
-    upgrade_supervisor_none_hint: "此节点没有进程管理器（容器或裸进程）：升级依赖自重启，若失败需要人工重启。"
+    upgrade_supervisor_none_hint: "此节点没有进程管理器（容器或裸进程）：更新节点程序依赖自重启，若失败需要人工重启。"
     failed_unknown: "请重试；一直失败就把详情发给管理员。"
     retry: "重试"
     rotate_failed: "轮换没有完成：{error}"
@@ -1966,7 +2014,7 @@ nodes:
     back: "返回节点列表"
     tasks: '当前命名空间的最近任务'
     tasks_all: '查看全部 {n} 条'
-    artifacts: "已部署能力的实际状态"
+    artifacts: "当前命名空间的已部署能力"
     deployments_ns: "{ns}：这台节点上报的部署"
     tasks_ns: "{ns}：这台节点上跑过的任务"
     batch_hint: "配置可逐台编辑；批量 API 逐节点原子，允许部分成功。"
@@ -2003,14 +2051,17 @@ sources:
     display: "显示名（可选）"
     kind: '源种类'
     immutable: "资源名和 kind 创建后不可修改；请删除后重建。"
-    kept_config: '另有 {keys} 由 YAML 管理，保存时原样保留。'
-    kept_target: '这一行还有 {keys} 由 YAML 管理，保存时原样保留。'
+    kept_config: '另有 {keys} 不在这个表单里，保存时原样保留。'
+    kept_target: '这一行还有 {keys} 不在这个表单里，保存时原样保留。'
     expr: "Cron 表达式（五段）"
     tz: "IANA 时区（默认 Local）"
     token: "新 token（写入，不回显）"
     secret: "新 HMAC secret（写入，不回显）"
     sample: '提示样例（不参与派发）'
     blank_credentials: '编辑时把令牌/密钥留空就不会改动，已有凭据保留；页面上只显示 hook 地址与「签名已设置」。'
+    new_credentials_github: '新建：token 留空会自动生成；GitHub webhook 必须填 Secret（GitHub 里也要填同一个）。'
+    new_credentials_custom: '新建：token 留空会自动生成；Secret 可选（填了就按签名头校验）。'
+    token_new_hint: '留空会自动生成；保存后只显示 hook 地址，不回显。'
     hmac: "外部 POST 使用 {type?, id?, payload?} 包装体。已设置 secret 时必须对原始 body 字节计算 HMAC-SHA256，头名 X-Anotify-Signature: sha256=<hex>；缺失/错误为401，不产生事件。"
     payload: '静态载荷（JSON 对象）'
     schema: '载荷契约（可选）'
@@ -2033,19 +2084,20 @@ sources:
     suggest_sample: '取自示例载荷（仅提示）'
     suggest_schema: '取自载荷契约里的字段'
     suggest_payload: '取自静态载荷'
-    preview: "试运行结果（零持久写入）"
-    receipt: "接收回执"
+    preview: "试运行结果（不写入）"
+    receipt: "接收回执（已写入事件）"
     accepted: "事件已接收，不代表任务执行成功。"
     duplicate: '去重键重复：返回原来的事件与链路，不重新派发，也不保证任务成功。'
     dedup: '去重键默认保留 30 天：同一来源的同一个键只表示「已接收」，不保证下游执行成功；改了内容或要重新执行，请换一个新键。窗口过后同一个键可以再次接收；不支持重放。'
     no_target: "无目标合法：事件/trace 保留，no_target 剪枝，不派发任务。"
     event_id: "事件 ID"
     fire: "立即运行"
-    saved_dry: "已保存源试运行"
+    fire_submit: "立即运行（写事件并派发）"
+    saved_dry: "试运行（不写入）"
     more: "更多动作"
-    saved_dry_hint: "只预演目标解析，不写事件；立即运行会写事件并派发"
+    saved_dry_hint: "「试运行」只解析目标与参数，不写事件、不派发任务；「立即运行」会写事件并派发任务。"
     yaml: "原始 YAML"
-    yaml_hint: '由存储的定义重建；凭据只写不读；含脱敏后的 config'
+    yaml_hint: '只读：由存储的定义重建；凭据只写不读；含脱敏后的 config'
     yaml_loading: "正在生成 YAML…"
     yaml_error: "原始 YAML 加载失败"
     yaml_create:
@@ -2082,13 +2134,17 @@ sources:
     poll_secret_set: '凭据值只写不读：留空表示不改动，已设置的不会被空框覆盖'
     poll_cred_pair: '凭据名称与请求头要么都填、要么都留空'
     poll_env_whole: '整个条目作为载荷'
-    draft_dry: "草稿试运行（无需保存）"
+    draft_dry: "试运行草稿（不写入）"
+    draft_label: "草稿（未保存）"
     sender: "发送方"
     sender_hint: "决定外部系统怎么发、本系统怎么读"
-    sender_github: "GitHub"
-    sender_envelope: "Anotify 包装体（自定义脚本、curl）"
-    sender_custom: "其它（高级：保留现有信封）"
-    sender_custom_hint: '沿用这个源已有的 envelope / signature，表单不覆盖；要改请用「原始 YAML」。'
+    sender_github: "GitHub webhook"
+    sender_envelope: "自定义 HTTP 请求（脚本 / curl）"
+    sender_custom_hint: "用 Anotify 包装体接收 JSON 请求；可选 HMAC 签名。"
+    advanced_title: "高级：信封与签名（JSON）"
+    advanced_hint: "这个源已有自定义 envelope / signature，可以直接改；留空保存就回到 Anotify 默认信封。"
+    advanced_envelope: "envelope（JSON 对象）"
+    advanced_signature: "signature（JSON 对象）"
     gh_events: "只处理这些事件"
     gh_events_hint: '写在每个目标的 match.types 上；其它事件照常入库、不派发任务。'
     gh_ev_opened: "PR 新建（opened）"
@@ -2324,9 +2380,9 @@ trace:
   empty: '这条 trace 下没有任务。通常意味着在第一步就被剪枝了（没有匹配的目标能力、参数不符合定义、或没有节点声明目标能力）。'
   empty_title: 没有任务
   emits:
-    title: 产出（emits）
-    subtitle: '这次任务里每一次 emit：出口、时间、派发结果与原始 data'
-    empty: '这次任务还没有 emit。emit 是唯一的产出通道——没有就说明还没产出任何东西（或进程还在跑）。'
+    title: 产出
+    subtitle: '这次任务里的每一次产出：出口、时间、派发结果与原始 data'
+    empty: '这次任务还没有产出记录。产出是唯一的输出通道——没有就说明还没产出任何东西（或进程还在跑）。'
     failed: 产出列表没能加载（不影响上面的链路）
     routed: 派发
     pruned: 剪枝
@@ -2541,33 +2597,33 @@ pb:
     search_scope: "搜索只在已加载的 {n} 条里匹配"
     duplicate_files: "路径重复，请使用保留相对路径的目录输入。"
     checkup: "体检：conditions / items"
-    values: "安装参数（values）"
-    release: "安装名（release）"
+    values: "安装参数"
+    release: "安装名"
     release_hint: "同一个预案可以装出多份：各自的名字与安装参数互不干扰；留空则用预案名。"
-    values_json: "完整 values JSON 输入"
-    values_json_hint: "与表单发送同一个 values 对象（不是另一个协议）；仅在点击采用后使用。"
-    use_json: "采用 JSON 值"
-    render: "渲染（纯预览）"
-    dry_run: "试装（冲突检查，零写入）"
+    values_json: "完整安装参数 JSON 输入"
+    values_json_hint: "与表单发送同一份安装参数；仅在点击采用后使用。"
+    use_json: "采用 JSON 参数"
+    dry_run: "试运行（不写入，含冲突检查）"
     install: "安装（只新增）"
     install_new: "安装（只新增）"
-    install_upgrade: "升级到 v{n}"
-    install_upgrade_hint: "这个安装名已经存在：装完会换成这一版的参数"
+    install_upgrade: "升级安装到 v{n}"
+    install_upgrade_hint: "这个安装名已经生效：再装一次是升级安装，不是回滚；会新增一条回执，内容变了会新建版本的资源，参数不同会另记一组参数，原有参数组与回执仍然保留。"
     install_reinstall: "重新安装"
-    install_reinstall_hint: "这个安装名曾经装过，当前已卸载：装完会重新按这一版的参数安装"
+    install_reinstall_hint: "这个安装名此前装过、当前已卸载：装完会按这一版重新安装。"
     release_installed_version: "安装时版本 v{n}"
-    actions_hint: "渲染不读冲突库；试装不保存回执；每次普通安装都产生新回执。以上操作均不会自动部署。"
-    open_install: "安装 / 升级"
+    actions_hint: "试运行会读取当前冲突库，执行整份预案的冲突检查，不写入任何资源或安装记录；安装会写入并产生新回执。两者均不会自动部署。"
+    open_install: "安装 / 升级安装"
     drawer_title: "安装这份预案"
     version_pick: "装哪个版本"
+    version_pick_hint: "按较早版本安装不是回滚：内容相同的能力会复用现有版本，内容不同的会新长出版本号。"
     checkup_ok: "体检通过"
     checkup_incomplete: "还有未就绪项"
     checkup_attention: "{n} 项未生效"
     status_version: "版本 v{n}"
-    status_instances: "{n} 次安装"
+    status_instances: "{n} 份生效安装"
     versions_brief: "{n} 个版本"
-    instances: "安装（release）"
-    instances_hint: "一次安装一份：列表按 release 聚合（同一 release 用多套参数装过会显示「N 组」），点进去看对象、回执、YAML 与卸载。"
+    instances: "安装"
+    instances_hint: "一次安装一行：同一安装用多套参数装过时合成一行，并标出参数组数；点进去看对象、回执、YAML 与卸载。"
     attempts_n: "尝试 {n} 次"
     template: "编辑 / 导出原始预案"
     file_path: "预案内相对路径"
@@ -2583,34 +2639,48 @@ pb:
     delete_section: '删除这个预案'
     delete_hint: '不是卸载：能力、源、安装回执都会保留。删除需要当前版本令牌和确认。'
     unapplied: "未生效的差异 — 未就绪"
-    unapplied_hint: "已有定义只复用，不会改 next / targets.params。请比较声明与实际值，再人工编辑。"
-    declared: "预案中声明（declared）"
-    actual: "库中实际（actual）"
+    unapplied_hint: "已有定义只复用，不会改它现有的下游或参数。请比较声明与实际值，再人工编辑。"
+    declared: "预案中声明"
+    actual: "库中实际值"
     omitted: '省略（使用默认值）'
     schema_loaded: '已从原始预案读取取值定义。'
-    dry_receipt: "试装回执（未持久化）"
+    dry_receipt: "试运行结果（已做冲突检查，未保存）"
     receipt: "单次安装回执"
-    created: "新建（created）"
-    skipped: "复用（skipped）"
+    created: "新建"
+    skipped: "复用"
     none: "无"
     upgraded: "内容升级与影响面"
     external: "预案外已有引用"
     pending: "尚未解析的引用"
-    notes: "提示（稳定代码）"
+    notes: "提示"
     manual_deploy_hint: "安装不部署；请到能力页选版本与节点，人工部署。"
     manual_deploy: "前往能力页人工部署"
-    rendered: "渲染结果（不是试装）"
-    rendered_hint: "只读取预案与 values；没有冲突判定、资源写入或回执。"
-    dry_hint: "试装完成：所有持久状态零写入，没有保存安装记录。"
-    dry_conclusion: "试装结论：新增 {a} 个对象 · 复用 {r} 个，没有任何写入"
-    installed_hint: "已新增 / 复用资源并保存新回执；尚未自动部署。请查看未生效与 pending 明细。"
-    atomic_conflict: "整份预案冲突：所有资源与回执零写入。"
-    release_conflict: "安装名冲突：要复用的名字属于另一个安装，本次零写入。"
+    deploy_hint: "安装不会自动部署；点「部署全部」会依次部署到全部候选节点。"
+    deploy_all: "部署全部 {n} 个能力"
+    deploying: "正在部署…"
+    deploy_retry: "重试失败的 {n} 个能力"
+    deploy_state_pending: "等待部署"
+    deploy_state_running: "部署中…"
+    deploy_state_ok: "已部署（{n} 台）"
+    deploy_state_failed: "部署失败"
+    deploy_no_nodes: "没有可部署的节点（0 台）：先确认节点已授权到这个命名空间并在线。"
+    deploy_refresh_failed: "部署结果已返回，但刷新详情失败：{msg}"
+    next_title: "下一步"
+    next_deploy_hint: "能力已安装，尚未部署到节点；完成后才能试跑或等待事件触发。"
+    next_deployed_hint: "全部能力已部署，可以试跑、创建触发源或查看链路。"
+    next_test: "试跑"
+    next_source: "创建触发源"
+    next_trace: "查看链路"
+    dry_hint: "试运行完成：已做冲突检查，没有写入任何状态，也没有保存安装记录。"
+    dry_conclusion: "试运行结论（已做冲突检查）：新增 {a} 个对象 · 复用 {r} 个，没有任何写入"
+    installed_hint: "已新增 / 复用资源并保存新回执；尚未自动部署。请查看未生效与未解析的引用。"
+    atomic_conflict: "冲突检查未通过：整份预案冲突，所有资源与回执零写入。"
+    release_conflict: "冲突检查未通过：安装名冲突，要复用的名字属于另一个安装，本次零写入。"
     release_conflict_owner: "占用方：{release}（安装记录 {id}）"
     dependency_missing: "依赖未满足：先在本命名空间装好这些能力"
     invalid_installs: "服务端未返回有效的 installs 折叠视图。"
-    group_count: "{n} 组安装参数"
-    release_group: "{release} · {n} 组"
+    group_count: "{n} 组参数"
+    release_group: "{release} · {n} 组参数"
     single_receipt: "读取完整单次回执"
     no_installs: "还没有安装。装一次会产生第一份。"
     no_active_installs: "当前没有生效中的安装；下面是历史。"
@@ -2622,11 +2692,17 @@ pb:
     release_uninstalled_at: "卸载于 {at}"
     release_objects: "{c} 能力 / {s} 源"
     release_last_install: "最近安装 {at}"
-    restore_highlight: "按快照重装后新增的安装"
+    restore_highlight: "从安装记录恢复后新增的安装"
     yaml_title: "安装 YAML"
     yaml_empty: "该安装没有可展示的对象"
     yaml_load_failed: "YAML 载入失败"
-    raw_missing: '缺少原始预案文件（需要包含 playbook.yaml）；不能用摘要保存模板。'
+    raw_missing: '缺少原始预案文件（需要包含 playbook.yaml）；无法在没有原文的情况下保存模板。'
+    file_map_invalid: "完整文件集必须是路径到原文的 JSON 对象。"
+    file_map_values: "完整文件集里的每个文件内容都必须是字符串。"
+    playbook_yaml_required: "文件集中缺少 playbook.yaml。"
+    playbook_yaml_empty: "playbook.yaml 不能为空。"
+    import_file_missing: "请选择要导入的完整文件集 JSON 文件。"
+    import_file_read_failed: "读取所选文件失败，请重新选择后再试。"
     missing_id: "缺少预案 slug。"
     invalid_path: "文件路径无效或已存在；请使用预案内相对路径。"
     entry_required: "playbook.yaml 是唯一入口，不能移除。"
@@ -2634,10 +2710,10 @@ pb:
     replace_draft: "用导入的完整文件集替换当前未保存草稿？"
     template_saved: "模板整体已保存；已有资源未变更，未触发安装。"
     draft_kept: "400 / 409：草稿原样保留。检查错误或显式重读，再决定保存；不会自动重试覆盖。"
-    reload_confirm: "重新读取整份预案会丢弃未保存文件与 values 输入，确定？"
+    reload_confirm: "重新读取整份预案会丢弃未保存文件与安装参数输入，确定？"
     reloaded: '已读取最新原始预案与版本令牌。'
-    values_object: "values 必须是 JSON 对象。"
-    json_selected: "本次动作将使用该完整 values JSON。"
+    values_object: "安装参数必须是 JSON 对象。"
+    json_selected: "本次动作将使用这份完整参数 JSON。"
     delete_confirm: "仅删除清单？能力、源、回执和来源记录全部保留，不是卸载。"
     deleted: "清单已删除；保留内容如下。"
     delete_stale: '版本已过期。先刷新获取当前版本；再次点击删除仍需重新确认。'
@@ -2649,7 +2725,7 @@ pb:
     uninstall_already: "这个安装此前已卸载，本次没有改动。"
     uninstall_reason: "明细里的原因：不属于这次安装（手工创建）、属于另一个安装、仍被另一个安装复用。"
     versions: "版本历史"
-    versions_hint: "每次改预案且内容不同就留一版；内容相同的保存不产生新版本。可以按任意一版安装。"
+    versions_hint: "每次改预案且内容不同就留一版；内容相同的保存不产生新版本。可以按任意一版安装，但按较早版本安装不是回滚：内容相同的能力会复用现有版本，内容不同的会新长出版本号，已有版本保持不变。"
     current_version: "当前版本 {n}"
     version_n: "版本 {n}"
     version_current_badge: "当前"
@@ -2660,6 +2736,19 @@ pb:
     version_empty: "还没有版本记录（预案第一次保存后出现）。"
     version_load_failed: "版本历史载入失败"
     version_unknown: "指定版本不存在或已不是当前版本，请刷新后再试。"
+    receipt_summary: "新增 {a} · 复用 {b} · 升级 {c}"
+    developer_details: "详情（原始数据）"
+    unapplied_routing: "声明的新下游未生效"
+    unapplied_targets: "声明的目标与参数未生效"
+    uninstalled_done: "已卸载「{release}」"
+    uninstalled_no_undo: "已卸载「{release}」；这次安装没有留下可恢复的安装记录"
+    undo_restored: "已从安装记录恢复「{release}」"
+    undo_restore_failed: "恢复失败：{msg}"
+    restore_already_installed: "这个安装还在生效，不需要恢复"
+    restore_no_snapshot: "这次安装没有留下可恢复的安装记录"
+    restore_pinned_gone: "安装记录里的能力版本已被删除，无法恢复"
+    restore_pin_missing_source: "安装记录里的源无法重建，请先建好这个源再恢复"
+    restore_conflict: "同名同版本的能力已存在且内容不同，无法恢复"
 
 node:
   artifacts:
@@ -2719,7 +2808,7 @@ res:
     offline_since: '离线 · 最后在线 {ago}'
     online: '在线'
     offline: '离线'
-    applying_config: '在线 · 配置生效中…'
+    applying_config: '生效中'
     draining_online: '在线 · 排空中（人工置）'
     draining: '排空中（人工置）'
     pending_apply: '有新配置待应用'
@@ -2802,11 +2891,9 @@ work:
   checkup_title: 体检
   note: 说明
   copy: 复制
-  render_short: 渲染预览
-  dry_run_short: 试装检查
+  dry_run_short: 试运行（不写入）
   install_short: 安装
   code_json: JSON 原文
-  code_rendered: 渲染结果
   code_receipt: 安装回执
 
 shell:
@@ -2819,6 +2906,7 @@ shell:
 
 dev:
   summary: '开发者信息'
+  revisions_hint: '写入令牌用于并发校验；配置版本是中枢当前版本；已生效版本是节点最近回报的版本；命名空间默认值版本单独递增。'
   instance: '槽位 {n}'
   copy: '复制'
   raw: '查看原始 JSON'
@@ -2980,27 +3068,30 @@ namespace:
     count_sources: "源"
     count_tasks: "任务"
     count_tasks_hint: "任务列表在节点详情里（先选一台节点）"
-    effective: "某台节点的有效变量"
+    effective: "某台节点的有效值"
     node: "节点"
-    effective_hint: '本机 > 节点 > 命名空间，逐个变量解析；每个变量的来源由服务端给出。'
+    effective_hint: '本机值 > 节点默认 > 命名空间默认，逐个变量解析；每个变量的来源由服务端给出。'
     col_node: "节点"
     col_status: "状态"
     node_online: "在线"
     node_offline: "离线"
     node_draining: "排空"
     node_online_draining: "在线（排空）"
-    node_status_applied: "配置已生效"
-    node_status_applying: "配置生效中…"
+    node_status_applied: "已生效"
+    node_status_applying: "生效中"
     node_status_pending: "尚未生效"
     revisions: "配置版本 {config} · 已生效 {effect}"
     revisions_pending: "配置版本 {config} · 尚未生效"
     advanced: "高级：以文档方式编辑"
-    vars_table_title: "默认变量"
-    vars_raw_title: "原始 JSON"
-    yaml_title: "命名空间 YAML（只读）"
+    vars_table_title: "命名空间默认值"
+    vars_table_scope: "下方折叠块显示按所选节点解析后的有效值；表格里保存的是命名空间默认层。"
+    vars_raw_title: "原始 JSON（只读）"
+    yaml_title: "命名空间 YAML"
     yaml_view: "当前文档"
+    saved: "已保存：新的任务会立即使用这份命名空间默认值，已接受的任务不受影响。"
+    vars_saved: "已保存：变量改动已写进这份 YAML 文档；新的任务立即使用，已接受的任务不受影响。"
     context_namespace: "命名空间上下文"
-    pick_node: "选择一台节点，看它在这个命名空间下的有效变量。"
+    pick_node: "选择一台节点，看它在这个命名空间下的有效值。"
     no_nodes: "还没有节点。"
     no_serving_nodes: "还没有节点服务这个命名空间。"
     no_serving_nodes_link: "去节点页配置授权"
@@ -3011,39 +3102,42 @@ release:
   back: 返回预案详情
   loading: 正在读取…
   release_word: 安装
-  params_full: 参数摘要
-  copy_digest: 复制完整摘要
+  params_full: 内容指纹
+  copy_digest: 复制内容指纹
   copy_install_id: 复制安装 ID
   installed_at: 最近安装
   current_badge: "当前"
   installed_version: "安装时版本 v{n}"
   receipt_playbook: "安装时版本"
-  upgrade: "升级这个安装"
+  upgrade: "升级安装"
   objects: 装出的对象
   capabilities: 能力
   sources: 源
   no_objects: 这一份安装还没有装出任何对象。
   receipt: 最近一次安装的回执
   no_receipt: 没有可读的安装回执。
+  receipt_summary: "本次安装：新建 {created} 个对象 · 复用 {reused} 个 · 升级 {upgraded} 个"
+  receipt_details: "详情（原始数据）"
   dependencies: 外部依赖
   no_dependencies: 没有外部依赖。
-  group_current: '第 {n} 组参数'
-  attempts: '装了 {n} 次'
+  group_current: '第 {n} 套参数'
+  attempts: '安装 {n} 次'
   yaml_title: 安装 YAML
   yaml_empty: 这一份安装没有对象可导出。
   yaml_failed: 导出失败
   as_current: 当前生效
   as_installed: 安装时
-  as_no_snapshot: 这一份安装没有留下快照，只能看当前生效的版本。
+  as_no_snapshot: 这一份安装没有留下安装记录，只能看当前生效的版本。
   as_current_gone: "安装已卸载，没有「当前生效」的版本可看。"
   uninstall: 卸载这次安装
-  uninstall_confirm: '卸载安装「{release}」：删掉它装出的能力与源，回执保留。'
+  uninstall_confirm: '卸载安装「{release}」：删掉它装出的能力与源，安装回执保留。'
   uninstalled_done: '已卸载「{release}」'
-  undo_restored: '已按快照恢复「{release}」'
+  uninstalled_no_record: '已卸载「{release}」；没有可恢复的安装记录。'
+  undo_restored: '已从安装记录恢复「{release}」'
   undo_restore_failed: '恢复失败：{msg}'
   uninstalled: 已卸载
-  uninstalled_notice: "这份安装已于 {at} 卸载，对象已删除；下面是安装时的快照。"
-  objects_gone: "对象已删除（安装已于 {at} 卸载）。YAML 的「安装时」可以导出当时的快照。"
+  uninstalled_notice: "这份安装已于 {at} 卸载，对象已删除；下面是安装记录。"
+  objects_gone: "对象已删除（安装已于 {at} 卸载）。YAML 的「安装时」可以导出当时的安装记录。"
   gone_title: 这份安装不存在
   gone_hint: '它从未装过，或所属的预案已被删除。'
   gone_back: 返回预案详情
@@ -3052,19 +3146,18 @@ release:
   missing_back: 返回预案列表
   missing_target: 链接里缺少预案名或安装名。
   invalid_detail: 服务端没有返回有效的安装详情。
-  restore: 按快照重装
-  restore_confirm_title: 按快照重装这次安装
-  restore_confirm_body: "将按快照重建这些能力：{caps}。涉及的源 {sources} 个。"
-  restore_confirm_note: "源也会重建：按快照里的包版本和这次安装的值重新渲染，重建不出来时才会被拒绝（409）。"
-  restore_confirm_ok: 按快照重装
+  restore: 从安装记录恢复
+  restore_confirm_title: 从安装记录恢复这次安装
+  restore_confirm_body: "将从安装记录恢复这些能力：{caps}。涉及的源 {sources} 个。"
+  restore_confirm_note: "源也会恢复：按安装记录里的包版本和这次安装的值重新渲染，恢复不了时才会被拒绝（409）。"
+  restore_confirm_ok: 从安装记录恢复
   restore_list_sep: 、
   restore_more: "…等 {n} 个"
-  restore_no_snapshot: 这次安装没有留下快照，无法按快照重装。
-  restore_already_installed: 这个安装还在生效中，不需要重装。
-  restore_pinned_gone: 快照里的能力版本已被删除，无法重装。
-  restore_pin_missing_source: 这个源无法按快照里的包版本重建，请先建好这个源再重装。
-  restore_conflict: 同名同版本的能力已存在，内容却与快照不同，无法重装。
-
+  restore_no_snapshot: 这次安装没有留下安装记录，无法恢复。
+  restore_already_installed: 这个安装还在生效中，不需要恢复。
+  restore_pinned_gone: 安装记录里的能力版本已被删除，无法恢复。
+  restore_pin_missing_source: 这个源无法按安装记录里的包版本重建，请先建好这个源再恢复。
+  restore_conflict: 同名同版本的能力已存在，内容却与安装记录不同，无法恢复。
 site:
   notfound:
     title: 这个页面不存在
@@ -3074,7 +3167,7 @@ site:
     docs: 打开接入文档
     entries: 常用入口
 orphans:
-  title: 卡住的任务
+  title: 阻塞任务
   tab_failed: 失败任务
   failed_count: "失败任务 {n} 条"
   failed_truncated: "仅显示前 {n} 条失败任务"

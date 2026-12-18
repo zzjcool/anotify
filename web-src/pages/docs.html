@@ -848,6 +848,27 @@
               </div>
               <p class="doc-step-desc">{{tHTML "docs.agent.step2.desc"}}</p>
             </div>
+            <div class="card doc-step">
+              <div class="doc-step-head">
+                <span class="doc-step-num">3</span>
+                <b class="doc-step-title">{{t "docs.agent.step3.title"}}</b>
+              </div>
+              <p class="doc-step-desc">{{tHTML "docs.agent.step3.desc"}}</p>
+            </div>
+            <div class="card doc-step">
+              <div class="doc-step-head">
+                <span class="doc-step-num">4</span>
+                <b class="doc-step-title">{{t "docs.agent.step4.title"}}</b>
+              </div>
+              <p class="doc-step-desc">{{tHTML "docs.agent.step4.desc"}}</p>
+            </div>
+            <div class="card doc-step">
+              <div class="doc-step-head">
+                <span class="doc-step-num">5</span>
+                <b class="doc-step-title">{{t "docs.agent.step5.title"}}</b>
+              </div>
+              <p class="doc-step-desc">{{tHTML "docs.agent.step5.desc"}}</p>
+            </div>
           </div>
 
           <div class="doc-note">{{tHTML "docs.agent.login.note"}}</div>
@@ -876,7 +897,7 @@
   -d <span class="tk-str">'{"source":"agent","type":"agent_done","id":"delivery-1","payload":{"repo":"a/b"}}'</span></pre>
           </div>
 
-          <!-- 旅程图是解释性插图，不是接入步骤 → 默认折叠（首屏与 #agent 两步保持展开） -->
+          <!-- 旅程图是解释性插图，不是接入步骤 → 默认折叠（首屏与 #agent 五步保持展开） -->
           <details class="doc-fold">
             <summary>
               {{t "docs.agent.journey.title"}}
@@ -1184,6 +1205,7 @@ limits:
           <p class="doc-note">{{t "nodes.v4.slot_note"}}</p>
           <h3 class="doc-h2">{{t "docs.v4.resource"}}</h3>
           <p class="doc-lede">{{t "docs.v4.resource_note"}}</p>
+          <div class="doc-note">{{tHTML "docs.v4.config_read_only"}}</div>
           <div class="code-block mt-4">
             <div class="code-head">
               <span>{{t "docs.v4.resource"}}</span
@@ -1196,10 +1218,11 @@ GET /v1/namespaces/{namespace}/sources
 GET /v1/namespaces/{namespace}/playbooks
 GET /v1/namespaces/{namespace}/tasks
 GET /v1/nodes
-GET /v1/nodes/{name}/config
-PUT /v1/nodes/{name}/config
-GET /v1/namespaces/{namespace}/config
-GET /v1/system/config</pre>
+GET /v1/nodes/{name}/config  {{t "docs.v4.config_read_only_tag"}}
+GET /v1/namespaces/{namespace}/config  {{t "docs.v4.config_read_only_tag"}}
+GET /v1/system/config
+PUT /v1/nodes/{name}/yaml  {{t "docs.v4.yaml_write_tag"}}
+PUT /v1/namespaces/{namespace}/yaml  {{t "docs.v4.yaml_write_tag"}}</pre>
           </div>
         </section>
 

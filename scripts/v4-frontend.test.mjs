@@ -17,6 +17,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { RULE, scanPageHtml } from "./check-raw-fetch.mjs";
 import { LANGS, parseLocale } from "./check-i18n-keys.mjs";
+import { bannedTermHit } from "./check-ui-copy.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -1245,7 +1246,7 @@ test("#1123 配置页、后台页与源编辑器不再把机器原文直接上�
 		"node.html 的配置摘要读取失败走 reasonText",
 	);
 	const ns = scriptOf("namespace.html");
-	assert.match(ns, /msg\('namespace-state', n\('saved'\) \+ ' · ' \+ A\.errorLine\(refreshed\.error\), true\)/, "命名空间页刷新失败接共享 errorLine");
+	assert.match(ns, /msg\('namespace-state', t\('saved'\) \+ ' · ' \+ A\.errorLine\(refreshed\.error\), true\)/, "命名空间页刷新失败接共享 errorLine");
 	assert.match(scriptOf("nodes.html"), /message\('reg-error', A\.errorLine\(e\), true\)/, "节点页登记失败接共享 errorLine");
 	assert.match(scriptOf("admin.html"), /msg\('system-state', A\.errorLine\(e\), true\)/, "后台系统配置页接共享 errorLine");
 	const sources = scriptOf("sources.html");
@@ -2258,6 +2259,56 @@ test("#614 model.node.connectState：五态 + 「连上过」= 有会话或节�
 	assert.equal(liveInSync.pending, false);
 });
 
+test("#1300 配置生效状态：共享派生函数五态与统一文案", () => {
+	const { A, sandbox } = loadAnotify();
+	sandbox.AnotifyI18n = {
+		"res.common.never_connected": "label-never",
+		"res.common.offline": "label-offline",
+		"res.common.offline_since": "label-offline-since {ago}",
+		"res.common.applying_config": "label-applying",
+		"namespace.v4.node_status_pending": "label-pending",
+		"namespace.v4.node_status_applied": "label-applied",
+		"nodes.v4.unknown": "label-unknown",
+	};
+	const at = patch => plain(A.model.node(Object.assign({}, NODE_RES, { status: Object.assign({}, NODE_RES.status, patch) })));
+	const never = at({ configRevision: "0", appliedRevision: "0", appliedHash: "", agentVersion: "", lastSeenAt: undefined, online: false, draining: false });
+	assert.equal(never.configState, "never");
+	assert.equal(A.nodeConfigState(never), "never");
+	assert.equal(A.nodeConfigLabel(never), "label-never");
+	assert.equal(A.nodeConfigTone(never), "badge-neutral");
+	const offline = at({ appliedRevision: "7", online: false, lastSeenAt: "2024-01-02T00:00:00Z" });
+	assert.equal(offline.configState, "offline");
+	assert.match(A.nodeConfigLabel(offline), /^label-offline-since /);
+	assert.equal(A.nodeConfigTone(offline), "badge-neutral");
+	const offlinePending = at({ configRevision: "8", appliedRevision: "7", online: false });
+	assert.equal(offlinePending.configState, "offline", "离线且配置未追平：配置态仍是离线，pending 是独立事实");
+	assert.equal(offlinePending.pending, true);
+	assert.equal(A.nodeConfigState(offlinePending), "offline");
+	const unknownConnect = at({ configRevision: "7", appliedRevision: "7", online: undefined });
+	assert.equal(unknownConnect.connectState, "unknown");
+	assert.equal(unknownConnect.configState, "unknown", "unknown 不能归入 offline");
+	assert.equal(A.nodeConfigLabel(unknownConnect), "label-unknown");
+	assert.equal(A.nodeConfigTone(unknownConnect), "badge-neutral");
+	const pending = at({ configRevision: "1", appliedRevision: "0", online: true });
+	assert.equal(pending.configState, "pending", "online + appliedRevision 0 = 尚未生效");
+	assert.equal(A.nodeConfigState(pending), "pending");
+	assert.equal(A.nodeConfigLabel(pending), "label-pending");
+	assert.equal(A.nodeConfigTone(pending), "badge-warn");
+	const applying = at({ configRevision: "8", appliedRevision: "7", online: true });
+	assert.equal(applying.configState, "applying", "有旧版本被应用、新版本未追平 = 生效中");
+	assert.equal(A.nodeConfigLabel(applying), "label-applying");
+	assert.equal(A.nodeConfigTone(applying), "badge-warn");
+	const applied = at({ configRevision: "7", appliedRevision: "7", online: true });
+	assert.equal(applied.configState, "applied");
+	assert.equal(A.nodeConfigLabel(applied), "label-applied");
+	assert.equal(A.nodeConfigTone(applied), "badge-success");
+	assert.equal(at({ configRevision: "0", appliedRevision: "0", online: true }).configState, "applied", "0/0 没有待应用配置");
+	assert.equal(at({ configRevision: "1", appliedRevision: "", online: true }).configState, "pending", "缺 appliedRevision 不能当已生效");
+	const missingBoth = at({ configRevision: "", appliedRevision: "", online: true });
+	assert.equal(missingBoth.configState, "unknown", "两个版本都缺失不能判成已生效");
+	assert.equal(A.nodeConfigLabel(missingBoth), "label-unknown");
+});
+
 test("model.edge：只留 v4 的 from/to/kind，v3 的 fromIsSource/position/port 一律丢掉", () => {
 	const { A } = loadAnotify();
 	const m = plain(
@@ -2800,11 +2851,11 @@ test("#1109 capabilities 列表：首屏载入后回滚一次，?name= 置顶时
 	const pinned = await boot("?namespace=default&name=fixer", 640);
 	await new Promise((r) => setTimeout(r, 10));
 	assert.equal(
-		b2Find(pinned.get("caps-list"), (n) => n.getAttribute && n.getAttribute("data-target") === "1").length,
-		1,
-		"置顶行仍在（跳过回滚不等于跳过置顶）",
+		pinned.sandbox.location.href,
+		"capability.html?namespace=default&name=fixer",
+		"#1294：?name= 直接打开能力详情，不再停在列表置顶",
 	);
-	assert.deepEqual(plain(pinned.moves), [], "#1109：带 ?name= 时置顶定位优先，不和恢复滚动冲突");
+	assert.deepEqual(plain(pinned.moves), [], "#1294：深链跳详情不触发列表滚动恢复");
 });
 
 test("#1058 listBackHref：记忆条目带 scrollY 也照旧取 url（hash 由调用侧拼）", () => {
@@ -4942,6 +4993,11 @@ function unloadWarns(run) {
 function b2Text(node) {
   return [node?.textContent || '', ...(node?.children || []).map(b2Text)].join(' ');
 }
+function b2FullText(node) {
+  if (typeof node === 'string') return node;
+  if (node == null) return '';
+  return [node.textContent || '', ...(node.children || []).map(b2FullText)].join(' ');
+}
 function b2Find(node, predicate, out = []) {
   if (predicate(node)) out.push(node);
   for (const child of node?.children || []) b2Find(child, predicate, out);
@@ -5519,9 +5575,12 @@ test("#1275 namespace detail: 改名后同步命名空间配置 CAS 令牌，继
   assert.notEqual(rv1, rv0, '改名推进命名空间 resource_version');
   assert.match(run.get('namespace-revisions').textContent, new RegExp('resourceVersion=' + rv1));
   assert.match(run.get('namespace-yaml-text').textContent, new RegExp('resourceVersion: "?' + rv1 + '"?'), 'YAML 文档令牌同步到改名后的值');
-
-  run.get('namespace-vars').value = JSON.stringify({ AFTER_RENAME: 'saved' });
-  await run.get('namespace-vars').fire('input');
+  const editor = run.get('namespace-yaml-editor');
+  assert.match(editor.value, new RegExp('resourceVersion: "?' + rv1 + '"?'), 'YAML 编辑框令牌同步到改名后的值');
+  const edited = run.sandbox.AnotifyYamlDoc.edit('Namespace', editor.value, { spec: { vars: { AFTER_RENAME: 'saved' } } });
+  assert.equal(edited.problems.length, 0);
+  editor.value = edited.text;
+  await editor.fire('input');
   const save = run.get('namespace-save');
   await save.onclick();
   await run.settle();
@@ -5531,7 +5590,7 @@ test("#1275 namespace detail: 改名后同步命名空间配置 CAS 令牌，继
   assert.equal(puts[0].url, '/v1/namespaces/default/yaml');
   assert.match(JSON.parse(puts[0].opts.body).yaml, new RegExp('resourceVersion: "?' + rv1 + '"?'), '保存使用改名后的新 CAS 令牌');
   assert.deepEqual(plain(run.Mock.state.nsVars.default), { AFTER_RENAME: 'saved' });
-  assert.match(b2Text(run.get('namespace-state')), /nodes\.v4\.saved/, '保存成功而不是 409 冲突');
+  assert.match(b2Text(run.get('namespace-state')), /namespace\.v4\.saved/, '保存成功而不是 409 冲突');
 
   const rv2 = row().rv;
   await run.get('ns-rename').fire('click');
@@ -5650,9 +5709,9 @@ test("#1128 namespace controller: 加载中改了 vars 走 stale 早退，保存
   };
   run.get('namespace-reload').onclick();
   assert.equal(save().hasAttribute('aria-busy'), true, '重新加载期间保存按钮在转圈');
-  const vars = run.get('namespace-vars');
-  vars.value = JSON.stringify({ ONLY_DEFAULT: 'typed-while-loading' });
-  await vars.fire('input');
+  const editor = run.get('namespace-yaml-editor');
+  editor.value = editor.value + '\n';
+  await editor.fire('input');
   release();
   await run.settle(); await run.settle();
   assert.equal(save().hasAttribute('aria-busy'), false, 'stale 早退（用户改了编辑框）也要摘掉 aria-busy');
@@ -6435,10 +6494,14 @@ test('#1115 index: #quickstart 折叠在主链卡内，深链与第 1 步链接�
   assert.doesNotMatch(more[0].slice(0, more[0].indexOf('>')), /\bopen\b/, '折叠默认收起：主链在卡里，细节按需展开');
   assert.match(more[1], /<summary[^>]*class="fe-more-sum"/, '摘要必须存在（点摘要即展开）');
   const steps = /<ol class="fe-steps" id="fe-steps">([\s\S]*?)<\/ol>/.exec(card[0]);
-  assert.ok(steps, '三步清单仍是 <ol id="fe-steps">');
-  assert.equal(/data-step="auth"/.test(steps[1]), false, '登录授权行不得进 #fe-steps（状态机仍只算源/能力/节点）');
+  assert.ok(steps, '步骤清单仍是 <ol id="fe-steps">');
+  const stepOrder = [...steps[1].matchAll(/data-step="([\w-]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(stepOrder, ['capability', 'node', 'deploy', 'source'], '主链顺序 = 能力 → 节点 → 部署 → 源');
+  const stepNums = [...steps[1].matchAll(/class="fe-num"[^>]*>(\d+)</g)].map((m) => m[1]);
+  assert.deepEqual(stepNums, ['2', '3', '4', '5'], '步骤编号 2..5（含登录授权共 5 步）');
+  assert.equal(/data-step="auth"/.test(steps[1]), false, '登录授权行不得进 #fe-steps（状态机只算能力/节点/部署/源）');
   assert.match(card[0], /<div class="fe-step" data-step="auth">/, '主链第 1 步是「接入一个 Agent」');
-  assert.match(source, /#first-event\[data-complete="1"\] \.fe-step\[data-step="auth"\]/, '手机档 ≤639：三步齐了连同登录授权行一起收');
+  assert.match(source, /#first-event\[data-complete="1"\] \.fe-step\[data-step="auth"\]/, '手机档 ≤639：五步齐了连同登录授权行一起收');
 
   const detailsPage = setup => b2Page('index', '?namespace=default', async run => {
     const get = run.sandbox.document.getElementById;
@@ -6478,13 +6541,13 @@ test("F2b2 index failed KPI: zero is not a link, real count keeps the events ent
   assert.notEqual(b2Text(busy.get('kpi-failed-sub')).trim(), '没有失败任务');
 });
 
-test('#1143 index 三步：列表取不到是「暂时取不到，无法判断」，不是「已完成」也不是空白', async () => {
+test('#1143 index 首条事件：列表取不到是「暂时取不到，无法判断」，不是「已完成」也不是空白', async () => {
   const run = await b2Page('index', '?namespace=default', (run) => {
     const real = run.A.api;
     run.A.api = async (url, opts) => {
       const u = String(url);
       if (u.startsWith('/v1/stats')) return { total: 0, today: 0, succeededTasks: 0, finishedTasks: 0, daily: [] };
-      if (/\/(sources|capabilities)\?limit=1$/.test(u) || /^\/v1\/nodes\?limit=1$/.test(u)) throw new Error('offline');
+      if (/\/(sources|capabilities)\?limit=(1|500)$/.test(u) || /^\/v1\/nodes\?limit=500$/.test(u)) throw new Error('offline');
       return real(url, opts);
     };
     const steps = new Map();
@@ -6500,40 +6563,164 @@ test('#1143 index 三步：列表取不到是「暂时取不到，无法判断�
     };
     run.sandbox.steps = steps;
   });
-  for (const step of ['source', 'capability', 'node']) {
+  for (const step of ['capability', 'node', 'deploy', 'source']) {
     assert.equal(run.sandbox.steps.get(step).dataset.state, 'unknown', step + ' 取不到时状态是 unknown（不是 done/todo）');
     assert.equal(b2Text(run.get('fe-state-' + step)).trim(), '暂时取不到，无法判断',
       step + ' 这一步取不到时要说清「无法判断」，不能留空或写成已完成');
   }
-  assert.equal(run.get('fe-done').hidden, true, '三步都没有真值时不收官');
+  assert.equal(run.get('fe-done').hidden, true, '四步都没有真值时不收官');
 });
 
-test('#1063 capabilities: 空态带命名空间名、?name= 置顶高亮并预填搜索', async () => {
+test('#1293 index 首条事件：部署、节点在线与源都齐才算完成', async () => {
+  const capDoc = (deployed) => [
+    {
+      metadata: { name: 'cap', version: 1 },
+      status: { conditions: [{ type: 'Deployed', status: deployed ? 'True' : 'False' }] },
+    },
+  ];
+  const runPage = async ({ caps, nodes, sources }, search = '?namespace=default') =>
+    b2Page('index', search, (run) => {
+      const real = run.A.api;
+      run.A.api = async (url, opts) => {
+        const u = String(url);
+        if (u.startsWith('/v1/stats')) return { total: 0, today: 0, succeededTasks: 0, finishedTasks: 0, daily: [] };
+        if (u.includes('/capabilities')) return { kind: 'CapabilityList', items: caps };
+        if (u.startsWith('/v1/nodes')) return { kind: 'NodeList', items: nodes };
+        if (u.includes('/sources')) return { kind: 'SourceList', items: sources };
+        return real(url, opts);
+      };
+      const steps = new Map();
+      run.sandbox.document.querySelector = (sel) => {
+        const m = /^\.fe-step\[data-step="([\w-]+)"\]$/.exec(String(sel));
+        if (!m) return null;
+        if (!steps.has(m[1])) {
+          const li = run.sandbox.document.createElement('li');
+          li.setAttribute('data-step', m[1]);
+          steps.set(m[1], li);
+        }
+        return steps.get(m[1]);
+      };
+      run.sandbox.steps = steps;
+    });
+  const states = (run) => Object.fromEntries(
+    ['capability', 'node', 'deploy', 'source'].map((step) => [step, run.sandbox.steps.get(step).dataset.state]),
+  );
+
+  const undeployed = await runPage({ caps: capDoc(false), nodes: [{ status: { online: true } }], sources: [{ metadata: { name: 'agent' } }] });
+  assert.deepEqual(states(undeployed), { capability: 'done', node: 'done', deploy: 'current', source: 'done' }, '能力未部署时部署这一步必须是当前项');
+  assert.equal(undeployed.get('fe-done').hidden, true, '能力未部署不能收官');
+  assert.equal(undeployed.get('first-event').dataset.complete, '0');
+
+  const offline = await runPage({ caps: capDoc(true), nodes: [{ status: { online: false } }], sources: [{ metadata: { name: 'agent' } }] });
+  assert.deepEqual(states(offline), { capability: 'done', node: 'current', deploy: 'done', source: 'done' }, '节点离线时节点这一步不能算完成');
+  assert.equal(offline.get('fe-done').hidden, true, '节点离线不能收官');
+
+  const staleLatest = await runPage({
+    caps: [
+      { metadata: { name: 'cap', version: 2 }, status: { conditions: [{ type: 'Deployed', status: 'False' }] } },
+      { metadata: { name: 'cap', version: 1 }, status: { conditions: [{ type: 'Deployed', status: 'True' }] } },
+    ],
+    nodes: [{ status: { online: true } }],
+    sources: [{ metadata: { name: 'agent' } }],
+  });
+  assert.equal(states(staleLatest).deploy, 'current', '旧版本已部署而最新版本未部署不能算完成');
+
+  const complete = await runPage({ caps: capDoc(true), nodes: [{ status: { online: true } }], sources: [{ metadata: { name: 'agent' } }] });
+  assert.deepEqual(states(complete), { capability: 'done', node: 'done', deploy: 'done', source: 'done' });
+  assert.equal(complete.get('fe-done').hidden, false, '四步都齐才收官');
+  assert.equal(complete.get('first-event').dataset.complete, '1');
+});
+
+test('#1293 index 全部模式：部署按有能力的命名空间聚合，节点按 online 判定', async () => {
+  const run = await b2Page('index', '?namespace=*', (run) => {
+    const real = run.A.api;
+    run.sandbox.seenUrls = [];
+    run.A.api = async (url, opts) => {
+      const u = String(url);
+      run.sandbox.seenUrls.push(u);
+      if (u.startsWith('/v1/stats')) return { total: 0, today: 0, succeededTasks: 0, finishedTasks: 0, daily: [] };
+      if (u === '/v1/namespaces') return {
+        kind: 'NamespaceList',
+        items: [
+          { metadata: { name: 'default' }, status: { counts: { sources: 1, capabilities: 1, nodes: 1, tasks: 0 } } },
+          { metadata: { name: 'prod' }, status: { counts: { sources: 0, capabilities: 1, nodes: 0, tasks: 0 } } },
+          { metadata: { name: 'empty' }, status: { counts: { sources: 0, capabilities: 0, nodes: 0, tasks: 0 } } },
+        ],
+      };
+      if (u === '/v1/nodes?limit=500') return { kind: 'NodeList', items: [{ status: { online: true } }] };
+      if (u === '/v1/namespaces/default/capabilities?limit=500') return {
+        kind: 'CapabilityList', items: [{ metadata: { name: 'cap', version: 1 }, status: { conditions: [{ type: 'Deployed', status: 'False' }] } }],
+      };
+      if (u === '/v1/namespaces/prod/capabilities?limit=500') return {
+        kind: 'CapabilityList', items: [{ metadata: { name: 'cap', version: 1 }, status: { conditions: [{ type: 'Deployed', status: 'True' }] } }],
+      };
+      return real(url, opts);
+    };
+    const steps = new Map();
+    run.sandbox.document.querySelector = (sel) => {
+      const m = /^\.fe-step\[data-step="([\w-]+)"\]$/.exec(String(sel));
+      if (!m) return null;
+      if (!steps.has(m[1])) {
+        const li = run.sandbox.document.createElement('li');
+        li.setAttribute('data-step', m[1]);
+        steps.set(m[1], li);
+      }
+      return steps.get(m[1]);
+    };
+    run.sandbox.steps = steps;
+  });
+  const capUrls = run.sandbox.seenUrls.filter((u) => u.includes('/capabilities?'));
+  assert.deepEqual(
+    [...new Set(capUrls)].sort(),
+    ['/v1/namespaces/default/capabilities?limit=500', '/v1/namespaces/prod/capabilities?limit=500'],
+    '只对 counts.capabilities > 0 的命名空间拉能力列表',
+  );
+  assert.equal(run.sandbox.steps.get('node').dataset.state, 'done', '有在线节点时节点一步完成');
+  assert.equal(run.sandbox.steps.get('deploy').dataset.state, 'done', '任一命名空间有已部署能力时部署一步完成');
+  assert.equal(run.get('fe-done').hidden, false, '四步都齐时收官');
+});
+
+test('#1293 首条事件：首页、接入文档与复制 prompt 统一为五步口径', () => {
+  const docs = readFileSync(path.join(ROOT, 'web-src/pages/docs.html'), 'utf8');
+  const agent = /<section id="agent"[\s\S]*?<\/section>/.exec(docs);
+  assert.ok(agent, 'docs 页面必须有 #agent 段');
+  const docNums = [...agent[0].matchAll(/<span class="doc-step-num">(\d+)<\/span>/g)].map((m) => m[1]);
+  assert.deepEqual(docNums, ['1', '2', '3', '4', '5'], '接入文档必须列出五步');
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+    const allDone = entries.get('index.steps.all_done')?.value || '';
+    const intro = entries.get('docs.agent.intro')?.value || '';
+    const prompt = entries.get('index.quickstart.cmd_a')?.value || '';
+    assert.doesNotMatch(allDone, /三步|\bthree\b|3 つ|Los tres/i, `${lang} 的 all_done 不得再写旧步数`);
+    assert.match(allDone, /部署|deploy|デプロイ|despleg|desplieg/i, `${lang} 的 all_done 要说明任务等能力部署后执行`);
+    assert.doesNotMatch(intro, /两步|\btwo steps\b|2 ステップ|dos pasos/i, `${lang} 的接入文档不得再写两步`);
+    assert.match(intro, /五步|five steps|5 ステップ|cinco pasos/i, `${lang} 的接入文档必须写五步`);
+    const promptNums = [...prompt.matchAll(/^\s*(\d+)\./gm)].map((m) => Number(m[1]));
+    assert.deepEqual(promptNums, [1, 2, 3, 4, 5], `${lang} 的 prompt 必须列五步`);
+    assert.match(prompt, /部署|deploy|デプロイ|despleg|desplieg/i, `${lang} 的 prompt 必须包含部署步骤`);
+    assert.match(entries.get('docs.events.curl.prereq')?.value || '', /5/, `${lang} 的源前置条件应指向第 5 步`);
+    for (const n of [1, 2, 3, 4, 5]) {
+      assert.ok((entries.get(`docs.agent.step${n}.title`)?.value || '').trim(), `${lang} 缺 docs.agent.step${n}.title`);
+      assert.ok((entries.get(`docs.agent.step${n}.desc`)?.value || '').trim(), `${lang} 缺 docs.agent.step${n}.desc`);
+    }
+  }
+});
+
+test('#1063 capabilities: 空态带命名空间名、?name= 直接打开能力详情', async () => {
   const caps = await b2Page('capabilities', '?namespace=default&name=fixer');
-  assert.equal(caps.get('caps-search').value, 'fixer', '?name= 必须预填搜索框');
-  const target = () => b2Find(caps.get('caps-list'), n => n.getAttribute && n.getAttribute('data-cap') === 'fixer')[0];
-  assert.ok(target(), '命中的能力必须在列表里');
-  assert.equal(target().getAttribute('data-target'), '1', '命中行必须被标记（高亮）');
-  assert.match(String(target().className), /is-target/);
-  const shown = b2Find(caps.get('caps-list'), n => n.getAttribute && n.getAttribute('data-cap')).map(n => n.getAttribute('data-cap'));
-  assert.equal(shown[0], 'fixer', '命中行必须置顶（不是只靠搜索过滤）');
+  assert.equal(caps.sandbox.location.href, 'capability.html?namespace=default&name=fixer', '?name= 必须按同一跳转契约打开能力详情');
+  const scoped = await b2Page('capabilities', '?name=fixer', ({ sandbox }) => {
+    sandbox.localStorage.setItem('anotify.scope', JSON.stringify({ namespace: 'default' }));
+  });
+  assert.equal(scoped.sandbox.location.href, 'capability.html?namespace=default&name=fixer', '缺 namespace 时带回持久化范围，深链不丢命名空间');
+  const missing = await b2Page('capabilities', '?namespace=default&name=no-such-cap-zz');
+  assert.equal(missing.sandbox.location.href, 'capability.html?namespace=default&name=no-such-cap-zz', '不存在的能力也走详情页的找不到态');
 
   const emptied = await b2Page('capabilities', '?namespace=default', ({ Mock }) => {
     Mock.state.capabilities = Mock.state.capabilities.filter(c => c.ns !== 'default');
   });
   assert.match(b2Text(emptied.get('caps-empty-text')), /default/, '空态必须写出是哪个命名空间');
   assert.equal(b2Text(emptied.get('caps-empty-text')).includes('这个命名空间'), false, '空态不得只说「这个命名空间」');
-
-  const missing = await b2Page('capabilities', '?namespace=default&name=no-such-cap-zz', run => {
-    const get = run.sandbox.document.getElementById;
-    run.sandbox.document.getElementById = id => {
-      const node = get(id);
-      if (id === 'cap-no-match-tpl' && !node.content) node.content = { cloneNode: () => fakeNode('span') };
-      return node;
-    };
-  });
-  assert.match(b2Text(missing.get('caps-list')), /no-such-cap-zz/, '链到不存在的能力要说出是哪个名字');
-  assert.match(b2Text(missing.get('caps-list')), /default/, '…以及是哪个命名空间');
 });
 
 test('#1143 capabilities: 截断时计数带 +，即使同名多版本被归并成更少的行', async () => {
@@ -6754,6 +6941,91 @@ test('#1276 node: YAML 保存后变量总览自动刷新；生效 vars/limits �
   assert.equal(unloadWarns(page), false, 'YAML 保存成功后草稿标记清零');
 });
 
+test('#1299 三层变量界面名统一：四语言共用本机值 / 节点默认 / 命名空间默认三词，旧称不再出现', () => {
+  const names = {
+    'zh-CN': { local: '本机值', node: '节点默认', namespace: '命名空间默认', card: '命名空间默认值', fold: '某台节点的有效值' },
+    en: { local: 'Local value', node: 'Node default', namespace: 'Namespace default', card: 'Namespace defaults', fold: 'Effective values for a node' },
+    ja: { local: '本機値', node: 'ノード既定値', namespace: '名前空間既定値', card: '名前空間既定値', fold: 'あるノードの有効値' },
+    es: { local: 'Valor local', node: 'Valor por defecto del nodo', namespace: 'Valor por defecto del espacio de nombres', card: 'Valores por defecto del espacio de nombres', fold: 'Valores efectivos de un nodo' },
+  };
+  const stale = {
+    'zh-CN': /本机快照|默认变量|有效变量/,
+    en: /Machine snapshot|Default variables|Effective vars/,
+    ja: /マシンのスナップショット|既定の変数|有効変数/,
+    es: /Instantánea de la máquina|Vars por defecto|Vars efectivas/,
+  };
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+    const val = (key) => entries.get(key)?.value;
+    const n = names[lang];
+    assert.equal(val('nodes.v4.vars_source_local'), n.local, `${lang} 本机层名`);
+    assert.equal(val('nodes.v4.vars_source_node'), n.node, `${lang} 节点默认层名`);
+    assert.equal(val('nodes.v4.vars_source_namespace'), n.namespace, `${lang} 命名空间默认层名`);
+    assert.equal(val('namespace.v4.vars_table_title'), n.card, `${lang} 命名空间页卡标题`);
+    assert.ok(val('namespace.v4.vars_table_scope').length > 10, `${lang} 说明表面保存的是命名空间默认层`);
+    assert.equal(val('namespace.v4.effective'), n.fold, `${lang} 节点有效值折叠块标题`);
+    assert.ok(val('nodes.v4.vars_layers_line').includes(n.local) && val('nodes.v4.vars_layers_line').includes(n.node) && val('nodes.v4.vars_layers_line').includes(n.namespace), `${lang} 三层统计行用同一组三词`);
+    assert.ok(val('namespace.v4.effective_hint').includes(n.local) && val('namespace.v4.effective_hint').includes(n.node) && val('namespace.v4.effective_hint').includes(n.namespace), `${lang} 折叠块说明用同一组三词`);
+    for (const key of ['nodes.v4.vars_locked_local', 'nodes.v4.vars_local_note']) {
+      assert.ok(val(key).includes('anode.yaml'), `${lang} ${key} 必须说明本机值来自节点 anode.yaml`);
+    }
+    const nsWord = { 'zh-CN': '命名空间', en: 'namespace', ja: '名前空間', es: 'espacio' }[lang];
+    for (const key of ['nodes.v4.vars_table_title', 'nodes.v4.vars_ns']) {
+      assert.ok(val(key).toLowerCase().includes(nsWord.toLowerCase()), `${lang} ${key} 必须保留命名空间口径`);
+    }
+    for (const key of ['nodes.v4.vars_source_local', 'nodes.v4.vars_source_node', 'nodes.v4.vars_source_namespace', 'nodes.v4.vars_locked_local', 'nodes.v4.vars_shadowed', 'nodes.v4.vars_other_layer', 'nodes.v4.vars_overridden_namespace', 'nodes.v4.vars_overridden_node', 'nodes.v4.vars_table_title', 'nodes.v4.vars_ns', 'nodes.v4.machine_vars', 'nodes.v4.effective_vars', 'namespace.v4.vars_table_title', 'namespace.v4.effective', 'namespace.v4.effective_hint', 'namespace.v4.pick_node']) {
+      assert.doesNotMatch(String(val(key)), stale[lang], `${lang} ${key} 残留旧称`);
+    }
+  }
+});
+
+test('#1299 命名空间页把节点有效值收进独立折叠块，两页都说明本机层并链到节点页', async () => {
+  const nsHtml = readFileSync(path.join(ROOT, 'web-src/pages/namespace.html'), 'utf8');
+  assert.match(nsHtml, /id="namespace-vars-card"[\s\S]*?class="card-title">\{\{t "namespace\.v4\.vars_table_title"\}\}<\/div>/);
+  assert.match(nsHtml, /<p class="c2-note" id="namespace-vars-local"><span>\{\{t "nodes\.v4\.vars_local_note"\}\}<\/span><a class="ns-empty-link" id="namespace-vars-local-link" href="nodes\.html">\{\{t "nodes\.v4\.vars_local_link"\}\}<\/a><\/p>/);
+  assert.match(nsHtml, /<p class="c2-note" id="namespace-vars-scope">\{\{t "namespace\.v4\.vars_table_scope"\}\}<\/p>/);
+  const foldStart = nsHtml.indexOf('id="namespace-effective-fold"');
+  const foldEnd = nsHtml.indexOf('</details>', foldStart);
+  assert.ok(foldStart > 0 && foldEnd > foldStart, '命名空间页必须有节点有效值折叠块');
+  assert.match(nsHtml.slice(foldStart, foldEnd), /<details class="ns-adv" id="namespace-effective-fold" open>|<summary>\{\{t "namespace\.v4\.effective"\}\}<\/summary>/);
+  const fold = nsHtml.slice(foldStart, foldEnd);
+  for (const needle of ['id="namespace-node"', 'id="namespace-nodes"', 'id="namespace-effective-vars"', 'id="namespace-vars-layers"', 'id="namespace-vars-add"']) {
+    assert.ok(fold.includes(needle), '节点有效值折叠块必须包含 ' + needle);
+  }
+  assert.ok(foldStart > nsHtml.indexOf('id="namespace-vars-card"'), '折叠块在命名空间默认值卡内');
+  const nodeHtml = readFileSync(path.join(ROOT, 'web-src/pages/node.html'), 'utf8');
+  assert.match(nodeHtml, /<p class="c2-note" id="node-vars-local"><span>\{\{t "nodes\.v4\.vars_local_note"\}\}<\/span><a class="nd-vars-link" id="node-vars-local-link" href="nodes\.html">\{\{t "nodes\.v4\.vars_local_link"\}\}<\/a><\/p>/);
+
+  const dict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const fmt = (key, vars) => dict[key].replace(/\{(\w+)\}/g, (m, name) => (Object.hasOwn(vars, name) ? String(vars[name]) : m));
+  const rowsOf = (host) => b2Find(host, n => n && n.tagName === 'TR' && n.dataset && n.dataset.key);
+  const countsOf = (rows) => {
+    const counts = { local: 0, node: 0, namespace: 0 };
+    for (const row of rows) {
+      const src = row.dataset.source || '';
+      if (Object.hasOwn(counts, src)) counts[src]++;
+    }
+    return counts;
+  };
+  const ns = await b2Page('namespace', '?name=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
+  let nsRows = [];
+  for (let i = 0; i < 200 && !nsRows.length; i++) { nsRows = rowsOf(ns.get('namespace-effective-vars')); if (!nsRows.length) await new Promise(setImmediate); }
+  assert.ok(nsRows.length > 0, '命名空间页有效值表必须渲染出行');
+  assert.equal(ns.get('namespace-vars-layers').textContent, fmt('nodes.v4.vars_layers_line', countsOf(nsRows)), '命名空间页三层统计与表格来源一致');
+  assert.match(ns.get('namespace-vars-layers').textContent, /本机值 \d+ · 节点默认 \d+ · 命名空间默认 \d+/);
+
+  const node = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
+  let nodeRows = [];
+  for (let i = 0; i < 200 && !nodeRows.length; i++) { nodeRows = rowsOf(node.get('node-vars-table')); if (!nodeRows.length) await new Promise(setImmediate); }
+  assert.ok(nodeRows.length > 0, '节点页变量表必须渲染出行');
+  assert.equal(node.get('node-vars-title').textContent, fmt('nodes.v4.vars_ns', { ns: 'default' }), '节点页标题用统一后的变量总览名');
+  assert.equal(node.get('node-vars-layers').textContent, fmt('nodes.v4.vars_layers_line', countsOf(nodeRows)), '节点页三层统计与表格来源一致');
+  assert.match(node.get('node-vars-layers').textContent, /本机值 \d+ · 节点默认 \d+ · 命名空间默认 \d+/);
+});
+
 test('#1232 capability: 条件行不再同值两次——正常态只出现一次「正常」，异常态仍带不同依据', async () => {
   const has = (node, cls) => String(node?.className || '').split(/\s+/).includes(cls);
   const bodyOf = row => b2Find(row, n => has(n, 'cap-cond-body'))[0];
@@ -6778,6 +7050,169 @@ test('#1232 capability: 条件行不再同值两次——正常态只出现一�
   assert.match(b2Text(badBody), /不满足/, '异常态状态位照旧显示');
   assert.match(b2Text(badBody), /定义不合法/, '异常态的 reason 是另一条信息，必须保留');
   assert.equal(b2Text(badBody).includes('不满足 不满足'), false, '异常态也不得同值两次');
+});
+
+test("#1299 capability: requires.values 自动派生 env/workDir/locks 引用，额外要求仍可手填", async () => {
+  const locks = [{ name: "repo:$(vars.REPO_DIR)", mode: "exclusive" }];
+  const seed = ({ Mock }) => {
+    const cap = Mock.state.capabilities.find((c) => c.ns === "default" && c.name === "fixer");
+    cap.spec.run.env = {
+      ROOT: { valueFrom: { fieldRef: { fieldPath: "vars.SOURCE_ROOT" } } },
+      DIRECT_ROOT: { valueFrom: { fieldRef: { fieldPath: "vars.DIRECT_ROOT" } } },
+      EXTRA_WD: { valueFrom: { fieldRef: { fieldPath: "vars.EXTRA_WD" } } },
+      LITERAL: "plain",
+    };
+    cap.spec.run.workDir = "$(vars.ROOT)/$(vars.DIRECT_ROOT)/$(vars.UNDECLARED_WD)/$(vars.LITERAL)";
+    cap.spec.concurrency = { maxPerNode: 1, locks: plain(locks) };
+    cap.spec.requires = { commands: ["git"], values: ["vars.MANUAL_EXTRA"] };
+  };
+  const run = await b2Page("capability", "?namespace=default&name=fixer", seed);
+  const edit = b2Find(run.get("cap-actions"), (n) => n.getAttribute && n.getAttribute("data-act") === "edit")[0];
+  assert.ok(edit, "详情页必须有编辑按钮");
+  await edit.fire("click");
+  await run.settle();
+  assert.equal(run.get("cap-requires-values").value, "vars.MANUAL_EXTRA", "已自动派生的值不再回填到额外要求框，手填的额外要求保留");
+  const derivedText = run.get("cap-derived-values").textContent;
+  for (const ref of ["vars.SOURCE_ROOT", "vars.DIRECT_ROOT", "vars.EXTRA_WD", "vars.REPO_DIR"]) {
+    assert.ok(derivedText.includes(ref), "派生提示必须列出 " + ref + "：" + derivedText);
+  }
+  assert.equal(derivedText.includes("vars.UNDECLARED_WD"), false, "env 缺键时不得按 workDir 名字派生 vars.X：" + derivedText);
+  assert.equal(derivedText.includes("vars.LITERAL"), false, "env 字面量键不得派生 vars.X：" + derivedText);
+  run.get("cap-workdir").value = "$(vars.ROOT)/$(vars.DIRECT_ROOT)/$(vars.EXTRA_WD)/$(vars.UNDECLARED_WD)";
+  await run.get("cap-modal").fire("input");
+  assert.ok(run.get("cap-derived-values").textContent.includes("vars.EXTRA_WD"), "改 workDir 后派生提示随输入更新");
+  assert.equal(run.get("cap-derived-values").textContent.includes("vars.UNDECLARED_WD"), false, "改 workDir 后 env 缺键仍不得派生 vars.X");
+  run.get("cap-requires-values").value = "vars.MANUAL_EXTRA\nvars.SECOND_EXTRA";
+  await run.get("cap-submit").fire("click");
+  await run.settle();
+  const created = run.calls.filter((c) => c.opts && c.opts.method === "POST").at(-1);
+  assert.ok(created, "改内容必须 POST 新版本");
+  const spec = JSON.parse(created.opts.body).spec;
+  assert.deepEqual(
+    plain(spec.requires.values).slice().sort(),
+    ["vars.DIRECT_ROOT", "vars.EXTRA_WD", "vars.MANUAL_EXTRA", "vars.REPO_DIR", "vars.SECOND_EXTRA", "vars.SOURCE_ROOT"].sort(),
+    "requires.values 必须合并自动派生与额外要求，且 env 字面量不产生虚假引用",
+  );
+  assert.equal(plain(spec.requires.values).includes("vars.UNDECLARED_WD"), false, "env 缺键的 workDir 引用不得进入 requires.values");
+  assert.deepEqual(plain(spec.run.env).LITERAL, "plain");
+  assert.deepEqual(plain(spec.concurrency.locks), plain(locks));
+});
+
+test("#1299 capability: env/requires_values 提示统一为三层且都保存在中枢", () => {
+  const langs = ["zh-CN", "en", "ja", "es"];
+  const dicts = new Map(langs.map((lang) => [lang, Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales", lang + ".yaml"), "utf8"), lang).entries]
+      .map(([k, v]) => [k, v.value]),
+  )]));
+  const keys = [
+    "caps.form.env_hint",
+    "caps.form.requires_values",
+    "caps.form.requires_values_hint",
+    "caps.form.derived_values",
+    "caps.form.derived_values_none",
+    "caps.vars_missing.title",
+    "caps.vars_missing.body",
+    "caps.vars_missing.namespace_link",
+    "caps.vars_missing.node_link",
+    "caps.vars_missing.local_link",
+  ];
+  for (const lang of langs) {
+    for (const key of keys) assert.ok(String(dicts.get(lang)[key] || "").trim(), lang + " 缺少 " + key);
+  }
+  const zh = dicts.get("zh-CN");
+  for (const term of ["本机值", "节点默认", "命名空间默认", "中枢"]) {
+    assert.ok(zh["caps.form.env_hint"].includes(term), "env_hint 缺 " + term);
+    assert.ok(zh["caps.form.requires_values_hint"].includes(term), "requires_values_hint 缺 " + term);
+  }
+  assert.ok(!/中枢不保存|does not store|保存しません|no los guarda/.test(langs.map((l) => dicts.get(l)["caps.form.env_hint"] + " " + dicts.get(l)["caps.form.requires_values_hint"]).join(" ")), "提示不得再说值只在本机或中枢不保存");
+});
+
+test("#1299 capability: 保存后三层都缺 requires.values 给非阻塞警告与去填值深链", async () => {
+  const seed = ({ Mock }) => {
+    const cap = Mock.state.capabilities.find((c) => c.ns === "default" && c.name === "fixer");
+    cap.spec.run.env = { ROOT: { valueFrom: { fieldRef: { fieldPath: "vars.MISSING_XYZ" } } } };
+    cap.spec.requires = { commands: ["git"], values: [] };
+  };
+  const run = await b2Page("capability", "?namespace=default&name=fixer", seed);
+  const edit = b2Find(run.get("cap-actions"), (n) => n.getAttribute && n.getAttribute("data-act") === "edit")[0];
+  await edit.fire("click");
+  await run.settle();
+  await run.get("cap-submit").fire("click");
+  await run.settle();
+  const capModal = run.get("cap-modal");
+  assert.ok(capModal.classList.contains("hidden") || capModal.classList.contains("is-closing"), "缺值警告不阻塞保存：编辑器照常关闭");
+  assert.ok(run.Mock.state.capabilities.some((c) => c.ns === "default" && c.name === "fixer" && c.version === 2), "保存后新版本已落库");
+  const warn = run.get("cap-vars-warn");
+  assert.equal(warn.classList.contains("hidden"), false, "三层都没有值时保存后必须显示警告");
+  assert.match(run.get("cap-vars-warn-title").textContent + " " + run.get("cap-vars-warn-text").textContent, /vars\.MISSING_XYZ/, "警告必须点名缺的变量");
+  const links = b2Find(run.get("cap-vars-warn-actions"), (n) => n.tagName === "A").map((a) => a.getAttribute("href"));
+  assert.ok(links.includes("namespace.html?name=default#namespace-vars-card"), "必须有本命名空间默认值深链：" + JSON.stringify(links));
+  assert.ok(links.some((href) => href === "node.html?id=anode-1&namespace=default#node-vars-card"), "必须有节点默认深链：" + JSON.stringify(links));
+  assert.ok(links.includes("docs.html#node"), "必须有本机值说明深链：" + JSON.stringify(links));
+});
+
+test("#1299 capability: 缺值检查任一读取失败时不显示误导性警告", async () => {
+  const saveFixerWithFailure = async (failPath) => {
+    const run = await b2Page("capability", "?namespace=default&name=fixer", (run) => {
+      const cap = run.Mock.state.capabilities.find((c) => c.ns === "default" && c.name === "fixer");
+      cap.spec.run.env = { ROOT: { valueFrom: { fieldRef: { fieldPath: "vars.MISSING_XYZ" } } } };
+      cap.spec.requires = { commands: ["git"], values: [] };
+      const real = run.A.api;
+      run.A.api = async (url, opts) => {
+        if (failPath(String(url))) throw new Error("boom");
+        return real(url, opts);
+      };
+    });
+    const edit = b2Find(run.get("cap-actions"), (n) => n.getAttribute && n.getAttribute("data-act") === "edit")[0];
+    await edit.fire("click");
+    await run.settle();
+    await run.get("cap-submit").fire("click");
+    await run.settle();
+    return run;
+  };
+  const nsFailed = await saveFixerWithFailure((url) => url === "/v1/namespaces/default/config");
+  assert.equal(nsFailed.get("cap-vars-warn").classList.contains("hidden"), true, "命名空间默认读取失败时不得按三层都没有报警");
+  const nodeFailed = await saveFixerWithFailure((url) => url === "/v1/nodes/anode-2?namespace=default");
+  assert.equal(nodeFailed.get("cap-vars-warn").classList.contains("hidden"), true, "任一节点默认读取失败时不得按三层都没有报警");
+});
+
+test("#1299 capability: 三层任一层有值时不报缺值警告，PATCH 保存后同样检查", async () => {
+  const saveFixer = async (seed) => {
+    const run = await b2Page("capability", "?namespace=default&name=fixer", seed);
+    const edit = b2Find(run.get("cap-actions"), (n) => n.getAttribute && n.getAttribute("data-act") === "edit")[0];
+    await edit.fire("click");
+    await run.settle();
+    await run.get("cap-submit").fire("click");
+    await run.settle();
+    return run;
+  };
+  const missingSeed = ({ Mock }) => {
+    const cap = Mock.state.capabilities.find((c) => c.ns === "default" && c.name === "fixer");
+    cap.spec.run.env = { ROOT: { valueFrom: { fieldRef: { fieldPath: "vars.MISSING_XYZ" } } } };
+    cap.spec.requires = { commands: ["git"], values: [] };
+  };
+  const withLayer = {
+    namespace: ({ Mock }) => { missingSeed({ Mock }); Mock.state.nsVars.default.MISSING_XYZ = "ns"; },
+    node: ({ Mock }) => { missingSeed({ Mock }); Mock.state.nodes.find((n) => n.name === "anode-1").spec.vars.MISSING_XYZ = "node"; },
+    local: ({ Mock }) => { missingSeed({ Mock }); Mock.state.nodes.find((n) => n.name === "anode-1").facts.localVars.MISSING_XYZ = "local"; },
+  };
+  for (const [layer, seed] of Object.entries(withLayer)) {
+    const run = await saveFixer(seed);
+    assert.equal(run.get("cap-vars-warn").classList.contains("hidden"), true, layer + " 层有值时不应报缺值警告");
+  }
+  const patched = await b2Page("capability", "?namespace=default&name=deploy-preview");
+  const edit = b2Find(patched.get("cap-actions"), (n) => n.getAttribute && n.getAttribute("data-act") === "edit")[0];
+  await edit.fire("click");
+  await patched.settle();
+  patched.get("cap-display-name").value = "预览部署（改名）";
+  await patched.get("cap-submit").fire("click");
+  await patched.settle();
+  const writes = patched.calls.filter((c) => c.opts && c.opts.method && c.opts.method !== "GET");
+  assert.equal(writes.length, 1, "只改显示名走一次 PATCH");
+  assert.equal(writes[0].opts.method, "PATCH");
+  const warn = patched.get("cap-vars-warn");
+  assert.equal(warn.classList.contains("hidden"), false, "PATCH 保存后也要检查缺值");
+  assert.match(patched.get("cap-vars-warn-title").textContent + " " + patched.get("cap-vars-warn-text").textContent, /vars\.SLACK_WEBHOOK/);
 });
 
 test('#1233 playbooks: 条目按能力/源分组只写一次标题，行内只留 name@rev，正常态不渲染状态词', async () => {
@@ -7777,7 +8212,7 @@ test('#1102 orphans 时间窗进 URL 且可恢复、任务链接带 from=orphans
   const orphanBack = b2Find(fromOrphans.get('msg-error'), n => n.getAttribute && n.getAttribute('data-notfound-action') === 'back')[0];
   assert.ok(orphanBack, '任务 404 仍给返回入口');
   assert.equal(orphanBack.getAttribute('href'), 'orphans.html?namespace=prod', '从阻塞任务页进来就回阻塞任务页并保留当前范围，不是一律回事件流');
-  assert.equal(orphanBack.textContent, '返回卡住的任务');
+  assert.equal(orphanBack.textContent, '返回阻塞任务');
 
   const fromEvents = await b2Page('task', '?namespace=prod&id=tsk_mock_2');
   const eventsBack = b2Find(fromEvents.get('msg-error'), n => n.getAttribute && n.getAttribute('data-notfound-action') === 'back')[0];
@@ -8327,15 +8762,16 @@ test("#607 node detail: offline node offers reinstall, online node does not, no 
 test("#614 从未连接 ≠ 已应用：列表/详情只报服务端事实（排空与待应用各有出口）", async () => {
 	const dict = plain({
 		"res.common.never_connected": "Never connected",
+		"res.common.offline": "Offline",
 		"res.common.offline_since": "Offline · last seen {ago}",
-		"res.common.applying_config": "Online · applying config…",
+		"res.common.applying_config": "Applying",
 		"res.common.after_connect": "— (shown after first connect)",
 		"res.common.demo_badge": "Sample",
 		"res.common.pending_apply": "New config waiting for the node",
 		"res.common.draining": "Draining (manual)",
 		"res.common.slots_value_unknown": "{busy} busy / {idle} idle / {unknown} unknown",
-		"res.node.apply_never": "This node has never connected.",
-		"res.node.apply_offline_pending": "Offline, and the latest config is not applied yet.",
+		"namespace.v4.node_status_applied": "Applied",
+		"namespace.v4.node_status_pending": "Not applied yet",
 		"nodes.v4.drained_by": "by {actor}",
 		"nodes.v4.drained_at": "drained {time}",
 	});
@@ -8379,10 +8815,11 @@ test("#614 从未连接 ≠ 已应用：列表/详情只报服务端事实（排
 		'缺 busy 的槽是未知：只给「1/3 忙」会被读成 2 个空闲');
 
 	const liveRow = rowOf('online-no-version');
-	assert.equal(b2Find(liveRow, n => n && n.dataset && n.dataset.connectState === 'applying')[0]?.textContent, 'Online · applying config…',
-		'online + 没回报 applied 必须是「在线 · 配置生效中…」');
+	const liveBadge = b2Find(liveRow, n => n && n.dataset && n.dataset.configState === 'pending')[0];
+	assert.ok(liveBadge, 'online + 没回报 applied 必须有统一的 pending 状态');
+	assert.equal(liveBadge.textContent, 'Not applied yet', 'online + 没回报 applied 显示「尚未生效」');
 	assert.equal(b2Find(liveRow, n => n && n.dataset && n.dataset.connectState === 'never').length, 0, '在线不能说成「从未连接」');
-	assert.equal(b2Find(liveRow, n => n && n.dataset && n.dataset.drift === 'config-vs-applied').length, 0, 'applying 徽章已表达待应用，不叠第二个');
+	assert.equal(b2Find(liveRow, n => n && n.dataset && n.dataset.drift === 'config-vs-applied').length, 0, '待应用状态已表达在统一徽章里，不叠第二个');
 
 	assert.equal(b2Find(rowOf('demo-sample'), n => n && n.dataset && n.dataset.demo === 'true')[0]?.textContent, 'Sample', 'tags 含 demo → 示例徽章');
 	assert.equal(b2Find(rowOf('anode-1'), n => n && n.dataset && n.dataset.demo === 'true').length, 0, '没有 demo 标签的节点不显示示例徽章');
@@ -8416,7 +8853,11 @@ test("#614 从未连接 ≠ 已应用：列表/详情只报服务端事实（排
 	assert.match(audit.textContent, /^by demo · drained /, '操作人与时间是人话，不是原始 JSON');
 	const applyState = b2Find(detail.get('node-applied'), n => n && n.dataset && n.dataset.applyState)[0];
 	assert.equal(applyState?.dataset.applyState, 'never');
-	assert.equal(applyState?.textContent, 'This node has never connected.');
+	assert.equal(applyState?.textContent, 'Never connected');
+	assert.equal(applyState?.dataset.configState, 'never');
+	const configDev = b2Find(detail.get('node-dev-host'), n => n && n.dataset && n.dataset.key === 'configRevision')[0];
+	assert.ok(configDev, '开发者信息保留 configRevision');
+	assert.match(b2Text(detail.get('node-dev-host')), /dev\.revisions_hint/, '开发者信息给出版本令牌解释');
 	assert.match(b2Text(detail.get('node-effective-namespaces')), /shown after first connect/, '生效命名空间在没连过时写「连上后显示」，不写「无」');
 	assert.equal(detail.get('node-ns-never').hidden, false);
 
@@ -8440,25 +8881,25 @@ test('#626 node lifecycle: drain/resume round-trip, human action results, offlin
 		'nodes.v4.drain_done_busy': '已排空 {name}：手上的 {n} 个任务跑完后不再接新任务。',
 		'nodes.v4.resume_done': '已恢复接单：{name} 重新开始接新任务。',
 		'nodes.v4.drain_undo': '已排空「{name}」。撤销 = 立刻恢复接单。',
-		'nodes.v4.upgrade_up_to_date': '已是最新版本 {version}。',
-		'nodes.v4.upgrade_sent': '已通知 {name} 升级到 {version}，节点会自动重启。',
+		'nodes.v4.upgrade': '更新节点程序',
+		'nodes.v4.upgrade_available': '可更新到 v{version}',
+		'nodes.v4.upgrade_title': '更新 {name} 的节点程序？',
+		'nodes.v4.upgrade_confirm': '会下载中枢自带的节点程序并重启 agent。',
+		'nodes.v4.upgrade_up_to_date': '节点程序已是最新版本 {version}。',
+		'nodes.v4.upgrade_sent': '已通知 {name} 更新节点程序到 {version}，节点会自动重启。',
 		'nodes.v4.upgrade_latest': '已是最新',
-		'nodes.v4.upgrade_offline_hint': '{name} 离线，连上后才能升级。',
-		'nodes.v4.upgrading': '升级中…',
+		'nodes.v4.latest_hint': '这台节点的节点程序已是最新版本 {version}。',
+		'nodes.v4.upgrade_offline_hint': '{name} 离线，连上后才能更新节点程序。',
+		'nodes.v4.upgrading': '正在更新节点程序…',
 	});
 	const stateOf = (page) => page.get('node-action-state');
 	const detail = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
 	const target = detail.Mock.state.nodes.find(row => row.name === 'anode-1').facts.agentVersion;
-	assert.ok(target, '夹具里的在线节点必须上报 agent 版本（up_to_date 的判据）');
-	assert.equal(detail.get('node-upgrade').disabled, false, '在线节点可以升级');
-
-	await detail.get('node-upgrade').onclick(); await detail.settle();
-	assert.equal(detail.confirmCalls[0].danger, false, '升级不是「不可撤销」：主色按钮、不带不可撤销说明');
-	assert.equal(stateOf(detail).textContent, '已是最新版本 ' + target + '。', 'up_to_date 要翻成人话，不是整段 JSON');
-	assert.equal(stateOf(detail).textContent.includes('{"status"'), false, '页面上不许出现 {"status"');
-	assert.equal(stateOf(detail).dataset.state, 'upgrade_up_to_date');
+	assert.ok(target, '夹具里的在线节点必须上报 agent 版本（已是最新的判据）');
 	assert.equal(detail.get('node-upgrade').textContent, '已是最新');
-	assert.equal(detail.get('node-upgrade').disabled, true, '已是最新时按钮禁用而不是再发一次');
+	assert.equal(detail.get('node-upgrade').disabled, true, '读面已证明是最新：按钮直接禁用而不是再发一次');
+	assert.equal(detail.get('node-upgrade').title, '这台节点的节点程序已是最新版本 ' + target + '。');
+	assert.equal(b2Find(detail.get('node-facts'), n => n && n.dataset && n.dataset.upgradeState === 'latest')[0]?.textContent, '已是最新');
 
 	const nodeGets = () => detail.calls.filter(c => c.url === '/v1/nodes/anode-1' && (!c.opts || !c.opts.method || c.opts.method === 'GET')).length;
 	const drainPosts = () => detail.calls.filter(c => c.url === '/v1/nodes/anode-1/drain' && c.opts.method === 'POST').length;
@@ -8494,11 +8935,27 @@ test('#626 node lifecycle: drain/resume round-trip, human action results, offlin
 	assert.equal(detail.get('node-resume').hidden, true);
 
 	const sent = await b2Page('node', '?id=anode-2&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
+	assert.equal(sent.get('node-upgrade').textContent, '更新节点程序');
+	assert.equal(sent.get('node-upgrade').disabled, false, '可更新的在线节点必须能点');
+	assert.equal(sent.get('node-upgrade').title, '可更新到 v' + target);
+	assert.equal(b2Find(sent.get('node-facts'), n => n && n.dataset && n.dataset.upgradeState === 'available')[0]?.textContent, '可更新到 v' + target);
 	await sent.get('node-upgrade').onclick(); await sent.settle();
+	assert.equal(sent.confirmCalls[0].title, '更新 anode-2 的节点程序？');
+	assert.equal(sent.confirmCalls[0].confirmLabel, '更新节点程序');
+	assert.equal(sent.confirmCalls[0].danger, false, '更新节点程序不是「不可撤销」：主色按钮、不带不可撤销说明');
 	assert.equal(stateOf(sent).dataset.state, 'upgrade_sent');
-	assert.equal(stateOf(sent).textContent, '已通知 anode-2 升级到 ' + target + '，节点会自动重启。');
-	assert.ok(b2Find(sent.get('node-facts'), n => n && n.dataset && n.dataset.upgrading === 'true').length === 1,
-		'升级下发后事实条上要有「升级中…」，直到 agentVersion 变化');
+	assert.equal(stateOf(sent).textContent, '已通知 anode-2 更新节点程序到 ' + target + '，节点会自动重启。');
+	assert.equal(b2Find(sent.get('node-facts'), n => n && n.dataset && n.dataset.upgrading === 'true')[0]?.textContent, '正在更新节点程序…',
+		'更新下发后事实条上要有「正在更新节点程序…」，直到 agentVersion 变化');
+
+	const raced = await b2Page('node', '?id=anode-2&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
+	raced.Mock.state.nodes.find(row => row.name === 'anode-2').facts.agentVersion = target;
+	await raced.get('node-upgrade').onclick(); await raced.settle();
+	assert.equal(stateOf(raced).dataset.state, 'upgrade_up_to_date');
+	assert.equal(stateOf(raced).textContent, '节点程序已是最新版本 ' + target + '。', 'up_to_date 要翻成人话，不是整段 JSON');
+	assert.equal(stateOf(raced).textContent.includes('{"status"'), false, '页面上不许出现 {"status"');
+	assert.equal(raced.get('node-upgrade').textContent, '已是最新');
+	assert.equal(raced.get('node-upgrade').disabled, true, '重读后目标版本与自报一致，按钮保持禁用');
 
 	const offlineName = detail.Mock.state.nodes.filter(row => row.connected !== true).map(row => row.name)[0];
 	assert.ok(offlineName, '夹具里要有一台离线节点');
@@ -8507,7 +8964,7 @@ test('#626 node lifecycle: drain/resume round-trip, human action results, offlin
 		Mock.state.nodes.find(row => row.name === offlineName).draining = true;
 	});
 	assert.equal(offline.get('node-upgrade').disabled, true, '离线节点的升级入口必须禁用（不是点了才报英文错误）');
-	assert.equal(offline.get('node-upgrade').title, offlineName + ' 离线，连上后才能升级。');
+	assert.equal(offline.get('node-upgrade').title, offlineName + ' 离线，连上后才能更新节点程序。');
 	assert.equal(offline.get('node-resume').hidden, false, '排空中的离线节点也要有「恢复接单」');
 	assert.equal(offline.get('node-resume').disabled, false, '离线不挡解除排空（#868）：唯一入口不能按连接态禁用');
 	assert.equal(/连上后才能恢复接单/.test(offline.get('node-resume').title || ''), false, '不再有「离线不能恢复」的提示');
@@ -8545,12 +9002,14 @@ test('#626 r1: 失败不淡出且改人话、淡出清 data-state、undrain 只�
 		'nodes.v4.drain_done_busy': '已排空 {name}：手上的 {n} 个任务跑完后不再接新任务。',
 		'nodes.v4.resume_done': '已恢复接单：{name} 重新开始接新任务。',
 		'nodes.v4.not_draining': '这台节点已经不在排空中了。',
-		'nodes.v4.upgrade': '请求升级',
+		'nodes.v4.upgrade': '更新节点程序',
+		'nodes.v4.upgrade_available': '可更新到 v{version}',
 		'nodes.v4.upgrade_latest': '已是最新',
-		'nodes.v4.upgrade_up_to_date': '已是最新版本 {version}。',
-		'nodes.v4.upgrade_sent': '已通知 {name} 升级到 {version}，节点会自动重启。',
-		'nodes.v4.upgrade_failed': '升级没有完成（{error}），节点会继续按当前版本工作。',
-		'nodes.v4.upgrade_timeout': '升级没有在 2 分钟内完成：节点可能还在下载，也可能已经失败。可以重试。',
+		'nodes.v4.latest_hint': '这台节点的节点程序已是最新版本 {version}。',
+		'nodes.v4.upgrade_up_to_date': '节点程序已是最新版本 {version}。',
+		'nodes.v4.upgrade_sent': '已通知 {name} 更新节点程序到 {version}，节点会自动重启。',
+		'nodes.v4.upgrade_failed': '更新节点程序没有完成（{error}），节点会继续按当前版本工作。',
+		'nodes.v4.upgrade_timeout': '更新节点程序没有在 2 分钟内完成：节点可能还在下载，也可能已经失败。可以重试。',
 		'nodes.v4.failed_unknown': '请重试；一直失败就把详情发给管理员。',
 		'nodes.v4.retry': '重试',
 		'nodes.v4.rotate': '轮换身份令牌',
@@ -8585,27 +9044,27 @@ test('#626 r1: 失败不淡出且改人话、淡出清 data-state、undrain 只�
 	assert.equal(stateOf(faded).dataset.state, '', '淡出后 data-state 也必须清掉（否则「曾到过」会冒充「还在显示」）');
 	assert.equal(stateOf(faded).dataset.reason, '');
 
-	const failed = await b2Page('node', '?id=anode-1&namespace=default', ({ Mock, sandbox }) => {
+	const failed = await b2Page('node', '?id=anode-2&namespace=default', ({ Mock, sandbox }) => {
 		sandbox.AnotifyI18n = dict;
 		Mock.failUpgrade('checksum_mismatch');
 	});
 	const failClock = clockOf(failed);
 	await failed.get('node-upgrade').onclick(); await failed.settle();
 	assert.equal(stateOf(failed).dataset.state, 'upgrade_failed');
-	assert.equal(stateOf(failed).textContent, '升级没有完成（请重试；一直失败就把详情发给管理员。），节点会继续按当前版本工作。');
+	assert.equal(stateOf(failed).textContent, '更新节点程序没有完成（请重试；一直失败就把详情发给管理员。），节点会继续按当前版本工作。');
 	assert.equal(/checksum_mismatch|Node upgrade failed/.test(stateOf(failed).textContent), false, '失败文案不得把协议原文塞进人话');
 	assert.equal(stateOf(failed).dataset.reason, 'checksum_mismatch', '原始 reason 留在 data-reason 上供排障');
 	assert.equal(retryIn(stateOf(failed)).length, 1, '失败留在原地并给「重试」');
 	assert.deepEqual(failClock.scheduled(), [], '失败不排队淡出');
 	failClock.advance(10000);
-	assert.equal(stateOf(failed).textContent.includes('升级没有完成'), true, '推进时钟也不淡出');
+	assert.equal(stateOf(failed).textContent.includes('更新节点程序没有完成'), true, '推进时钟也不淡出');
 
-	const known = await b2Page('node', '?id=anode-1&namespace=default', ({ Mock, sandbox }) => {
+	const known = await b2Page('node', '?id=anode-2&namespace=default', ({ Mock, sandbox }) => {
 		sandbox.AnotifyI18n = dict;
 		Mock.failUpgrade('bad_sha');
 	});
 	await known.get('node-upgrade').onclick(); await known.settle();
-	assert.equal(stateOf(known).textContent, '升级没有完成（服务端二进制可能被改动，已拒绝），节点会继续按当前版本工作。', '已知升级码翻成四语言人话');
+	assert.equal(stateOf(known).textContent, '更新节点程序没有完成（服务端二进制可能被改动，已拒绝），节点会继续按当前版本工作。', '已知升级码翻成四语言人话');
 
 	const stale = await b2Page('node', '?id=anode-1&namespace=default', ({ Mock, sandbox }) => {
 		sandbox.AnotifyI18n = dict;
@@ -8631,14 +9090,15 @@ test('#626 r1: 失败不淡出且改人话、淡出清 data-state、undrain 只�
 	assert.equal(b2Find(dropped.get('node-facts'), n => n && n.dataset && n.dataset.draining === 'true').length, 0, '解除后排空徽章消失');
 
 	const latest = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
-	await latest.get('node-upgrade').onclick(); await latest.settle();
 	assert.equal(latest.get('node-upgrade').disabled, true);
 	assert.equal(latest.get('node-upgrade').textContent, '已是最新');
 	await latest.get('node-refresh').onclick(); await latest.settle();
-	assert.equal(latest.get('node-upgrade').textContent, '请求升级', '页头刷新 = 重新问一次中枢，「已是最新」不能把按钮永久禁用');
-	assert.equal(latest.get('node-upgrade').disabled, false);
+	assert.equal(latest.get('node-upgrade').textContent, '已是最新', '目标版本来自读面：刷新后仍判「已是最新」');
+	assert.equal(latest.get('node-upgrade').disabled, true);
 
 	const waiting = await b2Page('node', '?id=anode-2&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
+	assert.equal(waiting.get('node-upgrade').textContent, '更新节点程序');
+	assert.equal(waiting.get('node-upgrade').disabled, false);
 	const waitClock = clockOf(waiting);
 	await waiting.get('node-upgrade').onclick(); await waiting.settle();
 	assert.equal(stateOf(waiting).dataset.state, 'upgrade_sent');
@@ -8647,7 +9107,7 @@ test('#626 r1: 失败不淡出且改人话、淡出清 data-state、undrain 只�
 	assert.equal(b2Find(waiting.get('node-facts'), n => n && n.dataset && n.dataset.upgrading === 'true').length, 0,
 		'节点 2 分钟没换版本就收掉「升级中…」');
 	assert.equal(stateOf(waiting).dataset.state, 'upgrade_timeout');
-	assert.equal(stateOf(waiting).textContent, '升级没有在 2 分钟内完成：节点可能还在下载，也可能已经失败。可以重试。');
+	assert.equal(stateOf(waiting).textContent, '更新节点程序没有在 2 分钟内完成：节点可能还在下载，也可能已经失败。可以重试。');
 	assert.equal(retryIn(stateOf(waiting)).length, 1);
 
 	const menu = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
@@ -8999,6 +9459,62 @@ test('#1141 可逆动作统一：乐观翻转 + busy 守卫 + 回执对账 + 失
 });
 
 
+test('#1296 node read surface: 列表与详情直接显示可更新/已是最新，措辞统一为更新节点程序', async () => {
+	const zh = Object.fromEntries(
+		[...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+			.map(([k, v]) => [k, v.value]),
+	);
+	assert.equal(zh['nodes.v4.upgrade'], '更新节点程序');
+	assert.match(zh['nodes.v4.upgrade_available'], /\{version\}/);
+	for (const lang of LANGS) {
+		const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+		assert.ok(entries.get('nodes.v4.upgrade_available')?.value.includes('{version}'), `${lang} 的 upgrade_available 需要版本占位符`);
+	}
+	const list = await b2Page('nodes', '?namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = zh; });
+	const rowOf = name => b2Find(list.get('nodes-list'), n => n && n.dataset && n.dataset.node === name)[0];
+	const target = list.Mock.state.nodes.find(row => row.name === 'anode-1').facts.agentVersion;
+	const latestBadge = b2Find(rowOf('anode-1'), n => n && n.dataset && n.dataset.upgradeState === 'latest')[0];
+	assert.ok(latestBadge, '最新的节点行必须有「已是最新」徽章');
+	assert.equal(latestBadge.textContent, '已是最新');
+	assert.equal(latestBadge.dataset.targetVersion, target);
+	const availableBadge = b2Find(rowOf('anode-2'), n => n && n.dataset && n.dataset.upgradeState === 'available')[0];
+	assert.ok(availableBadge, '落后的节点行必须直接显示可更新');
+	assert.equal(availableBadge.textContent, '可更新到 v' + target);
+	assert.equal(availableBadge.dataset.targetVersion, target);
+	assert.equal(b2Text(rowOf('anode-2')).includes('更新节点程序'), false, '列表只报差值，不冒充详情动作');
+
+	const detailLatest = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = zh; });
+	assert.equal(detailLatest.get('node-upgrade').textContent, '已是最新');
+	assert.equal(detailLatest.get('node-upgrade').disabled, true);
+	const detailBadge = b2Find(detailLatest.get('node-facts'), n => n && n.dataset && n.dataset.upgradeState === 'latest')[0];
+	assert.equal(detailBadge?.textContent, '已是最新');
+	const detailAvailable = await b2Page('node', '?id=anode-2&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = zh; });
+	assert.equal(detailAvailable.get('node-upgrade').textContent, '更新节点程序');
+	assert.equal(detailAvailable.get('node-upgrade').disabled, false);
+	assert.equal(detailAvailable.get('node-upgrade').title, '可更新到 v' + target);
+	assert.equal(b2Find(detailAvailable.get('node-facts'), n => n && n.dataset && n.dataset.upgradeState === 'available')[0]?.textContent, '可更新到 v' + target);
+
+	const noBinary = await b2Page('nodes', '?namespace=default', ({ sandbox, Mock }) => {
+		sandbox.AnotifyI18n = zh;
+		Mock.noAgentBinary();
+	});
+	assert.equal(b2Find(noBinary.get('nodes-list'), n => n && n.dataset && n.dataset.upgradeState).length, 0, '读面没有目标版本时不猜可更新/已是最新');
+	const noBinaryDetail = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox, Mock }) => {
+		sandbox.AnotifyI18n = zh;
+		Mock.noAgentBinary();
+	});
+	assert.equal(noBinaryDetail.get('node-upgrade').textContent, '更新节点程序');
+	assert.equal(noBinaryDetail.get('node-upgrade').disabled, false, '没有目标版本时不能冒充已是最新');
+	assert.equal(b2Find(noBinaryDetail.get('node-facts'), n => n && n.dataset && n.dataset.upgradeState).length, 0);
+
+	const { A } = loadMock();
+	assert.equal(A.nodeUpgradeState({ targetVersion: 'dev', agentVersion: 'dev' }), 'available', 'dev 版本不唯一，同串不能判已是最新');
+	assert.equal(A.nodeUpgradeState({ targetVersion: '1.5.0+dirty', agentVersion: '1.5.0+dirty' }), 'available', 'dirty 版本不唯一，同串不能判已是最新');
+	assert.equal(A.nodeUpgradeState({ targetVersion: '1.5.0', agentVersion: '1.5.0' }), 'latest');
+	assert.equal(A.nodeUpgradeState({ targetVersion: '1.5.0', agentVersion: '1.4.0' }), 'available');
+	assert.equal(A.nodeUpgradeState({ agentVersion: '1.4.0' }), '');
+});
+
 test('#863 node upgrade facts: 时间线、失败原因、stuck 出口与 supervisor 都来自服务端事实', async () => {
 	const dict = plain({
 		'nodes.v4.upgrade_status_stuck': '需要人工重启',
@@ -9017,10 +9533,11 @@ test('#863 node upgrade facts: 时间线、失败原因、stuck 出口与 superv
 		'nodes.v4.upgrade_from_to': '{from} → {to}',
 		'nodes.upgrade.err.bad_sha': '服务端二进制可能被改动，已拒绝',
 		'nodes.upgrade.err.restarting_stuck': '二进制已替换，但进程没有以新版本重启（需要人工重启节点）',
-		'nodes.v4.upgrade': '请求升级',
-		'nodes.v4.upgrade_sent': '已通知 {name} 升级到 {version}，节点会自动重启。',
+		'nodes.v4.upgrade': '更新节点程序',
+		'nodes.v4.upgrade_available': '可更新到 v{version}',
+		'nodes.v4.upgrade_sent': '已通知 {name} 更新节点程序到 {version}，节点会自动重启。',
 		'nodes.v4.upgrade_latest': '已是最新',
-		'nodes.v4.upgrade_timeout': '升级超时。',
+		'nodes.v4.upgrade_timeout': '更新节点程序超时。',
 		'nodes.v4.retry': '重试',
 	});
 	const seed = async (req, Mock, name, upgrade) => {
@@ -9563,7 +10080,8 @@ test("R1 namespace deep link: empty storage + ?namespace=prod reads/renders/inst
     for (const row of run.Mock.state.playbooks) row.rv = 'shared-rv';
   });
   const stored = () => JSON.parse(page.sandbox.localStorage.getItem('anotify.scope') || '{}');
-  assert.equal(stored().namespace, 'prod', 'empty storage must adopt the explicit URL namespace');
+  assert.equal(page.A.readScope().namespace, 'prod', 'the URL namespace is the effective page scope');
+  assert.equal(stored().namespace, undefined, 'the deep link must not rewrite the persisted global scope');
   assert.match(page.get('pb-slug').textContent, /shared-rv/, '身份行只剩版本令牌（ns 由范围选择器、slug 由标题给出）');
   const bookCalls = () => page.calls.filter(c => c.url.includes('/playbooks'));
   assert.ok(bookCalls().length >= 2);
@@ -9572,12 +10090,14 @@ test("R1 namespace deep link: empty storage + ?namespace=prod reads/renders/inst
   assert.equal(bookCalls().some(c => c.url.includes('/namespaces/default/')), false, 'persisted default must never be addressed');
   assert.ok(bookCalls().some(c => /includeBody=true$/.test(c.url)));
 
-  // render：读 prod 包的 schema 后渲染（不写事实）
+  // 试运行：读 prod 包的 schema 后 dry-run（不写事实）
   page.get('pb-values-json').value = JSON.stringify({ project: 'a' });
   await page.get('pb-use-json').fire('click');
-  await page.get('btn-render').fire('click'); await page.settle();
-  assert.equal(page.calls.at(-1).url, '/v1/namespaces/prod/playbooks/project-chain/render');
-  assert.match(b2Text(page.get('pb-preview')), /a-review/);
+  await page.get('btn-dry-run').fire('click'); await page.settle();
+  const dryRun = page.calls.filter(c => c.url.endsWith('/install')).at(-1);
+  assert.equal(dryRun.url, '/v1/namespaces/prod/playbooks/project-chain/install');
+  assert.equal(JSON.parse(dryRun.opts.body).dryRun, true);
+  assert.match(b2Text(page.get('pb-receipt')), /a-review/);
 
   // install：真实写进 prod；default 那份同名包一条事实都不能多
   await page.get('btn-install').fire('click'); await page.settle();
@@ -9603,57 +10123,636 @@ test("R1 namespace deep link: empty storage + ?namespace=prod reads/renders/inst
   assert.match(del.url, /^\/v1\/namespaces\/prod\/playbooks\/project-chain\?resourceVersion=/);
   assert.equal(page.Mock.state.playbooks.some(p => p.ns === 'prod'), false);
   assert.ok(page.Mock.state.playbooks.some(p => p.ns === 'default'), 'the default package survives');
-  assert.equal(stored().namespace, 'prod');
+  assert.equal(stored().namespace, undefined, 'the deep link leaves the persisted global scope untouched');
 });
 
-test("#1285 playbook drawer shows render/dry results and errors inside the drawer and clears stale feedback", async () => {
+test("#1298 playbook unified dry-run entry checks conflicts and clears stale feedback", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
   const page = await b2Page('playbook', '?namespace=default&id=project-chain', async run => {
+    run.sandbox.AnotifyI18n = zh;
     await pbCreate(run.req, playbookFiles(), 'default');
   });
   const source = readFileSync(path.join(ROOT, 'web-src/pages/playbook.html'), 'utf8');
   const drawerStart = source.indexOf('id="pb-install-drawer"');
   const drawerMarkup = source.slice(drawerStart, source.indexOf('{{end}}', drawerStart));
-  const renderAt = drawerMarkup.indexOf('id="btn-render"');
-  assert.ok(renderAt > 0, 'render button belongs to the install drawer');
-  assert.ok(drawerMarkup.slice(0, renderAt).lastIndexOf('<details') < drawerMarkup.slice(0, renderAt).lastIndexOf('</details>'), 'render button is not hidden inside a collapsed details block');
+  const dryAt = drawerMarkup.indexOf('id="btn-dry-run"');
+  assert.ok(dryAt > 0, 'dry-run button belongs to the install drawer');
+  assert.ok(drawerMarkup.slice(0, dryAt).lastIndexOf('<details') < drawerMarkup.slice(0, dryAt).lastIndexOf('</details>'), 'dry-run button is not hidden inside a collapsed details block');
+  assert.equal(drawerMarkup.includes('id="btn-render"'), false, 'render preview and dry-run are merged into one entry');
+  assert.equal(drawerMarkup.includes('{{t "pb.v4.render"}}'), false, 'render action markup is gone');
+  assert.ok(drawerMarkup.includes('{{t "work.dry_run_short"}}'), 'single action uses the unified dry-run label');
+  assert.ok(drawerMarkup.includes('{{t "pb.v4.dry_run"}}'), 'single action carries the dry-run title and aria label');
   assert.equal(drawerMarkup.includes('pb.v4.advanced'), false, 'advanced fold has been removed');
   assert.ok(drawerMarkup.includes('id="pb-drawer-result"'), 'drawer owns an independent result area');
   assert.ok(drawerMarkup.includes('id="pb-drawer-action-state"'));
   assert.ok(drawerMarkup.includes('id="pb-drawer-preview"'));
   assert.ok(drawerMarkup.includes('id="pb-drawer-receipt"'));
+  assert.match(zh['pb.v4.dry_run'], /冲突检查/);
+  assert.match(zh['pb.v4.actions_hint'], /冲突检查/);
+  assert.match(zh['pb.v4.actions_hint'], /不写入/);
 
-  await page.get('btn-render').fire('click'); await page.settle();
+  await page.get('btn-dry-run').fire('click'); await page.settle();
   assert.equal(page.get('pb-drawer-result').hidden, false, 'drawer result area opens on failure');
   assert.ok(b2Find(page.get('pb-drawer-action-state'), n => n && n.getAttribute && n.getAttribute('data-raw-content') != null).length >= 1, 'drawer shows the error detail');
   assert.ok(b2Text(page.get('pb-action-state')).trim().length > 0, 'page result keeps the error');
+  assert.equal(page.calls.some(c => String(c.url).endsWith('/render')), false, 'unified entry never calls the old render endpoint');
 
   page.get('pb-values-json').value = JSON.stringify({ project: 'a' });
   await page.get('pb-use-json').fire('click');
-  await page.get('btn-render').fire('click'); await page.settle();
-  assert.match(b2Text(page.get('pb-drawer-preview')), /a-review/, 'drawer shows the render result');
-  assert.match(b2Text(page.get('pb-preview')), /a-review/, 'page result keeps the render result');
-  assert.equal(b2Find(page.get('pb-drawer-action-state'), n => n && n.getAttribute && n.getAttribute('data-raw-content') != null).length, 0, 'previous error cleared on success');
-  assert.ok(b2Text(page.get('pb-drawer-action-state')).trim().length > 0, 'drawer shows the render hint');
-
   await page.get('btn-dry-run').fire('click'); await page.settle();
-  assert.equal(page.get('pb-dry-summary').hidden, false, 'dry conclusion is visible');
-  assert.ok(b2Text(page.get('pb-dry-summary')).trim().length > 0);
-  assert.match(b2Text(page.get('pb-drawer-receipt')), /a-review/, 'drawer shows the dry receipt');
-  assert.ok(b2Find(page.get('pb-drawer-receipt'), n => n && n.dataset && n.dataset.receiptAxis === 'created').length >= 1, 'drawer receipt renders axis sections');
+  const dryCall = page.calls.filter(c => String(c.url).endsWith('/install')).at(-1);
+  assert.equal(JSON.parse(dryCall.opts.body).dryRun, true, 'unified entry performs a dry-run install request');
+  const receipt = page.get('pb-drawer-receipt');
+  assert.match(b2Text(receipt), /a-review/, 'drawer shows the dry-run receipt');
+  assert.match(b2Text(receipt), /已做冲突检查/, 'result header states the conflict check was performed');
+  assert.match(b2Text(page.get('pb-dry-summary')), /已做冲突检查/, 'summary states the conflict check was performed');
+  assert.match(b2Text(page.get('pb-drawer-action-state')), /已做冲突检查/, 'action status states the conflict check was performed');
+  assert.match(b2Text(page.get('pb-receipt')), /a-review/, 'page result keeps the dry-run receipt');
+  assert.ok(b2Find(receipt, n => n && n.dataset && n.dataset.receiptAxis === 'created').length >= 1, 'receipt renders axis sections');
+  assert.equal(b2Find(page.get('pb-drawer-action-state'), n => n && n.getAttribute && n.getAttribute('data-raw-content') != null).length, 0, 'previous error cleared on success');
+  assert.equal(page.get('btn-dry-run').disabled, false, 'dry-run button is re-enabled after success');
 
   page.get('pb-values-json').value = '{}';
   await page.get('pb-use-json').fire('click');
-  await page.get('btn-render').fire('click'); await page.settle();
-  assert.equal(page.get('pb-dry-summary').hidden, true, 'stale dry conclusion is hidden after failure');
-  assert.equal(page.get('pb-dry-summary').textContent, '', 'stale dry conclusion is cleared after failure');
+  await page.get('btn-dry-run').fire('click'); await page.settle();
+  assert.equal(page.get('pb-dry-summary').hidden, true, 'stale dry-run summary is hidden after failure');
+  assert.equal(page.get('pb-dry-summary').textContent, '', 'stale dry-run summary is cleared after failure');
   assert.equal(b2Text(page.get('pb-drawer-receipt')).trim(), '', 'stale drawer receipt is cleared after failure');
   assert.ok(b2Find(page.get('pb-drawer-action-state'), n => n && n.getAttribute && n.getAttribute('data-raw-content') != null).length >= 1, 'new failure lands in the drawer');
-  assert.equal(page.get('btn-render').disabled, false, 'render button is re-enabled after failure');
+  assert.equal(page.get('btn-dry-run').disabled, false, 'dry-run button is re-enabled after failure');
+});
+
+test("#1294 playbook receipt/deploy-all: 回执与详情都给部署全部按钮，顺序部署逐能力反馈、失败可重试", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const deployCalls = [];
+  let failFixer = true;
+  const page = await b2Page("playbook", "?namespace=default&id=project-chain", async run => {
+    await pbCreate(run.req);
+    run.sandbox.AnotifyI18n = zh;
+    const inner = run.A.api;
+    run.A.api = async (url, opts) => {
+      const u = String(url);
+      const m = /\/capabilities\/([^/]+)\/deploy$/.exec(u);
+      if (m) {
+        const name = decodeURIComponent(m[1]);
+        deployCalls.push({ name, body: opts && opts.body ? JSON.parse(opts.body) : null });
+        if (name === "a-fixer" && failFixer) {
+          failFixer = false;
+          throw new Error("boom-fixer");
+        }
+      }
+      return inner(url, opts);
+    };
+  });
+  page.get("pb-values-json").value = JSON.stringify({ project: "a" });
+  await page.get("pb-use-json").fire("click");
+  await page.get("btn-install").fire("click");
+  await page.settle();
+  assert.equal(deployCalls.length, 0, "安装不自动部署");
+  const detailBtn = b2Find(page.get("pb-next"), n => n.getAttribute && n.getAttribute("data-pb-deploy-all") != null)[0];
+  assert.ok(detailBtn, "详情必须提供部署全部按钮");
+  assert.match(b2Text(detailBtn), /部署全部 2 个能力/);
+
+  const receipt = page.get("pb-receipt");
+  const receiptBtn = b2Find(receipt, n => n.getAttribute && n.getAttribute("data-pb-deploy-all") != null)[0];
+  assert.ok(receiptBtn, "安装回执必须提供部署全部按钮");
+  assert.match(b2Text(receiptBtn), /部署全部 2 个能力/);
+  const hrefOf = n => String(n.href || n.getAttribute("href") || "");
+  const capLinks = b2Find(receipt, n => n.tagName === "A" && /^capabilities\.html\?namespace=default&name=a-/.test(hrefOf(n)));
+  assert.equal(capLinks.length, 2, "回执里的能力链接必须带 ?name= 直达能力");
+  const receiptAnchors = b2Find(receipt, n => n.tagName === "A");
+  assert.equal(hrefOf(receiptAnchors.at(-1)), "capabilities.html?namespace=default", "回执保留人工部署入口（e2e 契约）");
+
+  await receiptBtn.fire("click");
+  await page.settle();
+  await page.settle();
+  assert.deepEqual(deployCalls.map(c => c.name), ["a-review", "a-fixer"], "按顺序逐个部署能力");
+  assert.ok(deployCalls.every(c => c.body && Object.keys(c.body).length === 0), "默认 latest + 全部候选：不传 version/nodes");
+  let rows = b2Find(receipt, n => n.dataset && n.dataset.deployCap);
+  assert.equal(rows.length, 2, "逐能力展示部署反馈");
+  assert.equal(rows.find(r => r.dataset.deployCap === "a-review").dataset.deployState, "ok");
+  assert.equal(rows.find(r => r.dataset.deployCap === "a-fixer").dataset.deployState, "failed");
+  const retry = b2Find(receipt, n => n.getAttribute && n.getAttribute("data-pb-deploy-retry") != null)[0];
+  assert.ok(retry, "失败后必须提供重试入口");
+  assert.equal(receiptBtn.disabled, false, "失败路径必须收掉 busy，按钮可再点");
+  assert.match(b2Text(receiptBtn), /部署全部 2 个能力/);
+
+  await retry.fire("click");
+  await page.settle();
+  await page.settle();
+  assert.deepEqual(deployCalls.map(c => c.name), ["a-review", "a-fixer", "a-fixer"], "重试只重跑失败的能力");
+  rows = b2Find(receipt, n => n.dataset && n.dataset.deployCap);
+  assert.ok(rows.every(r => r.dataset.deployState === "ok"), "重试成功后逐能力状态都收敛");
+  assert.equal(b2Find(receipt, n => n.getAttribute && n.getAttribute("data-pb-deploy-retry") != null).length, 0, "全部成功后重试入口消失");
+  assert.ok(page.Mock.state.deployments.some(d => d.ns === "default" && d.capability === "a-review"), "部署事实落到节点");
+  assert.ok(page.Mock.state.deployments.some(d => d.ns === "default" && d.capability === "a-fixer"));
+  const nextBox = b2Find(page.get("pb-next"), n => n.dataset && n.dataset.pbNext === "deployed")[0];
+  assert.ok(nextBox, "部署完成后详情的下一步切到已部署动作");
+  assert.equal(b2Find(page.get("pb-next"), n => n.dataset && n.dataset.pbNext === "deploy").length, 0, "部署完成后未部署分支消失");
+  const actions = b2Find(nextBox, n => n.tagName === "A").map(n => b2Text(n).trim());
+  assert.ok(actions.includes("试跑") && actions.includes("创建触发源") && actions.includes("查看链路"), "已部署后给试跑 / 创建触发源 / 查看链路");
+});
+
+test("#1294 playbook detail deploy-all: 详情按钮直接顺序部署全部能力并解锁下一步", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const deployCalls = [];
+  const page = await b2Page("playbook", "?namespace=default&id=project-chain", async run => {
+    await pbCreate(run.req);
+    assert.equal((await pbAction(run.req, "install")).status, 200);
+    run.sandbox.AnotifyI18n = zh;
+    const inner = run.A.api;
+    run.A.api = async (url, opts) => {
+      const m = /\/capabilities\/([^/]+)\/deploy$/.exec(String(url));
+      if (m) deployCalls.push(decodeURIComponent(m[1]));
+      return inner(url, opts);
+    };
+  });
+  const btn = b2Find(page.get("pb-next"), n => n.getAttribute && n.getAttribute("data-pb-deploy-all") != null)[0];
+  assert.ok(btn, "详情必须给部署全部按钮");
+  await btn.fire("click");
+  await page.settle();
+  await page.settle();
+  assert.deepEqual(deployCalls, ["a-review", "a-fixer"], "详情按钮按顺序部署全部能力");
+  const currentBtn = b2Find(page.get("pb-next"), n => n.getAttribute && n.getAttribute("data-pb-deploy-all") != null)[0];
+  assert.ok(currentBtn);
+  assert.equal(currentBtn.disabled, false, "成功路径同样收掉 busy");
+  assert.equal(b2Find(page.get("pb-next"), n => n.dataset && n.dataset.pbNext === "deployed").length, 1, "部署成功后下一步动作出现");
+});
+
+test("#1294 playbook deploy-all: 未部署下一步、0 节点失败、刷新失败与重试清错", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const deployCalls = [];
+  let emptyReview = true;
+  let failFixer = true;
+  let failRefresh = false;
+  const page = await b2Page("playbook", "?namespace=default&id=project-chain", async run => {
+    await pbCreate(run.req);
+    assert.equal((await pbAction(run.req, "install")).status, 200);
+    run.sandbox.AnotifyI18n = zh;
+    const inner = run.A.api;
+    run.A.api = async (url, opts) => {
+      const u = String(url);
+      if (failRefresh && /\/playbooks\/project-chain$/.test(u) && (!opts || !opts.method || opts.method === "GET")) {
+        throw new Error("refresh-boom");
+      }
+      const m = /\/capabilities\/([^/]+)\/deploy$/.exec(u);
+      if (m) {
+        const name = decodeURIComponent(m[1]);
+        deployCalls.push(name);
+        if (name === "a-review" && emptyReview) {
+          emptyReview = false;
+          return { deployed: [], version: 1 };
+        }
+        if (name === "a-fixer" && failFixer) {
+          failFixer = false;
+          throw new Error("boom-fixer");
+        }
+      }
+      return inner(url, opts);
+    };
+  });
+  const deployBranch = () => b2Find(page.get("pb-next"), n => n.dataset && n.dataset.pbNext === "deploy")[0];
+  assert.ok(deployBranch(), "未部署时下一步给出 deploy 分支");
+  assert.match(b2Text(deployBranch()), /尚未部署/);
+  assert.equal(b2Find(page.get("pb-next"), n => n.dataset && n.dataset.pbNext === "deployed").length, 0, "未部署时不得提前给已部署动作");
+  failRefresh = true;
+  const btn = b2Find(page.get("pb-next"), n => n.getAttribute && n.getAttribute("data-pb-deploy-all") != null)[0];
+  await btn.fire("click");
+  await page.settle();
+  await page.settle();
+  assert.deepEqual(deployCalls, ["a-review", "a-fixer"], "0 节点失败后仍继续顺序部署下一个能力");
+  let rows = b2Find(page.get("pb-next"), n => n.dataset && n.dataset.deployCap);
+  const reviewRow = rows.find(r => r.dataset.deployCap === "a-review");
+  assert.equal(reviewRow.dataset.deployState, "failed", "空 deployed 响应判失败");
+  assert.match(b2Text(reviewRow), /没有可部署的节点（0 台）/);
+  assert.equal(rows.find(r => r.dataset.deployCap === "a-fixer").dataset.deployState, "failed", "部署异常判失败");
+  assert.match(b2Text(page.get("pb-next")), /部署结果已返回，但刷新详情失败：refresh-boom/);
+  const retry = b2Find(page.get("pb-next"), n => n.getAttribute && n.getAttribute("data-pb-deploy-retry") != null)[0];
+  assert.ok(retry, "存在失败项时给重试入口");
+  failRefresh = false;
+  await retry.fire("click");
+  await page.settle();
+  await page.settle();
+  assert.deepEqual(deployCalls, ["a-review", "a-fixer", "a-review", "a-fixer"], "重试重跑全部失败项");
+  rows = b2Find(page.get("pb-next"), n => n.dataset && n.dataset.deployCap);
+  assert.ok(rows.every(r => r.dataset.deployState === "ok"), "重试成功逐能力收敛");
+  assert.equal(b2Text(page.get("pb-next")).includes("刷新详情失败"), false, "重试成功后上次刷新失败提示不得残留");
+  assert.equal(b2Find(page.get("pb-next"), n => n.getAttribute && n.getAttribute("data-pb-deploy-retry") != null).length, 0);
+  assert.equal(b2Find(page.get("pb-next"), n => n.dataset && n.dataset.pbNext === "deployed").length, 1, "部署成功后切到已部署下一步");
+  assert.equal(deployBranch(), undefined, "部署后未部署分支消失");
+});
+
+test("#1294 playbook dry-run receipt: 只给人工部署入口，不出现部署全部按钮或文案", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const page = await b2Page("playbook", "?namespace=default&id=project-chain", async run => {
+    await pbCreate(run.req);
+    run.sandbox.AnotifyI18n = zh;
+  });
+  page.get("pb-values-json").value = JSON.stringify({ project: "a" });
+  await page.get("pb-use-json").fire("click");
+  await page.get("btn-dry-run").fire("click");
+  await page.settle();
+  await page.settle();
+  const receipt = page.get("pb-receipt");
+  assert.match(b2Text(receipt), /已做冲突检查/, "试运行结果头写明已做冲突检查");
+  assert.equal(b2Find(receipt, n => n.getAttribute && n.getAttribute("data-pb-deploy-all") != null).length, 0, "试装回执没有部署全部按钮");
+  assert.match(b2Text(receipt), /请到能力页选版本与节点，人工部署/);
+  assert.equal(b2Text(receipt).includes("部署全部"), false, "试装回执的提示不得指向不存在的部署全部按钮");
+  const anchors = b2Find(receipt, n => n.tagName === "A");
+  const last = anchors.at(-1);
+  assert.equal(String(last.href || last.getAttribute("href") || ""), "capabilities.html?namespace=default", "试装回执保留人工部署入口");
+});
+
+test("#1289 local errors use a dedicated kind with no request id, retry or admin routing", () => {
+  const { A } = loadAnotify();
+  for (const err of [
+    new SyntaxError("Unexpected token"),
+    { reason: "invalid_json", message: "不是合法 JSON：Unexpected token" },
+    A.localError("values 必须是 JSON 对象。"),
+  ]) {
+    const facts = A.errorFacts(err);
+    assert.equal(facts.kind, "local", "local error kind for " + err);
+    assert.equal(facts.retry, false, "local errors are not retryable server failures");
+    assert.equal(facts.requestId, "", "local errors carry no request id");
+    assert.doesNotMatch(facts.title + " " + facts.hint, /管理员|\badmin\b/i);
+  }
+  assert.equal(A.errorFacts({}).kind, "failed", "empty statusless object keeps the generic fallback");
+  assert.equal(A.errorFacts(new Error("events down")).kind, "failed", "unknown statusless errors keep the generic retryable failure");
+  assert.equal(A.errorFacts({ reason: "invalid_response", message: "bad shape" }).kind, "failed", "malformed server responses stay retryable failures");
+  for (const message of ["Network error", "Failed to fetch", "load failed", "network error"]) {
+    const facts = A.errorFacts(A.localError(message));
+    assert.equal(facts.kind, "local", "network-like local text stays local: " + message);
+    assert.equal(facts.retry, false, "local text is not retryable offline failure: " + message);
+  }
+  const local = A.localError("坏输入");
+  local.requestId = "rid-local";
+  const facts = A.errorFacts(local);
+  assert.equal(facts.kind, "local");
+  assert.equal(facts.requestId, "");
+  const node = A.loadErrorNode(local, () => {});
+  const text = b2Text(node);
+  assert.match(text, /坏输入/);
+  assert.doesNotMatch(text, /管理员|\badmin\b|请求 ID|rid-local|重试/i);
+  assert.equal(
+    b2Find(node, n => n.getAttribute && (n.getAttribute("data-err-action") || n.getAttribute("data-request-id"))).length,
+    0,
+    "local loadErrorNode renders no retry/copy/request-id actions",
+  );
+  assert.equal(b2Find(A.loadErrorNode({ status: 503, message: "down" }, () => {}), n => n.getAttribute && n.getAttribute("data-err-action") === "retry").length, 1, "server failures still expose retry");
+});
+
+test("#1289 modelPlaybook keeps read-path parse failures retryable", () => {
+  const { A } = loadAnotify();
+  const err = throwsWith(() => A.model.playbook({ spec: { files: { "playbook.yaml": "spec: &anchor {}" } } }));
+  const facts = A.errorFacts(err);
+  assert.equal(facts.kind, "failed", "server-stored unsupported YAML is a load failure, not local input");
+  assert.equal(facts.retry, true);
+  assert.match(err.message, /anchor|alias/i);
+});
+
+test("#1289 raw_missing copy has no literal HTML tags in any locale", () => {
+  for (const lang of ["zh-CN", "en", "ja", "es"]) {
+    const src = readFileSync(path.join(ROOT, "web-src/locales", lang + ".yaml"), "utf8");
+    const m = /^\s*raw_missing:\s*(.+)$/m.exec(src);
+    assert.ok(m, "raw_missing present in " + lang);
+    assert.equal(/<[^>]+>/.test(m[1]), false, "raw_missing must be plain text in " + lang + ": " + m[1]);
+    assert.doesNotMatch(m[1], /spec\.files/, "raw_missing should not expose wire field names in " + lang);
+  }
+});
+
+test("#1289 playbooks import local parse/validation errors are field-level with no server error card", async () => {
+  const list = await b2Page("playbooks", "?namespace=default", ({ sandbox }) => {
+    sandbox.AnotifyI18n = {
+      "pb.v4.raw_missing": "缺少原始模板文件（需包含 playbook.yaml）；不能用摘要保存模板。",
+      "pb.v4.file_map_invalid": "完整文件集必须是路径到原文的 JSON 对象。",
+      "pb.v4.file_map_values": "完整文件集里的每个文件内容都必须是字符串。",
+      "pb.v4.playbook_yaml_required": "文件集中缺少 playbook.yaml。",
+      "pb.v4.playbook_yaml_empty": "playbook.yaml 不能为空。",
+    };
+  });
+  const upload = list.get("pb-upload-files");
+  const result = list.get("pb-import-result");
+  upload.files = [{ name: "broken.json", text: async () => "{" }];
+  await upload.fire("change"); await list.settle();
+  let errors = b2Find(result, n => n.classList && n.classList.contains("field-error"));
+  assert.equal(errors.length, 1, "invalid upload JSON renders a field error");
+  assert.match(b2Text(errors[0]), /JSON/);
+  assert.doesNotMatch(b2Text(result), /<code>|<\/code>|管理员|\badmin\b|请求 ID|重试/i);
+  assert.equal(b2Find(result, n => n.getAttribute && (n.getAttribute("data-err-action") || n.getAttribute("data-raw-content") || n.getAttribute("data-request-id"))).length, 0, "no loadErrorNode payload for local upload errors");
+  assert.equal(upload.classList.contains("is-invalid"), true);
+  assert.equal(upload.getAttribute("aria-invalid"), "true");
+  assert.equal(list.get("pb-input-files").classList.contains("is-invalid"), true);
+
+  const good = { "playbook.yaml": playbookFiles()["playbook.yaml"] };
+  upload.files = [{ name: "pack.json", text: async () => JSON.stringify(good) }];
+  await upload.fire("change"); await list.settle();
+  assert.equal(b2Find(result, n => n.classList && n.classList.contains("field-error")).length, 0, "successful upload clears the field error");
+  assert.equal(upload.classList.contains("is-invalid"), false);
+  assert.equal(upload.getAttribute("aria-invalid"), null);
+  assert.equal(list.get("pb-input-files").classList.contains("is-invalid"), false);
+  assert.equal(list.get("pb-input-name").value, "project-chain");
+
+  list.get("pb-input-kind").value = "files";
+  list.get("pb-input-files").value = "{";
+  const beforePosts = list.calls.filter(c => c.opts && c.opts.method === "POST" && String(c.url).endsWith("/playbooks")).length;
+  await list.get("pb-import-form").fire("submit"); await list.settle();
+  errors = b2Find(result, n => n.classList && n.classList.contains("field-error"));
+  assert.equal(errors.length, 1, "invalid submit JSON renders a field error");
+  assert.match(b2Text(errors[0]), /JSON/);
+  assert.equal(b2Find(result, n => n.getAttribute && (n.getAttribute("data-err-action") || n.getAttribute("data-raw-content") || n.getAttribute("data-request-id"))).length, 0);
+  assert.equal(list.get("pb-input-files").getAttribute("aria-invalid"), "true");
+  assert.equal(list.get("pb-create").disabled, false, "local validation failure re-enables the create button");
+  assert.equal(list.calls.filter(c => c.opts && c.opts.method === "POST" && String(c.url).endsWith("/playbooks")).length, beforePosts, "invalid JSON never posts to the API");
+
+  list.get("pb-input-files").value = JSON.stringify({ "README.md": "x" });
+  await list.get("pb-import-form").fire("submit"); await list.settle();
+  errors = b2Find(result, n => n.classList && n.classList.contains("field-error"));
+  assert.equal(errors.length, 1, "missing playbook.yaml is a local field error");
+  assert.match(b2Text(errors[0]), /缺少 playbook\.yaml/);
+  assert.doesNotMatch(b2Text(result), /<code>|<\/code>|管理员|\badmin\b/i);
+  assert.equal(list.get("pb-create").disabled, false);
+
+  for (const [value, expected] of [
+    ["[]", /JSON 对象/],
+    [JSON.stringify({ "playbook.yaml": 1 }), /字符串/],
+    [JSON.stringify({ "playbook.yaml": "" }), /不能为空/],
+  ]) {
+    list.get("pb-input-files").value = value;
+    await list.get("pb-import-form").fire("submit"); await list.settle();
+    errors = b2Find(result, n => n.classList && n.classList.contains("field-error"));
+    assert.equal(errors.length, 1, "each validation cause renders one field error: " + value);
+    assert.match(b2Text(errors[0]), expected);
+    assert.equal(list.get("pb-input-files").getAttribute("aria-invalid"), "true");
+  }
+  list.get("pb-input-files").value = "{";
+  await list.get("pb-input-files").fire("input");
+  assert.equal(b2Find(result, n => n.classList && n.classList.contains("field-error")).length, 0, "editing clears the import field error");
+  assert.equal(list.get("pb-input-files").classList.contains("is-invalid"), false);
+  assert.equal(list.get("pb-input-files").getAttribute("aria-invalid"), null);
+});
+
+test("#1289 playbook values JSON and nested field parse failures are field-level without loadErrorNode", async () => {
+  const files = playbookFiles({ edit: d => {
+    d["playbook.yaml"].spec.values.properties.payload = { type: "object" };
+  } });
+  const page = await b2Page("playbook", "?namespace=default&id=project-chain", async ({ sandbox, req }) => {
+    sandbox.AnotifyI18n = {
+      "pb.v4.values_object": "安装参数必须是 JSON 对象。",
+    };
+    await pbCreate(req, files);
+  });
+  const valuesText = page.get("pb-values-json");
+  const schemaState = page.get("pb-schema-state");
+  valuesText.value = "{bad";
+  await page.get("pb-use-json").fire("click"); await page.settle();
+  let errors = b2Find(schemaState, n => n.classList && n.classList.contains("field-error"));
+  assert.equal(errors.length, 1, "invalid values JSON renders a field error");
+  assert.match(b2Text(errors[0]), /JSON/);
+  assert.equal(valuesText.classList.contains("is-invalid"), true);
+  assert.equal(valuesText.getAttribute("aria-invalid"), "true");
+  assert.equal(b2Find(schemaState, n => n.getAttribute && (n.getAttribute("data-err-action") || n.getAttribute("data-raw-content") || n.getAttribute("data-request-id"))).length, 0, "values JSON local error is not loadErrorNode");
+  assert.doesNotMatch(b2Text(schemaState), /管理员|\badmin\b|请求 ID|重试/i);
+
+  valuesText.value = "[]";
+  await page.get("pb-use-json").fire("click"); await page.settle();
+  errors = b2Find(schemaState, n => n.classList && n.classList.contains("field-error"));
+  assert.equal(errors.length, 1, "non-object values JSON is a local field error");
+  assert.match(b2Text(errors[0]), /对象/);
+  assert.equal(valuesText.classList.contains("is-invalid"), true);
+
+  valuesText.value = JSON.stringify({ project: "a" });
+  await page.get("pb-use-json").fire("click"); await page.settle();
+  assert.equal(b2Find(schemaState, n => n.classList && n.classList.contains("field-error")).length, 0, "valid JSON clears the field error");
+  assert.equal(valuesText.classList.contains("is-invalid"), false);
+  assert.equal(valuesText.getAttribute("aria-invalid"), null);
+
+  const valuesBox = page.get("pb-values");
+  const payload = b2Find(valuesBox, n => n && n.id === "pb-value-payload")[0];
+  assert.ok(payload, "object field control exists");
+  payload.value = "{bad";
+  await payload.fire("input");
+  const installCallsBefore = page.calls.filter(c => String(c.url).endsWith("/install")).length;
+  await page.get("btn-dry-run").fire("click"); await page.settle();
+  errors = b2Find(valuesBox, n => n.classList && n.classList.contains("field-error"));
+  assert.equal(errors.length, 1, "nested field parse error is shown on that field");
+  assert.match(b2Text(errors[0]), /payload/);
+  assert.equal(payload.classList.contains("is-invalid"), true);
+  assert.equal(payload.getAttribute("aria-invalid"), "true");
+  assert.equal(page.calls.filter(c => String(c.url).endsWith("/install")).length, installCallsBefore, "invalid field JSON does not call install");
+  assert.equal(page.get("btn-dry-run").disabled, false, "local validation failure re-enables action buttons");
+  assert.equal(b2Find(page.get("pb-action-state"), n => n.getAttribute && (n.getAttribute("data-raw-content") || n.getAttribute("data-err-action"))).length, 0);
+  assert.equal(b2Find(page.get("pb-drawer-action-state"), n => n.getAttribute && (n.getAttribute("data-raw-content") || n.getAttribute("data-err-action"))).length, 0);
+
+  payload.value = JSON.stringify({});
+  await payload.fire("input");
+  assert.equal(b2Find(valuesBox, n => n.classList && n.classList.contains("field-error")).length, 0, "editing the nested field clears its error");
+  assert.equal(payload.classList.contains("is-invalid"), false);
+  assert.equal(payload.getAttribute("aria-invalid"), null);
+
+  payload.value = "Network error";
+  await payload.fire("input");
+  const installCallsBeforeNetwork = page.calls.filter(c => String(c.url).endsWith("/install")).length;
+  await page.get("btn-dry-run").fire("click"); await page.settle();
+  errors = b2Find(valuesBox, n => n.classList && n.classList.contains("field-error"));
+  assert.equal(errors.length, 1, "network-like JSON parse text still renders on the nested field");
+  assert.match(b2Text(errors[0]), /payload/);
+  assert.equal(payload.classList.contains("is-invalid"), true);
+  assert.equal(payload.getAttribute("aria-invalid"), "true");
+  assert.equal(page.calls.filter(c => String(c.url).endsWith("/install")).length, installCallsBeforeNetwork, "network-like local text does not call install");
+  assert.equal(b2Find(page.get("pb-action-state"), n => n.getAttribute && (n.getAttribute("data-raw-content") || n.getAttribute("data-err-action"))).length, 0);
+  assert.equal(page.get("btn-dry-run").disabled, false);
+
+  payload.value = "";
+  await payload.fire("input");
+  valuesText.value = JSON.stringify({ project: "from-json" });
+  await page.get("pb-use-json").fire("click"); await page.settle();
+  valuesText.value = "{bad";
+  await page.get("pb-use-json").fire("click"); await page.settle();
+  assert.equal(b2Find(schemaState, n => n.classList && n.classList.contains("field-error")).length, 1, "failed use-json shows its field error");
+  valuesText.value = JSON.stringify({ project: "from-form" });
+  await valuesText.fire("input");
+  assert.equal(b2Find(schemaState, n => n.classList && n.classList.contains("field-error")).length, 0, "editing values JSON clears its error");
+  assert.equal(valuesText.classList.contains("is-invalid"), false);
+  assert.equal(valuesText.getAttribute("aria-invalid"), null);
+  const project = b2Find(valuesBox, n => n && n.id === "pb-value-project")[0];
+  assert.ok(project, "project field control exists");
+  project.value = "from-form";
+  await project.fire("input");
+  await page.get("btn-dry-run").fire("click"); await page.settle();
+  const lastDryRun = page.calls.filter(c => String(c.url).endsWith("/install")).at(-1);
+  assert.equal(JSON.parse(lastDryRun.opts.body).values.project, "from-form", "failed use-json clears the previously applied JSON values");
+  assert.equal(JSON.parse(lastDryRun.opts.body).dryRun, true, "unified action stays a dry run");
+});
+
+test("#1289 playbook load, reload and save local branches stay field-level", async () => {
+  const missingId = await b2Page("playbook", "?namespace=default", ({ sandbox }) => {
+    sandbox.AnotifyI18n = { "pb.v4.missing_id": "缺少预案 slug。", "common.err.title.local": "输入有误" };
+  });
+  await missingId.settle();
+  let hints = b2Find(missingId.get("pb-load-state"), n => n.classList && n.classList.contains("field-error"));
+  assert.equal(hints.length, 1, "missing id is a local field hint");
+  assert.match(b2Text(hints[0]), /缺少预案 slug/);
+  assert.equal(missingId.get("pb-badge").textContent, "输入有误");
+  assert.equal(b2Find(missingId.get("pb-load-state"), n => n.getAttribute && n.getAttribute("data-err-action") === "retry").length, 0);
+
+  const noRaw = await b2Page("playbook", "?namespace=default&id=project-chain", async run => {
+    run.sandbox.AnotifyI18n = {
+      "pb.v4.raw_missing": "缺少原始模板文件（需包含 playbook.yaml）；不能用摘要保存模板。",
+      "common.err.title.local": "输入有误",
+    };
+    await pbCreate(run.req);
+    run.Mock.state.playbooks[0].files = { "README.md": "x" };
+  });
+  hints = b2Find(noRaw.get("pb-load-state"), n => n.classList && n.classList.contains("field-error"));
+  assert.equal(hints.length, 1, "raw_missing load is a local field hint");
+  assert.match(b2Text(hints[0]), /原始模板文件/);
+  assert.equal(b2Find(noRaw.get("pb-load-state"), n => n.getAttribute && n.getAttribute("data-err-action") === "retry").length, 0);
+  await noRaw.get("pb-reload-template").fire("click"); await noRaw.settle();
+  hints = b2Find(noRaw.get("pb-template-state"), n => n.classList && n.classList.contains("field-error"));
+  assert.equal(hints.length, 1, "reload raw_missing is a local field hint");
+  assert.match(b2Text(hints[0]), /原始模板文件/);
+  assert.equal(b2Find(noRaw.get("pb-template-state"), n => n.getAttribute && n.getAttribute("data-err-action") === "retry").length, 0);
+
+  const badYaml = await b2Page("playbook", "?namespace=default&id=project-chain", async run => {
+    await pbCreate(run.req);
+    run.Mock.state.playbooks[0].files["playbook.yaml"] = "metadata:\n  name: project-chain\nspec: &anchor {}\n";
+  });
+  assert.equal(b2Find(badYaml.get("pb-load-state"), n => n.getAttribute && n.getAttribute("data-err-action") === "retry").length, 1, "server-stored unsupported YAML remains a retryable load failure");
+  assert.equal(b2Find(badYaml.get("pb-load-state"), n => n.classList && n.classList.contains("field-error")).length, 0);
+
+  const saveLocal = await b2Page("playbook", "?namespace=default&id=project-chain", async run => {
+    await pbCreate(run.req);
+  });
+  saveLocal.get("pb-file-content").value = "metadata:\n  name: a\n  name: b\nspec: {}";
+  saveLocal.get("pb-file-path").value = "playbook.yaml";
+  const originalFetch = saveLocal.sandbox.fetch;
+  saveLocal.sandbox.fetch = async (url, opts) => {
+    if (String(url).endsWith("/playbooks/project-chain") && opts && opts.method === "PUT") {
+      return jsonResponse({ apiVersion: "anotify/v1", kind: "Playbook", metadata: { name: "project-chain", namespace: "default", resourceVersion: "rv-saved" }, spec: {}, status: {} });
+    }
+    return originalFetch(url, opts);
+  };
+  await saveLocal.get("pb-save-template").fire("click"); await saveLocal.settle();
+  hints = b2Find(saveLocal.get("pb-template-state"), n => n.classList && n.classList.contains("field-error"));
+  assert.equal(hints.length, 1, "saved draft parse failure is a local field hint");
+  assert.match(b2Text(hints[0]), /YAML|duplicate/i);
+  assert.equal(b2Find(saveLocal.get("pb-template-state"), n => n.getAttribute && n.getAttribute("data-err-action") === "retry").length, 0);
+  assert.equal(saveLocal.get("pb-save-template").disabled, false);
+});
+
+test("#1289 playbook template local hints replace stale state and distinguish causes", async () => {
+  const page = await b2Page("playbook", "?namespace=default&id=project-chain", async run => {
+    run.sandbox.AnotifyI18n = {
+      "pb.v4.invalid_path": "文件路径无效或已存在；请使用预案内相对路径。",
+      "pb.v4.entry_required": "playbook.yaml 是唯一入口，不能移除。",
+      "pb.v4.file_map_invalid": "完整文件集必须是路径到原文的 JSON 对象。",
+      "pb.v4.file_map_values": "完整文件集里的每个文件内容都必须是字符串。",
+      "pb.v4.playbook_yaml_required": "文件集中缺少 playbook.yaml。",
+      "pb.v4.playbook_yaml_empty": "playbook.yaml 不能为空。",
+      "pb.v4.import_file_missing": "请选择要导入的完整文件集 JSON 文件。",
+      "pb.v4.import_file_read_failed": "读取所选文件失败，请重新选择后再试。",
+    };
+    await pbCreate(run.req);
+  });
+  const templateState = page.get("pb-template-state");
+  page.get("pb-new-path").value = "../escape.yaml";
+  await page.get("pb-add-file").fire("click");
+  let hints = b2Find(templateState, n => n.classList && n.classList.contains("field-error"));
+  assert.equal(hints.length, 1, "add invalid path renders a field hint");
+  assert.match(b2Text(hints[0]), /文件路径无效/);
+  assert.equal(page.get("pb-new-path").classList.contains("is-invalid"), true);
+  assert.equal(page.get("pb-new-path").getAttribute("aria-invalid"), "true");
+  assert.ok(page.get("pb-new-path").getAttribute("aria-describedby"), "hint is linked with aria-describedby");
+  page.get("pb-new-path").value = "README.md";
+  await page.get("pb-new-path").fire("input");
+  assert.equal(b2Find(templateState, n => n.classList && n.classList.contains("field-error")).length, 0, "editing new path clears the hint");
+  assert.equal(page.get("pb-new-path").classList.contains("is-invalid"), false);
+  assert.equal(page.get("pb-new-path").getAttribute("aria-invalid"), null);
+  await page.get("pb-add-file").fire("click");
+  page.get("pb-file-path").value = "playbook.yaml";
+  await page.get("pb-file-path").fire("change");
+  await page.get("pb-remove-file").fire("click");
+  hints = b2Find(templateState, n => n.classList && n.classList.contains("field-error"));
+  assert.equal(hints.length, 1, "removing entry renders a field hint");
+  assert.match(b2Text(hints[0]), /唯一入口/);
+  assert.equal(page.get("pb-file-path").classList.contains("is-invalid"), true);
+
+  const originalFetch = page.sandbox.fetch;
+  page.sandbox.fetch = async (url, opts) => {
+    if (String(url).endsWith("/playbooks/project-chain") && opts && opts.method === "PUT") {
+      return jsonResponse({ kind: "Status", message: "boom", reason: "server_error" }, 500);
+    }
+    return originalFetch(url, opts);
+  };
+  await page.get("pb-save-template").fire("click"); await page.settle();
+  assert.ok(b2Find(templateState, n => n.getAttribute && n.getAttribute("data-err-action")).length >= 1, "server failure still renders loadErrorNode");
+  page.sandbox.fetch = originalFetch;
+  page.get("pb-new-path").value = "";
+  await page.get("pb-add-file").fire("click");
+  assert.equal(b2Find(templateState, n => n.getAttribute && (n.getAttribute("data-err-action") || n.getAttribute("data-raw-content"))).length, 0, "local hint replaces the stale server error card");
+  hints = b2Find(templateState, n => n.classList && n.classList.contains("field-error"));
+  assert.equal(hints.length, 1);
+  assert.match(b2Text(hints[0]), /文件路径无效/);
+
+  const importMap = page.get("pb-import-map");
+  const setImport = async file => {
+    importMap.files = file == null ? [] : [file];
+    await importMap.fire("change", { target: importMap });
+    await page.settle();
+  };
+  await setImport({ text: async () => "{" });
+  hints = b2Find(templateState, n => n.classList && n.classList.contains("field-error"));
+  assert.equal(hints.length, 1, "import invalid JSON renders a field hint");
+  assert.match(b2Text(hints[0]), /JSON/);
+  assert.equal(importMap.classList.contains("is-invalid"), true);
+  assert.equal(page.get("pb-new-path").classList.contains("is-invalid"), false, "only the active control is marked");
+  for (const [file, expected] of [
+    [{ text: async () => "[]" }, /JSON 对象/],
+    [{ text: async () => JSON.stringify({ "playbook.yaml": 1 }) }, /字符串/],
+    [{ text: async () => JSON.stringify({ "README.md": "x" }) }, /缺少 playbook\.yaml/],
+    [{ text: async () => JSON.stringify({ "playbook.yaml": "" }) }, /不能为空/],
+  ]) {
+    await setImport(file);
+    hints = b2Find(templateState, n => n.classList && n.classList.contains("field-error"));
+    assert.equal(hints.length, 1, "single local hint for each import validation cause");
+    assert.match(b2Text(hints[0]), expected);
+    assert.equal(b2Find(templateState, n => n.getAttribute && (n.getAttribute("data-err-action") || n.getAttribute("data-raw-content"))).length, 0);
+  }
+  await setImport();
+  hints = b2Find(templateState, n => n.classList && n.classList.contains("field-error"));
+  assert.equal(hints.length, 1);
+  assert.match(b2Text(hints[0]), /选择要导入/);
+  await setImport({ text: async () => { throw new Error("io"); } });
+  hints = b2Find(templateState, n => n.classList && n.classList.contains("field-error"));
+  assert.equal(hints.length, 1);
+  assert.match(b2Text(hints[0]), /读取所选文件失败/);
+  assert.doesNotMatch(b2Text(hints[0]), /不是合法 JSON/);
+  const valid = JSON.stringify({ "playbook.yaml": JSON.stringify({ metadata: { name: "project-chain" }, spec: {} }) });
+  await setImport({ text: async () => valid });
+  assert.equal(b2Find(templateState, n => n.classList && n.classList.contains("field-error")).length, 0, "valid import clears the field hint");
+  assert.equal(importMap.classList.contains("is-invalid"), false);
+  assert.equal(importMap.getAttribute("aria-invalid"), null);
 });
 
 test("R1 namespace deep link: playbooks list and capabilities actions bind the URL namespace (empty storage)", async () => {
   const list = await b2Page('playbooks', '?namespace=prod', async run => { await pbCreate(run.req, playbookFiles(), 'prod'); });
-  assert.equal(JSON.parse(list.sandbox.localStorage.getItem('anotify.scope')).namespace, 'prod');
+  assert.equal(list.A.readScope().namespace, 'prod');
+  assert.equal(list.sandbox.localStorage.getItem('anotify.scope'), null, 'deep link leaves the persisted scope untouched');
   assert.ok(list.fetches.some(c => c.url === '/v1/namespaces/prod/playbooks'));
   assert.equal(list.fetches.some(c => c.url.includes('/namespaces/default/')), false);
   assert.equal(b2Text(list.get('pb-grid')).includes('project-chain'), true, 'prod card really rendered');
@@ -9667,7 +10766,8 @@ test("R1 namespace deep link: playbooks list and capabilities actions bind the U
   assert.ok(list.Mock.state.playbooks.some(p => p.ns === 'prod' && p.name === 'second-pack'));
 
   const caps = await b2Page('capabilities', '?namespace=prod');
-  assert.equal(JSON.parse(caps.sandbox.localStorage.getItem('anotify.scope')).namespace, 'prod');
+  assert.equal(caps.A.readScope().namespace, 'prod');
+  assert.equal(caps.sandbox.localStorage.getItem('anotify.scope'), null, 'deep link leaves the persisted scope untouched');
   // 断言的是「绑定的是 URL 里的 namespace」，不是「URL 没有查询串」；
   // #377 分页之后 nsList 显式带 limit=500（整份列表用于计数/建图）。
   assert.ok(caps.fetches.some(c => c.url === '/v1/namespaces/prod/capabilities?limit=500'));
@@ -9679,7 +10779,8 @@ test("R1 namespace deep link: playbooks list and capabilities actions bind the U
   assert.equal(detailHref, 'capability.html?namespace=prod&name=report.send', 'row detail link binds the URL namespace');
   // 删除（列表页已无此动作）直接在详情页驱动同一份真实点击链
   const detail = await b2Page('capability', '?namespace=prod&name=report.send');
-  assert.equal(JSON.parse(detail.sandbox.localStorage.getItem('anotify.scope')).namespace, 'prod');
+  assert.equal(detail.A.readScope().namespace, 'prod');
+  assert.equal(detail.sandbox.localStorage.getItem('anotify.scope'), null, 'deep link leaves the persisted scope untouched');
   assert.equal(detail.calls.some(c => c.url.includes('/namespaces/default/')), false, 'capability detail must not read default');
   await b2Find(detail.get('cap-actions'), n => n.getAttribute && n.getAttribute('data-act') === 'delete')[0].fire('click'); await detail.settle();
   await detail.get('del-submit').fire('click'); await detail.settle();
@@ -9695,12 +10796,15 @@ test("R1 scope rule: URL namespace wins at entry (mount/ensureScope), in-page sw
   entry.sandbox.location.search = '?namespace=prod';
   entry.sandbox.console = { log() {}, error() {}, warn() {} };
   entry.A.mountLayout({ active: 'index' }); // fake document has no #page-main → early return, adoption already done
-  assert.equal(JSON.parse(entry.store.get('anotify.scope')).namespace, 'prod', 'mount must adopt before rendering the sidebar');
+  assert.equal(entry.A.readScope().namespace, 'prod', 'mount must adopt the URL namespace before rendering the sidebar');
+  assert.equal(entry.A.scopeNamespace(), 'prod');
+  assert.equal(entry.store.has('anotify.scope'), false, 'deep link adoption must not write the persisted global scope');
   // 页内选择器改过的 scope 不能被后续请求/重复 adopt 顶回 URL 旧值
   entry.A.saveScope({ namespace: 'team-a' });
   entry.A.ensureScope();
   entry.A.adoptUrlNamespace();
   assert.equal(JSON.parse(entry.store.get('anotify.scope')).namespace, 'team-a');
+  assert.equal(entry.A.readScope().namespace, 'team-a');
 });
 
 test("R1 graph clicks: baseGraph 页面的节点 id 是能力名，点击落到该能力的规范化 Task；无底图时才用任务 id", async () => {
@@ -9924,8 +11028,17 @@ test("R1 namespace config: 保存把 CAS 令牌绑在已加载的 RV 上、写 /
   const vars = () => JSON.parse(run.get('namespace-vars').value);
   assert.deepEqual(vars(), plain(run.Mock.state.nsVars.default));
   assert.match(run.get('namespace-revisions').textContent, /resourceVersion=shared-config-rv/);
+  const editor = run.get('namespace-yaml-editor');
+  const YD = run.sandbox.AnotifyYamlDoc;
+  assert.match(editor.value, /kind: Namespace/);
+  const setVars = async next => {
+    const edited = YD.edit('Namespace', editor.value, { spec: { vars: next } });
+    assert.equal(edited.problems.length, 0);
+    editor.value = edited.text;
+    await editor.fire('input');
+  };
 
-  run.get('namespace-vars').value = JSON.stringify({ ONLY_DEFAULT: 'saved-in-default' });
+  await setVars({ ONLY_DEFAULT: 'saved-in-default' });
   await run.get('namespace-save').onclick(); await run.settle();
   const put = run.calls.filter(c => c.opts && c.opts.method === 'PUT').at(-1);
   assert.ok(put, '保存必须发一次 PUT');
@@ -9936,16 +11049,277 @@ test("R1 namespace config: 保存把 CAS 令牌绑在已加载的 RV 上、写 /
   assert.deepEqual(plain(run.Mock.state.nsVars.default), { ONLY_DEFAULT: 'saved-in-default' });
   assert.deepEqual(plain(run.Mock.state.nsVars.prod), { NOTIFY_URL: 'https://hooks.example/notify/prod', SLACK_CHANNEL: '#prod' },
     'prod config must never receive the default draft');
-  assert.match(b2Text(run.get('namespace-state')), /nodes\.v4\.saved/, '保存成功要报出来');
+  assert.match(b2Text(run.get('namespace-state')), /namespace\.v4\.saved/, '保存成功要报出来');
 
   run.sandbox.r1.failDefaultRead();
-  run.get('namespace-vars').value = JSON.stringify({ ONLY_DEFAULT: 'second-save' });
+  await setVars({ ONLY_DEFAULT: 'second-save' });
   await run.get('namespace-save').onclick(); await run.settle();
   const state = b2Text(run.get('namespace-state'));
-  assert.match(state, /nodes\.v4\.saved/, 'the save itself is still reported');
+  assert.match(state, /namespace\.v4\.saved/, 'the save itself is still reported');
   assert.match(state, /服务端出错/, '#1123：刷新失败的说明走 errorFacts 分级（不再拼机器原文）');
   assert.doesNotMatch(state, /501/, '状态码不上屏');
   assert.equal(run.calls.some(c => c.opts && c.opts.method === 'PUT' && c.url === '/v1/namespaces/prod/yaml'), false, 'no namespace write ever crosses scopes');
+});
+
+test("R1 namespace edit surface: YAML 可编辑、原始 JSON 只读、保存反馈说明生效时机", async () => {
+  const html = readFileSync(path.join(ROOT, 'web-src/pages/namespace.html'), 'utf8');
+  const raw = html.match(/<textarea[^>]*id="namespace-vars"[^>]*>/);
+  assert.ok(raw, '保留原始 JSON 只读预览');
+  assert.match(raw[0], /\breadonly\b/, '原始 JSON 不得再可编辑');
+  assert.doesNotMatch(raw[0], /\bdisabled\b/, '只读预览仍可读可选中');
+  const yaml = html.match(/<textarea[^>]*id="namespace-yaml-editor"[^>]*>/);
+  assert.ok(yaml, '命名空间页必须有 YAML 编辑框');
+  assert.doesNotMatch(yaml[0], /\breadonly\b/, 'YAML 编辑框必须可编辑');
+  const dict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries].map(([k, v]) => [k, v.value]),
+  );
+  const run = await b2Page('namespace', '?name=default', ({ sandbox }) => {
+    sandbox.AnotifyI18n = Object.assign({}, sandbox.AnotifyI18n, {
+      'namespace.v4.saved': dict['namespace.v4.saved'],
+      'namespace.v4.vars_saved': dict['namespace.v4.vars_saved'],
+    });
+  });
+  const editor = run.get('namespace-yaml-editor');
+  const YD = run.sandbox.AnotifyYamlDoc;
+  assert.match(editor.value, /kind: Namespace/);
+  assert.equal(editor.disabled, false);
+  assert.deepEqual(JSON.parse(run.get('namespace-vars').value), plain(run.Mock.state.nsVars.default));
+  const edited = YD.edit('Namespace', editor.value, { spec: { vars: { YAML_EDIT: 'saved-through-yaml' } } });
+  assert.equal(edited.problems.length, 0);
+  editor.value = edited.text;
+  await editor.fire('input');
+  assert.equal(run.get('namespace-save').disabled, false);
+  await run.get('namespace-save').onclick();
+  await run.settle();
+  await run.settle();
+  const put = run.calls.filter(c => c.opts?.method === 'PUT').at(-1);
+  assert.equal(put.url, '/v1/namespaces/default/yaml');
+  assert.equal(JSON.parse(put.opts.body).yaml, edited.text, '保存发送编辑框里的整份 YAML 原文');
+  assert.deepEqual(plain(run.Mock.state.nsVars.default), { YAML_EDIT: 'saved-through-yaml' });
+  assert.equal(b2Text(run.get('namespace-state')), dict['namespace.v4.saved'], '保存反馈说明新任务立即生效、已接受任务不受影响');
+  assert.equal(editor.value, run.get('namespace-yaml-text').textContent, '保存后用服务端规范化文档回填编辑框与当前文档');
+  assert.equal(run.get('namespace-save').hasAttribute('aria-busy'), false);
+
+  run.get('namespace-vars-add').onclick();
+  const editing = b2Find(run.get('namespace-effective-vars'), n => n && n.dataset && n.dataset.editing === 'true')[0];
+  assert.ok(editing, '表格新增行进入编辑态');
+  b2Find(editing, n => n && n.dataset && n.dataset.field === 'name')[0].value = 'TABLE_EDIT';
+  b2Find(editing, n => n && n.dataset && n.dataset.field === 'value')[0].value = 'table-value';
+  b2Find(editing, n => n && n.dataset && n.dataset.act === 'vars-apply')[0].onclick();
+  await run.get('namespace-vars-save').onclick();
+  await run.settle();
+  await run.settle();
+  assert.equal(run.Mock.state.nsVars.default.TABLE_EDIT, 'table-value');
+  assert.equal(b2Text(run.get('namespace-vars-state')), dict['namespace.v4.vars_saved'], '表格保存反馈也说明生效时机');
+});
+
+test("R1 namespace YAML save: 409 保留草稿并刷新当前文档，校验失败回显字段错误且释放 busy", async () => {
+  const run = await b2Page('namespace', '?name=default');
+  const editor = run.get('namespace-yaml-editor');
+  const staleDoc = editor.value.replace(/resourceVersion:.*/, 'resourceVersion: "stale"');
+  assert.notEqual(staleDoc, editor.value);
+  editor.value = staleDoc;
+  await editor.fire('input');
+  await run.get('namespace-save').onclick();
+  await run.settle();
+  await run.settle();
+  assert.equal(editor.value, staleDoc, '409 不覆盖用户草稿');
+  assert.notEqual(run.get('namespace-yaml-text').textContent, staleDoc, '409 后当前文档回到服务端最新原文');
+  assert.match(run.get('namespace-yaml-text').textContent, /resourceVersion:/);
+  assert.equal(run.get('namespace-save').hasAttribute('aria-busy'), false);
+  assert.equal(run.get('namespace-save').disabled, false);
+  assert.equal(b2Text(run.get('namespace-state')).includes('namespace.v4.saved'), false, '冲突不能报保存成功');
+
+  const originalFetch = run.sandbox.fetch;
+  run.sandbox.fetch = async (url, opts = {}) => String(url) === '/v1/namespaces/default/yaml' && opts.method === 'PUT'
+    ? jsonResponse({ kind: 'Status', reason: 'value_invalid', details: { causes: [{ field: 'spec.vars', message: 'must be a map' }] } }, 400)
+    : originalFetch(url, opts);
+  const badDoc = run.get('namespace-yaml-text').textContent.replace(/spec:\n[\s\S]*$/, 'spec:\n  vars: []\n');
+  editor.value = badDoc;
+  await editor.fire('input');
+  await run.get('namespace-save').onclick();
+  await run.settle();
+  const errors = b2Find(run.get('namespace-yaml-errors'), n => n && n.tagName === 'LI');
+  assert.equal(errors.length, 1, '校验失败在编辑区列出字段原因');
+  assert.match(b2Text(errors[0]), /spec\.vars/);
+  assert.match(b2Text(run.get('namespace-state')), /nodes\.v4\.yaml_invalid/);
+  assert.equal(editor.value, badDoc, '校验失败保留草稿');
+  assert.equal(run.get('namespace-save').hasAttribute('aria-busy'), false, '失败路径也要摘掉 busy');
+  assert.equal(run.get('namespace-save').disabled, false, '失败后允许修改再保存');
+});
+
+test("R1 namespace YAML draft: 表格保存前确认覆盖草稿，取消保留草稿不写", async () => {
+  const run = await b2Page('namespace', '?name=default');
+  let answer = false;
+  const asks = [];
+  run.A.confirmDanger = async opts => { asks.push(opts || {}); return answer; };
+  const editor = run.get('namespace-yaml-editor');
+  const draft = editor.value + '\n';
+  editor.value = draft;
+  await editor.fire('input');
+  run.get('namespace-vars-add').onclick();
+  const editing = b2Find(run.get('namespace-effective-vars'), n => n && n.dataset && n.dataset.editing === 'true')[0];
+  assert.ok(editing, '表格新增行进入编辑态');
+  b2Find(editing, n => n && n.dataset && n.dataset.field === 'name')[0].value = 'DRAFT_TABLE';
+  b2Find(editing, n => n && n.dataset && n.dataset.field === 'value')[0].value = 'v';
+  b2Find(editing, n => n && n.dataset && n.dataset.act === 'vars-apply')[0].onclick();
+  await run.get('namespace-vars-save').onclick();
+  await run.settle();
+  assert.equal(asks.at(-1)?.body, 'nodes.v4.vars_save_yaml_confirm');
+  assert.equal(run.calls.some(c => c.opts?.method === 'PUT'), false, '取消后不写');
+  assert.equal(editor.value, draft, '取消后 YAML 草稿原样保留');
+  answer = true;
+  await run.get('namespace-vars-save').onclick();
+  await run.settle();
+  await run.settle();
+  assert.equal(asks.at(-1).body, 'nodes.v4.vars_save_yaml_confirm');
+  assert.equal(run.calls.filter(c => c.opts?.method === 'PUT').length, 1);
+  assert.equal(run.Mock.state.nsVars.default.DRAFT_TABLE, 'v');
+  assert.notEqual(editor.value, draft, '确认后编辑框改为新文档');
+  assert.equal(run.get('namespace-vars-save').disabled, true);
+});
+
+test("R1 namespace YAML save: 409 刷新 config 投影与表格 CAS，保留草稿", async () => {
+  const run = await b2Page('namespace', '?name=default');
+  const row = run.Mock.state.namespaces.find(n => n.name === 'default');
+  const editor = run.get('namespace-yaml-editor');
+  const staleDoc = editor.value.replace(/resourceVersion:.*/, 'resourceVersion: "stale"');
+  assert.notEqual(staleDoc, editor.value);
+  row.rv = 'server-latest-rv';
+  run.Mock.state.nsVars.default = { REMOTE: 'latest' };
+  editor.value = staleDoc;
+  await editor.fire('input');
+  await run.get('namespace-save').onclick();
+  await run.settle();
+  await run.settle();
+  assert.equal(editor.value, staleDoc, '409 保留用户草稿');
+  assert.match(run.get('namespace-revisions').textContent, /resourceVersion=server-latest-rv/);
+  assert.deepEqual(plain(JSON.parse(run.get('namespace-vars').value)), { REMOTE: 'latest' });
+  assert.match(run.get('namespace-yaml-text').textContent, /resourceVersion: "?server-latest-rv"?/);
+  assert.match(run.get('namespace-yaml-text').textContent, /REMOTE: latest/);
+  assert.match(b2Text(run.get('namespace-state')), /草稿完整保留/);
+  run.get('namespace-vars-add').onclick();
+  const editing = b2Find(run.get('namespace-effective-vars'), n => n && n.dataset && n.dataset.editing === 'true')[0];
+  assert.ok(editing, '表格新增行进入编辑态');
+  b2Find(editing, n => n && n.dataset && n.dataset.field === 'name')[0].value = 'TABLE_AFTER_409';
+  b2Find(editing, n => n && n.dataset && n.dataset.field === 'value')[0].value = 'ok';
+  b2Find(editing, n => n && n.dataset && n.dataset.act === 'vars-apply')[0].onclick();
+  await run.get('namespace-vars-save').onclick();
+  await run.settle();
+  await run.settle();
+  const puts = run.calls.filter(c => c.opts?.method === 'PUT');
+  assert.equal(puts.length, 2, '409 一次 + 表格保存一次');
+  assert.match(JSON.parse(puts.at(-1).opts.body).yaml, /resourceVersion:\s*"?server-latest-rv"?/, '表格保存使用最新 RV');
+  assert.equal(run.Mock.state.nsVars.default.TABLE_AFTER_409, 'ok');
+  assert.equal(run.Mock.state.nsVars.default.REMOTE, 'latest');
+});
+
+test("R1 namespace table save: PUT 在途时输入的新 YAML 草稿不被回填覆盖", async () => {
+  const run = await b2Page('namespace', '?name=default');
+  const original = run.sandbox.fetch;
+  const held = [];
+  run.sandbox.fetch = async (url, opts = {}) => {
+    const response = await original(url, opts);
+    if (String(url) === '/v1/namespaces/default/yaml' && opts.method === 'PUT') {
+      return new Promise(resolve => held.push({ response, resolve }));
+    }
+    return response;
+  };
+  const editor = run.get('namespace-yaml-editor');
+  run.get('namespace-vars-add').onclick();
+  const editing = b2Find(run.get('namespace-effective-vars'), n => n && n.dataset && n.dataset.editing === 'true')[0];
+  assert.ok(editing, '表格新增行进入编辑态');
+  b2Find(editing, n => n && n.dataset && n.dataset.field === 'name')[0].value = 'TABLE_INFLIGHT';
+  b2Find(editing, n => n && n.dataset && n.dataset.field === 'value')[0].value = 'table-inflight';
+  b2Find(editing, n => n && n.dataset && n.dataset.act === 'vars-apply')[0].onclick();
+  const saving = run.get('namespace-vars-save').onclick();
+  await run.settle();
+  assert.equal(held.length, 1, '表格 PUT 已在途');
+  const draft = editor.value + '\n# concurrent-yaml-draft\n';
+  editor.value = draft;
+  await editor.fire('input');
+  held[0].resolve(held[0].response);
+  await saving;
+  await run.settle();
+  assert.equal(editor.value, draft, '表格响应不得覆盖在途期间输入的新草稿');
+  assert.match(run.get('namespace-yaml-text').textContent, /TABLE_INFLIGHT: table-inflight/);
+  assert.equal(unloadWarns(run), true, '新草稿相对服务端新文档仍是脏的');
+  assert.equal(run.calls.filter(c => c.opts?.method === 'PUT').length, 1, '只有表格那一次 PUT');
+});
+
+test("R1 namespace YAML refresh: GET /yaml 在途时用户输入保留草稿并更新当前文档", async () => {
+  const run = await b2Page('namespace', '?name=default');
+  const original = run.sandbox.fetch;
+  const held = [];
+  run.sandbox.fetch = async (url, opts = {}) => {
+    const response = await original(url, opts);
+    if (String(url) === '/v1/namespaces/default/yaml' && !opts.method) {
+      return new Promise(resolve => held.push({ response, resolve }));
+    }
+    return response;
+  };
+  const row = run.Mock.state.namespaces.find(n => n.name === 'default');
+  row.rv = 'fresh-rv';
+  run.Mock.state.nsVars.default = { FRESH: 'server' };
+  const editor = run.get('namespace-yaml-editor');
+  const draft = editor.value + '\n# keep-this-draft\n';
+  const refreshing = run.get('namespace-reload').onclick();
+  await run.settle();
+  assert.equal(held.length, 1, 'GET /yaml 在途');
+  editor.value = draft;
+  await editor.fire('input');
+  held[0].resolve(held[0].response);
+  await refreshing;
+  await run.settle();
+  assert.equal(editor.value, draft, 'GET /yaml 返回不得覆盖在途期间的用户草稿');
+  assert.match(run.get('namespace-yaml-text').textContent, /resourceVersion: "?fresh-rv"?/);
+  assert.match(run.get('namespace-yaml-text').textContent, /FRESH: server/);
+  assert.equal(unloadWarns(run), true, '服务端新文档成为基准后旧草稿仍是脏的');
+});
+
+test("R1 namespace YAML reload/refresh: 校验失败后的字段错误在重载成功后清除", async () => {
+  const run = await b2Page('namespace', '?name=default');
+  const originalFetch = run.sandbox.fetch;
+  run.sandbox.fetch = async (url, opts = {}) => String(url) === '/v1/namespaces/default/yaml' && opts.method === 'PUT'
+    ? jsonResponse({ kind: 'Status', reason: 'value_invalid', details: { causes: [{ field: 'spec.vars', message: 'must be a map' }] } }, 400)
+    : originalFetch(url, opts);
+  const editor = run.get('namespace-yaml-editor');
+  const badDoc = editor.value.replace(/spec:\n[\s\S]*$/, 'spec:\n  vars: []\n');
+  editor.value = badDoc;
+  await editor.fire('input');
+  await run.get('namespace-save').onclick();
+  await run.settle();
+  assert.equal(b2Find(run.get('namespace-yaml-errors'), n => n && n.tagName === 'LI').length, 1, '校验失败列出字段错误');
+  await run.get('namespace-reload').onclick();
+  await run.settle();
+  await run.settle();
+  assert.equal(run.get('namespace-yaml-errors').hidden, true, '重载成功后清除旧字段错误');
+  assert.equal(b2Find(run.get('namespace-yaml-errors'), n => n && n.tagName === 'LI').length, 0);
+  editor.value = badDoc;
+  await editor.fire('input');
+  await run.get('namespace-save').onclick();
+  await run.settle();
+  assert.equal(b2Find(run.get('namespace-yaml-errors'), n => n && n.tagName === 'LI').length, 1, '再次失败重新列出错误');
+  await run.get('ns-refresh').onclick();
+  await run.settle();
+  await run.settle();
+  assert.equal(run.get('namespace-yaml-errors').hidden, true, '页头刷新成功后也清除旧字段错误');
+  assert.equal(b2Find(run.get('namespace-yaml-errors'), n => n && n.tagName === 'LI').length, 0);
+});
+
+test("R1 namespace locale: 四语言 YAML 编辑标题与保存生效时机文案齐全", () => {
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+    for (const key of ['namespace.v4.yaml_title', 'namespace.v4.vars_raw_title', 'namespace.v4.saved', 'namespace.v4.vars_saved']) {
+      const value = entries.get(key)?.value;
+      assert.ok(typeof value === 'string' && value.trim().length > 0, `${lang} 缺 ${key}`);
+    }
+    const readOnly = /read-only|只读|読み取り専用|solo lectura/i;
+    assert.doesNotMatch(entries.get('namespace.v4.yaml_title').value, readOnly, `${lang} YAML 标题不得再标只读`);
+    assert.match(entries.get('namespace.v4.vars_raw_title').value, readOnly, `${lang} 原始 JSON 标明只读`);
+    assert.match(entries.get('namespace.v4.saved').value, /new|新|nuev/i, `${lang} 保存反馈说明新任务`);
+    assert.match(entries.get('namespace.v4.vars_saved').value, /new|新|nuev/i, `${lang} 表格保存反馈说明新任务`);
+  }
 });
 
 test("R1 sources template copy: copyText(button, () => expr) 写进剪贴板的是表达式本身，不是 null", async () => {
@@ -10173,6 +11547,406 @@ test('R1 A2d capability detail observed: taskId/24h 计数/emits(ok)/pruned/50 �
   );
 });
 
+test('#1294 capability detail: 在线节点更新汇总、逐节点状态与按 nodes 的更新落后节点动作', async () => {
+  const zh = () => Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const run = await b2Page('capability', '?namespace=default&name=analyze-pr', ({ sandbox }) => {
+    sandbox.AnotifyI18n = zh();
+  });
+  const nodesSec = () => b2Find(run.get('cap-body'), (n) => n.getAttribute && n.getAttribute('data-sec') === 'nodes')[0];
+  const summary = () => b2Find(nodesSec(), (n) => n.getAttribute && n.getAttribute('data-rollout') === 'summary')[0];
+  assert.ok(nodesSec(), '节点区块必须渲染');
+  assert.ok(summary(), '节点区块必须给出在线节点更新汇总');
+  assert.match(b2Text(summary()), /1\/3 台在线节点已部署当前版本 v2/, '按在线候选节点计算已部署当前版本的数量');
+  assert.match(b2Text(summary()), /2 台未部署当前版本/, '未部署与运行较早版本的在线节点都算未部署当前版本');
+  const nodesText = b2Text(nodesSec());
+  for (const name of ['anode-1', 'anode-2', 'anode-laptop']) {
+    assert.ok(nodesText.includes(name), '逐节点状态必须列出在线节点 ' + name);
+  }
+  assert.ok(nodesText.includes('当前版本未部署'), '从未部署的在线候选节点显示当前版本未部署');
+  assert.ok(nodesText.includes('运行较早版本'), '运行较早版本的节点显示运行较早版本');
+  const banner = run.get('cap-deploy-banner');
+  assert.equal(banner.classList.contains('hidden'), false, '有落后节点时顶部横幅必须可见');
+  assert.match(b2Text(run.get('cap-deploy-banner-title')), /1\/3 台在线节点已部署当前版本 v2/);
+  const btn = b2Find(run.get('cap-deploy-banner-actions'), (n) => n && n.dataset && n.dataset.act === 'update-stale')[0];
+  assert.ok(btn, '横幅必须提供更新落后节点动作');
+  assert.equal(b2Text(btn).trim(), '部署新版本到落后节点');
+  await btn.fire('click');
+  await run.settle();
+  const deployCall = run.calls.filter((c) => c.opts && c.opts.method === 'POST' && /\/capabilities\/analyze-pr\/deploy$/.test(c.url)).at(-1);
+  assert.ok(deployCall, '点击更新落后节点必须 POST /deploy');
+  assert.deepEqual(JSON.parse(deployCall.opts.body), { version: 2, nodes: ['anode-2', 'anode-laptop'] }, '只更新未更新/落后的在线节点');
+  assert.match(b2Text(summary()), /3\/3 台在线节点已部署当前版本 v2/, '部署成功后汇总刷新为全部在线节点已部署当前版本');
+  assert.equal(b2Find(summary(), (n) => n && n.dataset && n.dataset.act === 'update-stale').length, 0, '全部更新后不再显示落后动作');
+  assert.equal(banner.classList.contains('hidden'), true, '全部更新后顶部横幅隐藏');
+});
+
+test('#1294 capability detail: Deployed 为真仍显示 N/M 在线节点与落后节点更新动作（聚合口径一致）', async () => {
+  const zh = () => Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const run = await b2Page('capability', '?namespace=default&name=fixer', ({ sandbox }) => {
+    sandbox.AnotifyI18n = zh();
+    const raw = sandbox.fetch;
+    sandbox.fetch = async (p, init) => {
+      const res = await raw(p, init);
+      if (String(p) === '/v1/namespaces/default/capabilities/fixer' && (!init || !init.method || init.method === 'GET')) {
+        const body = await res.json();
+        const dep = body.status.conditions.find((c) => c && c.type === 'Deployed');
+        if (dep) {
+          dep.status = 'True';
+          dep.reason = 'Valid';
+          dep.message = '';
+        }
+        body.status.ready = true;
+        return jsonResponse(body, res.status);
+      }
+      return res;
+    };
+  });
+  const banner = run.get('cap-deploy-banner');
+  assert.equal(banner.classList.contains('hidden'), false, 'Deployed 为真但仍有落后节点时横幅不能消失');
+  const bannerText = b2Text(run.get('cap-deploy-banner-title')) + ' ' + b2Text(run.get('cap-deploy-banner-text'));
+  assert.match(bannerText, /2\/3 台在线节点已部署当前版本 v1/);
+  assert.match(bannerText, /1 台未部署当前版本/);
+  const body = run.get('cap-body');
+  assert.match(b2Text(body), /可以跑：2\/3 台在线节点已部署当前版本 v1，1 台未部署当前版本/, '就绪结论也说明并非全部在线节点已部署当前版本');
+  const btn = b2Find(run.get('cap-deploy-banner-actions'), (n) => n && n.dataset && n.dataset.act === 'update-stale')[0];
+  assert.ok(btn, 'Deployed 为真时仍必须能更新落后节点');
+  await btn.fire('click');
+  await run.settle();
+  const deployCall = run.calls.filter((c) => c.opts && c.opts.method === 'POST' && /\/capabilities\/fixer\/deploy$/.test(c.url)).at(-1);
+  assert.ok(deployCall, '更新落后节点必须 POST /deploy');
+  assert.deepEqual(JSON.parse(deployCall.opts.body), { version: 1, nodes: ['anode-laptop'] }, '只把落后节点传给 deploy.nodes');
+});
+
+test('#1294 capability detail: 状态里缺失的在线候选节点补显为未部署并纳入更新目标', async () => {
+  const zh = () => Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const run = await b2Page('capability', '?namespace=default&name=analyze-pr', ({ sandbox }) => {
+    sandbox.AnotifyI18n = zh();
+    const raw = sandbox.fetch;
+    sandbox.fetch = async (p, init) => {
+      const res = await raw(p, init);
+      if (String(p) === '/v1/namespaces/default/capabilities/analyze-pr' && (!init || !init.method || init.method === 'GET')) {
+        const body = await res.json();
+        body.status.nodes = body.status.nodes.filter((n) => n.name !== 'anode-2');
+        const dep = body.status.conditions.find((c) => c && c.type === 'Deployed');
+        if (dep) {
+          dep.status = 'True';
+          dep.reason = 'Valid';
+          dep.message = '';
+        }
+        return jsonResponse(body, res.status);
+      }
+      return res;
+    };
+  });
+  const nodesSec = b2Find(run.get('cap-body'), (n) => n.getAttribute && n.getAttribute('data-sec') === 'nodes')[0];
+  const summary = b2Find(nodesSec, (n) => n.getAttribute && n.getAttribute('data-rollout') === 'summary')[0];
+  assert.match(b2Text(summary), /1\/3 台在线节点已部署当前版本 v2/);
+  assert.match(b2Text(summary), /2 台未部署当前版本/);
+  const missingRow = b2Find(nodesSec, (n) => String(n.className || '').split(/\s+/).includes('cap-line') && b2Text(n).includes('anode-2'))[0];
+  assert.ok(missingRow, 'status.nodes 没列出的在线候选也必须逐节点显示');
+  assert.match(b2Text(missingRow), /当前版本未部署/);
+  const btn = b2Find(summary, (n) => n && n.dataset && n.dataset.act === 'update-stale')[0];
+  assert.ok(btn, '节点区块汇总必须提供更新落后节点动作');
+  await btn.fire('click');
+  await run.settle();
+  const deployCall = run.calls.filter((c) => c.opts && c.opts.method === 'POST' && /\/capabilities\/analyze-pr\/deploy$/.test(c.url)).at(-1);
+  assert.ok(deployCall, '更新落后节点必须 POST /deploy');
+  assert.deepEqual(JSON.parse(deployCall.opts.body), { version: 2, nodes: ['anode-2', 'anode-laptop'] });
+});
+
+test('#1294 capability detail: 更新落后节点失败后横幅可重试且不会卡在提交中', async () => {
+  const zh = () => Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  let failures = 1;
+  const run = await b2Page('capability', '?namespace=default&name=fixer', ({ sandbox }) => {
+    sandbox.AnotifyI18n = zh();
+    const raw = sandbox.fetch;
+    sandbox.fetch = async (p, init) => {
+      if (String(p) === '/v1/namespaces/default/capabilities/fixer/deploy' && init && init.method === 'POST' && failures > 0) {
+        failures -= 1;
+        return jsonResponse({ reason: 'internal', message: 'boom' }, 500);
+      }
+      const res = await raw(p, init);
+      if (String(p) === '/v1/namespaces/default/capabilities/fixer' && (!init || !init.method || init.method === 'GET')) {
+        const body = await res.json();
+        const dep = body.status.conditions.find((c) => c && c.type === 'Deployed');
+        if (dep) {
+          dep.status = 'True';
+          dep.reason = 'Valid';
+          dep.message = '';
+        }
+        return jsonResponse(body, res.status);
+      }
+      return res;
+    };
+  });
+  const banner = run.get('cap-deploy-banner');
+  const actions = run.get('cap-deploy-banner-actions');
+  const first = b2Find(actions, (n) => n && n.dataset && n.dataset.act === 'update-stale')[0];
+  assert.ok(first, '初始横幅必须有更新落后节点按钮');
+  await first.fire('click');
+  await run.settle();
+  assert.match(b2Text(run.get('cap-deploy-banner-title')), /部署没有成功/);
+  const retry = b2Find(actions, (n) => n && n.dataset && n.dataset.act === 'update-stale')[0];
+  assert.ok(retry, '失败后横幅仍提供重试按钮');
+  assert.notEqual(retry.disabled, true, '失败后按钮必须恢复可点');
+  assert.equal(retry.getAttribute('aria-busy'), null, '失败后按钮不得残留 aria-busy');
+  await retry.fire('click');
+  await run.settle();
+  const deployCalls = run.calls.filter((c) => c.opts && c.opts.method === 'POST' && /\/capabilities\/fixer\/deploy$/.test(c.url));
+  assert.equal(deployCalls.length, 2, '失败后 BUSY 必须清零，重点可重试成功');
+  assert.deepEqual(JSON.parse(deployCalls[1].opts.body), { version: 1, nodes: ['anode-laptop'] });
+  const nodesSec = b2Find(run.get('cap-body'), (n) => n.getAttribute && n.getAttribute('data-sec') === 'nodes')[0];
+  assert.match(b2Text(nodesSec), /3\/3 台在线节点已部署当前版本 v1/, '重试成功后汇总更新为全部在线节点已部署当前版本');
+  assert.equal(banner.classList.contains('hidden'), true, '重试成功后横幅隐藏');
+});
+
+test("#1296 capability: 部署措辞统一为部署新版本且四语言一致", async () => {
+  const read = (lang) => Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales", lang + ".yaml"), "utf8"), lang).entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const zh = read("zh-CN");
+  for (const key of ["caps.detail.deploy", "caps.deploy.submit", "caps.deploy.title", "caps.deploy.banner_deploy", "caps.save.and_deploy"]) {
+    assert.match(zh[key], /部署新版本/, "zh " + key + " 统一说部署新版本");
+  }
+  assert.equal(zh["caps.detail.deploy"], "部署新版本");
+  assert.equal(zh["caps.deploy.submit"], "部署新版本");
+  assert.match(zh["caps.deploy.title"], /\{name\}/);
+  assert.match(zh["caps.next.deploy"], /部署新版本/);
+  assert.match(zh["caps.nodes.update_stale"], /部署新版本/);
+  assert.match(zh["caps.nodes.rollout"], /\{v\}/);
+  const expected = {
+    en: { deploy: /deploy (the )?new version/i, rollback: /roll back|rollback/i },
+    ja: { deploy: /新バージョン.*デプロイ/, rollback: /ロールバック/ },
+    es: { deploy: /desplegar (la )?nueva versión/i, rollback: /revert|reversi/i },
+  };
+  for (const [lang, rule] of Object.entries(expected)) {
+    const dict = read(lang);
+    for (const key of ["caps.detail.deploy", "caps.deploy.submit", "caps.deploy.banner_deploy"]) {
+      assert.match(dict[key], rule.deploy, lang + " " + key + " 说部署新版本");
+    }
+    assert.match(dict["caps.deploy.submit_rollback"], rule.rollback, lang + " 回滚动作");
+    assert.match(dict["caps.deploy.rollback_option"], rule.rollback, lang + " 回滚选项");
+    assert.equal(/manual deploy|人工部署|手動デプロイ|despliegue manual/i.test(dict["caps.deploy.title"]), false, lang + " 不再叫人工部署");
+  }
+  const run = await b2Page("capability", "?namespace=default&name=analyze-pr", ({ sandbox }) => {
+    sandbox.AnotifyI18n = zh;
+  });
+  const btn = b2Find(run.get("cap-actions"), (n) => n.dataset && n.dataset.act === "deploy")[0];
+  assert.ok(btn, "动作条有部署入口");
+  assert.equal(b2Text(btn).trim(), "部署新版本");
+  await btn.fire("click");
+  await run.settle();
+  await run.settle();
+  assert.equal(b2Text(run.get("deploy-title")).trim(), "为 analyze-pr 部署新版本");
+  assert.equal(b2Text(run.get("deploy-submit")).trim(), "部署新版本");
+});
+
+test("#1296 capability deploy modal: 旧版本标回滚、提交与提示随选择切换并按节点实际状态显示", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const toasts = [];
+  const run = await b2Page("capability", "?namespace=default&name=analyze-pr", ({ sandbox, A }) => {
+    sandbox.AnotifyI18n = zh;
+    A.toast = (text) => toasts.push(String(text));
+  });
+  const openDeploy = () => b2Find(run.get("cap-actions"), (n) => n.dataset && n.dataset.act === "deploy")[0];
+  await openDeploy().fire("click");
+  await run.settle();
+  await run.settle();
+  const sel = run.get("deploy-version");
+  const opts = b2Find(sel, (n) => n.tagName === "OPTION");
+  const byValue = Object.fromEntries(opts.map((o) => [o.getAttribute("value") || o.value, b2Text(o).trim()]));
+  assert.ok(byValue["2"] && byValue["1"], "版本历史里的当前版和旧版都可选");
+  assert.match(byValue["2"], /当前/, "当前版本有当前标记");
+  assert.equal(byValue["1"], "v1 · 回滚", "旧版本选项精确文案为 v1 · 回滚");
+  assert.equal(byValue["1"].includes("v1 · v1"), false, "旧版本选项不重复版本前缀");
+  assert.equal(byValue["1"].includes("当前"), false, "旧版本不标当前");
+  const submit = () => b2Text(run.get("deploy-submit")).trim();
+  const hint = () => b2Text(run.get("deploy-version-hint")).trim();
+  assert.equal(submit(), "部署新版本");
+  assert.match(hint(), /部署新版本 v2/);
+  assert.equal(hint().includes("回滚"), false);
+  const nodeBox = run.get("deploy-nodes");
+  const nodeText = b2Text(nodeBox);
+  assert.match(nodeText, /anode-1 · 在线 · 已部署当前版本/);
+  assert.match(nodeText, /anode-laptop · 在线 · 运行较早版本/);
+  assert.match(nodeText, /anode-2 · 在线 · 当前版本未部署/);
+  sel.value = "1";
+  await sel.fire("change", { target: sel });
+  assert.equal(submit(), "回滚到 v1");
+  assert.match(hint(), /回滚到 v1/);
+  assert.match(hint(), /最新版本 v2/);
+  assert.match(hint(), /运行较早版本/);
+  sel.value = "2";
+  await sel.fire("change", { target: sel });
+  assert.equal(submit(), "部署新版本");
+  assert.match(hint(), /部署新版本 v2/);
+  assert.equal(hint().includes("回滚"), false);
+  sel.value = "1";
+  await sel.fire("change", { target: sel });
+  const cb = b2Find(nodeBox, (n) => n.tagName === "INPUT" && n.getAttribute("value") === "anode-2")[0];
+  assert.ok(cb, "可勾选未部署节点");
+  cb.checked = true;
+  await cb.fire("change");
+  await run.get("deploy-submit").fire("click");
+  await run.settle();
+  await run.settle();
+  const deployCall = run.calls.filter((c) => c.opts && c.opts.method === "POST" && /\/capabilities\/analyze-pr\/deploy$/.test(c.url)).at(-1);
+  assert.ok(deployCall, "回滚提交必须 POST /deploy");
+  assert.deepEqual(JSON.parse(deployCall.opts.body), { version: 1, nodes: ["anode-2"] }, "回滚提交所选旧版本与节点");
+  assert.match(toasts.at(-1), /已回滚到 v1（1 台）/, "回滚成功提示明确回滚版本");
+  const deployModal = run.get("deploy-modal");
+  assert.ok(deployModal.classList.contains("hidden") || deployModal.classList.contains("is-closing"), "成功后关闭弹层");
+  const nodesSec = b2Find(run.get("cap-body"), (n) => n.getAttribute && n.getAttribute("data-sec") === "nodes")[0];
+  const row = b2Find(nodesSec, (n) => String(n.className || "").split(/\s+/).includes("cap-line") && b2Text(n).includes("anode-2"))[0];
+  assert.ok(row, "回滚后节点行仍在");
+  assert.match(b2Text(row), /运行较早版本/, "回滚后按节点实际部署状态显示运行较早版本");
+  await openDeploy().fire("click");
+  await run.settle();
+  await run.settle();
+  assert.equal(run.get("deploy-version").value, "2", "重新打开默认回到当前版本");
+  assert.equal(submit(), "部署新版本", "重新打开提交按钮回到部署新版本");
+});
+
+test("#1296 capability deploy modal: /versions 懒加载失败仍可部署当前版本并同步默认提示", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const run = await b2Page("capability", "?namespace=default&name=analyze-pr", ({ sandbox }) => {
+    sandbox.AnotifyI18n = zh;
+    const raw = sandbox.fetch;
+    sandbox.fetch = async (p, init) => {
+      if (/\/capabilities\/analyze-pr\/versions$/.test(String(p))) {
+        return jsonResponse({ reason: "internal", message: "boom" }, 500);
+      }
+      return raw(p, init);
+    };
+  });
+  const openBtn = b2Find(run.get("cap-actions"), (n) => n.dataset && n.dataset.act === "deploy")[0];
+  await openBtn.fire("click");
+  await run.settle();
+  await run.settle();
+  const sel = run.get("deploy-version");
+  const opts = b2Find(sel, (n) => n.tagName === "OPTION");
+  assert.equal(opts.length, 1, "版本历史读不到时仍只有当前版本可选");
+  assert.equal(opts[0].getAttribute("value") || opts[0].value, "2");
+  assert.equal(b2Text(opts[0]).trim(), "v2");
+  assert.equal(sel.value, "2");
+  assert.equal(b2Text(run.get("deploy-version-hint")).trim(), "部署新版本 v2：所选节点之后的新任务会使用 v2；已有任务不受影响。");
+  assert.equal(b2Text(run.get("deploy-submit")).trim(), "部署新版本");
+  assert.equal(run.get("deploy-modal").classList.contains("hidden"), false, "版本列表失败不影响部署弹层打开");
+});
+
+test("#1296 capability deploy modal: 提交中禁用版本选择且保留部署中文案", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const toasts = [];
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const run = await b2Page("capability", "?namespace=default&name=analyze-pr", ({ sandbox, A }) => {
+    sandbox.AnotifyI18n = zh;
+    A.toast = (text) => toasts.push(String(text));
+    const raw = sandbox.fetch;
+    sandbox.fetch = async (p, init) => {
+      if (String(p) === "/v1/namespaces/default/capabilities/analyze-pr/deploy" && init && init.method === "POST") await gate;
+      return raw(p, init);
+    };
+  });
+  const openBtn = b2Find(run.get("cap-actions"), (n) => n.dataset && n.dataset.act === "deploy")[0];
+  await openBtn.fire("click");
+  await run.settle();
+  await run.settle();
+  const sel = run.get("deploy-version");
+  const btn = run.get("deploy-submit");
+  sel.value = "1";
+  await sel.fire("change", { target: sel });
+  const cb = b2Find(run.get("deploy-nodes"), (n) => n.tagName === "INPUT" && n.getAttribute("value") === "anode-2")[0];
+  cb.checked = true;
+  await cb.fire("change");
+  const pending = btn.fire("click");
+  await run.settle();
+  assert.equal(sel.disabled, true, "提交中禁用版本选择");
+  assert.equal(btn.disabled, true, "提交中禁用提交按钮");
+  assert.equal(b2Text(btn).trim(), "部署中…");
+  sel.value = "2";
+  await sel.fire("change", { target: sel });
+  assert.equal(b2Text(btn).trim(), "部署中…", "提交中改选不能把按钮覆盖回提交标签");
+  release();
+  await pending;
+  await run.settle();
+  await run.settle();
+  const deployCalls = run.calls.filter((c) => c.opts && c.opts.method === "POST" && /\/capabilities\/analyze-pr\/deploy$/.test(c.url));
+  assert.equal(deployCalls.length, 1);
+  assert.deepEqual(JSON.parse(deployCalls[0].opts.body), { version: 1, nodes: ["anode-2"] }, "提交版本与提交时选择一致");
+  assert.match(toasts.at(-1), /已回滚到 v1（1 台）/);
+  assert.equal(sel.disabled, false, "提交结束后恢复版本选择可用");
+});
+
+test("#1296 capability deploy modal: 回滚失败保留选择并恢复可重试，成功后关闭并清理 busy", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  let failures = 1;
+  const run = await b2Page("capability", "?namespace=default&name=analyze-pr", ({ sandbox }) => {
+    sandbox.AnotifyI18n = zh;
+    const raw = sandbox.fetch;
+    sandbox.fetch = async (p, init) => {
+      if (String(p) === "/v1/namespaces/default/capabilities/analyze-pr/deploy" && init && init.method === "POST" && failures > 0) {
+        failures -= 1;
+        return jsonResponse({ reason: "internal", message: "boom" }, 500);
+      }
+      return raw(p, init);
+    };
+  });
+  const openBtn = b2Find(run.get("cap-actions"), (n) => n.dataset && n.dataset.act === "deploy")[0];
+  await openBtn.fire("click");
+  await run.settle();
+  await run.settle();
+  const sel = run.get("deploy-version");
+  sel.value = "1";
+  await sel.fire("change", { target: sel });
+  const cb = b2Find(run.get("deploy-nodes"), (n) => n.tagName === "INPUT" && n.getAttribute("value") === "anode-2")[0];
+  cb.checked = true;
+  await cb.fire("change");
+  await run.get("deploy-submit").fire("click");
+  await run.settle();
+  assert.equal(run.get("deploy-modal").classList.contains("hidden"), false, "失败不关闭弹层");
+  assert.equal(run.get("deploy-msg").classList.contains("hidden"), false, "失败信息留在弹层");
+  assert.ok(b2Text(run.get("deploy-msg")).trim().length > 0, "失败信息非空");
+  const btn = run.get("deploy-submit");
+  assert.equal(btn.disabled, false, "失败后按钮可重试");
+  assert.equal(b2Text(btn).trim(), "回滚到 v1", "失败后提交文案保持所选回滚版本");
+  assert.equal(sel.value, "1", "失败后版本选择保留");
+  await btn.fire("click");
+  await run.settle();
+  await run.settle();
+  const deployCalls = run.calls.filter((c) => c.opts && c.opts.method === "POST" && /\/capabilities\/analyze-pr\/deploy$/.test(c.url));
+  assert.equal(deployCalls.length, 2, "失败后 BUSY 清零，重试成功");
+  assert.deepEqual(JSON.parse(deployCalls[1].opts.body), { version: 1, nodes: ["anode-2"] }, "重试仍提交原版本与节点");
+  const retryModal = run.get("deploy-modal");
+  assert.ok(retryModal.classList.contains("hidden") || retryModal.classList.contains("is-closing"), "重试成功后关闭弹层");
+  assert.equal(btn.disabled, false, "成功后按钮不残留 disabled");
+});
+
 test('R1 A2c source detail: 原始 YAML 折叠块默认收起、展开才取，且不含 secret 明文', async () => {
   const run = await b2Page('source-detail', '?namespace=default&name=deploy-hook');
   const box = run.get('src-detail-yaml');
@@ -10327,19 +12101,26 @@ for (const [journey, outcome] of [['ABA', 'success'], ['ABA', '409'], ['ABA', 'e
       sandbox.r1bHeld = held;
     });
     assert.equal(typeof run.get('namespace-save').onclick, 'function', 'namespace 页必须真的接上配置编辑器');
-    const edit = async text => { run.get('namespace-vars').value = text; await run.get('namespace-vars').fire('input'); };
+    const editor = run.get('namespace-yaml-editor');
+    const YD = run.sandbox.AnotifyYamlDoc;
+    const docWith = vars => {
+      const res = YD.edit('Namespace', editor.value, { spec: { vars } });
+      assert.equal(res.problems.length, 0);
+      return res.text;
+    };
+    const edit = async text => { editor.value = text; await editor.fire('input'); };
     const loadedRV = /resourceVersion=([^ ]+)/.exec(run.get('namespace-revisions').textContent)[1];
-    await edit('{"OLD_SAVE":"old-submission"}');
+    await edit(docWith({ OLD_SAVE: 'old-submission' }));
     const saving = run.get('namespace-save').onclick(); await run.settle();
     assert.equal(run.sandbox.r1bHeld.length, 1, 'actual PUT is now held');
     if (journey === 'ABA') await nsReload(run); // 新一代加载：旧提交不得触达新编辑器
-    await edit('{"NEW_DRAFT":"must-survive-old-response"}');
-    const before = { draft: run.get('namespace-vars').value, revisions: run.get('namespace-revisions').textContent,
+    await edit(docWith({ NEW_DRAFT: 'must-survive-old-response' }));
+    const before = { draft: editor.value, revisions: run.get('namespace-revisions').textContent,
       state: b2Text(run.get('namespace-state')), disabled: run.get('namespace-save').disabled, calls: run.calls.length };
     const held = run.sandbox.r1bHeld.shift();
     held.resolve(outcome === 'error' ? jsonResponse({ kind: 'Status', reason: 'DeferredFailure', message: 'old-response-error' }, 501) : held.response);
     await saving; await run.settle();
-    assert.equal(run.get('namespace-vars').value, before.draft);
+    assert.equal(editor.value, before.draft);
     assert.equal(run.get('namespace-revisions').textContent, before.revisions, 'new editor CAS must not be replaced');
     assert.equal(b2Text(run.get('namespace-state')), before.state, 'old completion must not claim the new draft saved/error');
     assert.equal(run.get('namespace-save').disabled, before.disabled, 'stale finally must not change the new editor button');
@@ -10462,7 +12243,7 @@ test('R1b persisted default before partials: URLprod read/render/install/save/de
   }, { storage: { 'anotify.scope': JSON.stringify({ namespace: 'default' }) } });
   assert.equal(page.A.readScope().namespace, 'prod');
   page.get('pb-values-json').value = '{"project":"a"}'; await page.get('pb-use-json').fire('click');
-  await page.get('btn-render').fire('click'); await page.settle();
+  await page.get('btn-dry-run').fire('click'); await page.settle();
   await page.get('btn-install').fire('click'); await page.settle();
   await page.get('pb-save-template').fire('click'); await page.settle();
   await page.get('pb-delete').fire('click'); await page.settle();
@@ -10556,7 +12337,8 @@ test('#932 命名空间页切节点：表格草稿先确认，取消后草稿与
   await nodeRow('anode-2').onclick();
   await run.settle();
   assert.equal(run.get('namespace-node').value, 'anode-2', '确认后真的切到那台节点');
-  assert.match(b2Text(run.get('namespace-node-status')), /node_online/, '节点状态跟着所选节点重画');
+  assert.equal(run.get('namespace-node-status').dataset.configState, 'applying', '节点状态跟着所选节点重画为统一配置态');
+  assert.match(b2Text(run.get('namespace-node-status')), /res\.common\.applying_config/, '节点状态跟着所选节点重画');
   assert.equal(b2Text(rowOf('TOOLCHAIN')).includes('draft-932'), false, '确认后按服务器当前值重建');
   assert.equal(run.get('namespace-vars-save').disabled, true, '重建后脏标记收掉');
 });
@@ -10650,6 +12432,124 @@ test('#1274 namespace: 节点表与下拉只列服务本命名空间的节点；
   assert.match(b2Text(none.get('namespace-nodes')), /namespace\.v4\.no_nodes/, '集群里一台节点也没有时保留原有空态');
   assert.doesNotMatch(b2Text(none.get('namespace-nodes')), /no_serving_nodes/);
 });
+test('#1300 三页共用配置生效五态与开发者信息版本令牌，失败路径清掉状态', async () => {
+  const dict = plain({
+    'res.common.never_connected': '从未连接',
+    'res.common.offline': '离线',
+    'res.common.offline_since': '离线 · 最后在线 {ago}',
+    'res.common.applying_config': '生效中',
+    'namespace.v4.node_status_applied': '已生效',
+    'namespace.v4.node_status_pending': '尚未生效',
+    'namespace.v4.node_status_applying': '生效中',
+    'namespace.v4.node_draining': '排空',
+    'namespace.v4.node_online_draining': '在线（排空）',
+    'res.node.apply_offline_pending': '节点现在离线，中枢的新配置还没被应用，等它下次连上就会生效。',
+    'dev.revisions_hint': '写入令牌用于并发校验；配置版本是中枢当前版本；已生效版本是节点最近回报的版本；命名空间默认值版本单独递增。',
+  });
+  const list = await b2Page('nodes', '?namespace=default', async ({ req, Mock, sandbox }) => {
+    sandbox.AnotifyI18n = dict;
+    Mock.state.nodes.find(n => n.name === 'anode-laptop').appliedRevision = '0';
+    assert.equal((await req('/v1/nodes', jsonInit('POST', c2NodeBody('ui-never')))).status, 201);
+  });
+  const listRow = name => b2Find(list.get('nodes-list'), n => n && n.dataset && n.dataset.node === name)[0];
+  const configBadge = (row, state) => b2Find(row, n => n && n.dataset && n.dataset.configState === state)[0];
+  assert.equal(configBadge(listRow('anode-1'), 'applied')?.textContent, '已生效');
+  assert.equal(configBadge(listRow('anode-2'), 'applying')?.textContent, '生效中');
+  assert.equal(configBadge(listRow('anode-laptop'), 'pending')?.textContent, '尚未生效');
+  assert.match(configBadge(listRow('anode-offline'), 'offline')?.textContent || '', /^离线/);
+  assert.equal(configBadge(listRow('ui-never'), 'never')?.textContent, '从未连接');
+  assert.equal(b2Find(listRow('anode-2'), n => n && n.dataset && n.dataset.drift === 'config-vs-applied').length, 0, '生效中不叠待应用漂移徽章');
+  assert.equal(b2Find(listRow('anode-offline'), n => n && n.dataset && n.dataset.drift === 'config-vs-applied').length, 0, '离线且配置已追平没有待应用');
+
+  const detail = await b2Page('node', '?id=anode-laptop&namespace=default', ({ Mock, sandbox }) => {
+    sandbox.AnotifyI18n = dict;
+    Mock.state.nodes.find(n => n.name === 'anode-laptop').appliedRevision = '0';
+  });
+  const apply = b2Find(detail.get('node-applied'), n => n && n.dataset && n.dataset.applyState)[0];
+  assert.equal(apply?.dataset.applyState, 'pending');
+  assert.equal(apply?.textContent, '尚未生效', '节点详情应用态与列表/命名空间同一五态文案');
+  assert.equal(b2Find(detail.get('node-facts'), n => n && n.dataset && n.dataset.configState === 'pending')[0]?.textContent, '尚未生效');
+  const detailDev = detail.get('node-dev-host');
+  assert.ok(b2Find(detailDev, n => n && n.dataset && n.dataset.key === 'configRevision')[0], '开发者信息保留 configRevision');
+  assert.ok(b2Find(detailDev, n => n && n.dataset && n.dataset.key === 'appliedRevision')[0], '开发者信息保留 appliedRevision');
+  assert.match(b2Text(detailDev), /写入令牌用于并发校验/, '开发者信息给出版本令牌解释');
+
+  const offlinePending = await b2Page('node', '?id=anode-offline&namespace=default', ({ Mock, sandbox }) => {
+    sandbox.AnotifyI18n = dict;
+    const row = Mock.state.nodes.find(n => n.name === 'anode-offline');
+    row.configRevision = String(Number(row.appliedRevision) + 1);
+  });
+  const offlineApply = b2Find(offlinePending.get('node-applied'), n => n && n.dataset && n.dataset.applyState)[0];
+  assert.equal(offlineApply?.dataset.applyState, 'offline');
+  assert.equal(offlineApply?.dataset.configState, 'offline');
+  assert.equal(offlineApply?.textContent, '节点现在离线，中枢的新配置还没被应用，等它下次连上就会生效。', '离线且配置未追平仍保留待应用提示');
+
+  const ns = await b2Page('namespace', '?name=default&node=anode-2', ({ Mock, sandbox }) => {
+    sandbox.AnotifyI18n = dict;
+    Mock.state.nodes.find(n => n.name === 'anode-laptop').appliedRevision = '0';
+  });
+  const nsStatus = ns.get('namespace-node-status');
+  assert.equal(nsStatus.textContent, '生效中');
+  assert.equal(nsStatus.dataset.configState, 'applying');
+  assert.equal(nsStatus.getAttribute('title') || '', '', '版本令牌不进 title 悬停');
+  const nsRow = name => b2Find(ns.get('namespace-nodes'), n => n && n.dataset && n.dataset.node === name)[0];
+  const rowText = row => b2Find(row, n => n && n.tagName === 'TD')[1]?.textContent;
+  assert.equal(rowText(nsRow('anode-2')), '生效中');
+  assert.equal(rowText(nsRow('anode-laptop')), '尚未生效');
+  await nsRow('anode-laptop').onclick();
+  await ns.settle();
+  assert.equal(nsStatus.textContent, '尚未生效');
+  assert.equal(nsStatus.dataset.configState, 'pending');
+  const revPairs = b2Find(ns.get('namespace-node-revisions'), n => n && n.dataset && n.dataset.key);
+  const revText = Object.fromEntries(revPairs.map(cell => [cell.dataset.key, b2Text(cell)]));
+  assert.match(revText.configRevision || '', /6/);
+  assert.match(revText.appliedRevision || '', /0/);
+
+  const nsDrain = await b2Page('namespace', '?name=default&node=anode-1', ({ Mock, sandbox }) => {
+    sandbox.AnotifyI18n = dict;
+    Mock.state.nodes.find(n => n.name === 'anode-1').draining = true;
+  });
+  const drainStatus = nsDrain.get('namespace-node-status');
+  assert.equal(drainStatus.dataset.configState, 'applied');
+  assert.match(drainStatus.textContent, /已生效/);
+  assert.match(drainStatus.textContent, /在线（排空）/, '在线与排空是两个独立事实：选中的在线排空节点必须同时显示');
+  const drainRow = name => b2Find(nsDrain.get('namespace-nodes'), n => n && n.dataset && n.dataset.node === name)[0];
+  assert.match(b2Find(drainRow('anode-1'), n => n && n.tagName === 'TD')[1].textContent, /在线（排空）/, '逐节点表也要显示排空事实');
+  assert.equal(b2Find(drainRow('anode-2'), n => n && n.tagName === 'TD')[1].textContent, '生效中', '普通在线节点不误报排空');
+
+  const flaky = await b2Page('namespace', '?name=default', (run) => {
+    const real = run.A.api;
+    let fail = false;
+    run.sandbox.flags = { fail: value => { fail = value; } };
+    run.A.api = async (url, opts) => {
+      const u = String(url);
+      if (fail && (u === '/v1/namespaces/default/config' || u.startsWith('/v1/nodes?limit='))) throw new Error('down');
+      return real(url, opts);
+    };
+  });
+  assert.ok(flaky.get('namespace-revisions').textContent.includes('resourceVersion='), '加载成功展示命名空间版本令牌');
+  assert.equal(flaky.get('namespace-node-status').dataset.configState, 'applied');
+  flaky.sandbox.flags.fail(true);
+  await flaky.get('ns-refresh').onclick();
+  await flaky.settle();
+  await flaky.settle();
+  assert.equal(flaky.get('namespace-node-status').textContent, '', '节点加载失败清掉状态');
+  assert.equal(flaky.get('namespace-node-status').dataset.configState, undefined, '失败路径清掉配置态');
+  assert.equal(flaky.get('namespace-revisions').textContent, '', '命名空间配置加载失败清掉旧版本令牌');
+  assert.equal(b2Find(flaky.get('namespace-node-revisions'), n => n && n.dataset && n.dataset.key).length, 0, '失败路径清掉节点版本令牌');
+
+  const nsHtml = readFileSync(path.join(ROOT, 'web-src/pages/namespace.html'), 'utf8');
+  assert.ok(nsHtml.includes('dev.revisions_hint'), '命名空间页开发者信息渲染版本令牌解释');
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+    const hint = entries.get('dev.revisions_hint')?.value || '';
+    assert.ok(hint.length >= 20, `${lang} 的 dev.revisions_hint 必须给出版本令牌解释`);
+    assert.match(hint, /版本|version|versión|バージョン/i, `${lang} 的 dev.revisions_hint 要说明版本含义`);
+    for (const key of ['res.common.never_connected', 'res.common.offline', 'res.common.offline_since', 'res.common.applying_config', 'namespace.v4.node_status_applied', 'namespace.v4.node_status_pending']) {
+      assert.ok(entries.get(key)?.value, `${lang} 缺少统一状态文案 ${key}`);
+    }
+  }
+});
 test('R1b prod graph click opens task controller with exact Task GET and displayed identity; baseGraph exact mapping', async () => {
   const run = await b2Page('trace', '?namespace=prod&traceUID=trace_mock_t1', ({ Mock }) => {
     const ts = Mock.state.tasks.filter(t => t.traceUID === 'trace_mock_t1'); for (const t of ts) t.ns = 'prod';
@@ -10688,6 +12588,54 @@ test('R1b sources LIST real fire receipt opens Trace exact returned ID in same n
   });
   assert.ok(target.fetches.some(c => c.url === '/v1/namespaces/prod/traces/' + traceID));
 });
+test('#1298 source fire modal and draft dry-run state write consequences and label draft results', async () => {
+  const expected = {
+    'zh-CN': { dry: '试运行（不写入）', fire: '立即运行（写事件并派发）', preview: '试运行结果（不写入）', receipt: '接收回执（已写入事件）', draft: '试运行草稿（不写入）', draftLabel: '草稿（未保存）', hintActions: ['试运行', '立即运行'] },
+    en: { dry: 'Dry run (no writes)', fire: 'Run now (write event and dispatch)', preview: 'Dry run result (no writes)', receipt: 'Acceptance receipt (event written)', draft: 'Dry run draft (no writes)', draftLabel: 'Draft (unsaved)', hintActions: ['Dry run', 'Run now'] },
+    es: { dry: 'Simular (sin escrituras)', fire: 'Ejecutar ahora (escribe evento y despacha)', preview: 'Resultado de la simulación (sin escrituras)', receipt: 'Recibo de aceptación (evento escrito)', draft: 'Simular borrador (sin escrituras)', draftLabel: 'Borrador (sin guardar)', hintActions: ['Simular', 'Ejecutar ahora'] },
+    ja: { dry: '試運転（書き込みなし）', fire: '今すぐ実行（イベントを書き込んで配信）', preview: '試運転の結果（書き込みなし）', receipt: '受付結果（イベント書き込み済み）', draft: '下書きを試運転（書き込みなし）', draftLabel: '下書き（未保存）', hintActions: ['試運転', '今すぐ実行'] },
+  };
+  const locales = {};
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, 'web-src/locales', lang + '.yaml'), 'utf8'), lang).entries;
+    locales[lang] = Object.fromEntries([...entries].map(([k, v]) => [k, v.value]));
+    const want = expected[lang];
+    assert.equal(locales[lang]['sources.v4.saved_dry'], want.dry, lang + ' source fire modal dry action states no writes');
+    assert.equal(locales[lang]['sources.v4.fire_submit'], want.fire, lang + ' source fire submit states event write and dispatch');
+    assert.equal(locales[lang]['sources.v4.preview'], want.preview, lang + ' dry-run result states no writes');
+    assert.equal(locales[lang]['sources.v4.receipt'], want.receipt, lang + ' fire receipt states event written');
+    assert.equal(locales[lang]['sources.v4.draft_dry'], want.draft, lang + ' draft dry-run states no writes');
+    assert.equal(locales[lang]['sources.v4.draft_label'], want.draftLabel, lang + ' draft result is marked unsaved');
+    for (const action of want.hintActions) assert.ok(locales[lang]['sources.v4.saved_dry_hint'].includes(action), lang + ' fire modal consequence hint names ' + action);
+  }
+  const html = readFileSync(path.join(ROOT, 'web-src/pages/sources.html'), 'utf8');
+  const modal = html.slice(html.indexOf('<div id="fire-modal"'), html.indexOf('<div id="src-yaml-modal"'));
+  assert.match(modal, /<button id="fire-dry"[\s\S]*?\{\{t "sources\.v4\.saved_dry"\}\}/, 'fire modal dry button uses the no-write label');
+  assert.match(modal, /<button id="fire-submit"[\s\S]*?\{\{t "sources\.v4\.fire_submit"\}\}/, 'fire modal submit button states event write and dispatch');
+  assert.match(modal, /\{\{t "sources\.v4\.saved_dry_hint"\}\}/, 'fire modal explains both consequences before the buttons');
+  const editor = readFileSync(path.join(ROOT, 'web/source-editor.js'), 'utf8');
+  assert.match(editor, /<button id="btn-dry"[\s\S]*?\$\{A\.t\("sources\.v4\.draft_dry"\)\}/, 'source editor dry button uses the no-write label');
+  assert.match(editor, /const note=\[t\("draft_label"\)\];/, 'source editor annotated draft results');
+  assert.match(editor, /preview\(\$\("form-result"\),await request\("dry-run",out\),note\.join\(" · "\)\);/, 'draft dry-run result carries the draft annotation');
+  const zh = locales['zh-CN'];
+  const run = await b2Page('sources', '?namespace=prod', ({ sandbox }) => { sandbox.AnotifyI18n = zh; });
+  const fire = b2Find(run.get('src-list'), n => n.tagName === 'BUTTON' && n.textContent === zh['sources.v4.fire'])[0];
+  assert.ok(fire, 'source row exposes fire action');
+  await fire.onclick(); await run.settle();
+  const before = JSON.stringify(run.Mock.state);
+  await run.get('fire-dry').onclick(); await run.settle();
+  assert.equal(JSON.stringify(run.Mock.state), before, 'fire modal dry action makes zero writes');
+  const dryText = b2Text(run.get('fire-result'));
+  assert.ok(dryText.includes(zh['sources.v4.preview']), 'fire modal dry result is labelled no-write preview');
+  assert.equal(dryText.includes(zh['sources.v4.receipt']), false, 'dry result is not labelled as a written-event receipt');
+  assert.ok(run.calls.some(c => c.url.endsWith('/dry-run')));
+  await run.get('fire-submit').onclick(); await run.settle();
+  const fireText = b2Text(run.get('fire-result'));
+  assert.ok(fireText.includes(zh['sources.v4.receipt']), 'fire result is labelled as a written-event receipt');
+  assert.equal(fireText.includes(zh['sources.v4.preview']), false, 'fire receipt is not labelled as a dry run');
+  assert.ok(run.calls.some(c => c.url.endsWith('/fire')));
+  assert.notEqual(JSON.stringify(run.Mock.state), before, 'fire action writes state');
+});
 
 for (const stage of ['sameNS edit ABA', 'refresh GET']) {
   test(`R1b namespace edit epoch during ${stage} isolates old submission even with equal draft text`, async () => {
@@ -10706,15 +12654,22 @@ for (const stage of ['sameNS edit ABA', 'refresh GET']) {
       }
       return response;
     };
-    const edit = async text => { run.get('namespace-vars').value = text; await run.get('namespace-vars').fire('input'); };
-    const text = '{"SAVED":"old-submission"}'; await edit(text);
+    const editor = run.get('namespace-yaml-editor');
+    const YD = run.sandbox.AnotifyYamlDoc;
+    const docWith = vars => {
+      const res = YD.edit('Namespace', editor.value, { spec: { vars } });
+      assert.equal(res.problems.length, 0);
+      return res.text;
+    };
+    const edit = async text => { editor.value = text; await editor.fire('input'); };
+    const text = docWith({ SAVED: 'old-submission' }); await edit(text);
     const saving = run.get('namespace-save').onclick(); await run.settle();
     assert.equal(held.length, 1);
-    await edit('{"TEMP":"intermediate edit"}'); await edit(text);
-    const before = [run.get('namespace-vars').value, run.get('namespace-revisions').textContent, b2Text(run.get('namespace-state')), run.get('namespace-save').disabled, run.calls.length];
+    await edit(docWith({ TEMP: 'intermediate edit' })); await edit(text);
+    const before = [editor.value, run.get('namespace-revisions').textContent, b2Text(run.get('namespace-state')), run.get('namespace-save').disabled, run.calls.length];
     held[0].resolve(held[0].response); await saving; await run.settle();
-    assert.deepEqual([run.get('namespace-vars').value, run.get('namespace-revisions').textContent, b2Text(run.get('namespace-state')), run.get('namespace-save').disabled, run.calls.length], before);
-    assert.equal(b2Text(run.get('namespace-state')).includes('nodes.v4.saved'), false, 'equal bytes do not make a newer edit the old submission');
+    assert.deepEqual([editor.value, run.get('namespace-revisions').textContent, b2Text(run.get('namespace-state')), run.get('namespace-save').disabled, run.calls.length], before);
+    assert.equal(b2Text(run.get('namespace-state')).includes('namespace.v4.saved'), false, 'equal bytes do not make a newer edit the old submission');
     assert.equal(run.calls.filter(c => c.opts?.method === 'PUT').length, 1);
   });
 }
@@ -13038,7 +14993,7 @@ test('S1 sidebar DOM mount keeps primary nav before the same role-gated admin se
   }
 });
 
-test('S1 nav IA: observe/resources/credentials headers are disclosure buttons and only remembered groups start folded', async () => {
+test('S1 nav IA: observe/resources/credentials headers are disclosure buttons and only remembered inactive groups start folded', async () => {
   for (const remembered of ['', 'observe', 'observe,credentials', 'resources,credentials']) {
     const run = loadAnotify({ storage: remembered ? { 'anotify-nav-groups': remembered } : {} });
     const doc = run.sandbox.document, ids = new Map(), timers = [];
@@ -13058,17 +15013,19 @@ test('S1 nav IA: observe/resources/credentials headers are disclosure buttons an
       const nav = b2Find(ids.get('sidebar'), n => n.tagName === 'NAV')[0];
       assert.ok(nav, 'primary nav mounted');
       const foldedSet = new Set(remembered.split(',').filter(Boolean));
+      const activeGroup = 'resources';
+      const expectedFolded = new Set([...foldedSet].filter(key => key !== activeGroup));
       const groups = nav.children;
       const buttons = groups.map(g => g.children[0]);
       assert.deepEqual(buttons.map(b => b.getAttribute('data-nav-group')), ['observe', 'resources', 'credentials'], 'groups follow the IA order');
       assert.ok(buttons.every(b => b.tagName === 'BUTTON' && b.className.split(/\s+/).includes('side-label')), 'every group header is a button wearing .side-label');
-      assert.deepEqual(buttons.map(b => b.getAttribute('aria-expanded')), ['observe', 'resources', 'credentials'].map(k => foldedSet.has(k) ? 'false' : 'true'), 'aria-expanded replays the remembered state');
+      assert.deepEqual(buttons.map(b => b.getAttribute('aria-expanded')), ['observe', 'resources', 'credentials'].map(k => expectedFolded.has(k) ? 'false' : 'true'), 'aria-expanded replays remembered state except the active group');
       const groupLinks = groups.map(g => g.children.filter(n => n.tagName === 'A'));
       const links = b2Find(nav, n => n.tagName === 'A' && n.className.split(/\s+/).includes('side-link'));
       assert.equal(links.length, 11, 'all eleven pages keep a sidebar link');
       const hidden = links.filter(a => a.className.split(/\s+/).includes('hidden'));
-      const rememberedHidden = buttons.reduce((sum, b, i) => sum + (foldedSet.has(b.getAttribute('data-nav-group')) ? groupLinks[i].length : 0), 0);
-      assert.equal(hidden.length, rememberedHidden, 'only remembered folded groups hide their links');
+      const rememberedHidden = buttons.reduce((sum, b, i) => sum + (expectedFolded.has(b.getAttribute('data-nav-group')) ? groupLinks[i].length : 0), 0);
+      assert.equal(hidden.length, rememberedHidden, 'only remembered folded inactive groups hide their links');
       assert.deepEqual(groupLinks.map(l => l.length), [3, 5, 3], 'observe 3 / execution resources 5 / credentials and account 3');
       assert.equal(groupLinks[1].slice(-1)[0].getAttribute('href'), 'namespaces.html', 'namespace management stays in the execution resources group');
       assert.ok(links.every(a => a.children.length === 2), 'every link stays icon then label, no second line of gloss');
@@ -13534,6 +15491,7 @@ test('R2 A1 capability editor: 只改 displayName 不走新版本、也不丢 co
 	const locks = [{ name: 'repo:$(vars.REPO_DIR)', mode: 'exclusive' }];
 	const seed = ({ Mock }) => {
 		const cap = Mock.state.capabilities.find((c) => c.ns === 'default' && c.name === 'fixer');
+		cap.spec.requires = { commands: ['git'], values: ['vars.REPO_DIR'] };
 		cap.spec.concurrency = { maxPerNode: 2, locks: plain(locks) };
 	};
 	const openEditorOf = async (run) => {
@@ -15737,7 +17695,8 @@ test("#1289 local playbook parse and validation errors render field hints instea
   );
   const assertHint = (host, pattern, label) => {
     assert.equal(host.children.length, 1, `${label} 只留一条提示`);
-    assert.equal(host.children[0].className, "field-hint", `${label} 走普通 field-hint`);
+    assert.equal(host.children[0].className, "field-error", `${label} 走字段级 field-error`);
+    assert.equal(host.children[0].getAttribute("role"), "alert", `${label} 提示带 role=alert`);
     const text = b2Text(host.children[0]);
     assert.match(text, pattern, label);
     assert.doesNotMatch(text, /载入失败|请求失败|请求 ID|管理员|<code>/, `${label} 不得复用服务端故障 UI 或显示 HTML 标签`);
@@ -15752,12 +17711,12 @@ test("#1289 local playbook parse and validation errors render field hints instea
   list.get("pb-upload-files").files = [{ name: "broken.json", text: async () => "{" }];
   await list.get("pb-upload-files").fire("change");
   await list.settle();
-  assertHint(list.get("pb-import-result"), /不是合法的 JSON/, "读取损坏 JSON 文件");
+  assertHint(list.get("pb-import-result"), /不是合法.*JSON/, "读取损坏 JSON 文件");
   list.get("pb-input-kind").value = "files";
   list.get("pb-input-files").value = "{";
   await list.get("pb-import-form").fire("submit");
   await list.settle();
-  assertHint(list.get("pb-import-result"), /不是合法的 JSON/, "提交时解析文件集 JSON");
+  assertHint(list.get("pb-import-result"), /不是合法.*JSON/, "提交时解析文件集 JSON");
   assert.equal(list.get("pb-create").disabled, false, "本地解析失败后保存按钮恢复可用");
 
   const detail = await b2Page("playbook", "?namespace=default&id=project-chain", async run => {
@@ -15768,17 +17727,17 @@ test("#1289 local playbook parse and validation errors render field hints instea
   importMap.files = [{ text: async () => "{" }];
   await importMap.fire("change", { target: importMap });
   await detail.settle();
-  assertHint(detail.get("pb-template-state"), /不是合法的 JSON/, "导入损坏的模板 JSON");
+  assertHint(detail.get("pb-template-state"), /不是合法.*JSON/, "导入损坏的模板 JSON");
   importMap.files = [{ text: async () => JSON.stringify({ "other.yaml": "x" }) }];
   await importMap.fire("change", { target: importMap });
   await detail.settle();
-  assertHint(detail.get("pb-template-state"), /缺少原始.*playbook\.yaml/, "导入 map 缺少 playbook.yaml");
+  assertHint(detail.get("pb-template-state"), /缺少 playbook\.yaml/, "导入 map 缺少 playbook.yaml");
   detail.get("pb-values-json").value = "{";
   await detail.get("pb-use-json").fire("click");
-  assertHint(detail.get("pb-schema-state"), /不是合法的 JSON/, "采用损坏的 values JSON");
+  assertHint(detail.get("pb-schema-state"), /不是合法.*JSON/, "采用损坏的 values JSON");
   detail.get("pb-values-json").value = "[]";
   await detail.get("pb-use-json").fire("click");
-  assertHint(detail.get("pb-schema-state"), /values 必须是 JSON 对象/, "采用非对象 values JSON");
+  assertHint(detail.get("pb-schema-state"), /安装参数必须是 JSON 对象/, "采用非对象 values JSON");
 });
 
 const SUBTITLE_ALLOW = {
@@ -15791,6 +17750,9 @@ const SUBTITLE_ALLOW = {
   "security.recovery.desc_prefix": "后果：丢失全部设备时的唯一后路（恢复码的用途）",
   "index.heatmap.unit": "单位/量纲：条/天",
   "nodes.v4.wizard_name_hint": "校验规则：节点名的字符集与长度",
+  "nodes.v4.vars_local_note": "口径：本机值由节点 anode.yaml 提供，中枢只读",
+  "namespace.v4.effective_hint": "口径：三层优先序与来源由服务端给出",
+  "namespace.v4.vars_table_scope": "口径：折叠块看有效值，表面保存的是命名空间默认层",
   "nodes.v4.wizard_ns_hint": "后果/口径：选择全部或部分命名空间决定派发范围",
   "admin.forbidden.body": "错误态：403 说明与申请权限的路径",
   "pb.v4.unapplied_hint": "后果/操作：复用不改参数，需比较后人工编辑",
@@ -16594,7 +18556,8 @@ test('#1286 playbook: 实例行显示安装时版本，已卸载同名 release �
   const button = page.get('btn-install');
   releaseInput.value = 'blue';
   await releaseInput.fire('input');
-  assert.equal(button.textContent, '升级到 v2', '生效中同名 release 仍判升级');
+  assert.equal(button.textContent, '升级安装到 v2', '生效中同名 release 判升级安装');
+  assert.equal(button.title, zh()['pb.v4.install_upgrade_hint'], '升级安装提示说明不是回滚');
   releaseInput.value = 'old';
   await releaseInput.fire('input');
   assert.equal(button.textContent, '重新安装', '已卸载同名 release 不再判「升级到 vN」');
@@ -16603,6 +18566,97 @@ test('#1286 playbook: 实例行显示安装时版本，已卸载同名 release �
   await releaseInput.fire('input');
   assert.equal(button.textContent, '安装（只新增）', '全新 release 仍是普通安装');
   assert.equal(button.title, zh()['pb.v4.install'], '全新 release 沿用安装提示');
+});
+
+test('#1296 playbook: 安装入口统一「安装 / 升级安装」且版本说明写明较早版本安装不是回滚', () => {
+  const expected = {
+    'zh-CN': {
+      open_install: '安装 / 升级安装',
+      install_upgrade: '升级安装到 v{n}',
+      upgrade: '升级安装',
+      notRollback: /不是回滚/,
+      reuse: /复用现有版本/,
+      mint: /新长出版本号/,
+    },
+    en: {
+      open_install: 'Install / upgrade installation',
+      install_upgrade: 'Upgrade installation to v{n}',
+      upgrade: 'Upgrade installation',
+      notRollback: /not a rollback/i,
+      reuse: /reuse the existing version/i,
+      mint: /new version number/i,
+    },
+    ja: {
+      open_install: 'インストール / アップグレードインストール',
+      install_upgrade: 'v{n} にアップグレードインストール',
+      upgrade: 'アップグレードインストール',
+      notRollback: /ロールバックではありません/,
+      reuse: /既存の版を再利用/,
+      mint: /新しい版番号/,
+    },
+    es: {
+      open_install: 'Instalar / actualizar instalación',
+      install_upgrade: 'Actualizar instalación a v{n}',
+      upgrade: 'Actualizar instalación',
+      notRollback: /no (?:es )?una reversión/i,
+      reuse: /reutilizan la versión existente/i,
+      mint: /número de versión nuevo/i,
+    },
+  };
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+    const val = key => entries.get(key)?.value ?? '';
+    const want = expected[lang];
+    assert.equal(val('pb.v4.open_install'), want.open_install, lang + ': 预案安装入口统一叫「安装 / 升级安装」');
+    assert.equal(val('pb.v4.install_upgrade'), want.install_upgrade, lang + ': 已有安装名再装叫「升级安装到 vN」');
+    assert.equal(val('release.upgrade'), want.upgrade, lang + ': 安装详情页的升级入口同样叫「升级安装」');
+    assert.match(val('pb.v4.install_upgrade_hint'), want.notRollback, lang + ': 升级安装提示写明不是回滚');
+    assert.match(val('pb.v4.versions_hint'), want.notRollback, lang + ': 版本历史说明写明较早版本安装不是回滚');
+    assert.match(val('pb.v4.versions_hint'), want.reuse, lang + ': 版本历史说明写清内容相同会复用现有版本');
+    assert.match(val('pb.v4.versions_hint'), want.mint, lang + ': 版本历史说明写清内容不同会新长出版本号');
+    assert.match(val('pb.v4.version_pick_hint'), want.notRollback, lang + ': 安装抽屉版本选择说明写明不是回滚');
+    assert.match(val('pb.v4.version_pick_hint'), want.mint, lang + ': 安装抽屉版本选择说明写清新长出版本号');
+    for (const key of ['pb.v4.open_install', 'pb.v4.install_upgrade', 'pb.v4.versions_hint', 'pb.v4.version_pick_hint', 'release.upgrade']) {
+      assert.equal(bannedTermHit(lang, key, val(key)), null, lang + ' ' + key + ': 不得回退到旧措辞');
+    }
+  }
+  const page = readFileSync(path.join(ROOT, 'web-src/pages/playbook.html'), 'utf8');
+  assert.ok(page.includes('<p class="field-hint">{{t "pb.v4.versions_hint"}}</p>'), '版本历史里可见的较早版本安装说明');
+  assert.ok(page.includes('<p class="field-hint">{{t "pb.v4.version_pick_hint"}}</p>'), '安装抽屉版本选择下可见的较早版本安装说明');
+  assert.equal(bannedTermHit('zh-CN', 'pb.v4.open_install', '安装 / 升级')?.hit, '安装 / 升级', '守卫捕获旧的安装入口措辞');
+  assert.equal(bannedTermHit('zh-CN', 'pb.v4.install_upgrade', '升级到 v{n}')?.hit, '升级到 v{n}', '守卫捕获旧的升级措辞');
+  assert.equal(bannedTermHit('en', 'pb.v4.open_install', 'Install / upgrade')?.hit, 'Install / upgrade', '守卫捕获旧的英文安装入口措辞');
+  assert.equal(bannedTermHit('ja', 'pb.v4.open_install', 'インストール / アップグレード')?.hit, 'インストール / アップグレード', '守卫捕获旧的日文安装入口措辞');
+  assert.equal(bannedTermHit('es', 'pb.v4.open_install', 'Instalar / actualizar')?.hit, 'Instalar / actualizar', '守卫捕获旧的西文安装入口措辞');
+});
+
+test("#1298 playbook: 渲染预览与试装合并为单一「试运行」入口，结果头写清冲突检查", () => {
+  const expected = {
+    'zh-CN': { short: '试运行（不写入）', conflictCheck: /冲突检查/, actionsHint: [/冲突检查/, /不写入/] },
+    en: { short: 'Dry run (no writes)', conflictCheck: /conflict check/i, actionsHint: [/conflict check/i, /without writing/i] },
+    ja: { short: '試行（書き込みなし）', conflictCheck: /競合確認/, actionsHint: [/競合確認/, /書き込まず/] },
+    es: { short: 'Simulación (sin escritura)', conflictCheck: /conflictos/i, actionsHint: [/conflictos/i, /sin escribir/i] },
+  };
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+    const val = key => entries.get(key)?.value ?? '';
+    const want = expected[lang];
+    assert.equal(val('work.dry_run_short'), want.short, lang + ': 入口统一叫试运行（不写入）');
+    assert.match(val('pb.v4.dry_run'), want.conflictCheck, lang + ': 试运行入口说明含冲突检查');
+    assert.match(val('pb.v4.actions_hint'), want.conflictCheck, lang + ': 后果说明写清冲突检查');
+    for (const re of want.actionsHint) assert.match(val('pb.v4.actions_hint'), re, lang + ': 后果说明固定写清写入后果');
+    for (const key of ['pb.v4.dry_receipt', 'pb.v4.dry_hint', 'pb.v4.dry_conclusion']) {
+      assert.match(val(key), want.conflictCheck, lang + ' ' + key + ': 结果头/结果提示写清已做冲突检查');
+    }
+    for (const key of ['pb.v4.render', 'pb.v4.rendered', 'pb.v4.rendered_hint', 'work.render_short', 'work.code_rendered']) {
+      assert.equal(entries.has(key), false, lang + ': 旧渲染入口文案已移除 ' + key);
+    }
+  }
+  const page = readFileSync(path.join(ROOT, 'web-src/pages/playbook.html'), 'utf8');
+  const drawer = page.slice(page.indexOf('id="pb-install-drawer"'));
+  assert.equal(drawer.includes('id="btn-render"'), false, '抽屉不再有独立渲染预览按钮');
+  assert.equal((drawer.match(/id="btn-dry-run"/g) || []).length, 1, '抽屉只有一个试运行按钮');
+  assert.equal(page.includes('/render'), false, '页面不再调用旧渲染接口');
 });
 
 test('#1286 playbook: 升级深链预填 release 并只开一次安装抽屉', async () => {
@@ -16718,6 +18772,140 @@ test('#1286 release: 当前版本标当前、安装时版本来自回执、升�
   assert.match(b2Text(failed.get('rd-receipt-state')), /receipt unavailable/, '回执读取失败显示错误与重试入口');
 });
 
+test('#1290 术语与导航一致性：orphans 四语言同名、docs 目录对齐章节、zh 无 wire 原词、ja 回执/体检/未适用统一', () => {
+  const read = (lang) => parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+  const val = (entries, key) => entries.get(key)?.value ?? '';
+  const orphans = {
+    'zh-CN': { label: '阻塞任务', count: '通知：{n} 条新阻塞任务', quiet: '通知：没有新的阻塞任务', back: '返回阻塞任务' },
+    en: { label: 'Blocked tasks', count: 'Notifications: {n} new blocked tasks', quiet: 'Notifications: no new blocked tasks', back: 'Back to blocked tasks' },
+    es: { label: 'Tareas bloqueadas', count: 'Notificaciones: {n} tareas bloqueadas nuevas', quiet: 'Notificaciones: sin tareas bloqueadas nuevas', back: 'Volver a tareas bloqueadas' },
+    ja: { label: '滞留タスク', count: '通知：新規の滞留タスク {n} 件', quiet: '通知：新しい滞留タスクはありません', back: '滞留タスクに戻る' },
+  };
+  const docsNode = {
+    'zh-CN': 'anode：本机执行与配置',
+    en: 'anode: local execution & configuration',
+    es: 'anode: ejecución y configuración local',
+    ja: 'anode: 本機実行と設定',
+  };
+  for (const lang of LANGS) {
+    const entries = read(lang);
+    assert.equal(val(entries, 'common.nav.orphans'), orphans[lang].label, lang + ': sidebar orphans label');
+    assert.equal(val(entries, 'orphans.title'), orphans[lang].label, lang + ': orphans page title');
+    assert.equal(val(entries, 'index.kpi.failed'), orphans[lang].label, lang + ': home failed KPI label');
+    assert.equal(val(entries, 'common.nav.notification_count'), orphans[lang].count, lang + ': bell fresh label');
+    assert.equal(val(entries, 'common.nav.notification_quiet'), orphans[lang].quiet, lang + ': bell quiet label');
+    assert.equal(val(entries, 'task.back_orphans'), orphans[lang].back, lang + ': task back-to-orphans label');
+    assert.equal(val(entries, 'docs.toc.node'), docsNode[lang], lang + ': docs TOC node entry');
+    assert.equal(val(entries, 'docs.v4.node'), docsNode[lang], lang + ': docs node section title matches TOC');
+  }
+  const zh = read('zh-CN');
+  const wireFree = [];
+  for (const [key, entry] of zh) {
+    const stripped = entry.value.replace(/\{[^}]*\}/g, '');
+    if (/\b(?:pending|emit|capability_disabled|release)\b/i.test(stripped)) wireFree.push(key);
+  }
+  assert.deepEqual(wireFree, [], 'zh 界面文案不再混入协议原词 pending / emit / capability_disabled / release');
+  assert.match(val(zh, 'caps.act.disable_body'), /目标能力已停用/);
+  assert.match(val(zh, 'caps.delete.locked'), /安装/);
+  assert.match(val(zh, 'pb.v4.installed_hint'), /未解析的引用/);
+
+  const ja = read('ja');
+  assert.match(val(ja, 'docs.design.playbooks'), /プレイブックページ/);
+  assert.doesNotMatch(val(ja, 'docs.design.playbooks'), /プリセット（Playbook）/);
+  const receiptKeys = [
+    'pb.v4.last_install', 'pb.v4.last_install_open', 'pb.v4.actions_hint', 'pb.v4.instances_hint',
+    'pb.v4.dry_receipt', 'pb.v4.receipt', 'pb.v4.dry_hint', 'pb.v4.installed_hint',
+    'pb.v4.atomic_conflict', 'pb.v4.release_conflict_owner', 'pb.v4.single_receipt', 'pb.v4.delete_confirm',
+    'pb.v4.uninstall_confirm', 'pb.v4.version_installed', 'work.code_receipt', 'release.receipt', 'release.no_receipt',
+  ];
+  for (const key of receiptKeys) {
+    const text = val(ja, key);
+    assert.ok(text.includes('受領書'), 'ja ' + key + ' 回执统一用受領書: ' + text);
+    assert.doesNotMatch(text, /記録|結果/, 'ja ' + key + ' 不再用記録/結果指代回执: ' + text);
+  }
+  for (const key of ['pb.v4.checkup', 'pb.v4.checkup_ok', 'pb.subtitle', 'pb.detail_subtitle', 'pb.rescanned', 'work.checkup_title', 'pb.v4.not_ready']) {
+    assert.match(val(ja, key), /点検/, 'ja ' + key + ' 体检统一用点検');
+  }
+  assert.equal(val(ja, 'work.checkup_title'), '点検');
+  assert.equal(val(ja, 'pb.v4.checkup_ok'), '点検合格');
+  for (const key of ['pb.v4.unapplied_count', 'pb.v4.checkup_attention', 'pb.v4.unapplied', 'pb.v4.installed_hint']) {
+    assert.match(val(ja, key), /未適用/, 'ja ' + key + ' 未生效统一用未適用');
+    assert.doesNotMatch(val(ja, key), /未反映/, 'ja ' + key + ' 不再用未反映');
+  }
+  for (const [key, entry] of ja) {
+    assert.doesNotMatch(entry.value, /プリセット（Playbook）|チェック合格|未反映/, 'ja ' + key + ' 残留旧译');
+  }
+});
+
+test('#1290 active nav group auto-expands while remembered folds persist and toggles still write', async () => {
+  for (const [active, expanded] of [['events', 'observe'], ['sources', 'resources'], ['keys', 'credentials']]) {
+    const stored = 'observe,resources,credentials';
+    const run = loadAnotify({ storage: { 'anotify-nav-groups': stored } });
+    const doc = run.sandbox.document, ids = new Map(), timers = [];
+    doc.createElement = tag => {
+      const n = fakeNode(tag), set = n.setAttribute, listeners = new Map();
+      n.setAttribute = (key, value) => {
+        set(key, value);
+        if (key === 'id') { n.id = String(value); ids.set(n.id, n); }
+        if (key === 'class') n.className = String(value);
+      };
+      n.addEventListener = (type, fn) => listeners.set(type, fn);
+      n.fire = (type, event) => listeners.get(type)?.call(n, event || { preventDefault() {}, stopPropagation() {} });
+      n.replaceWith = () => {};
+      const classes = () => new Set(n.className.split(/\s+/).filter(Boolean));
+      n.classList = {
+        contains: c => classes().has(c),
+        add(...cs) { n.className = [...new Set([...classes(), ...cs])].join(' '); },
+        remove(...cs) { n.className = [...classes()].filter(c => !cs.includes(c)).join(' '); },
+        toggle(c, force) { const on = force ?? !classes().has(c); this[on ? 'add' : 'remove'](c); return on; },
+      };
+      n.append = (...children) => { for (const child of children) if (child != null) { n.children.push(child); if (typeof child === 'object') child.parentElement = n; } };
+      n.appendChild = child => { n.append(child); return child; };
+      return n;
+    };
+    doc.createElementNS = (_, tag) => doc.createElement(tag);
+    doc.createDocumentFragment = () => doc.createElement('fragment');
+    const main = doc.createElement('main'); main.setAttribute('id', 'page-main'); doc.body.append(main);
+    doc.getElementById = id => ids.get(id) || null;
+    run.sandbox.addEventListener = () => {};
+    run.sandbox.removeEventListener = () => {};
+    run.sandbox.IntersectionObserver = class { observe() {} disconnect() {} };
+    run.sandbox.setInterval = fn => { const id = setInterval(fn, 100000); timers.push(id); return id; };
+    try {
+      run.A.mountLayout({ active });
+      const nav = b2Find(ids.get('sidebar'), n => n.tagName === 'NAV')[0];
+      assert.ok(nav, active + ': nav mounted');
+      const groups = nav.children;
+      const buttons = groups.map(g => g.children[0]);
+      const expandedMap = Object.fromEntries(buttons.map(b => [b.getAttribute('data-nav-group'), b.getAttribute('aria-expanded')]));
+      for (const key of ['observe', 'resources', 'credentials']) {
+        assert.equal(expandedMap[key], key === expanded ? 'true' : 'false', active + ': group ' + key + ' expanded state');
+      }
+      const links = buttons.map((b, i) => groups[i].children.filter(n => n.tagName === 'A'));
+      const activeLink = links.flat().find(a => a.classList.contains('active'));
+      assert.ok(activeLink, active + ': active link exists');
+      assert.equal(activeLink.classList.contains('hidden'), false, active + ': active link visible');
+      assert.equal(activeLink.getAttribute('aria-current'), 'page');
+      for (let i = 0; i < groups.length; i++) {
+        const key = buttons[i].getAttribute('data-nav-group');
+        for (const a of links[i]) assert.equal(a.classList.contains('hidden'), key !== expanded, active + ': link visibility in ' + key);
+      }
+      assert.equal(run.store.get('anotify-nav-groups'), stored, 'mount auto-expands active group without discarding remembered folds');
+      const otherKey = ['observe', 'resources', 'credentials'].find(key => key !== expanded);
+      const otherIndex = buttons.findIndex(b => b.getAttribute('data-nav-group') === otherKey);
+      buttons[otherIndex].fire('click');
+      assert.equal(buttons[otherIndex].getAttribute('aria-expanded'), 'true', 'click expands a folded group');
+      for (const a of links[otherIndex]) assert.equal(a.classList.contains('hidden'), false);
+      assert.equal(run.store.get('anotify-nav-groups'), ['observe', 'resources', 'credentials'].filter(k => k !== otherKey).join(','), 'toggle persists removing folded key');
+      const expandedIndex = buttons.findIndex(b => b.getAttribute('data-nav-group') === expanded);
+      buttons[expandedIndex].fire('click');
+      assert.equal(buttons[expandedIndex].getAttribute('aria-expanded'), 'false', 'click collapses active group');
+      for (const a of links[expandedIndex]) assert.equal(a.classList.contains('hidden'), true);
+      assert.match(run.store.get('anotify-nav-groups'), new RegExp('(?:^|,)' + expanded + '(?:,|$)'), 'collapse persists folded key');
+    } finally { for (const id of timers) clearInterval(id); }
+  }
+});
+
 test('#1291 release: 多参数组按钮显示可读名并用 aria-pressed 标出选中态', async () => {
   const zh = () => Object.fromEntries(
     [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
@@ -16767,20 +18955,198 @@ test('#1291 release: 多参数组按钮显示可读名并用 aria-pressed 标出
   assert.equal(host.hidden, false, '多参数组选择器必须显示');
   const buttons = b2Find(host, n => n.tagName === 'BUTTON');
   assert.equal(buttons.length, 2, '两组参数各一个按钮');
-  assert.match(b2Text(buttons[0]), /第 1 组参数/, '组按钮可见文字给可读组名，不再只有摘要');
-  assert.match(b2Text(buttons[0]), /装了 2 次/, '组按钮可见文字包含安装次数');
-  assert.match(b2Text(buttons[1]), /第 2 组参数/);
-  assert.match(b2Text(buttons[1]), /装了 1 次/);
+  assert.match(b2Text(buttons[0]), /第 1 套参数/, '组按钮可见文字给可读组名，不再只有摘要');
+  assert.match(b2Text(buttons[0]), /安装 2 次/, '组按钮可见文字包含安装次数');
+  assert.match(b2Text(buttons[1]), /第 2 套参数/);
+  assert.match(b2Text(buttons[1]), /安装 1 次/);
   assert.match(b2Text(buttons[0]), /\d{4}-\d{2}-\d{2}/, '组按钮可见文字包含安装时间');
+  for (const button of buttons) {
+    assert.doesNotMatch(b2Text(button), /组|111111111111|222222222222/, '组按钮可见文字不露禁用词与裸摘要: ' + b2Text(button));
+    assert.match(button.title, /1111111111111111|2222222222222222/, '完整摘要收在按钮提示里');
+  }
   assert.equal(buttons[0].getAttribute('aria-pressed'), 'true', '当前组 aria-pressed=true');
   assert.equal(buttons[1].getAttribute('aria-pressed'), 'false', '非当前组 aria-pressed=false');
-  assert.match(b2Text(page.get('rd-summary')), /111111111111/, '初始摘要指向第一组');
+  assert.equal(b2Text(page.get('rd-summary')).includes('111111111111'), false, '摘要短号不直接露出');
+  const copyBtn = root => b2Find(root, n => n.id === 'rd-copy-digest')[0];
+  assert.equal(copyBtn(page.get('rd-summary')).title, 'sha256:1111111111111111', '初始完整摘要收在复制按钮提示里');
   await buttons[1].fire('click');
   await page.settle();
   const after = b2Find(page.get('rd-groups'), n => n.tagName === 'BUTTON');
   assert.equal(after[0].getAttribute('aria-pressed'), 'false', '切换后旧组 aria-pressed=false');
   assert.equal(after[1].getAttribute('aria-pressed'), 'true', '切换后新组 aria-pressed=true');
-  assert.match(b2Text(page.get('rd-summary')), /222222222222/, '切换后摘要跟随所选组');
+  assert.equal(b2Text(page.get('rd-summary')).includes('222222222222'), false, '切换后仍不露裸摘要');
+  assert.equal(copyBtn(page.get('rd-summary')).title, 'sha256:2222222222222222', '切换后复制按钮跟随所选组的完整摘要');
+});
+
+test('#1295 release: 安装详情隐藏裸摘要与内部安装 ID，参数组/回执先给人话，恢复术语统一为安装记录', async () => {
+  const dict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const group = (digest, attempts, installedAt, name) => ({
+    valuesDigest: digest,
+    values: {},
+    attempts,
+    installedAt,
+    lastInstallId: 'ins_' + name + '_0123456789',
+    objects: { capabilities: [{ name: name + '-cap', version: 1, digest: 'sha256:' + name + 'digest0123456789' }], sources: [] },
+    dependencies: [],
+  });
+  const detail = {
+    playbook: { name: 'project-chain', version: 2 },
+    release: 'multi',
+    valuesDigest: 'sha256:1111111111111111',
+    installedAt: '2026-01-02T00:00:00Z',
+    lastInstallId: 'ins_first_0123456789',
+    params: { digest: 'sha256:1111111111111111', groups: 2 },
+    objects: { capabilities: [], sources: [] },
+    dependencies: [],
+    groups: [
+      group('sha256:1111111111111111', 2, '2026-01-01T00:00:00Z', 'first'),
+      group('sha256:2222222222222222', 1, '2026-01-02T00:00:00Z', 'second'),
+    ],
+  };
+  const receipt = {
+    playbook: { name: 'project-chain', version: 1, filesDigest: 'sha256:feedface0123456789' },
+    created: { capabilities: ['demo-review@2'], sources: [] },
+    skipped: { capabilities: [], sources: ['demo-src'] },
+    upgraded: [{ capability: 'demo-review', from: 1, to: 2, affects: { edges: 3, sources: 1 } }],
+    dependencies: [],
+  };
+  const page = await b2Page('release', '?namespace=default&id=project-chain&release=multi', ({ A, sandbox }) => {
+    sandbox.AnotifyI18n = dict;
+    const original = A.api;
+    A.api = async (url, opts) => {
+      const target = String(url);
+      if (target.includes('/releases/multi?include=uninstalled')) return JSON.parse(JSON.stringify(detail));
+      if (target.includes('/installs/ins_first_0123456789')) return JSON.parse(JSON.stringify(receipt));
+      return original(url, opts);
+    };
+  });
+  const summaryText = b2Text(page.get('rd-summary'));
+  assert.equal(/sha256:|111111111111|ins_/.test(summaryText), false, '摘要不露裸摘要或内部安装 ID: ' + summaryText);
+  assert.match(summaryText, /内容指纹/);
+  assert.equal(summaryText.includes('参数摘要'), false, '安装详情不再使用参数摘要: ' + summaryText);
+  assert.equal(b2Find(page.get('rd-summary'), n => n.id === 'rd-copy-digest')[0].title, 'sha256:1111111111111111', '完整摘要收进复制按钮提示');
+  assert.equal(b2Find(page.get('rd-summary'), n => n.id === 'rd-copy-install')[0].title, 'ins_first_0123456789', '内部安装 ID 收进复制按钮提示');
+  assert.equal(b2Text(page.get('rd-objects')).includes('sha256:'), false, '对象行不露裸摘要');
+  const versionBadge = b2Find(page.get('rd-objects'), n => n.title === 'sha256:firstdigest0123456789')[0];
+  assert.ok(versionBadge, '能力摘要收进版本标记的提示');
+  const receiptText = b2Text(page.get('rd-receipt'));
+  assert.match(receiptText, /本次安装：新建 1 个对象 · 复用 1 个 · 升级 1 个/, '回执首屏先给人话结论');
+  const upgradedBox = b2Find(page.get('rd-receipt'), n => n.dataset && n.dataset.receiptAxis === 'upgraded')[0];
+  const directLines = (upgradedBox.children || []).filter(n => n.tagName === 'P').map(b2Text).join(' ');
+  assert.match(directLines, /demo-review · v1 → v2/, '升级条目给人话升级路径');
+  assert.doesNotMatch(directLines, /"capability"|"from"/, '升级细节不把原始 JSON 常驻卡片');
+  const details = b2Find(upgradedBox, n => n.tagName === 'DETAILS')[0];
+  assert.ok(details, '原始数据收进折叠区');
+  assert.equal(b2Text(b2Find(details, n => n.tagName === 'SUMMARY')[0]).trim(), dict['release.receipt_details']);
+  const pre = b2Find(details, n => n.tagName === 'PRE')[0];
+  assert.ok(pre && b2Text(pre).includes('"capability": "demo-review"'), '折叠区保留原始 JSON');
+  const versionBox = b2Find(page.get('rd-receipt'), n => n.dataset && n.dataset.receiptAxis === 'playbook')[0];
+  assert.equal(b2Text(versionBox).includes('sha256:'), false, '回执版本行不露裸摘要');
+  assert.equal(b2Find(versionBox, n => n.tagName === 'P')[0].title, 'sha256:feedface0123456789');
+});
+
+test('#1295 release 术语：四语言恢复文案统一为安装记录，中文不残留禁用词组', () => {
+  const read = lang => parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+  const releaseValues = lang => [...read(lang)].filter(([key]) => key.startsWith('release.'));
+  const zh = Object.fromEntries([...read('zh-CN')].map(([k, v]) => [k, v.value]));
+  for (const key of ['restore', 'restore_confirm_title', 'restore_confirm_body', 'restore_confirm_note', 'restore_confirm_ok', 'undo_restored', 'restore_no_snapshot', 'restore_pinned_gone', 'restore_pin_missing_source', 'restore_conflict', 'as_no_snapshot', 'uninstalled_notice', 'objects_gone']) {
+    assert.match(zh['release.' + key], /安装记录/, 'zh 恢复/快照文案统一为安装记录: ' + key);
+  }
+  assert.ok(zh['release.uninstalled_no_record'].includes('没有可恢复的安装记录'), 'zh 无记录卸载明说没有可恢复的安装记录');
+  assert.ok(zh['release.restore'].startsWith('从安装记录恢复'), 'zh 恢复动作统一为从安装记录恢复');
+  assert.equal(zh['release.receipt_summary'].includes('{created}') && zh['release.receipt_summary'].includes('{reused}') && zh['release.receipt_summary'].includes('{upgraded}'), true);
+  for (const [key, entry] of releaseValues('zh-CN')) {
+    assert.doesNotMatch(entry.value, /快照|组/, 'zh release 词条不残留快照/组: ' + key + ' = ' + entry.value);
+  }
+  const expected = {
+    en: { snapshot: /snapshot/i, record: /installation record/i, restore: /^Restore from installation record/ },
+    ja: { snapshot: /スナップショット/, record: /インストール記録/, restore: /^インストール記録から復元/ },
+    es: { snapshot: /instantánea/i, record: /registro de instalación/i, restore: /^Restaurar desde el registro de instalación/ },
+  };
+  for (const [lang, rule] of Object.entries(expected)) {
+    const values = Object.fromEntries([...read(lang)].map(([k, v]) => [k, v.value]));
+    for (const key of ['restore', 'restore_confirm_title', 'restore_confirm_body', 'restore_confirm_note', 'restore_confirm_ok', 'undo_restored', 'restore_no_snapshot', 'restore_pinned_gone', 'restore_pin_missing_source', 'restore_conflict', 'as_no_snapshot', 'uninstalled_notice', 'objects_gone']) {
+      assert.match(values['release.' + key], rule.record, lang + ' ' + key + ' 统一到安装记录');
+    }
+    assert.match(values['release.restore'], rule.restore, lang + ' 恢复动作统一从安装记录恢复');
+    for (const [key, entry] of releaseValues(lang)) {
+      assert.doesNotMatch(entry.value, rule.snapshot, lang + ' release 词条不残留快照词: ' + key + ' = ' + entry.value);
+    }
+    assert.ok(values['release.receipt_details'].length > 0 && values['release.uninstalled_no_record'].length > 0);
+  }
+});
+
+test('#1295 release: 有安装记录时卸载给撤销条，没有记录时先确认并明说无法恢复', async () => {
+  const dict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const makePage = async pinned => {
+    let uninstalled = false;
+    const apiCalls = [];
+    const receipt = { playbook: { name: 'project-chain', version: 1 }, created: { capabilities: [], sources: [] }, skipped: { capabilities: [], sources: [] }, upgraded: [], dependencies: [] };
+    const detailFor = () => {
+      const objects = uninstalled ? { capabilities: [], sources: [] } : { capabilities: [{ name: 'rel-cap', version: 1, digest: 'sha256:cap' }], sources: [] };
+      return {
+        playbook: { name: 'project-chain', version: 1 },
+        release: 'rel',
+        valuesDigest: 'sha256:aaaaaaaaaaaaaaaa',
+        installedAt: '2026-01-01T00:00:00Z',
+        lastInstallId: 'ins_rel_1',
+        params: { digest: 'sha256:aaaaaaaaaaaaaaaa', groups: 1 },
+        objects,
+        dependencies: [],
+        groups: [{ valuesDigest: 'sha256:aaaaaaaaaaaaaaaa', values: {}, attempts: 1, installedAt: '2026-01-01T00:00:00Z', lastInstallId: 'ins_rel_1', objects, dependencies: [] }],
+        ...(uninstalled ? { objectsGone: true, uninstalledAt: '2026-01-02T00:00:00Z' } : {}),
+        pinned,
+      };
+    };
+    const page = await b2Page('release', '?namespace=default&id=project-chain&release=rel', ({ A, sandbox }) => {
+      sandbox.AnotifyI18n = dict;
+      const original = A.api;
+      A.api = async (url, opts = {}) => {
+        const target = String(url);
+        const method = (opts && opts.method) || 'GET';
+        apiCalls.push({ url: target, method, body: opts && opts.body });
+        if (target.includes('/releases/rel?include=uninstalled')) return JSON.parse(JSON.stringify(detailFor()));
+        if (target.includes('/installs/ins_rel_1')) return JSON.parse(JSON.stringify(receipt));
+        if (target.endsWith('/releases/rel') && method === 'DELETE') { uninstalled = true; return {}; }
+        if (target.endsWith('/releases/rel/restore') && method === 'POST') { uninstalled = false; return {}; }
+        return original(url, opts);
+      };
+    });
+    return { page, apiCalls };
+  };
+  const restorable = await makePage([{ kind: 'capability', name: 'rel-cap', version: 1, digest: 'sha256:cap' }]);
+  await restorable.page.get('rd-uninstall').fire('click');
+  await restorable.page.settle();
+  assert.equal(restorable.page.confirmCalls.length, 0, '有安装记录时卸载不先弹确认');
+  assert.equal(restorable.page.get('rd-uninstall').hidden, true, '卸载后隐藏卸载按钮');
+  const bar = b2Find(restorable.page.get('anotify-undo-host'), n => n && n.dataset && n.dataset.undoBar !== undefined)[0];
+  assert.ok(bar, '有安装记录时卸载成功后给撤销条');
+  assert.match(b2Text(bar), /已卸载「rel」/);
+  const undo = b2Find(bar, n => n.dataset && n.dataset.undoAction !== undefined)[0];
+  assert.ok(undo, '撤销条有撤销按钮');
+  await undo.fire('click');
+  await restorable.page.settle();
+  const restoreCall = restorable.apiCalls.find(c => c.method === 'POST' && c.url.endsWith('/releases/rel/restore'));
+  assert.ok(restoreCall, '点撤销调用恢复');
+  assert.equal(JSON.parse(restoreCall.body).valuesDigest, 'sha256:aaaaaaaaaaaaaaaa', '撤销按原参数组恢复');
+  assert.match(b2Text(restorable.page.get('anotify-toast-host')), /已从安装记录恢复「rel」/, '撤销成功提示统一为从安装记录恢复');
+  assert.equal(restorable.page.get('rd-uninstall').hidden, false, '撤销后回到生效中，卸载按钮恢复可见');
+
+  const plain = await makePage([]);
+  await plain.page.get('rd-uninstall').fire('click');
+  await plain.page.settle();
+  assert.equal(plain.page.confirmCalls.length, 1, '没有安装记录时卸载前先确认');
+  assert.match(plain.page.confirmCalls[0].body, /卸载安装「rel」/);
+  assert.equal(plain.page.nodes.has('anotify-undo-host'), false, '不可恢复时不给空撤销条');
+  assert.match(b2Text(plain.page.get('anotify-toast-host')), /没有可恢复的安装记录/, '不可恢复时卸载完成提示明说没有可恢复的安装记录');
+  assert.match(plain.page.get('rd-identity').textContent, /已卸载/, '已卸载身份行标已卸载');
+  assert.doesNotMatch(plain.page.get('rd-identity').textContent, /当前/, '已卸载身份行不再误标当前');
 });
 
 test('#1291 playbooks: 条件 chip 的可见文字写出状态，不只靠颜色和圆点', async () => {
@@ -16841,4 +19207,596 @@ test('#1291 抽屉面板保留顶部/底部安全区，窄屏模态遮罩也保�
   const mobileBackdrop = cssRuleBodies(uiCss, '.modal-backdrop')
     .some(body => /padding-top\s*:\s*max\(8px,\s*env\(safe-area-inset-top\)\)/.test(body));
   assert.equal(mobileBackdrop, true, '窄屏 .modal-backdrop 顶部安全区不被 8px 覆盖');
+});
+
+test('#1292 deep link scope: task/trace/capability/source-detail/sources use the URL namespace without rewriting persisted scope', async () => {
+  const persisted = JSON.stringify({ namespace: 'default' });
+  const cases = [
+    ['task', '?namespace=prod&id=tsk_mock_8', '/v1/namespaces/prod/tasks/tsk_mock_8'],
+    ['trace', '?namespace=prod&traceUID=trace_mock_t2', '/v1/namespaces/prod/traces/trace_mock_t2'],
+    ['capability', '?namespace=prod&name=report.send', '/v1/namespaces/prod/capabilities/report.send'],
+    ['source-detail', '?namespace=prod&name=prod-hook', '/v1/namespaces/prod/sources/prod-hook'],
+    ['sources', '?namespace=prod', '/v1/namespaces/prod/sources'],
+  ];
+  for (const [pageName, search, expected] of cases) {
+    const page = await b2Page(pageName, search, () => {}, { storage: { 'anotify.scope': persisted } });
+    assert.equal(page.A.scopeNamespace(), 'prod', pageName + ': effective page scope comes from the URL');
+    assert.equal(page.A.readScope().namespace, 'prod', pageName + ': readScope reports the effective page scope');
+    assert.equal(page.sandbox.localStorage.getItem('anotify.scope'), persisted, pageName + ': deep link leaves persisted global scope untouched');
+    const urls = page.fetches.map(c => String(c.url));
+    assert.ok(urls.some(u => u.startsWith(expected)), pageName + ': request binds the URL namespace: ' + JSON.stringify(urls));
+    assert.equal(urls.some(u => u.includes('/namespaces/default/')), false, pageName + ': must not read persisted default');
+  }
+  const fresh = await b2Page('task', '?namespace=prod&id=tsk_mock_8');
+  assert.equal(fresh.sandbox.localStorage.getItem('anotify.scope'), null, 'fresh session deep link also leaves global scope empty');
+  assert.equal(fresh.A.scopeNamespace(), 'prod');
+  fresh.A.saveScope({ namespace: 'default' });
+  assert.equal(fresh.A.scopeNamespace(), 'default', 'an explicit scope write clears the page-local override');
+  assert.equal(JSON.parse(fresh.sandbox.localStorage.getItem('anotify.scope')).namespace, 'default');
+});
+
+test('#1292 deep link scope: a page viewing another namespace shows a notice with a back-to-all entry', async () => {
+  const persisted = JSON.stringify({ namespace: 'default' });
+  const h = await layoutHarness({ search: '?namespace=prod', storage: { 'anotify.scope': persisted } });
+  try {
+    h.run.sandbox.URLSearchParams = URLSearchParams;
+    h.run.sandbox.URL = URL;
+    h.run.sandbox.location.href = 'https://anotify.test/capability.html?namespace=prod&name=report.send';
+    h.run.A.mountLayout({ active: 'capabilities', title: '能力详情' });
+    const notice = h.ids.get('scope-deep-link-notice');
+    assert.ok(notice, 'deep link to another namespace renders a notice');
+    const noticeText = b2Text(notice);
+    assert.ok(noticeText.includes('prod'), 'notice names the page namespace: ' + noticeText);
+    assert.ok(noticeText.includes('全站默认范围未改变'), 'notice says the global scope is unchanged: ' + noticeText);
+    const all = h.ids.get('scope-deep-link-all');
+    assert.ok(all, 'notice offers a back-to-all entry');
+    assert.equal(all.getAttribute('href'), 'index.html?namespace=*');
+    assert.equal(b2Text(all), '回到全部');
+    assert.equal(h.ids.get('scope-crumb').textContent, '#prod');
+    assert.equal(h.run.store.get('anotify.scope'), persisted, 'mounting the deep link must not rewrite stored scope');
+    h.run.A.saveScope({ namespace: 'default' });
+    assert.equal(h.run.A.scopeNamespace(), 'default');
+  } finally { for (const id of h.timers) clearInterval(id); }
+  const same = await layoutHarness({ search: '?namespace=default', storage: { 'anotify.scope': persisted } });
+  try {
+    same.run.sandbox.URLSearchParams = URLSearchParams;
+    same.run.sandbox.URL = URL;
+    same.run.A.mountLayout({ active: 'capabilities', title: '能力详情' });
+    assert.equal(same.ids.get('scope-deep-link-notice'), undefined, 'matching namespace shows no deep-link notice');
+  } finally { for (const id of same.timers) clearInterval(id); }
+});
+
+test('#1292 deep link scope: another tab switching the global scope does not rewrite a URL-pinned page', async () => {
+  const h = await layoutHarness({ search: '?namespace=prod', storage: { 'anotify.scope': JSON.stringify({ namespace: 'default' }) } });
+  try {
+    const location = resumeLocation(h, '/task.html', '?namespace=prod&id=tsk_mock_8');
+    h.run.A.mountLayout({ active: 'events' });
+    h.run.store.set('anotify.scope', JSON.stringify({ namespace: 'staging' }));
+    h.fire('storage', { key: 'anotify.scope', newValue: JSON.stringify({ namespace: 'staging' }) });
+    assert.equal(location.reloaded, false, 'deep-link page keeps its URL scope');
+    assert.equal(location.search, '?namespace=prod&id=tsk_mock_8');
+    assert.equal(h.run.A.scopeNamespace(), 'prod');
+  } finally { for (const id of h.timers) clearInterval(id); }
+});
+
+test('#1292 deep link scope: index ?namespace=prod keeps the stored global scope untouched', async () => {
+  const persisted = JSON.stringify({ namespace: 'default' });
+  const page = await b2Page('index', '?namespace=prod', () => {}, { storage: { 'anotify.scope': persisted } });
+  for (let i = 0; i < 40; i++) await new Promise(setImmediate);
+  assert.equal(page.A.scopeNamespace(), 'prod');
+  assert.equal(page.A.readScope().namespace, 'prod');
+  assert.equal(page.sandbox.localStorage.getItem('anotify.scope'), persisted, 'index deep link must not persist prod');
+  const fresh = await b2Page('index', '?namespace=prod');
+  for (let i = 0; i < 40; i++) await new Promise(setImmediate);
+  assert.equal(fresh.A.scopeNamespace(), 'prod');
+  assert.equal(fresh.sandbox.localStorage.getItem('anotify.scope'), null, 'fresh-session index deep link leaves storage empty');
+});
+
+test('#1292 deep link scope: sidebar load keeps page-local scope, unknown URL namespace does not fake-check a namespace, deployment pages hide the notice', async () => {
+  const persisted = JSON.stringify({ namespace: 'default' });
+  const index = await layoutHarness({ search: '?namespace=prod', storage: { 'anotify.scope': persisted } });
+  try {
+    index.run.sandbox.URL = URL;
+    index.run.sandbox.URLSearchParams = URLSearchParams;
+    index.run.sandbox.location.href = 'https://anotify.test/index.html?namespace=prod';
+    index.run.A.mountLayout({ active: 'overview', title: '总览', scopeAll: true, scopeAllActive: false });
+    const notice = index.ids.get('scope-deep-link-notice');
+    assert.ok(notice, 'index deep link renders the page-local notice');
+    assert.match(b2Text(notice), /prod/);
+    assert.match(b2Text(notice), /全站默认范围未改变/);
+    let prod = null;
+    for (let i = 0; i < 80 && !prod; i++) {
+      await new Promise(setImmediate);
+      prod = b2Find(index.doc.getElementById('scope-switcher'), n => n.getAttribute && n.getAttribute('data-ns-id') === 'prod')[0] || null;
+    }
+    assert.ok(prod, 'sidebar namespace list loaded');
+    assert.equal(prod.getAttribute('aria-checked'), 'true');
+    assert.equal(index.run.store.get('anotify.scope'), persisted, 'sidebar list load must not write the URL scope');
+  } finally { for (const id of index.timers) clearInterval(id); }
+
+  const ghost = await layoutHarness({ search: '?namespace=ghost', storage: { 'anotify.scope': persisted } });
+  try {
+    ghost.run.sandbox.URL = URL;
+    ghost.run.sandbox.URLSearchParams = URLSearchParams;
+    ghost.run.sandbox.location.href = 'https://anotify.test/capabilities.html?namespace=ghost';
+    ghost.run.A.mountLayout({ active: 'capabilities', title: '能力' });
+    let known = null;
+    for (let i = 0; i < 80 && !known; i++) {
+      await new Promise(setImmediate);
+      known = b2Find(ghost.doc.getElementById('scope-switcher'), n => n.getAttribute && n.getAttribute('data-ns-id') === 'default')[0] || null;
+    }
+    assert.ok(known, 'sidebar namespace list loaded');
+    const switcher = ghost.doc.getElementById('scope-switcher');
+    const checked = b2Find(switcher, n => n.getAttribute && n.getAttribute('role') === 'menuitemradio' && n.getAttribute('aria-checked') === 'true');
+    assert.equal(checked.length, 0, 'unknown URL namespace does not fake-check an existing namespace');
+    const trigger = b2Find(switcher, n => String(n.className || '').split(/\s+/).includes('scope-ns'))[0];
+    assert.ok(trigger, 'switcher trigger rendered');
+    assert.equal(b2Text(trigger), 'ghost', 'switcher trigger shows the URL namespace');
+    assert.equal(ghost.ids.get('scope-crumb').textContent, '#ghost');
+    assert.equal(ghost.run.store.get('anotify.scope'), persisted, 'unknown URL namespace is not written back or healed');
+    assert.equal(ghost.run.location.reloaded, false, 'unknown URL namespace does not trigger a reload heal');
+  } finally { for (const id of ghost.timers) clearInterval(id); }
+
+  const deploy = await layoutHarness({ search: '?namespace=prod', storage: { 'anotify.scope': persisted } });
+  try {
+    deploy.run.sandbox.URL = URL;
+    deploy.run.sandbox.URLSearchParams = URLSearchParams;
+    deploy.run.sandbox.location.href = 'https://anotify.test/nodes.html?namespace=prod';
+    deploy.run.A.mountLayout({ active: 'nodes', title: '节点', scopeLevel: 'deployment' });
+    assert.equal(deploy.ids.get('scope-deep-link-notice'), undefined, 'deployment-wide page does not claim a page namespace switch');
+    assert.equal(deploy.run.store.get('anotify.scope'), persisted);
+  } finally { for (const id of deploy.timers) clearInterval(id); }
+});
+
+test('#1295 四语言预案页文案：去掉 release/values/组安装参数/快照，修正升级与次数文案', () => {
+  const read = lang => parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+  const val = (entries, key) => entries.get(key)?.value ?? '';
+  const keys = [
+    'pb.v4.release', 'pb.v4.instances', 'pb.v4.release_hint', 'pb.v4.instances_hint', 'pb.v4.status_instances',
+    'pb.v4.values', 'pb.v4.values_json', 'pb.v4.values_json_hint', 'pb.v4.values_object', 'pb.v4.json_selected',
+    'pb.v4.install_upgrade_hint', 'pb.v4.install_reinstall_hint', 'pb.v4.group_count', 'pb.v4.release_group',
+    'pb.v4.declared', 'pb.v4.actual', 'pb.v4.created', 'pb.v4.skipped', 'pb.v4.notes', 'pb.v4.restore_highlight',
+    'pb.v4.unapplied_hint', 'pb.v4.restore_no_snapshot',
+  ];
+  const oldWords = /（release）|\(release\)|（values）|（declared）|（actual）|（created）|（skipped）|\(skipped\)|组安装参数|参数摘要|快照/;
+  for (const lang of LANGS) {
+    const entries = read(lang);
+    for (const key of keys) {
+      const text = val(entries, key);
+      assert.ok(text, lang + ': ' + key + ' 必须有译文');
+      assert.doesNotMatch(text, oldWords, lang + ' ' + key + ' 残留旧术语: ' + text);
+      assert.doesNotMatch(text.replace(/\{[^}]*\}/g, ''), /\b(?:release|values)\b/i, lang + ' ' + key + ' 不该残留 wire 词: ' + text);
+    }
+  }
+  const zh = read('zh-CN'), en = read('en'), ja = read('ja'), es = read('es');
+  assert.equal(val(zh, 'pb.v4.instances'), '安装');
+  assert.equal(val(zh, 'pb.v4.status_instances'), '{n} 份生效安装');
+  assert.equal(val(zh, 'pb.v4.values'), '安装参数');
+  assert.equal(val(zh, 'pb.v4.group_count'), '{n} 组参数');
+  assert.equal(val(zh, 'pb.v4.declared'), '预案中声明');
+  assert.equal(val(zh, 'pb.v4.actual'), '库中实际值');
+  assert.match(val(zh, 'pb.v4.install_upgrade_hint'), /保留/);
+  assert.doesNotMatch(val(zh, 'pb.v4.install_upgrade_hint'), /换成这一版/);
+  assert.match(val(en, 'pb.v4.install_upgrade_hint'), /stay active|remain|kept/i);
+  assert.doesNotMatch(val(en, 'pb.v4.install_upgrade_hint'), /replaces its values/i);
+  assert.equal(val(ja, 'pb.v4.version_digest'), '内容フィンガープリント');
+  assert.match(val(ja, 'pb.v4.install_upgrade_hint'), /残ります/);
+  assert.match(val(es, 'pb.v4.install_upgrade_hint'), /se conservan/);
+  assert.doesNotMatch(val(es, 'pb.v4.install_upgrade_hint'), /se reemplaza/);
+});
+
+test('#1295 playbook: 状态行显示最近安装时间不发内部 ID，实例行不裸露 hex 且次数文案准确', async () => {
+  const dict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const page = await b2Page('playbook', '?namespace=default&id=project-chain', async run => {
+    run.sandbox.AnotifyI18n = dict;
+    await pbCreate(run.req);
+    assert.equal((await pbAction(run.req, 'install', { project: 'a' })).status, 200);
+    assert.equal((await pbAction(run.req, 'install', { project: 'b' })).status, 200);
+  });
+  const summary = page.get('pb-summary');
+  const instancesFact = b2Find(summary, n => n && n.dataset && n.dataset.status === 'instances')[0];
+  assert.ok(instancesFact, '状态行应有生效安装计数');
+  assert.equal(b2Text(instancesFact).trim(), '1 份生效安装', '同一安装装两次只算一份生效安装');
+  const last = b2Find(summary, n => n && n.id === 'pb-last-install')[0];
+  assert.ok(last, '状态行应有最近安装入口');
+  assert.doesNotMatch(b2FullText(last), /ins_/, '按钮文字不再显示内部安装 ID');
+  assert.match(b2FullText(last), /最近安装/, '按钮文字给出最近安装时间');
+  assert.equal(last.title, dict['pb.v4.last_install_open']);
+  const list = page.get('pb-installs');
+  const row = b2Find(list, n => n && n.getAttribute && n.getAttribute('data-release') === 'project-chain')[0];
+  assert.ok(row, '生效安装行必须渲染');
+  assert.doesNotMatch(b2Text(list), /ins_mock|sha256:[0-9a-f]{8,}|\b[0-9a-f]{12}\b/, '实例列表不显示内部 ID、完整或截短哈希');
+  assert.match(b2Text(row), /2 组参数/, '同一安装多套参数合并一行并显示参数组数');
+  const dig = b2Find(row, n => n && n.dataset && n.dataset.digest)[0];
+  assert.ok(dig, '保留 data-digest 钩子');
+  assert.match(dig.title, /^sha256:[0-9a-f]{64}$/, '完整摘要放在 hover title');
+  assert.match(b2Text(dig), /组参数/, '可见文字是可读组数，不是摘要短号');
+  page.get('pb-receipt').scrollIntoView = () => {};
+  await last.fire('click'); await page.settle();
+  assert.ok(page.calls.some(c => /\/installs\/ins_mock_\d+$/.test(String(c.url))), '点击最近安装入口仍读取对应回执');
+  const receipt = page.get('pb-receipt');
+  assert.equal(b2Find(receipt, n => n && n.dataset && n.dataset.receiptSummary !== undefined).length, 1, '回执首屏有一句结论');
+  const versions = page.get('pb-versions');
+  assert.doesNotMatch(b2Text(versions), /\b[0-9a-f]{12}\b/, '版本历史也不裸露短 hex');
+  const digestLine = b2Find(versions, n => n && n.title && /^sha256:/.test(n.title))[0];
+  assert.ok(digestLine, '版本历史把完整指纹放在 hover title');
+  assert.equal(b2Text(digestLine).trim(), dict['pb.v4.version_digest'], '版本历史可见文字只留内容指纹标签');
+});
+
+test('#1295 playbook: 最近安装时间只取生效安装，已卸载历史更晚也不顶替状态行', async () => {
+  const dict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const activeAt = '2026-01-01T00:00:00Z';
+  const goneAt = '2026-02-01T00:00:00Z';
+  let activeId = '';
+  const page = await b2Page('playbook', '?namespace=default&id=project-chain', async run => {
+    run.sandbox.AnotifyI18n = dict;
+    await pbCreate(run.req);
+    const installed = await pbAction(run.req, 'install', { project: 'a' });
+    assert.equal(installed.status, 200);
+    activeId = installed.body.install.id;
+    const original = run.A.api;
+    run.A.api = async (url, opts) => {
+      const result = await original(url, opts);
+      if (String(url).includes('/installs?include=uninstalled')) {
+        result.total = 2;
+        result.installs = [
+          { release: 'project-chain', valuesDigest: 'sha256:active', firstAt: activeAt, lastAt: activeAt, attempts: 1, lastInstallId: activeId, capabilities: [], sources: [] },
+          { release: 'project-chain-gone', valuesDigest: 'sha256:gone', firstAt: goneAt, lastAt: goneAt, attempts: 1, lastInstallId: 'ins_mock_gone', capabilities: [], sources: [], uninstalledAt: goneAt },
+        ];
+      }
+      return result;
+    };
+  });
+  const activeRow = b2Find(page.get('pb-installs'), n => n && n.getAttribute && n.getAttribute('data-release') === 'project-chain')[0];
+  assert.ok(activeRow, '生效安装行必须渲染');
+  const last = b2Find(page.get('pb-summary'), n => n && n.id === 'pb-last-install')[0];
+  assert.ok(last, '状态行最近安装入口存在');
+  const lastTime = b2Find(last, n => n && n.tagName === 'TIME')[0];
+  const rowTime = b2Find(activeRow, n => n && n.tagName === 'TIME')[0];
+  assert.ok(lastTime && rowTime, '状态行与生效行都渲染时间');
+  assert.equal(lastTime.getAttribute('datetime'), activeAt, '状态行取生效安装的最近安装时间');
+  assert.equal(rowTime.getAttribute('datetime'), activeAt, '生效行显示同一个时间');
+  assert.notEqual(lastTime.getAttribute('datetime'), goneAt, '已卸载历史的时间不顶替状态行');
+  page.get('pb-receipt').scrollIntoView = () => {};
+  await last.fire('click'); await page.settle();
+  assert.ok(page.calls.some(c => String(c.url).endsWith('/installs/' + activeId)), '点击状态行仍打开生效安装的回执');
+});
+
+test('#1295 playbook: 回执与未生效差异首屏给人话结论，原始 JSON 默认折叠', async () => {
+  const dict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const page = await b2Page('playbook', '?namespace=default&id=project-chain', async run => {
+    run.sandbox.AnotifyI18n = dict;
+    const pb = await pbCreate(run.req);
+    assert.equal((await pbAction(run.req, 'install', { project: 'a' })).status, 200);
+    const edit = pbRawEdit(playbookFiles(), d => {
+      d['capabilities/review.yaml'].spec.next = ['notify'];
+      d['sources/on-push.yaml'].spec.targets[0].params.env = 'different';
+    });
+    assert.equal((await pbReplace(run.req, pb, edit)).status, 200);
+    const second = await pbAction(run.req, 'install', { project: 'a' });
+    assert.deepEqual(second.body.unapplied.map(u => u.reason), ['routing_unapplied', 'targets_unapplied']);
+    const original = run.A.api;
+    run.A.api = async (url, opts) => {
+      const result = await original(url, opts);
+      if (/\/installs\/ins_mock_\d+$/.test(String(url))) {
+        result.upgraded = [{ capability: 'a-review', from: 1, to: 2, affects: { edges: 1, sources: 1 } }];
+        result.external = [{ kind: 'capability', name: 'outside' }];
+        result.pending = [{ kind: 'source', ref: 'next-source' }];
+        result.notes = result.notes.concat([{ code: 'demo_note', message: 'note' }]);
+      }
+      return result;
+    };
+  });
+  const unapplied = page.get('pb-unapplied');
+  const items = b2Find(unapplied, n => n && n.dataset && n.dataset.unapplied);
+  assert.equal(items.length, 2, '两条未生效差异各渲染一行');
+  const details = b2Find(unapplied, n => n && n.tagName === 'DETAILS');
+  assert.equal(details.length, 2, '每条差异的声明/实际 JSON 各有一个折叠详情');
+  assert.ok(details.every(d => !d.open), '未生效差异的原始 JSON 默认折叠');
+  for (const d of details) {
+    const sum = b2Find(d, n => n && n.tagName === 'SUMMARY')[0];
+    assert.ok(sum, '折叠块有摘要行');
+    assert.match(b2Text(sum), /预案中声明 \/ 库中实际值/, '折叠标题显示声明/实际两个标签');
+    assert.equal(b2Find(d, n => n && n.tagName === 'PRE').length, 2, '展开后有声明与实际两块 JSON');
+  }
+  const unappliedText = b2FullText(unapplied);
+  assert.match(unappliedText, /未生效的差异 — 未就绪/, '首屏仍有未就绪结论');
+  assert.match(unappliedText, /声明的新下游未生效/, '路由差异给人话说明');
+  assert.match(unappliedText, /声明的目标与参数未生效/, '目标差异给人话说明');
+  assert.equal(unappliedText.includes('routing_unapplied'), false, '首屏不露出 wire 原因码');
+  assert.equal(b2Find(unapplied, n => n && n.tagName === 'A' && /source-detail\.html/.test(String(n.href || ''))).length, 1, '源链接仍可见');
+  const pbItems = page.get('pb-items');
+  const itemDetails = b2Find(pbItems, n => n && n.tagName === 'DETAILS');
+  assert.ok(itemDetails.length >= 2, 'items targets 与整体 sources 都收进折叠详情');
+  assert.ok(itemDetails.every(d => !d.open), 'items targets 与 sources 默认折叠');
+  assert.ok(itemDetails.every(d => {
+    const summary = b2Find(d, n => n && n.tagName === 'SUMMARY')[0];
+    return summary && b2Text(summary).trim() === dict['pb.v4.developer_details'];
+  }), '折叠标题统一是详情（原始数据）');
+  const sourceItem = b2Find(pbItems, n => n && n.dataset && n.dataset.kind === 'source')[0];
+  const targetsDetail = b2Find(sourceItem, n => n && n.tagName === 'DETAILS')[0];
+  assert.ok(targetsDetail && !targetsDetail.open, '源项 targets 默认折叠');
+  assert.match(b2FullText(targetsDetail), /"a-review"/, '源项折叠里保留 targets');
+  assert.ok(itemDetails.some(d => /"total"/.test(b2FullText(d))), '整体 sources 摘要保留在折叠里');
+
+  const last = b2Find(page.get('pb-summary'), n => n && n.id === 'pb-last-install')[0];
+  page.get('pb-receipt').scrollIntoView = () => {};
+  await last.fire('click'); await page.settle();
+  const receipt = page.get('pb-receipt');
+  const summaryLine = b2Find(receipt, n => n && n.dataset && n.dataset.receiptSummary !== undefined)[0];
+  assert.ok(summaryLine, '回执首屏有结论行');
+  assert.equal(b2Text(summaryLine).trim(), '新增 0 · 复用 3 · 升级 1', '结论行给出新增/复用/升级计数');
+  const dev = b2Find(receipt, n => n && n.dataset && n.dataset.receiptDeveloper !== undefined)[0];
+  assert.ok(dev && dev.tagName === 'DETAILS' && !dev.open, '身份与 values 原始回执收进默认折叠的详情');
+  assert.ok(b2Find(dev, n => n && n.tagName === 'PRE').some(pre => b2FullText(pre).includes('sha256:')), '折叠里仍保留完整原始回执');
+  for (const axis of ['upgraded', 'external', 'pending', 'notes']) {
+    const sec = b2Find(receipt, n => n && n.dataset && n.dataset.receiptAxis === axis)[0];
+    assert.ok(sec && sec.tagName === 'DETAILS' && !sec.open, axis + ' 原始 JSON 默认折叠');
+    const sum = b2Find(sec, n => n && n.tagName === 'SUMMARY')[0];
+    assert.match(b2Text(sum), /· \d+/, axis + ' 折叠标题标出条数');
+  }
+  for (const axis of ['created', 'skipped']) {
+    const sec = b2Find(receipt, n => n && n.dataset && n.dataset.receiptAxis === axis)[0];
+    assert.equal(sec.tagName, 'DIV', axis + ' 对象清单仍直接可见');
+  }
+  const links = b2Find(receipt, n => n && n.tagName === 'A' && n.href);
+  assert.match(String(links.at(-1).href), /capabilities\.html/, '人工部署入口仍是回执里最后一个链接');
+});
+
+test('#1295 playbook: 整行卸载与详情页一致，有安装记录给撤销条、没有就明说', async () => {
+  const dict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const make = async (detail, restoreFailure, options = {}) => {
+    const log = { undo: [], toast: [], restores: [], deletes: 0, errorBars: [] };
+    const page = await b2Page('playbook', '?namespace=default&id=project-chain', async run => {
+      run.sandbox.AnotifyI18n = dict;
+      await pbCreate(run.req);
+      assert.equal((await pbAction(run.req, 'install', { project: 'a' })).status, 200);
+      const original = run.A.api;
+      let deleted = false;
+      run.A.api = async (url, opts) => {
+        const target = String(url);
+        if (target.includes('/releases/project-chain?include=uninstalled')) {
+          if (options.detailFailure) throw Object.assign(new Error('release detail unavailable'), { status: 503, reason: 'unavailable' });
+          return JSON.parse(JSON.stringify(detail));
+        }
+        if (target.includes('/releases/project-chain/restore')) {
+          log.restores.push(JSON.parse(opts.body));
+          if (restoreFailure) throw Object.assign(new Error('no snapshot'), { status: 409, reason: restoreFailure });
+          return { kind: 'InstallReceipt' };
+        }
+        if (target.includes('/releases/project-chain') && opts && opts.method === 'DELETE') {
+          log.deletes += 1;
+          if (options.deleteGate) await options.deleteGate;
+          deleted = true;
+          return { release: 'project-chain', removed: { capabilities: [], sources: [] }, kept: [] };
+        }
+        const result = await original(url, opts);
+        if (deleted && target.includes('/installs?include=uninstalled')) {
+          result.installs = result.installs.map(group => Object.assign({}, group, { uninstalledAt: '2026-01-02T00:00:00Z' }));
+        }
+        return result;
+      };
+      run.A.toast = (msg, kind) => log.toast.push({ msg, kind: kind || 'ok' });
+      run.A.undoBar = opts => { log.undo.push(opts); return { close() {}, undo() {} }; };
+      run.A.errorBar = value => { log.errorBars.push(value); };
+    });
+    return { page, log };
+  };
+  const rowButton = page => {
+    const row = b2Find(page.get('pb-installs'), n => n && n.getAttribute && n.getAttribute('data-release') === 'project-chain')[0];
+    return b2Find(row, n => n && n.getAttribute && n.getAttribute('data-release-uninstall') === 'project-chain')[0];
+  };
+
+  const withPins = await make({ valuesDigest: 'sha256:abc', pinned: [{ kind: 'capability', name: 'a-review', version: 1 }] });
+  const button = rowButton(withPins.page);
+  assert.ok(button, '生效安装行有卸载按钮');
+  await button.fire('click'); await withPins.page.settle();
+  assert.equal(withPins.page.confirmCalls.length, 0, '有安装记录时点卸载直接进入撤销条');
+  assert.equal(withPins.log.deletes, 1, '发出卸载请求');
+  assert.equal(withPins.log.undo.length, 1, '有安装记录时出现撤销条');
+  assert.equal(withPins.log.undo[0].message, '已卸载「project-chain」');
+  await withPins.log.undo[0].onUndo(); await withPins.page.settle();
+  assert.deepEqual(withPins.log.restores, [{ valuesDigest: 'sha256:abc' }], '撤销按主参数组恢复安装');
+  assert.ok(withPins.log.toast.some(t => t.msg === '已从安装记录恢复「project-chain」'), '恢复成功给出提示');
+
+  const noPins = await make({ valuesDigest: 'sha256:abc', pinned: [] });
+  const nb = rowButton(noPins.page);
+  await nb.fire('click'); await noPins.page.settle();
+  assert.equal(noPins.page.confirmCalls.length, 1, '没有安装记录时仍先确认');
+  assert.equal(noPins.log.undo.length, 0, '没有安装记录不出撤销条');
+  assert.ok(noPins.log.toast.some(t => t.msg.includes('没有留下可恢复的安装记录')), '没有安装记录时明说无记录');
+  assert.equal(nb.disabled, false, '卸载后的按钮状态恢复');
+
+  const failed = await make({ valuesDigest: 'sha256:abc', pinned: [{ kind: 'capability', name: 'a-review', version: 1 }] }, 'no_snapshot');
+  const fb = rowButton(failed.page);
+  await fb.fire('click'); await failed.page.settle();
+  await failed.log.undo[0].onUndo(); await failed.page.settle();
+  assert.ok(failed.log.toast.some(t => t.kind === 'error' && t.msg.includes('这次安装没有留下可恢复的安装记录')), '恢复失败的稳定原因翻成可读文案');
+
+  const detailDown = await make(null, null, { detailFailure: true });
+  const db = rowButton(detailDown.page);
+  await db.fire('click'); await detailDown.page.settle();
+  assert.equal(detailDown.page.confirmCalls.length, 0, '详情读取失败不假装无记录进入确认');
+  assert.equal(detailDown.log.deletes, 0, '详情读取失败不发卸载请求');
+  assert.equal(detailDown.log.undo.length, 0, '详情读取失败不出撤销条');
+  assert.equal(detailDown.log.toast.some(t => t.msg.includes('没有留下可恢复的安装记录')), false, '详情读取失败不能误报没有安装记录');
+  assert.equal(detailDown.log.errorBars.length, 1, '详情读取失败给出错误条');
+  assert.equal(db.disabled, false, '详情读取失败后按钮状态恢复');
+
+  let releaseDelete;
+  const deleteGate = new Promise(resolve => { releaseDelete = resolve; });
+  const rapid = await make({ valuesDigest: 'sha256:abc', pinned: [{ kind: 'capability', name: 'a-review', version: 1 }] }, null, { deleteGate });
+  const rapidButton = rowButton(rapid.page);
+  const firstClick = rapidButton.fire('click');
+  const secondClick = rapidButton.fire('click');
+  assert.equal(rapidButton.disabled, true, '进入卸载即禁用按钮');
+  await rapid.page.settle();
+  assert.equal(rapid.log.deletes, 1, '快速双击只发一次卸载请求');
+  releaseDelete();
+  await Promise.all([firstClick, secondClick]);
+  await rapid.page.settle();
+  assert.equal(rapid.log.deletes, 1, '快速双击不重复 DELETE');
+  assert.equal(rapid.log.undo.length, 1, '快速双击只叠一条撤销条');
+  assert.equal(rapidButton.disabled, false, '卸载完成后按钮状态恢复');
+});
+
+test("#1298 capability: 试跑改名真跑一次并改写诊断节点与后果说明（四语言一致）", async () => {
+  const read = (lang) => Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales", lang + ".yaml"), "utf8"), lang).entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const locale = Object.fromEntries(LANGS.map((lang) => [lang, read(lang)]));
+  const zh = locale["zh-CN"];
+  assert.equal(zh["caps.act.test"], "真跑一次");
+  assert.equal(zh["caps.test.title"], "真跑一次");
+  assert.equal(zh["caps.test.submit"], "真跑一次");
+  assert.equal(zh["caps.audit.act_test"], "真跑一次");
+  assert.equal(zh["caps.test.title_named"], "真跑一次：{name}");
+  assert.match(zh["caps.test.hint"], /写入并派发/);
+  assert.match(zh["caps.test.hint"], /不是预览/);
+  assert.match(zh["caps.test.hint"], /真的建任务/);
+  assert.match(zh["caps.test.hint"], /审计/);
+  assert.equal(zh["caps.test.nodes"], "诊断节点（只影响提醒，不影响派发）");
+  assert.match(zh["caps.test.nodes_hint"], /不限定诊断范围/);
+  assert.match(zh["caps.test.nodes_hint"], /提醒/);
+  assert.match(zh["caps.test.nodes_hint"], /不受这里影响/);
+  assert.equal(zh["caps.test.nodes_hint"].includes("所有持有该版本的在线节点"), false, "节点选择不再声称限定派发目标");
+  assert.match(zh["caps.test.nodes_none"], /不限定诊断范围/);
+  assert.match(zh["caps.act.disable_body"], /真跑一次照旧可用/);
+  assert.match(zh["caps.audit.empty"], /真跑一次/);
+  assert.match(zh["caps.next.test"], /真跑一次/);
+  assert.match(zh["caps.toast.test_sent"], /真跑一次/);
+  assert.match(zh["caps.test.failed"], /真跑一次/);
+
+  const terms = {
+    en: {
+      term: "Run for real",
+      nodes: /Diagnostic nodes \(warnings only, not dispatch\)/,
+      hint: /writes and dispatches/,
+      nodesHint: /not changed by this/,
+      toast: /Run for real/,
+      next: /Run it for real/,
+    },
+    es: {
+      term: "Ejecutar de verdad",
+      nodes: /Nodos de diagnóstico \(solo avisos, no despacho\)/,
+      hint: /escribe y despacha/,
+      nodesHint: /no la cambia/,
+      toast: /de verdad/,
+      next: /Ejecútalo de verdad/,
+    },
+    ja: {
+      term: "実際に実行",
+      nodes: /診断ノード（警告のみ、配信先に影響しません）/,
+      hint: /書き込みと配信/,
+      nodesHint: /変わりません/,
+      toast: /実際に実行/,
+      next: /実際に実行/,
+    },
+  };
+  for (const [lang, rule] of Object.entries(terms)) {
+    const dict = locale[lang];
+    for (const key of ["caps.act.test", "caps.test.title", "caps.test.submit", "caps.audit.act_test"]) {
+      assert.equal(dict[key], rule.term, lang + " " + key);
+    }
+    assert.ok(dict["caps.test.title_named"].includes(rule.term), lang + " 弹层标题");
+    assert.match(dict["caps.test.hint"], rule.hint, lang + " 后果说明");
+    assert.match(dict["caps.test.nodes"], rule.nodes, lang + " 诊断节点");
+    assert.match(dict["caps.test.nodes_hint"], rule.nodesHint, lang + " 节点 hint");
+    assert.match(dict["caps.toast.test_sent"], rule.toast, lang + " toast");
+    assert.match(dict["caps.next.test"], rule.next, lang + " 下一步");
+  }
+  const markup = readFileSync(path.join(ROOT, "web-src/pages/capability.html"), "utf8");
+  for (const key of ["caps.test.title", "caps.test.hint", "caps.test.nodes", "caps.test.nodes_hint", "caps.test.submit"]) {
+    assert.ok(markup.includes('{{t "' + key + '"}}'), "模板绑定 " + key);
+  }
+
+  const toasts = [];
+  const run = await b2Page("capability", "?namespace=default&name=analyze-pr", ({ sandbox, A }) => {
+    sandbox.AnotifyI18n = zh;
+    A.toast = (text) => toasts.push(String(text));
+  });
+  const auditSection = () => b2Find(run.get("cap-body"), (n) => n.getAttribute && n.getAttribute("data-sec") === "audit")[0];
+  assert.match(b2Text(auditSection()), /启用 \/ 停用 \/ 真跑一次/, "最近操作为空时列出真跑一次");
+  const testBtn = b2Find(run.get("cap-actions"), (n) => n.dataset && n.dataset.act === "test")[0];
+  assert.ok(testBtn, "动作条有真跑一次入口");
+  assert.equal(b2Text(testBtn).trim(), "真跑一次");
+  await testBtn.fire("click");
+  await run.settle();
+  assert.equal(b2Text(run.get("test-title")).trim(), "真跑一次：analyze-pr");
+  const cb = b2Find(run.get("test-nodes"), (n) => n.tagName === "INPUT" && n.getAttribute("value") === "anode-1")[0];
+  assert.ok(cb, "诊断节点来自部署候选");
+  cb.checked = true;
+  await cb.fire("change");
+  run.get("test-version").value = "0";
+  await run.get("test-submit").fire("click");
+  await run.settle();
+  assert.match(b2Text(run.get("test-result")), /真跑一次失败/, "客户端校验失败标题用新称谓");
+  assert.equal(
+    run.calls.filter((c) => c.opts && c.opts.method === "POST" && /\/capabilities\/analyze-pr\/test$/.test(c.url)).length,
+    0,
+    "版本非法不提交",
+  );
+  run.get("test-version").value = "2";
+  await run.get("test-submit").fire("click");
+  await run.settle();
+  await run.settle();
+  const testCall = run.calls
+    .filter((c) => c.opts && c.opts.method === "POST" && /\/capabilities\/analyze-pr\/test$/.test(c.url))
+    .at(-1);
+  assert.ok(testCall, "真跑一次必须 POST …/test");
+  assert.deepEqual(JSON.parse(testCall.opts.body).nodes, ["anode-1"], "所选诊断节点随请求提交（只影响回执提醒）");
+  assert.equal(toasts.at(-1), "真跑一次已提交");
+  assert.match(b2Text(run.get("test-result")), /任务/, "回执面板照常渲染");
+  assert.match(b2Text(auditSection()), /真跑一次/, "审计行动作名用新称谓");
+});
+
+test('#1300 docs 资源端点清单标明 /config 仅是读投影、写面走 YAML', () => {
+  const docs = readFileSync(path.join(ROOT, 'web-src/pages/docs.html'), 'utf8');
+  const node = /<section id="node"[\s\S]*?<\/section>/.exec(docs);
+  assert.ok(node, 'docs 页面必须有 #node 段');
+  const resourceAt = node[0].indexOf('{{t "docs.v4.resource"}}');
+  assert.ok(resourceAt >= 0, '#node 段必须有资源小节标题');
+  const listMatch = /<pre class="code-body">([\s\S]*?)<\/pre>/.exec(node[0].slice(resourceAt));
+  assert.ok(listMatch, '资源小节必须列出端点清单');
+  const list = listMatch[1];
+  assert.match(list, /^GET \/v1\/nodes\/\{name\}\/config\b/m, '节点 /config 读投影仍须列出');
+  assert.match(list, /^GET \/v1\/namespaces\/\{namespace\}\/config\b/m, '命名空间 /config 读投影仍须列出');
+  assert.doesNotMatch(list, /^PUT \/v1\/nodes\/\{name\}\/config\b/m, '/config 不得再作为写面列出');
+  assert.match(list, /^PUT \/v1\/nodes\/\{name\}\/yaml\b/m, '节点配置写面必须是 YAML');
+  assert.match(list, /^PUT \/v1\/namespaces\/\{namespace\}\/yaml\b/m, '命名空间配置写面必须是 YAML');
+  assert.match(list, /^GET \/v1\/nodes\/\{name\}\/config\s+\{\{t "docs\.v4\.config_read_only_tag"\}\}/m, '节点 /config 行要标明仅读投影');
+  assert.match(list, /^GET \/v1\/namespaces\/\{namespace\}\/config\s+\{\{t "docs\.v4\.config_read_only_tag"\}\}/m, '命名空间 /config 行要标明仅读投影');
+  assert.match(list, /^PUT \/v1\/nodes\/\{name\}\/yaml\s+\{\{t "docs\.v4\.yaml_write_tag"\}\}/m, '节点 YAML 行要标明是写面');
+  assert.match(list, /^PUT \/v1\/namespaces\/\{namespace\}\/yaml\s+\{\{t "docs\.v4\.yaml_write_tag"\}\}/m, '命名空间 YAML 行要标明是写面');
+  assert.match(node[0], /\{\{tHTML "docs\.v4\.config_read_only"\}\}/, '资源小节必须说明 /config 仅读投影、写面走 YAML');
+  const notes = {
+    'zh-CN': { readOnly: /读投影/, write: /写[^]*\/yaml|\/yaml[^]*写/, system: /系统保留期/ },
+    en: { readOnly: /read projection/i, write: /\/yaml/i, system: /system retention/i },
+    es: { readOnly: /proyecciones? de lectura/i, write: /\/yaml/i, system: /retención del sistema/i },
+    ja: { readOnly: /読み取り専用投影/, write: /\/yaml/, system: /システム保持期間/ },
+  };
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+    const note = entries.get('docs.v4.config_read_only')?.value || '';
+    assert.ok(note.length > 40, `${lang} 缺 docs.v4.config_read_only 说明`);
+    assert.match(note, notes[lang].readOnly, `${lang} 说明要点明 /config 仅是读投影`);
+    assert.match(note, notes[lang].write, `${lang} 说明要点明写面走 YAML`);
+    assert.match(note, notes[lang].system, `${lang} 说明要交代系统保留期端点`);
+    assert.doesNotMatch(note, /PUT \/v1\/nodes\/\{name\}\/config/, `${lang} 说明不得把 PUT /config 当写面`);
+    assert.ok((entries.get('docs.v4.config_read_only_tag')?.value || '').trim(), `${lang} 缺 docs.v4.config_read_only_tag`);
+    assert.ok((entries.get('docs.v4.yaml_write_tag')?.value || '').trim(), `${lang} 缺 docs.v4.yaml_write_tag`);
+  }
 });

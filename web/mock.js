@@ -1586,6 +1586,7 @@
 			appliedHash: row.appliedRevision ? mockDigest("applied-" + row.name + "-" + row.appliedRevision) : "",
 			effectiveNamespaces: nodeEffectiveNamespaces(row),
 			agentVersion: f.agentVersion || "",
+			...(state.agentBinary ? { targetVersion: AGENT_VERSION } : {}),
 			...(row.supervisor ? { supervisor: String(row.supervisor) } : {}),
 			...(row.upgrade ? { upgrade: clone(row.upgrade) } : {}),
 			...(Array.isArray(f.instances) ? { instances: clone(f.instances) } : {}),
@@ -1883,6 +1884,7 @@
 			enabled: row.enabled !== false,
 			conditions: conditions,
 			nodes: nodeStates,
+			deployCandidates: candidates.map((n) => ({ name: n.name, online: nodeOnline(n) })),
 			// resolved 的每条都是「解析结果」，不是原始引用：`ref` 只是内部拼装字段
 			resolved: {
 				next: resolvedNext.map((r) => {

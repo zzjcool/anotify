@@ -75,6 +75,7 @@
   .yd-errors { margin: 10px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; }
   .yd-error { display: grid; gap: 2px; padding: 2px 0 2px 10px; border-left: 2px solid var(--error); font-size: 12px; line-height: 1.5; color: var(--pill-error-fg); overflow-wrap: anywhere; }
   .yd-error-field { font-family: var(--font-mono); color: var(--text); }
+  .nd-vars-link { margin-left: 6px; color: var(--accent); text-decoration: underline; }
 </style>
 {{end}}
 {{define "content"}}
@@ -100,8 +101,8 @@
              折叠（与 slot 说明同处，原文一字不删），完整取舍写进 docs.html
              「设计取舍说明」；配置版本行（configRevision/appliedRevision）
              本来就在开发者信息里，首屏不再重复一遍。
-             IA（#436）：节点是**节点维度**——这里没有 namespace 选择器，也没有
-             某个 ns 的有效值；唯一与命名空间有关的是「授权列表」（spec.namespaces）。 -->
+             IA（#436）：节点资源只有授权列表（spec.namespaces）是节点级事实；变量总览、
+             已部署能力与最近任务都按当前命名空间（侧栏范围）读取，卡片标题写明该命名空间。 -->
         <div class="card-title">{{t "nodes.v4.config"}}</div>
         <div id="node-config-summary" class="c2-stack"></div>
         <!-- ② YAML：唯一的编辑面与写入口。上面 `pre` 里是服务端按当前事实重建的
@@ -128,9 +129,11 @@
       </section>
     </div>
     <section class="card card-pad" id="node-vars-card">
-      <div class="card-title">{{t "nodes.v4.vars_table_title"}}</div>
+      <div class="card-title" id="node-vars-title">{{t "nodes.v4.vars_table_title"}}</div>
+      <p class="c2-note" id="node-vars-local"><span>{{t "nodes.v4.vars_local_note"}}</span><a class="nd-vars-link" id="node-vars-local-link" href="nodes.html">{{t "nodes.v4.vars_local_link"}}</a></p>
       <p id="node-vars-paused" class="vars-paused" role="status" hidden>{{t "nodes.v4.vars_refresh_paused"}}</p>
       <p id="node-vars-truncated" class="field-hint" hidden></p>
+      <div id="node-vars-layers" class="c2-note"></div>
       <div id="node-vars-table"></div>
       <p id="node-vars-missing" class="c2-note" role="status" hidden></p>
       <div class="c2-actions">
@@ -169,8 +172,8 @@
   const A = Anotify, $ = id => document.getElementById(id), t = (key, vars, fallback) => A.t('nodes.v4.' + key, vars, fallback);
   const x = (key, vars, fallback) => A.t('res.node.' + key, vars, fallback);
   const name = new URLSearchParams(location.search).get('id') || '', path = '/v1/nodes/' + encodeURIComponent(name);
-  // IA（#436）：节点是**节点维度**。旧的 `?namespace=` 参数被忽略（书签继续可用），
-  // 页面不再请求任何带 ns 上下文的读面。
+  // 节点资源本身没有命名空间维度；变量总览、已部署能力与最近任务跟随当前
+  // 命名空间（URL ?namespace= 与侧栏范围同一口径），各卡片标题写明该命名空间。
   let n, nodeId = '', config;
   A.mountLayout({ active: 'nodes', title: t('config') });
   $('node-back').href = A.listBackHref('nodes.html', 'nodes.html');
@@ -220,11 +223,16 @@
     markDirty: varsMarkDirty,
     setState: varsSetState,
   };
-  function renderVarsTable() { window.AnotifyVarsView.render(varsView); }
+  function renderVarsTable() {
+    window.AnotifyVarsView.render(varsView);
+    const counts = VT.layerCounts(varsRows);
+    $('node-vars-layers').textContent = varsRows.length ? t('vars_layers_line', { local: String(counts.local), node: String(counts.node), namespace: String(counts.namespace) }) : '';
+  }
   async function refreshVars(force = false) {
     if (!force && varsDraft()) return varsPaused(true);
     varsPaused(false);
     const seq = ++varsSeq, ns = varsNs();
+    $('node-vars-title').textContent = ns ? t('vars_ns', { ns }) : t('vars_table_title');
     const query = ns ? '?namespace=' + encodeURIComponent(ns) : '';
     try {
       const [resource, capDoc] = await Promise.all([
@@ -281,11 +289,12 @@
   /* ---------- #374：开发者信息折叠 ---------- */
   const dev = (key, vars, fallback) => A.t('dev.' + key, vars, fallback);
   let devFacts = [], devConfig = [], devSlots = [], devDeploy = [];
-  function devFields(id, rows) {
+  function devFields(id, rows, hint) {
     const box = make('details', 'devf'); if (id) box.id = id;
     const sum = make('summary');
     sum.append(make('span', null, dev('summary')));
     const body = make('div', 'devf-body'), dl = make('dl', 'devf-kv');
+    if (hint) body.append(make('p', 'c2-note', hint));
     for (const [key, value] of rows) {
       const cell = make('div', 'devf-pair');
       cell.dataset.key = key;
@@ -303,7 +312,7 @@
   }
   function renderDev() {
     const host = $('node-dev-host'); if (!host) return;
-    host.replaceChildren(devFields('node-dev', devFacts.concat(devDeploy, devSlots, devConfig)));
+    host.replaceChildren(devFields('node-dev', devFacts.concat(devDeploy, devSlots, devConfig), devConfig.length ? dev('revisions_hint') : ''));
   }
   function showRevisions(value) {
     devConfig = [['resourceVersion', value.metadata.resourceVersion], ['configRevision', value.configRevision], ['appliedRevision', value.appliedRevision]];
@@ -427,8 +436,9 @@
     node.drainedAt ? t('drained_at', { time: A.timeAgo(node.drainedAt) }) : '',
   ].filter(Boolean).join(' · ');
   function statusBadge() {
-    const badge = make('span', 'badge ' + A.nodeConnectTone(n), A.nodeConnectLabel(n));
+    const badge = make('span', 'badge ' + A.nodeConfigTone(n), A.nodeConfigLabel(n));
     badge.dataset.connectState = n.connectState || 'unknown';
+    badge.dataset.configState = A.nodeConfigState(n);
     return badge;
   }
   function chip(label, value, title) {
@@ -492,17 +502,13 @@
     advice.hidden = up.status !== 'stuck';
     if (up.status === 'stuck') advice.replaceChildren(make('span', 'nd-drift-ico', '!'), make('span', null, t('upgrade_stuck_hint')));
   }
-  /* #614：「应用状态」不再由「两个版本字符串相等」冒充，只报连接态真正知道的事；版本号在开发者信息里。 */
+  /* #1300：应用态与列表/命名空间共用 A.nodeConfigState 的五态；版本号只进开发者信息。 */
   function renderApplyState() {
-    const host = $('node-applied'), state = n.connectState || 'unknown';
-    let text = x('apply_unknown');
-    if (state === 'never') text = x('apply_never');
-    else if (state === 'offline') text = n.pending === true ? x('apply_offline_pending') : x('apply_offline');
-    else if (state === 'applying') text = x('apply_applying');
-    else if (state === 'draining') text = x('apply_draining');
-    else if (state === 'online') text = x('apply_online');
+    const host = $('node-applied'), state = A.nodeConfigState(n);
+    const text = state === 'offline' && n.pending === true ? x('apply_offline_pending') : A.nodeConfigLabel(n);
     const line = make('span', null, text);
     line.dataset.applyState = state;
+    line.dataset.configState = state;
     host.replaceChildren(line);
     if (n.overrideStale === true) host.append(make('div', 'vars-paused', x('override_stale')));
   }
@@ -529,7 +535,7 @@
     renderActions();
     const facts = $('node-facts'); facts.replaceChildren();
     facts.append(statusBadge());
-    if (A.nodeDrainActive(n)) {
+    if (n.draining === true) {
       const draining = make('span', 'badge badge-warn', xc('draining'));
       draining.dataset.draining = 'true';
       facts.append(draining);
@@ -558,6 +564,14 @@
     facts.append(chip(x('platform'), (n.status.os || n.status.arch) ? (n.status.os || '—') + '/' + (n.status.arch || '—') : '', 'os/arch'));
     facts.append(chip(x('ns_label'), (n.spec?.namespaces || []).map(v => v === '*' ? x('ns_all') : v).join(', '), t('authorized_title')));
     facts.append(chip(x('version_label'), n.agentVersion, xc('version_hint')));
+    const upgradeState = A.nodeUpgradeState(n), upgradeTarget = n.targetVersion || '';
+    if (upgradeState) {
+      const badge = make('span', 'badge ' + (upgradeState === 'latest' ? 'badge-success' : 'badge-warn'),
+        upgradeState === 'latest' ? t('upgrade_latest') : t('upgrade_available', { version: upgradeTarget }));
+      badge.dataset.upgradeState = upgradeState;
+      if (upgradeTarget) badge.dataset.targetVersion = upgradeTarget;
+      facts.append(badge);
+    }
     if (n.supervisor === 'none') {
       const sup = make('span', 'badge badge-warn', t('upgrade_supervisor_none'));
       sup.dataset.supervisor = 'none';
@@ -593,7 +607,7 @@
     renderDev();
   }
   /* 节点不存在 / 链接不完整：走共享的「找不到」组件（#576）。
-     节点是 cluster 级资源，没有命名空间维度，所以传 namespace:'' 不显示 #ns 行。 */
+     节点是全局资源，没有命名空间维度，所以传 namespace:'' 不显示 #ns 行。 */
   function nodeNotFound() {
     return A.notFoundState({
       kind: A.t('common.notfound.kind.node', '节点'),
@@ -613,7 +627,7 @@
     });
   }
   async function loadFacts() {
-    // 节点是 cluster 级资源：路径上没有 namespace，读的也不是「某 ns 的有效值」。
+    // 节点资源本身没有命名空间维度：路径上没有 namespace，读的也不是「某 ns 的有效值」。
     const resource = await A.api(path);
     if (resource.kind !== 'Node') throw new Error('Invalid Node resource');
     nodeId = resource.metadata?.uid;
@@ -621,8 +635,8 @@
     n = A.model.node(resource); renderFacts(); renderConfigSummary();
   }
   /* 这台节点的「已部署能力」与「最近任务」：**节点事实**，不是节点配置。
-     IA（#436）：本页不再读 URL 的 ?namespace=（旧链接里的参数被忽略），这两块跟着
-     侧栏作用域走 —— 和 console 其它列表同一个口径；命名空间配置在 namespace.html。
+     两块按当前命名空间（URL ?namespace= 与侧栏范围同一口径）读取，标题写明该
+     命名空间；命名空间配置在 namespace.html。
      #437（main 已合入的语义，必须原样保留）：部署投影**不是** `*List` 信封
      （resource.yaml · DeploymentList 是裸 `{deployments:[…]}`，没有 apiVersion/kind/items），
      用严格列表 A.apiList 会把整块渲染成 malformed_list；读数走 A.api + A.deploymentsOf，
@@ -694,8 +708,7 @@
       host.replaceChildren(make('p', 'c2-note is-error', reasonText(e)));
     }
   }
-  /* #626：「不可撤销」只留给删除与轮换；「已是最新」要问过一次中枢才知道。 */
-  let latestTarget = '', upgrading = '', actionBusy = false, actionTimers = [], upgradeTimer = 0;
+  let upgrading = '', actionBusy = false, actionTimers = [], upgradeTimer = 0;
   let upgradeRefreshTimer = 0, upgradeRefreshes = 0;
   const UPGRADE_WAIT_MS = 120000, UPGRADE_REFRESH_MS = 5000, UPGRADE_REFRESH_MAX = 24;
   const occupantCount = () => (n.instances || []).filter(inst => inst.occupancy === 'occupied').length;
@@ -724,7 +737,7 @@
       }, 3100));
     }
   }
-  /* #626：「升级中…」必须有出口 —— 节点不回来/升级失败时，这个事实条不能挂到会话结束。 */
+  /* #626：更新节点程序期间必须有出口 —— 节点不回来/更新失败时，这个事实条不能挂到会话结束。 */
   function armUpgradeWait() {
     clearTimeout(upgradeTimer); clearTimeout(upgradeRefreshTimer);
     upgradeRefreshes = 0;
@@ -759,13 +772,16 @@
     drain.disabled = actionBusy;
     resume.disabled = actionBusy;
     if (upgrading && n.agentVersion === upgrading) { upgrading = ''; clearTimeout(upgradeTimer); clearTimeout(upgradeRefreshTimer); }
-    const latest = !!latestTarget && latestTarget === n.agentVersion;
+    const state = A.nodeUpgradeState(n), target = n.targetVersion || '';
+    const latest = state === 'latest';
     upgrade.textContent = latest ? t('upgrade_latest') : t('upgrade');
     upgrade.disabled = actionBusy || !online || latest;
-    upgrade.title = latest ? t('latest_hint', { version: latestTarget })
+    upgrade.title = latest ? t('latest_hint', { version: target })
       : !online ? t('upgrade_offline_hint', { name: n.name })
-        : n.supervisor === 'none' ? t('upgrade_supervisor_none_hint') : '';
+        : n.supervisor === 'none' ? t('upgrade_supervisor_none_hint')
+          : state === 'available' ? t('upgrade_available', { version: target }) : '';
     upgrade.dataset.supervisor = n.supervisor || 'unknown';
+    upgrade.dataset.upgradeState = state;
   }
   function setBusy(busy) { actionBusy = busy; renderActions(); }
   async function reconcileNode(receipt) {
@@ -820,7 +836,7 @@
       const value = await write(path + '/upgrade', {}, 'POST');
       if (value?.status !== 'sent' && value?.status !== 'up_to_date') throw new Error('Invalid NodeUpgradeResult');
       const target = String(value.targetVersion || '');
-      latestTarget = target; upgrading = value.status === 'sent' ? target : '';
+      upgrading = value.status === 'sent' ? target : '';
       await loadFacts();
       actionState(value.status === 'up_to_date'
         ? t('upgrade_up_to_date', { version: target || unk() })
@@ -873,8 +889,6 @@
     $('node-load-state').textContent = t('loading'); $('node-load-state').setAttribute('aria-busy', 'true');
     try {
       await A.ready();
-      /* #626：页头刷新 = 重新问一次中枢。上一次的「已是最新」不能跨刷新把升级按钮永久禁用。 */
-      latestTarget = '';
       await loadFacts(); await loadRelated(); $('node-body').hidden = false; $('node-load-state').replaceChildren();
       await refreshVars(force);
       /* 刷新不覆盖正在编辑的草稿：loadYAML 只在 yamlDirty 为假时才回填输入框。 */

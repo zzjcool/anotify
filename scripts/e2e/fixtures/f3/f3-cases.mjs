@@ -32,7 +32,7 @@ const add=(id,run,options={})=>definitions.push({id,run,options});
  *   · no_local_archive —— **跑过**的任务档案不在（被 GC / 在别的机器上）时 GET …/logs 是 410；
  *   · slug_taken —— playbook 的 slug 已被占用（POST 409）；
  *   · resource_version_conflict —— CAS 旧 rv（409，PATCH/PUT/DELETE 都会出现）；
- *   · values_missing —— render 缺 values（400）；
+ *   · values_missing —— dry-run 缺 values（400）；
  *   · version_content_immutable —— install 的版本内容不可变（400）；
  *   · immutable_field —— PATCH 改不可变字段（400）。 */
 const LOGS_410=[{status:410,path:'/v1/namespaces/',pathSuffix:'/logs',note:'no_local_archive：跑过的任务档案不在（保留期 GC / 别的机器）时 GET …/logs 是 410，页面按“档案不可用”显示'}];
@@ -115,7 +115,7 @@ add('playbook-matrix',d=>playbook(d,'matrix'),{expectHttpStatus:[
   {status:400,path:'/v1/namespaces/default/playbooks/project-chain/install',exact:true,note:'playbook_conflict：复用行的 next/targets 与库里不一致 → 400，原子 0 写'},
 ]});
 // upload-edit：slug_taken（POST 409）+ 并发 PUT 的 CAS 409；matrix-12：install 版本内容不可变（400）；
-// errors：render 缺 values（400）。都是用例故意触发的拒绝路径，声明范围到具体请求为止。
+// errors：dry-run 缺 values（400）。都是用例故意触发的拒绝路径，声明范围到具体请求为止。
 const PB_409_SLUG={status:409,path:'/v1/namespaces/default/playbooks',exact:true,note:'slug_taken：故意用已存在的 slug 创建验证前端冲突提示'};
 const PB_409_CAS={status:409,path:'/v1/namespaces/default/playbooks/project-chain',exact:true,note:'resource_version_conflict：并发写之后的旧 rv 保存/删除必须 409'};
 add('playbook-upload-edit',d=>playbook(d,'upload-edit'),{expectHttpStatus:[PB_409_SLUG,PB_409_CAS]});
@@ -124,7 +124,7 @@ add('playbook-delete',d=>playbook(d,'delete'),{expectHttpStatus:[PB_409_CAS,
   {status:404,path:'/v1/namespaces/default/playbooks/project-chain',exact:true,note:'删除清单后父资源 GET 必须 404'},
   {status:404,path:'/v1/namespaces/default/playbooks/project-chain/installs',exact:true,note:'删除父清单后 installs 组 GET 必须 404'},
 ]});
-add('playbook-errors',d=>playbook(d,'errors'),{expectHttpStatus:[{status:400,path:'/v1/namespaces/default/playbooks/project-chain/render',exact:true,note:'values_missing：render 缺 values 必须 400，页面显示原因'}]});
+add('playbook-errors',d=>playbook(d,'errors'),{expectHttpStatus:[{status:400,path:'/v1/namespaces/default/playbooks/project-chain/install',exact:true,note:'values_missing：dry-run 缺 values 必须 400，页面显示原因'}]});
 // playbook-missing（#380）：访问不存在的 playbook id。GET 这个资源**必须** 404，
 // 前端失败路径要露出它就是靠这个真实拒绝，且要能重试（重试会再发一次同样的 404）。
 add('playbook-missing',d=>playbook(d,'missing'),{expectHttpStatus:[{status:404,path:'/v1/namespaces/default/playbooks/f3-no-such-package',exact:true,note:'not_found：不存在的 playbook id，前端必须把徽章收敛成失败态并移除残留空容器'}]});
@@ -364,7 +364,7 @@ for(const lang of LANGS)add('pages-21-'+lang,async d=>{
       continue;
     }
     await d.page.locator(pageAnchors[file]).first().waitFor();
-    if(file==='namespace')await d.page.locator('#namespace-vars:not([disabled])').waitFor({state:'attached'});
+    if(file==='namespace')await d.page.locator('#namespace-yaml-editor:not([disabled])').waitFor({state:'attached'});
     assert.equal(await d.page.evaluate(()=>document.documentElement.lang),lang);
     const title=(await d.page.title()).trim();assert.ok(title.length>0);
     const text=await d.page.locator('body').innerText();assert.ok(!/\b(?:pb\.v4|nodes\.v4|sources\.v4|caps\.[a-z_]|namespace\.v4)/.test(text),'No bare translation keys');
