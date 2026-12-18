@@ -6533,19 +6533,19 @@ test("#1304 trace 观察行：本地化人话、链接受影响/兜底/续跑任
     [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
       .map(([k, v]) => [k, v.value]),
   );
-  const obs = (name, eventType, payload) => ({
+  const obs = (name, eventType, payload, status) => ({
     apiVersion: "anotify/v1",
     kind: "Event",
     metadata: { name, namespace: "default", uid: "evt_obs_" + name, resourceVersion: "1", creationTimestamp: "2026-11-24T22:45:00Z" },
     spec: {
-      reason: "",
+      reason: status && status.pruned ? "Pruned" : "",
       involvedObject: { kind: "Source", name: "route" },
       traceUID: "trace_mock_t1",
       eventType,
       deliveryId: null,
       payload,
     },
-    status: { dispatched: 7, pruned: null, prunedCount: 0 },
+    status: status || { dispatched: 7, pruned: null, prunedCount: 0 },
   });
   const failedPayload = {
     taskId: "tsk_mock_4", capability: "run-tests", phase: "failed",
@@ -6556,16 +6556,50 @@ test("#1304 trace 观察行：本地化人话、链接受影响/兜底/续跑任
     taskId: "tsk_mock_4", rerunTaskId: "tsk_mock_5", resumeRoot: "tsk_mock_4",
     capability: "run-tests", failureReason: "timeout", round: 2, maxRounds: 3,
   };
+  const resumedPlainPayload = {
+    taskId: "tsk_mock_4", rerunTaskId: "tsk_mock_5", resumeRoot: "tsk_mock_4",
+    capability: "run-tests", failureReason: "timeout",
+  };
   const missingPayload = {
     capability: "ghost", version: 1, reason: "downstream_missing",
     message: "下游 ghost 解析不到", taskId: "tsk_mock_3", parentTaskId: "tsk_mock_1",
   };
+  const noDecisionPayload = { taskId: "tsk_mock_1", capability: "fixer" };
+  const routerFailedPayload = {
+    taskId: "tsk_mock_4", capability: "run-tests", phase: "failed",
+    failureReason: "script_failed", error: "router boom",
+    fallbackTasks: [], resumeTasks: [], autoResumed: false,
+  };
+  const routerFailedJoinPayload = {
+    capability: "fixer", joinGroup: "tsk_mock_2", failureReason: "params_too_large",
+    error: "params too large",
+  };
+  const droppedPayload = {
+    taskId: "tsk_mock_2", capability: "deploy", outcome: "drop", params: {},
+  };
+  const notDeclaredPayload = {
+    taskId: "tsk_mock_1", capability: "fixer", outcome: "ghost", declared: ["notify"],
+  };
   const outcomePayload = { taskId: "tsk_mock_1", capability: "fixer", outcome: "notify", error: "dispatch broke" };
+  const outcomePlainPayload = { taskId: "tsk_mock_1", capability: "fixer", error: "dispatch broke" };
+  const targetPayload = {
+    to: "ghost@1", capability: "ghost", reason: "target_not_declared",
+    detail: "ghost 不在 next 里", taskId: "tsk_mock_2", parentTaskId: "tsk_mock_2",
+  };
+  const prunedStatus = { dispatched: 7, pruned: { reason: "router_failed", detail: "stale" }, prunedCount: 1 };
   const extraEvents = [
     obs("task_failed", "task_failed", failedPayload),
     obs("auto_resumed", "auto_resumed", resumedPayload),
+    obs("auto_resumed_plain", "auto_resumed", resumedPlainPayload),
     obs("downstream_missing", "downstream_missing", missingPayload),
+    obs("no_decision", "no_decision", noDecisionPayload),
+    obs("router_failed", "router_failed", routerFailedPayload, prunedStatus),
+    obs("router_failed_join", "router_failed", routerFailedJoinPayload, prunedStatus),
+    obs("outcome_dropped", "outcome_dropped", droppedPayload),
+    obs("outcome_not_declared", "outcome_not_declared", notDeclaredPayload, prunedStatus),
     obs("outcome_error", "outcome_error", outcomePayload),
+    obs("outcome_error_plain", "outcome_error", outcomePlainPayload),
+    obs("target_not_declared", "target_not_declared", targetPayload),
   ];
   const run = await b2Page("trace", "?namespace=default&traceUID=trace_mock_t1", ({ sandbox }) => {
     sandbox.AnotifyI18n = zh;
@@ -6643,6 +6677,38 @@ test("#1304 trace 观察行：本地化人话、链接受影响/兜底/续跑任
   assert.deepEqual(taskLinks(outcomeRow).map(n => n.getAttribute("data-task-link")), ["tsk_mock_1"]);
   assert.deepEqual(rawPayload(outcomeRow).payload, outcomePayload);
 
+  const observationCases = [
+    ["auto_resumed_plain", "auto_resumed", "trace.observation.sentence.auto_resumed_plain", resumedPlainPayload, ["tsk_mock_4", "tsk_mock_5"]],
+    ["no_decision", "no_decision", "trace.observation.sentence.no_decision", noDecisionPayload, ["tsk_mock_1"]],
+    ["router_failed", "router_failed", "trace.observation.sentence.router_failed", routerFailedPayload, ["tsk_mock_4"]],
+    ["router_failed_join", "router_failed", "trace.observation.sentence.router_failed_no_task", routerFailedJoinPayload, []],
+    ["outcome_dropped", "outcome_dropped", "trace.observation.sentence.outcome_dropped", droppedPayload, ["tsk_mock_2"]],
+    ["outcome_not_declared", "outcome_not_declared", "trace.observation.sentence.outcome_not_declared", notDeclaredPayload, ["tsk_mock_1"]],
+    ["outcome_error_plain", "outcome_error", "trace.observation.sentence.outcome_error_plain", outcomePlainPayload, ["tsk_mock_1"]],
+    ["target_not_declared", "target_not_declared", "trace.observation.sentence.target_not_declared", targetPayload, ["tsk_mock_2"]],
+  ];
+  for (const [name, code, sentenceKey, payload, linkedTasks] of observationCases) {
+    const row = rowOf("evt_obs_" + name);
+    assert.ok(row, "missing observation row " + name);
+    assert.equal(row.getAttribute("data-observation"), code);
+    const label = b2Find(row, n => String(n.className || "").split(/\s+/).includes("tr-cap"))[0];
+    assert.equal(label.textContent, zh["trace.observation.label." + code]);
+    const sentence = b2Find(row, n => String(n.className || "").split(/\s+/).includes("tr-obs-sentence"))[0];
+    containsSegments(b2Text(sentence), sentenceKey);
+    assert.equal(b2Text(sentence).includes(code), false, name + " 观察句不露裸 eventType");
+    assert.deepEqual(taskLinks(row).map(n => n.getAttribute("data-task-link")), linkedTasks);
+    assert.deepEqual(rawPayload(row).payload, payload);
+    assert.equal(rawPayload(row).eventType, code);
+  }
+  for (const name of ["evt_obs_router_failed", "evt_obs_router_failed_join", "evt_obs_outcome_not_declared"]) {
+    const row = rowOf(name);
+    assert.deepEqual(rawPayload(row).pruned, prunedStatus.pruned);
+    assert.equal(b2Find(row, n => String(n.className || "").split(/\s+/).includes("tr-prune")).length, 0,
+      name + " 观察行不再渲染剪枝行");
+  }
+  const pruneControl = rowOf("evt_mock_uid_evt_mock_3");
+  assert.equal(b2Find(pruneControl, n => String(n.className || "").split(/\s+/).includes("tr-prune")).length, 1,
+    "非观察行仍渲染剪枝行");
   const plainRow = rowOf("evt_mock_uid_evt_mock_1");
   assert.equal(plainRow.getAttribute("data-observation"), null);
   const plainCap = b2Find(plainRow, n => String(n.className || "").split(/\s+/).includes("tr-cap"))[0];

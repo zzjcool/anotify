@@ -169,15 +169,6 @@
   .tr-cap-link:hover {
     color: var(--accent-strong);
   }
-  .tr-task .tr-head > .tr-cap-link {
-    order: -3;
-  }
-  .tr-task .tr-head > .tr-ver {
-    order: -2;
-  }
-  .tr-task .tr-head > .tr-id {
-    order: -1;
-  }
   .tr-actions {
     display: flex;
     flex-wrap: wrap;
@@ -394,10 +385,10 @@
       const row = el("div", { class: "tr-task", "data-task": task.name, "data-parent": task.parentTaskId || "" });
       const attemptIndex = task.attemptIndex == null ? 1 : task.attemptIndex;
       row.append(el("div", { class: "tr-head" },
-        el("a", { class: "tr-id", href: taskLink(task.name), text: task.name }),
         el("a", { class: "tr-cap tr-cap-link", href: capabilityLink(task.capability.name),
           "data-capability-link": task.capability.name, text: task.capability.name }),
         el("span", { class: "tr-ver", text: "@" + task.capability.version }),
+        el("a", { class: "tr-id", href: taskLink(task.name), text: task.name }),
         el("span", { class: "badge " + (PHASE_BADGE[task.phase] || "badge-neutral"), "data-phase": task.phase,
           text: A.codeLabel("phase", task.phase) || "—" }),
         attemptIndex > 1

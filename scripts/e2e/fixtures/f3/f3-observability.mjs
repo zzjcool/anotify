@@ -294,7 +294,7 @@ export async function observability(d, mode) {
       assert.match(await page.locator('#trace-tasks [data-task="tsk_mock_4"]').innerText(), /3\/3/);
       await shot('nonempty-graph-pruned');
       await archiveCalls();
-      await page.locator('#trace-tasks [data-task="tsk_mock_5"] a').click();
+      await page.locator('#trace-tasks [data-task="tsk_mock_5"] a.tr-id').click();
       await page.waitForURL('**/task.html?namespace=default&id=tsk_mock_5');
       await page.locator('#task-phase').waitFor();
       const taskFactsDict = await page.evaluate(() => Object.assign({}, window.AnotifyI18n || {}));
@@ -342,7 +342,7 @@ export async function observability(d, mode) {
       new RegExp(firstTask.status.attempt + '/' + firstTask.status.maxAttempts));
     await shot('nonempty-graph-pruned');
     await archiveCalls();
-    await page.locator('#trace-tasks [data-task="' + firstTask.metadata.name + '"] a').click();
+    await page.locator('#trace-tasks [data-task="' + firstTask.metadata.name + '"] a.tr-id').click();
     await page.waitForURL('**/task.html?namespace=default&id=' + firstTask.metadata.name);
     await page.locator('#task-phase').waitFor();
     assert.equal(await page.locator('#task-phase').getAttribute('data-phase'), firstTask.status.phase);
