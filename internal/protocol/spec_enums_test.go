@@ -30,6 +30,7 @@ const (
 	scopeConditionType       reasonScope = "CapabilityCondition.type"
 	scopeConditionStatus     reasonScope = "CapabilityCondition.status"
 	scopeConditionReason     reasonScope = "CapabilityCondition.reason"
+	scopeDeployExcluded      reasonScope = "CapabilityDeployExcluded.reason"
 	scopeUpgradePhase        reasonScope = "UpgradeStatusFrame.phase"
 	scopeUpgradeTimeline     reasonScope = "NodeUpgradeStatus.phase"
 	scopeArtifactUploadError reasonScope = "ArtifactUploadErrorBody.error"
@@ -69,6 +70,7 @@ func specEnumUnits(t *testing.T) []specEnum {
 		{scope: scopeConditionType, file: "resource.yaml", schema: "CapabilityCondition", field: "type", codes: ConditionTypes()},
 		{scope: scopeConditionStatus, file: "resource.yaml", schema: "CapabilityCondition", field: "status", codes: ConditionStatuses()},
 		{scope: scopeConditionReason, file: "resource.yaml", schema: "CapabilityCondition", field: "reason", codes: ConditionReasonsAll()},
+		{scope: scopeDeployExcluded, file: "resource.yaml", schema: "CapabilityDeployExcluded", field: "reason", codes: constValuesByPrefix(t, "enums.go", "DeployExcluded")},
 		{scope: scopeUpgradePhase, file: "agent.yaml", schema: "UpgradeStatusFrame", field: "phase", codes: UpgradeStatusPhases()},
 		{scope: scopeArtifactUploadError, file: "agent.yaml", schema: "ArtifactUploadErrorBody", field: "error", codes: ArtifactUploadErrorCodes()},
 		{scope: scopeArtifactUploadError, file: "resource.yaml", schema: "NodeUploadError", field: "error", codes: ArtifactUploadErrorCodes()},
