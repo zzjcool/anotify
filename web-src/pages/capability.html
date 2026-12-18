@@ -557,6 +557,7 @@
   <div id="cap-detail" class="page" data-cap="" data-version="">
     <div class="page-head">
       <div class="cap-wrap">
+        <nav id="cap-crumb" class="page-crumb" aria-label="{{t "common.crumb_label"}}"></nav>
         <a id="cap-back" class="btn btn-ghost" href="capabilities.html">{{t "caps.detail.back"}}</a>
         <h2 id="cap-name" class="page-title cap-wrap">{{t "caps.detail.page_title"}}</h2>
         <!-- 状态徽标（#432）：内容由 render() 按 status.enabled 填，服务端事实一变就跟着变。 -->
@@ -996,6 +997,11 @@
         const ns = resNs();
         if (ns) qs.set("namespace", ns);
         qs.set("traceUID", uid == null ? "" : String(uid));
+        const own = originName();
+        if (own) {
+          qs.set("from", "capability");
+          qs.set("name", own);
+        }
         return "trace.html?" + qs.toString();
       }
       function taskHref(id) {
@@ -1003,6 +1009,11 @@
         const ns = resNs();
         if (ns) qs.set("namespace", ns);
         qs.set("id", id == null ? "" : String(id));
+        const own = originName();
+        if (own) {
+          qs.set("from", "capability");
+          qs.set("name", own);
+        }
         return "task.html?" + qs.toString();
       }
       function capRefBase(ref) {
@@ -1052,6 +1063,20 @@
         const fallback = "capabilities.html" + (qs.toString() ? "?" + qs.toString() : "");
         // 记忆/来源 URL 可能不带 namespace（列表页 URL 里本来就没有它）：补上资源自己的 ns
         return A.listBackHref("capabilities.html", { fallback, namespace: ns });
+      }
+      function originName() {
+        const own = META && typeof META.name === "string" ? META.name.trim() : "";
+        if (own) return own;
+        return (new URLSearchParams(location.search).get("name") || "").trim();
+      }
+      function paintCrumb(label) {
+        const host = $("cap-crumb");
+        if (!host) return;
+        A.crumbBar(host, {
+          href: listHref(),
+          back: t("common.nav.capabilities", "能力"),
+          current: label || originName(),
+        });
       }
 
       function stateLabel(state) {
@@ -3790,6 +3815,7 @@
         try {
           await initScope();
           $("cap-back").href = listHref();
+          paintCrumb(name);
           if (!name) {
             // 缺 name："链接不完整"空态（含返回列表），不请求、不编 id。
             hideVarsWarn();

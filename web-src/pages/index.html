@@ -1266,7 +1266,7 @@
     (function redirectLegacyMsg() {
       const legacyMsg = qs.get("msg");
       if (!legacyMsg) return;
-      location.replace("task.html?id=" + encodeURIComponent(legacyMsg));
+      location.replace("task.html?id=" + encodeURIComponent(legacyMsg) + "&from=index");
     })();
     // 占位；load() 里用 /v1/auth/me 覆盖，避免硬编码名字与侧栏不一致（#21）
     let username = qs.get("u") || "";
@@ -1662,7 +1662,7 @@
      * metadata.namespace），不是当前范围 —— 全部模式下读当前范围会拼出 `*`。 */
     function traceLink(ns, uid) {
       return "trace.html?namespace=" + encodeURIComponent(ns) +
-        "&traceUID=" + encodeURIComponent(uid);
+        "&traceUID=" + encodeURIComponent(uid) + "&from=index";
     }
 
     async function loadEvents() {
@@ -1828,7 +1828,7 @@
           onNodeClick(task) {
             // 任务也在那条 trace 的 ns 里（全部模式下不能读「当前范围」）。
             location.href = "task.html?namespace=" + encodeURIComponent(flowNs) +
-              "&id=" + encodeURIComponent(task.name);
+              "&id=" + encodeURIComponent(task.name) + "&from=index";
           },
         });
       } catch (error) {
