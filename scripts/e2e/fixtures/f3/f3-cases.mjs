@@ -364,7 +364,7 @@ for(const lang of LANGS)add('pages-21-'+lang,async d=>{
       continue;
     }
     await d.page.locator(pageAnchors[file]).first().waitFor();
-    if(file==='namespace')await d.page.locator('#namespace-vars:not([disabled])').waitFor({state:'attached'});
+    if(file==='namespace')await d.page.locator('#namespace-yaml-editor:not([disabled])').waitFor({state:'attached'});
     assert.equal(await d.page.evaluate(()=>document.documentElement.lang),lang);
     const title=(await d.page.title()).trim();assert.ok(title.length>0);
     const text=await d.page.locator('body').innerText();assert.ok(!/\b(?:pb\.v4|nodes\.v4|sources\.v4|caps\.[a-z_]|namespace\.v4)/.test(text),'No bare translation keys');

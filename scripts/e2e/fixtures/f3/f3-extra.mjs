@@ -64,11 +64,14 @@ export async function aba(d) {
   const acceptReloadIfOpen = async () => {
     if (await page.locator('#anotify-dialog:not(.hidden)').count()) await acceptOpenDialog(page);
   };
-  await page.fill('#namespace-vars','{"OLD_SAVE":"old-submission"}');await page.click('#namespace-save');
+  const editor=page.locator('#namespace-yaml-editor');
+  const docWith=vars=>page.evaluate(vars=>{const res=window.AnotifyYamlDoc.edit('Namespace',document.getElementById('namespace-yaml-editor').value,{spec:{vars}});if(res.problems.length)throw new Error('namespace YAML draft must parse');return res.text;},vars);
+  await editor.fill(await docWith({OLD_SAVE:'old-submission'}));await page.click('#namespace-save');
   await page.waitForFunction(()=>!!window.__f3Release);
-  await page.selectOption('#config-namespace','prod');await acceptReloadIfOpen();await page.waitForFunction(()=>document.getElementById('namespace-vars').value.includes('prod-visible'));
-  await page.selectOption('#config-namespace','default');await acceptReloadIfOpen();await page.waitForFunction(()=>document.getElementById('namespace-vars').value.includes('OLD_SAVE'));
-  await page.fill('#namespace-vars','{"NEW_DRAFT":"must-survive-old-response"}');
+  await page.selectOption('#config-namespace','prod');await acceptReloadIfOpen();await page.waitForFunction(()=>document.getElementById('namespace-vars').value.includes('prod-visible'));await page.waitForFunction(()=>!document.getElementById('namespace-yaml-editor').disabled);
+  await page.selectOption('#config-namespace','default');await acceptReloadIfOpen();await page.waitForFunction(()=>document.getElementById('namespace-vars').value.includes('OLD_SAVE'));await page.waitForFunction(()=>{const e=document.getElementById('namespace-yaml-editor');return e&&!e.disabled&&e.value.includes('OLD_SAVE');});
+  const newDraft=await docWith({NEW_DRAFT:'must-survive-old-response'});
+  await editor.fill(newDraft);
   /* 采样窗内已到达的 fetch 次数**不是判据**（#482）：切回 default 的加载链排在 config 之后
      （/v1/nodes、…/yaml 还没发出），第 N 次是否已在采样点之前发出由调度决定 —— 负载下必然
      随机漂移，而它守的东西（旧响应不覆盖草稿）一次都没坏。判据改为下面这些确定性事实：
@@ -76,13 +79,13 @@ export async function aba(d) {
   // #476：切回 default 的 loadAll 在 textarea 之后还会把 vars 表再取一轮（节点有效值 + 能力
   // 需求）。那是一次**与延迟响应无关**的收尾请求，先等网络落定再拍快照。
   await page.waitForLoadState("networkidle");
-  const snapshot=()=>page.evaluate(()=>({draft:document.getElementById("namespace-vars").value,rv:document.getElementById("namespace-revisions").textContent,state:document.getElementById("namespace-state").textContent,disabled:document.getElementById("namespace-save").disabled}));
+  const snapshot=()=>page.evaluate(()=>({draft:document.getElementById("namespace-yaml-editor").value,rv:document.getElementById("namespace-revisions").textContent,state:document.getElementById("namespace-state").textContent,disabled:document.getElementById("namespace-save").disabled}));
   const before=await snapshot();await page.evaluate(()=>window.__f3Release());
   // Event-loop barrier after the submitted fetch continuation; no fake callback/controller.
   await page.evaluate(()=>new Promise(resolve=>setTimeout(resolve,50)));
   const after=await snapshot(),liveDefault=await req('/v1/namespaces/default/config');
   assert.deepEqual(after,before);
-  assert.equal(after.draft,'{"NEW_DRAFT":"must-survive-old-response"}','旧响应不得覆盖用户草稿');
+  assert.equal(after.draft,newDraft,'旧响应不得覆盖用户草稿');
   assert.equal(after.rv,'resourceVersion='+liveDefault.metadata.resourceVersion+' · namespaceVarsRevision='+liveDefault.namespaceVarsRevision,'显示的仍是 default 的最新 rv');
   assert.equal(after.disabled,false,'旧响应归来后保存按钮仍可用');
   assert.deepEqual(await req('/v1/namespaces/prod/config'),original);
