@@ -360,22 +360,24 @@
     } catch (e) { $('register-panel').hidden = false; message('reg-error', A.errorLine(e), true); }
     finally { REG_BUSY = false; }
   }
-  /* #614：状态只有一个徽章，文案与色调统一由 A.nodeConnectTone/Label（model 层的 connectState）给。 */
+  /* #614/#1300：状态只有一个徽章，文案与色调统一由 A.nodeConfigTone/Label（共享五态）给。 */
   const unk = () => x('unknown');
   const xc = (key, vars, fallback) => A.t('res.common.' + key, vars, fallback);
   function statusBadge(n) {
-    const badge = make('span', 'badge ' + A.nodeConnectTone(n), A.nodeConnectLabel(n));
+    const badge = make('span', 'badge ' + A.nodeConfigTone(n), A.nodeConfigLabel(n));
     badge.dataset.connectState = n.connectState || 'unknown';
+    badge.dataset.configState = A.nodeConfigState(n);
     return badge;
   }
   function drainBadge(n) {
-    if (!A.nodeDrainActive(n)) return null;
+    if (!n || n.draining !== true) return null;
     const badge = make('span', 'badge badge-warn', xc('draining'));
     badge.dataset.draining = 'true';
     return badge;
   }
   function pendingBadge(n) {
-    if (n.pending !== true || n.connectState === 'applying') return null;
+    const state = A.nodeConfigState(n);
+    if (n.pending !== true || state === 'applying' || state === 'pending') return null;
     const badge = make('span', 'badge badge-warn', xc('pending_apply'));
     badge.dataset.drift = 'config-vs-applied';
     return badge;
@@ -443,7 +445,7 @@
     onBusy: (flag) => { const btn = $('nodes-load-more'); if (btn) btn.disabled = flag; },
   });
   /* #614：在线优先排序（示例/离线节点不该占第一屏）；同组保持服务端顺序（sort 是稳定的）。 */
-  const stateRank = n => (n.connectState === 'online' || n.connectState === 'applying' || n.connectState === 'draining') ? 0 : n.connectState === 'offline' ? 1 : 2;
+  const stateRank = n => { const s = A.nodeConfigState(n); return s === 'applied' || s === 'applying' || s === 'pending' ? 0 : s === 'offline' ? 1 : 2; };
   function visibleNodes() {
     const q = NODES_QUERY.trim().toLowerCase();
     const models = nodes.items.map(resource => A.model.node(resource));
