@@ -2072,22 +2072,23 @@ sources:
     override: "Payload override (JSON object, optional)"
     omitted: "Blank omits payload. Cron/manual use configured payload with shallow overrides. Webhook defaults to {}; sample is hints only."
     suggestions: "Payload suggestions (click to copy reference)"
-    suggest_dry: "From this preview payload"
+    suggest_dry: "From this dry-run input"
     suggest_event: "From the latest real event"
     suggest_sample: 'Taken from the sample payload (hints only)'
     suggest_schema: 'Taken from the contract''s fields'
     suggest_payload: 'Taken from the static payload'
-    preview: "Preview results (zero persistent writes)"
-    receipt: "Acceptance receipt"
+    preview: "Dry run result (no writes)"
+    receipt: "Acceptance receipt (event written)"
     accepted: "Event accepted; this does not mean tasks succeeded."
     duplicate: 'Duplicate dedup key: the original event and trace come back, nothing is re-dispatched, and task success is not guaranteed.'
     dedup: 'The dedup key is kept for 30 days by default: the same key from the same source only means accepted, not that the downstream work succeeded. Changed content or a rerun needs a new key. After the window the same key is accepted again; replaying is not supported.'
     no_target: "No targets is legal: keep event/trace with no_target prune and no tasks."
     event_id: "Event ID"
     fire: "Run now"
-    saved_dry: "Saved source preview"
+    fire_submit: "Run now (write event and dispatch)"
+    saved_dry: "Dry run (no writes)"
     more: "More actions"
-    saved_dry_hint: "Preview only — no event written; “Run now” writes an event and dispatches"
+    saved_dry_hint: "“Dry run” only resolves targets and params — it writes no event and dispatches no tasks; “Run now” writes an event and dispatches tasks."
     yaml: "Raw YAML"
     yaml_hint: 'Read-only: rebuilt from the stored definition; credentials are write-only; includes the sanitized config'
     yaml_loading: "Generating YAML…"
@@ -2126,7 +2127,8 @@ sources:
     poll_secret_set: 'Write-only: leaving it empty keeps the stored value, an empty box never overwrites it'
     poll_cred_pair: 'Fill in both the credential name and the header, or leave both empty'
     poll_env_whole: 'Use the whole item as the payload'
-    draft_dry: "Draft preview (no save needed)"
+    draft_dry: "Dry run draft (no writes)"
+    draft_label: "Draft (unsaved)"
     sender: "Sender"
     sender_hint: "How the external system sends and how this side reads it"
     sender_github: "GitHub webhook"

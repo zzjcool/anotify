@@ -15,7 +15,7 @@ common:
   truncated: 先頭 {n} 件のみ表示しています（実際の件数はもっと多い）
   aux_failed: '取得できませんでした（{reason}）'
   save_failed_fields: '保存できませんでした：{n} か所の修正が必要です'
-  preview_failed_fields: '試行に失敗しました：{n} か所の修正が必要です'
+  preview_failed_fields: '試運転に失敗しました：{n} か所の修正が必要です'
   save_failed_raw: 'JSON 原文'
   save_failed_copy: 'コピー'
   unknown: '不明'
@@ -2072,22 +2072,23 @@ sources:
     override: "今回のペイロード上書き（JSON、任意）"
     omitted: "空なら payload を省略します。cron/manual は設定値に浅い上書きを適用し、webhook の既定値は {}、sample はヒントのみです。"
     suggestions: "ペイロード候補（クリックで参照をコピー）"
-    suggest_dry: "今回のプレビュー入力から"
+    suggest_dry: "今回の試運転入力から"
     suggest_event: "最新の実イベントから"
     suggest_sample: '例のペイロードから（ヒントのみ）'
     suggest_schema: '契約に書かれたフィールドから'
     suggest_payload: '静的ペイロードから'
-    preview: "プレビュー結果（永続書き込みなし）"
-    receipt: "受付結果"
+    preview: "試運転の結果（書き込みなし）"
+    receipt: "受付結果（イベント書き込み済み）"
     accepted: "イベントを受け付けました。タスク成功を意味しません。"
     duplicate: '重複排除キーの重複：元のイベントとトレースを返し、再配信せず、タスク成功も保証しません。'
     dedup: '重複排除キーは既定で 30 日間保持します：同じソースの同じキーは「受信済み」を意味するだけで、下流の実行成功を保証しません。内容を変えた場合や再実行には新しいキーを使ってください。期間を過ぎれば同じキーも再受信できますが、再生はできません。'
     no_target: "対象なしも有効：イベント/trace を保持し no_target で枝刈り、タスクはなし。"
     event_id: "イベント ID"
     fire: "今すぐ実行"
-    saved_dry: "保存済みソースをプレビュー"
+    fire_submit: "今すぐ実行（イベントを書き込んで配信）"
+    saved_dry: "試運転（書き込みなし）"
     more: "その他の操作"
-    saved_dry_hint: "プレビューのみ（イベントを作成しません）。「今すぐ実行」はイベントを作成して配送します"
+    saved_dry_hint: "「試運転」は対象とパラメータを解決するだけで、イベントの書き込みもタスクの配信もしません。「今すぐ実行」はイベントを書き込んでタスクを配信します。"
     yaml: "元の YAML"
     yaml_hint: '読み取り専用：保存された定義から再構築。認証情報は書き込み専用。マスク済み config を含みます'
     yaml_loading: "YAML を生成中…"
@@ -2126,7 +2127,8 @@ sources:
     poll_secret_set: '書き込み専用です。空欄なら保存済みの値が維持され、空欄で上書きされることはありません'
     poll_cred_pair: '認証情報の名前とヘッダーは両方入力するか、両方空欄にしてください'
     poll_env_whole: '項目全体をペイロードにする'
-    draft_dry: "下書きをプレビュー（保存不要）"
+    draft_dry: "下書きを試運転（書き込みなし）"
+    draft_label: "下書き（未保存）"
     sender: "送信元"
     sender_hint: "外部システムの送り方と、こちらの読み取り方"
     sender_github: "GitHub webhook"

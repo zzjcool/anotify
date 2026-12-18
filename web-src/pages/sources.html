@@ -117,6 +117,9 @@
 <p class="field-hint">
 {{t "sources.v4.omitted"}}
 </p>
+<p class="field-hint">
+{{t "sources.v4.saved_dry_hint"}}
+</p>
 <div id="fire-result" class="source-wrap" aria-live="polite">
 </div>
 </div>
@@ -125,7 +128,7 @@
 {{t "sources.v4.saved_dry"}}
 </button>
 <button id="fire-submit" class="btn">
-{{t "sources.v4.fire"}}
+{{t "sources.v4.fire_submit"}}
 </button>
 </div>
 </div>
@@ -543,8 +546,8 @@ function render(){
     titleWrap.append(a,badges);
     const acts=el("div","src-acts");
     /* #376：5 个平铺按钮 → 1 主（编辑）+ 1 次（立即运行）+ ⋯。
-       「已保存源试运行」与「立即运行」不再并列：后者是行内次动作，
-       前者进菜单并带一句差异说明（只预演解析，不写事件）。 */
+       「试运行（不写入）」与「立即运行」不再并列：后者是行内次动作，
+       前者进菜单并带一句差异说明（只解析目标，不写事件、不派发）。 */
     const editBtn=el("button","btn btn-sm",t("edit"));
     editBtn.type="button";
     editBtn.dataset.act="edit";

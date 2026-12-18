@@ -2078,17 +2078,18 @@ sources:
     suggest_sample: '取自示例载荷（仅提示）'
     suggest_schema: '取自载荷契约里的字段'
     suggest_payload: '取自静态载荷'
-    preview: "试运行结果（零持久写入）"
-    receipt: "接收回执"
+    preview: "试运行结果（不写入）"
+    receipt: "接收回执（已写入事件）"
     accepted: "事件已接收，不代表任务执行成功。"
     duplicate: '去重键重复：返回原来的事件与链路，不重新派发，也不保证任务成功。'
     dedup: '去重键默认保留 30 天：同一来源的同一个键只表示「已接收」，不保证下游执行成功；改了内容或要重新执行，请换一个新键。窗口过后同一个键可以再次接收；不支持重放。'
     no_target: "无目标合法：事件/trace 保留，no_target 剪枝，不派发任务。"
     event_id: "事件 ID"
     fire: "立即运行"
-    saved_dry: "已保存源试运行"
+    fire_submit: "立即运行（写事件并派发）"
+    saved_dry: "试运行（不写入）"
     more: "更多动作"
-    saved_dry_hint: "只预演目标解析，不写事件；立即运行会写事件并派发"
+    saved_dry_hint: "「试运行」只解析目标与参数，不写事件、不派发任务；「立即运行」会写事件并派发任务。"
     yaml: "原始 YAML"
     yaml_hint: '只读：由存储的定义重建；凭据只写不读；含脱敏后的 config'
     yaml_loading: "正在生成 YAML…"
@@ -2127,7 +2128,8 @@ sources:
     poll_secret_set: '凭据值只写不读：留空表示不改动，已设置的不会被空框覆盖'
     poll_cred_pair: '凭据名称与请求头要么都填、要么都留空'
     poll_env_whole: '整个条目作为载荷'
-    draft_dry: "草稿试运行（无需保存）"
+    draft_dry: "试运行草稿（不写入）"
+    draft_label: "草稿（未保存）"
     sender: "发送方"
     sender_hint: "决定外部系统怎么发、本系统怎么读"
     sender_github: "GitHub webhook"
