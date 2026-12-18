@@ -2914,6 +2914,139 @@ test("#1058 trace 页的返回目标按来源解析：events 带回行锚点，s
 	assert.equal(plain.get('trace-back').href, 'events.html?namespace=default', '深链（没有来源）仍回事件流并保留当前范围');
 });
 
+test('#1305 详情页最小面包屑：crumbBar 结构、task/trace 按 from 分发、列表 › 名称', async () => {
+	const { A } = loadAnotify();
+	const host = fakeNode('nav');
+	A.crumbBar(host, { href: 'capability.html?namespace=default&name=run-tests', back: '能力', current: 'run-tests' });
+	assert.equal(host.getAttribute('aria-label'), '面包屑', '默认 aria-label 来自 common.crumb_label');
+	const link = host.children.find(n => n.tagName === 'A');
+	assert.equal(link.getAttribute('href'), 'capability.html?namespace=default&name=run-tests');
+	assert.equal(link.textContent, '能力');
+	assert.equal(host.children.find(n => n.getAttribute('aria-hidden') === 'true').textContent, '›');
+	const here = host.children.at(-1);
+	assert.equal(here.className, 'page-crumb-current');
+	assert.equal(here.textContent, 'run-tests');
+	assert.equal(A.crumbBar(null, { href: 'x' }), null, '没宿主时返回 null');
+
+	const taskCrumbs = [
+		['?namespace=default&id=tsk_mock_5&from=capability&name=run-tests', 'capability.html?namespace=default&name=run-tests', '能力'],
+		['?namespace=default&id=tsk_mock_5&from=node&name=anode-1', 'node.html?namespace=default&id=anode-1', '节点'],
+		['?namespace=default&id=tsk_mock_5&from=source&name=deploy-hook', 'source-detail.html?namespace=default&name=deploy-hook', '源'],
+		['?namespace=default&id=tsk_mock_5&from=trace&name=trace_mock_t1', 'trace.html?namespace=default&traceUID=trace_mock_t1', '链路'],
+		['?namespace=default&id=tsk_mock_5&from=events', 'events.html?namespace=default', '事件流'],
+		['?namespace=default&id=tsk_mock_5&from=orphans', 'orphans.html?namespace=default', '阻塞任务'],
+		['?namespace=default&id=tsk_mock_5&from=index', 'index.html?namespace=default', '总览'],
+	];
+	for (const [search, href, crumb] of taskCrumbs) {
+		const page = await b2Page('task', search);
+		const panel = page.get('msg-crumb');
+		const a = b2Find(panel, n => n.tagName === 'A')[0];
+		assert.equal(a.getAttribute('href'), href, search + ' 的返回目标');
+		assert.equal(a.textContent, crumb, search + ' 的面包屑首段');
+		const cur = b2Find(panel, n => String(n.className || '').split(/\s+/).includes('page-crumb-current'))[0];
+		assert.equal(cur.textContent, 'tsk_mock_5', search + ' 的面包屑当前项是任务 id');
+	}
+
+	const taskTraceMissing = await b2Page('task', '?namespace=default&id=tsk_missing&from=trace&name=trace_mock_t1');
+	const missingBack = b2Find(taskTraceMissing.get('msg-error'), n => n.getAttribute && n.getAttribute('data-notfound-action') === 'back')[0];
+	assert.equal(missingBack.getAttribute('href'), 'trace.html?namespace=default&traceUID=trace_mock_t1');
+	assert.equal(missingBack.textContent, '返回链路', '错误态返回按钮与面包屑同源');
+
+	const traceCrumbs = [
+		['from=capability&name=run-tests', 'capability.html?namespace=default&name=run-tests', '能力', '返回能力详情'],
+		['from=node&name=anode-1', 'node.html?namespace=default&id=anode-1', '节点', '返回节点详情'],
+		['from=source&name=deploy-hook', 'source-detail.html?namespace=default&name=deploy-hook', '源', '返回源详情'],
+		['from=trace&name=trace_mock_t9', 'trace.html?namespace=default&traceUID=trace_mock_t9', '链路', '返回上一条链路'],
+		['from=index', 'index.html?namespace=default', '总览', '返回总览'],
+	];
+	for (const [q, href, crumb, label] of traceCrumbs) {
+		const page = await b2Page('trace', '?namespace=default&traceUID=trace_mock_t1&' + q);
+		assert.equal(page.get('trace-back').href, href, q + ' 的返回目标');
+		assert.equal(page.get('trace-back').textContent, label, q + ' 的返回按钮文案');
+		const panel = page.get('trace-crumb');
+		const a = b2Find(panel, n => n.tagName === 'A')[0];
+		assert.equal(a.getAttribute('href'), href, q + ' 的面包屑链接');
+		assert.equal(a.textContent, crumb, q + ' 的面包屑首段');
+		const cur = b2Find(panel, n => String(n.className || '').split(/\s+/).includes('page-crumb-current'))[0];
+		assert.equal(cur.textContent, 'trace_mock_t1', q + ' 的面包屑当前项是 traceUID');
+	}
+
+	const capPage = await b2Page('capability', '?namespace=default&name=run-tests');
+	const capLink = b2Find(capPage.get('cap-crumb'), n => n.tagName === 'A')[0];
+	assert.equal(capLink.getAttribute('href'), 'capabilities.html?namespace=default');
+	assert.equal(capLink.textContent, '能力');
+	assert.equal(b2Find(capPage.get('cap-crumb'), n => String(n.className || '').split(/\s+/).includes('page-crumb-current'))[0].textContent, 'run-tests');
+
+	const nodePage = await b2Page('node', '?id=anode-1&namespace=default');
+	const nodeCrumbLink = b2Find(nodePage.get('node-crumb'), n => n.tagName === 'A')[0];
+	assert.equal(nodeCrumbLink.getAttribute('href'), 'nodes.html');
+	assert.equal(nodeCrumbLink.textContent, '节点');
+	assert.equal(b2Find(nodePage.get('node-crumb'), n => String(n.className || '').split(/\s+/).includes('page-crumb-current'))[0].textContent, 'anode-1');
+});
+
+test('#1305 全站链接生成处透传 from：trace→task/相关链路、capability→task/trace、node→task、index→trace/task', async () => {
+	const trace = await b2Page('trace', '?namespace=default&traceUID=trace_mock_t1');
+	const traceTaskHrefs = b2Find(trace.get('trace-tasks'), n => n.tagName === 'A').map(a => String(a.getAttribute('href')));
+	assert.ok(traceTaskHrefs.length >= 7, 'trace 任务行链接必须存在');
+	assert.ok(
+		traceTaskHrefs.every(h => /^task\.html\?namespace=default&id=tsk_mock_\d+&from=trace&name=trace_mock_t1$/.test(h)),
+		'trace→task 每个链接都带 from=trace&name=<traceUID>: ' + traceTaskHrefs.join(', '),
+	);
+
+	const related = await b2Page('trace', '?namespace=default&traceUID=trace_mock_t1', ({ Mock }) => {
+		const row = Mock.state.tasks.find(t => t.name === 'tsk_mock_6');
+		row.traceUID = 'trace_mock_t9';
+		row.rerunOf = 'tsk_mock_5';
+	});
+	const relLinks = b2Find(related.get('trace-related'), n => n.tagName === 'A').map(a => String(a.getAttribute('href')));
+	assert.deepEqual(relLinks, ['trace.html?namespace=default&traceUID=trace_mock_t9&from=trace&name=trace_mock_t1'], '相关链路链接带 from=trace');
+
+	const cap = await b2Page('capability', '?namespace=default&name=run-tests');
+	const observed = b2Find(cap.get('cap-body'), n => n.getAttribute && n.getAttribute('data-sec') === 'observed')[0];
+	const observedHrefs = b2Find(observed, n => n.tagName === 'A').map(a => String(a.getAttribute('href')));
+	assert.ok(observedHrefs.length > 0, '能力最近任务链接非空');
+	assert.ok(
+		observedHrefs.every(h => /^task\.html\?namespace=default&id=tsk_mock_\d+&from=capability&name=run-tests$/.test(h)),
+		'capability→task 带 from=capability&name: ' + observedHrefs.join(', '),
+	);
+
+	const capTrace = await b2Page('capability', '?namespace=default&name=analyze-pr');
+	const testBtn = b2Find(capTrace.get('cap-actions'), n => n.dataset && n.dataset.act === 'test')[0];
+	assert.ok(testBtn, '动作条有真跑一次入口');
+	await testBtn.fire('click');
+	await capTrace.settle();
+	const cb = b2Find(capTrace.get('test-nodes'), n => n.tagName === 'INPUT' && n.getAttribute('value') === 'anode-1')[0];
+	assert.ok(cb, '诊断节点来自部署候选');
+	cb.checked = true;
+	await cb.fire('change');
+	capTrace.get('test-version').value = '2';
+	await capTrace.get('test-submit').fire('click');
+	await capTrace.settle();
+	await capTrace.settle();
+	const receiptHrefs = b2Find(capTrace.get('test-result'), n => n.tagName === 'A').map(a => String(a.getAttribute('href')));
+	assert.ok(
+		receiptHrefs.some(h => /^trace\.html\?namespace=default&traceUID=evt_mock_\d+&from=capability&name=analyze-pr$/.test(h)),
+		'capability→trace 回执链接带 from=capability&name: ' + receiptHrefs.join(', '),
+	);
+
+	const node = await b2Page('node', '?id=anode-1&namespace=default');
+	const nodeTaskHrefs = b2Find(node.get('node-tasks'), n => n.tagName === 'A').map(a => String(a.href || a.getAttribute('href')));
+	assert.ok(nodeTaskHrefs.length >= 2, '节点最近任务行非空');
+	assert.ok(
+		nodeTaskHrefs.every(h => /^task\.html\?namespace=default&id=tsk_mock_\d+&from=node&name=anode-1$/.test(h)),
+		'node→task 带 from=node&name: ' + nodeTaskHrefs.join(', '),
+	);
+
+	const index = await b2Page('index', '?namespace=default');
+	assert.equal(index.get('flow-open').href, 'trace.html?namespace=default&traceUID=trace_mock_t1&from=index', '首页链路入口带 from=index');
+	const feedHrefs = b2Find(index.get('index-events'), n => n.tagName === 'A').map(a => String(a.href || a.getAttribute('href')));
+	assert.ok(feedHrefs.length > 0, '首页事件行链接非空');
+	assert.ok(
+		feedHrefs.every(h => /^trace\.html\?namespace=default&traceUID=[\w-]+&from=index$/.test(h)),
+		'首页事件行链路带 from=index: ' + feedHrefs.join(', '),
+	);
+});
+
 test("#969：页面不自带剪贴板 / toast 副本（剪贴板只有 A.copyText，提示只有 A.toast）", () => {
 	const dir = path.join(ROOT, "web-src/pages");
 	const pages = readdirSync(dir).filter((n) => n.endsWith(".html"));
@@ -6244,7 +6377,7 @@ test('#1282 task/trace: protocol labels and codes render in human language with 
   assert.equal(b2Text(row).includes('nextAttemptAt:'), false);
   const rowParent = fieldNode(row, 'parentTaskId')[0];
   assert.ok(rowParent && b2Text(rowParent).includes(dict['task.v4.parent_task_label']));
-  assert.equal(b2Find(rowParent, n => n.tagName === 'A')[0].getAttribute('href'), 'task.html?namespace=default&id=tsk_mock_2');
+  assert.equal(b2Find(rowParent, n => n.tagName === 'A')[0].getAttribute('href'), 'task.html?namespace=default&id=tsk_mock_2&from=trace&name=trace_mock_t1');
   const rowNext = fieldNode(row, 'nextAttemptAt')[0];
   assert.ok(rowNext && b2Find(rowNext, n => n.tagName === 'TIME').length === 1);
   assert.equal(b2Text(rowNext).includes('T'), false);
@@ -6651,7 +6784,7 @@ test("TRACE-STARTUP barrier: first render waits for the deferred graph library i
   assertBaseGraph(spec, 'the real graphs.js taskChain spec is mounted');
   assert.equal(b2Text(run.get('trace-error')), '', 'no error after the dependency arrived');
   spec.onNodeClick({ id: spec.nodes.map(n => n.id).find(id => id !== '__trigger__') });
-  assert.match(String(run.sandbox.location.href), /^task\.html\?namespace=default&id=tsk_mock_\d+$/, 'canonical task node link still navigates');
+  assert.match(String(run.sandbox.location.href), /^task\.html\?namespace=default&id=tsk_mock_\d+&from=trace&name=trace_mock_t1$/, 'canonical task node link still navigates');
 });
 
 test("TRACE-STARTUP failure: missing graph library is a visible real error with no fake rows, and the original retry recovers once the script is available", async () => {
@@ -11641,18 +11774,18 @@ test("R1 graph clicks: baseGraph 页面的节点 id 是能力名，点击落到�
   assert.equal(typeof traceSpec.onNodeClick, 'function');
   assertBaseGraph(traceSpec, 'trace page');
   const taskIds = b2Find(trace.get('trace-tasks'), n => n.tagName === 'A')
-    .map(a => String(a.getAttribute('href')).split('id=')[1]);
+    .map(a => String(a.getAttribute('href')).split('id=')[1].split('&')[0]);
   assert.ok(taskIds.length >= 7, 'trace 页仍列出全部逻辑任务');
   const capId = traceSpec.nodes.map(n => String(n.id)).find(id => id !== '__trigger__');
   traceSpec.onNodeClick({ id: capId });
   const href = String(trace.sandbox.location.href);
-  assert.match(href, /^task\.html\?namespace=default&id=tsk_mock_\d+$/, '底图节点点击必须落到规范化任务：' + href);
-  assert.ok(taskIds.includes(href.split('id=')[1]), '点到的任务必须真实存在于这条 trace：' + href);
+  assert.match(href, /^task\.html\?namespace=default&id=tsk_mock_\d+&from=trace&name=trace_mock_t1$/, '底图节点点击必须落到规范化任务：' + href);
+  assert.ok(taskIds.includes(href.split('id=')[1].split('&')[0]), '点到的任务必须真实存在于这条 trace：' + href);
 
   const index = await b2Page('index', '?namespace=default');
   const indexIds = assertBaseGraph(index.get('flow-host')._mountSpec, 'index flow');
   index.get('flow-host')._mountSpec.onNodeClick({ id: indexIds.find(id => id !== '__trigger__') });
-  assert.match(String(index.sandbox.location.href), /^task\.html\?namespace=default&id=tsk_mock_/, '首页底图节点同样落到任务详情');
+  assert.match(String(index.sandbox.location.href), /^task\.html\?namespace=default&id=tsk_mock_\d+&from=index$/, '首页底图节点同样落到任务详情');
 
   // 有底图：节点 id 是能力名；回调必须交出规范化 Task（name），不是不存在的 id
   const { sandbox, req } = loadMock({ graphs: true });
@@ -12379,7 +12512,7 @@ test('#1302 capability detail: observed taskId links to task page and recent tas
   const run = await b2Page('capability', '?namespace=default&name=run-tests');
   const observed = b2Find(run.get('cap-body'), n => n.getAttribute && n.getAttribute('data-sec') === 'observed')[0];
   assert.ok(observed, 'observed section must render');
-  const observedLink = b2Find(observed, n => n.tagName === 'A' && n.getAttribute('href') === 'task.html?namespace=default&id=tsk_mock_5')[0];
+  const observedLink = b2Find(observed, n => n.tagName === 'A' && n.getAttribute('href') === 'task.html?namespace=default&id=tsk_mock_5&from=capability&name=run-tests')[0];
   assert.ok(observedLink, 'observed taskId must link to task detail with namespace');
   const taskCall = run.calls.find(c => /\/v1\/namespaces\/default\/tasks\?/.test(String(c.url)));
   assert.ok(taskCall, 'recent tasks must load from /tasks');
@@ -12391,7 +12524,7 @@ test('#1302 capability detail: observed taskId links to task page and recent tas
   assert.match(b2Text(recent), /最近任务（最多 10 条）/);
   assert.deepEqual(
     b2Find(recent, n => n.tagName === 'A').map(a => a.getAttribute('href')).sort(),
-    ['task.html?namespace=default&id=tsk_mock_4', 'task.html?namespace=default&id=tsk_mock_5'],
+    ['task.html?namespace=default&id=tsk_mock_4&from=capability&name=run-tests', 'task.html?namespace=default&id=tsk_mock_5&from=capability&name=run-tests'],
   );
   const failedRow = b2Find(recent, n => n.getAttribute && n.getAttribute('data-task') === 'tsk_mock_4')[0];
   assert.ok(failedRow, 'failed task row must appear in recent tasks');
@@ -12420,7 +12553,7 @@ test('#1302 capability detail: recent tasks failure clears on retry', async () =
   await run.settle();
   assert.equal(attempts, 2);
   assert.match(b2Text(recent), /最近任务（最多 10 条）/);
-  assert.ok(b2Find(recent, n => n.tagName === 'A').some(a => a.getAttribute('href') === 'task.html?namespace=default&id=tsk_mock_1'));
+  assert.ok(b2Find(recent, n => n.tagName === 'A').some(a => a.getAttribute('href') === 'task.html?namespace=default&id=tsk_mock_1&from=capability&name=fixer'));
   assert.equal(b2Text(recent).includes('最近任务加载失败'), false);
 });
 

@@ -170,6 +170,7 @@
   <div class="page">
     <div class="page-head">
       <div>
+        <nav id="msg-crumb" class="page-crumb" aria-label="{{t "common.crumb_label"}}"></nav>
         <h2 id="msg-title" class="page-title font-display">{{t "task.task_title"}}</h2>
         <p id="msg-sub" class="mono field-hint b2-wrap"></p>
       </div>
@@ -236,15 +237,40 @@
     const name = query.get("id") || "";
     const LOGS_DEFAULT_TAIL_LINES = "200";
     const EMISSIONS_PAGE_SIZE = "20";
-    const fromOrphans = query.get("from") === "orphans";
-    const backToList = () => {
+    const origin = (query.get("from") || "").trim();
+    const originName = (query.get("name") || "").trim();
+    const pageWith = (page, key) => {
       const ns = readScope().namespace || "";
-      const page = fromOrphans ? "orphans.html" : "events.html";
-      const fallback = page + (ns ? "?namespace=" + encodeURIComponent(ns) : "");
-      return A.listBackHref(page, { fallback, namespace: ns });
+      const parts = [];
+      if (ns) parts.push("namespace=" + encodeURIComponent(ns));
+      if (key && originName) parts.push(key + "=" + encodeURIComponent(originName));
+      return page + (parts.length ? "?" + parts.join("&") : "");
     };
-    const backLabel = () =>
-      fromOrphans ? t("task.back_orphans", "返回阻塞任务") : t("task.back_events", "返回事件流");
+    const backTarget = () => {
+      const ns = readScope().namespace || "";
+      const list = page => {
+        const fallback = page + (ns ? "?namespace=" + encodeURIComponent(ns) : "");
+        return A.listBackHref(page, { fallback, namespace: ns });
+      };
+      switch (origin) {
+        case "orphans":
+          return { href: list("orphans.html"), label: t("task.back_orphans", "返回阻塞任务"), crumb: t("common.nav.orphans", "阻塞任务") };
+        case "capability":
+          return { href: originName ? pageWith("capability.html", "name") : list("capabilities.html"), label: t("task.back_capability", "返回能力详情"), crumb: t("common.nav.capabilities", "能力") };
+        case "node":
+          return { href: originName ? pageWith("node.html", "id") : list("nodes.html"), label: t("task.back_node", "返回节点详情"), crumb: t("common.nav.nodes", "节点") };
+        case "source":
+          return { href: originName ? pageWith("source-detail.html", "name") : list("sources.html"), label: t("task.back_source", "返回源详情"), crumb: t("common.nav.sources", "源") };
+        case "trace":
+          return { href: originName ? pageWith("trace.html", "traceUID") : list("events.html"), label: t("task.back_trace", "返回链路"), crumb: t("trace.title", "链路") };
+        case "index":
+          return { href: pageWith("index.html"), label: t("task.back_overview", "返回总览"), crumb: t("common.nav.overview", "总览") };
+        default:
+          return { href: list("events.html"), label: t("task.back_events", "返回事件流"), crumb: t("common.nav.events", "事件流") };
+      }
+    };
+    const backToList = () => backTarget().href;
+    const backLabel = () => backTarget().label;
     adoptUrlNamespace();
     A.mountLayout({ active: "events", title: t("task.task_title") });
     const node = id => document.getElementById(id);
@@ -1417,6 +1443,8 @@
       if (event.target === event.currentTarget) closeRerun();
     });
     A.mountPullRefresh(load);
+    const crumb = backTarget();
+    A.crumbBar(node("msg-crumb"), { href: crumb.href, back: crumb.crumb, current: name });
     load();
   })();
 </script>
