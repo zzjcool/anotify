@@ -6536,7 +6536,7 @@ test("F2b2 index failed KPI: zero is not a link, real count keeps the events ent
   assert.equal(emptyCard.getAttribute('aria-disabled'), 'true', '#601：不可点要有可读的语义');
   assert.equal(b2Text(empty.get('kpi-failed-sub')).trim(), '没有失败任务', '#601：副行写结论，不是口径说明');
   const busy = await b2Page('index', '?namespace=default');
-  assert.equal(busy.get('kpi-failed-link').getAttribute('href'), 'orphans.html?view=failed', '#1280：失败 KPI 落到阻塞任务页的失败任务视图');
+  assert.equal(busy.get('kpi-failed-link').getAttribute('href'), 'orphans.html?view=failed&namespace=default', '#1280：失败 KPI 落到阻塞任务页的失败任务视图并保留单 ns 范围');
   assert.equal(busy.get('kpi-failed-link').getAttribute('aria-disabled'), null);
   assert.notEqual(b2Text(busy.get('kpi-failed-sub')).trim(), '没有失败任务');
 });
@@ -7319,14 +7319,16 @@ test('#1063 events: ?namespace=* 跨 ns 读；单 ns 行为不变', async () => 
 });
 
 test('#1063 index: 全部命名空间模式下「全部事件 →」带 ?namespace=*，失败 KPI 落 orphans', async () => {
-  const all = await b2Page('index', '?namespace=*');
+  const all = await b2Page('index', '?namespace=*', ({ Mock }) => { Mock.state.events = []; });
   assert.equal(all.get('events-open').getAttribute('href'), 'events.html?namespace=*', '全部模式跳事件页必须带上全部范围');
+  assert.equal(all.get('flow-open').getAttribute('href'), 'events.html?namespace=*', '全部模式链路卡入口也必须带上全部范围');
   assert.equal(all.get('kpi-failed-link').getAttribute('href'), 'orphans.html?view=failed&namespace=*', '#1280：全部模式的失败 KPI 必须带上失败视图与全部范围');
-  const single = await b2Page('index', '?namespace=default');
-  assert.equal(single.get('events-open').getAttribute('href'), null, '单 ns 模式不改写事件页链接（沿用静态 href）');
-  assert.equal(single.get('kpi-failed-link').getAttribute('href'), 'orphans.html?view=failed', '#1280：单 ns 模式的失败 KPI 落到失败任务视图（范围由 localStorage 跟随）');
+  const single = await b2Page('index', '?namespace=default', ({ Mock }) => { Mock.state.events = []; });
+  assert.equal(single.get('events-open').getAttribute('href'), 'events.html?namespace=default', '单 ns 模式跳事件页也必须带上单 ns 范围');
+  assert.equal(single.get('flow-open').getAttribute('href'), 'events.html?namespace=default', '单 ns 模式链路卡入口也必须带上单 ns 范围');
+  assert.equal(single.get('kpi-failed-link').getAttribute('href'), 'orphans.html?view=failed&namespace=default', '#1280：单 ns 模式的失败 KPI 落到失败任务视图并带显式范围');
   const source = readFileSync(path.join(ROOT, 'web-src/pages/index.html'), 'utf8');
-  assert.match(source, /id="events-open"[^>]*href="events\.html"/, '静态链接仍指向事件页（JS 只在全部模式加范围）');
+  assert.match(source, /id="events-open"[^>]*href="events\.html"/, '静态链接仍指向事件页（JS 按当前范围改写 href）');
   assert.match(source, /id="kpi-failed-link"\s*\n\s*href="orphans\.html\?view=failed"/, '静态 KPI 落点也是失败任务视图');
   assert.equal(/status=failed/.test(source), false, '首页不得再留一个自称不生效的 status 深链');
 });
@@ -7403,7 +7405,7 @@ test('#1063 通知铃：落点是阻塞任务页，不是全量事件流', async
     const bell = await settleBell(h);
     assert.equal(bell.dataset.failed, '2');
     bell.click();
-    assert.equal(String(h.run.sandbox.location.href), 'orphans.html?view=failed', '铃铛落点必须是失败任务视图');
+    assert.equal(String(h.run.sandbox.location.href), 'orphans.html?view=failed&namespace=default', '铃铛落点必须是失败任务视图并保留当前单 ns 范围');
   } finally { for (const id of h.timers) clearInterval(id); }
 });
 
@@ -7491,7 +7493,7 @@ test('#1220 通道不再长回来：页面没有 .page-sub，首页标题是常�
   }
 });
 
-test('#1085 orphans: ?namespace=* 原样进请求，布局画成全部命名空间；单 ns / 裸 URL 行为不变', async () => {
+test('#1085 orphans: ?namespace=* 原样进请求，布局画成全部命名空间；单 ns 常驻能力、裸 URL 默认全部', async () => {
   const layouts = [];
   const orphanPage = (search, options) => b2Page('orphans', search, run => {
     run.A.mountLayout = opts => layouts.push(opts);
@@ -7514,15 +7516,73 @@ test('#1085 orphans: ?namespace=* 原样进请求，布局画成全部命名空�
   const single = await orphanPage('?namespace=default', storedProd);
   const singleCall = single.calls.filter(c => String(c.url).includes('/v1/orphans')).at(-1);
   assert.match(singleCall.url, /namespace=default/);
-  assert.equal(layouts[1].scopeAll, false, '单 ns 模式的选择器 DOM 与今天逐字不变');
-  assert.equal(layouts[1].scopeAllActive, false);
+  assert.equal(layouts[1].scopeAll, true, '单 ns 模式也常驻「全部命名空间」能力');
+  assert.equal(layouts[1].scopeAllActive, false, '单 ns 模式当前态不是全部');
   const singleRows = b2Find(single.get('orp-list'), n => String(n.className || '').includes('orp-id'));
   assert.ok(singleRows.length, '单 ns 模式必须照旧列出孤儿任务');
   assert.ok(singleRows.every(n => n.tagName === 'A' && /namespace=default/.test(String(n.href || n.getAttribute('href')))), '单 ns 的行必须链到本 ns 的任务详情');
   const bare = await orphanPage('', storedProd);
   const bareCall = bare.calls.filter(c => String(c.url).includes('/v1/orphans')).at(-1);
-  assert.match(bareCall.url, /namespace=prod/, '裸 URL 仍按持久化范围取数（既有行为不变）');
-  assert.equal(layouts[2].scopeAll, false);
+  assert.match(bareCall.url, /namespace=\*/, '裸 URL 默认全部命名空间（与总览同一默认）');
+  assert.equal(layouts[2].scopeAll, true);
+  assert.equal(layouts[2].scopeAllActive, true);
+});
+
+test('#1292 events: 裸 URL 默认全部命名空间，单 ns 仍常驻全部能力', async () => {
+  const layouts = [];
+  const eventPage = (search, options) => b2Page('events', search, run => {
+    run.A.mountLayout = opts => layouts.push(opts);
+  }, options);
+  const storedProd = { storage: { 'anotify.scope': JSON.stringify({ namespace: 'prod' }) } };
+  const bare = await eventPage('', storedProd);
+  const bareCall = bare.calls.filter(c => String(c.url).includes('/console/events')).at(-1);
+  assert.match(bareCall.url, /namespace=\*/, '裸 events URL 默认跨 ns 读（与总览同一默认）');
+  assert.equal(layouts[0].scopeAll, true);
+  assert.equal(layouts[0].scopeAllActive, true);
+  const single = await eventPage('?namespace=default', storedProd);
+  const singleCall = single.calls.filter(c => String(c.url).includes('/console/events')).at(-1);
+  assert.match(singleCall.url, /namespace=default/);
+  assert.equal(layouts[1].scopeAll, true, '单 ns 模式仍声明全部命名空间能力');
+  assert.equal(layouts[1].scopeAllActive, false, '单 ns 模式当前态不是全部');
+  const all = await eventPage('?namespace=*', storedProd);
+  assert.equal(layouts[2].scopeAll, true);
+  assert.equal(layouts[2].scopeAllActive, true);
+});
+
+test('#1292 选择器：能力与当前态拆开，单 ns 常驻「全部命名空间」且可切回；总览保持裸 URL 表示全部', async () => {
+  const h = await layoutHarness({ search: '?namespace=default', storage: { 'anotify.scope': JSON.stringify({ namespace: 'default' }) } });
+  try {
+    h.run.sandbox.location.href = 'https://anotify.test/events.html?namespace=default';
+    h.run.sandbox.location.search = '?namespace=default';
+    h.run.A.mountLayout({ active: 'events', scopeAll: true, scopeAllActive: false });
+    let all = null;
+    for (let i = 0; i < 40 && !all; i++) {
+      await new Promise(setImmediate);
+      all = b2Find(h.doc.getElementById('scope-switcher'), n => n.getAttribute && n.getAttribute('data-ns-id') === '*')[0] || null;
+    }
+    assert.ok(all, '单 ns 模式菜单必须常驻 [data-ns-id="*"]');
+    assert.equal(all.getAttribute('aria-checked'), 'false');
+    assert.equal(String(h.ids.get('scope-crumb').textContent), '#default');
+    all.click();
+    assert.equal(h.assigned.length, 1, '切到全部必须整页导航');
+    assert.match(h.assigned[0], /namespace=\*/);
+    assert.equal(JSON.parse(h.run.store.get('anotify.scope')).namespace, 'default', '切全部不写 localStorage');
+  } finally { for (const id of h.timers) clearInterval(id); }
+  const hi = await layoutHarness({ search: '?namespace=prod', storage: { 'anotify.scope': JSON.stringify({ namespace: 'prod' }) } });
+  try {
+    hi.run.sandbox.location.href = 'https://anotify.test/index.html?namespace=prod';
+    hi.run.sandbox.location.search = '?namespace=prod';
+    hi.run.A.mountLayout({ active: 'overview', scopeAll: true, scopeAllActive: false, scopeAllDropsParam: true });
+    let all = null;
+    for (let i = 0; i < 40 && !all; i++) {
+      await new Promise(setImmediate);
+      all = b2Find(hi.doc.getElementById('scope-switcher'), n => n.getAttribute && n.getAttribute('data-ns-id') === '*')[0] || null;
+    }
+    assert.ok(all, '总览单 ns 菜单也常驻全部项');
+    all.click();
+    assert.equal(hi.assigned.length, 1);
+    assert.equal(hi.assigned[0], 'https://anotify.test/index.html', '总览切全部仍落到不带 namespace 的裸 URL');
+  } finally { for (const id of hi.timers) clearInterval(id); }
 });
 
 test('#1280 orphans 失败视图：?view=failed 列真实失败任务，不再请求 /v1/orphans', async () => {
