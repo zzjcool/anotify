@@ -556,9 +556,9 @@ async function main() {
 			"",
 		);
 		H.eq(
-			"统一配置态落在 data-config-state（尚未生效）",
+			"离线且配置未追平：统一配置态仍是 offline，待应用提示另列",
 			await page.locator("#namespace-node-status").getAttribute("data-config-state"),
-			"pending",
+			"offline",
 		);
 
 		// —— 改命名空间默认值：NS_ONLY: ns-value → ns-value-v2
