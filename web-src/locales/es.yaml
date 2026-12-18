@@ -224,10 +224,15 @@ common:
 index:
   title: Resumen
   recovery_lost:
-    title: Aún no guardaste tus códigos de recuperación
-    body: El texto plano de los códigos se muestra una sola vez y este navegador no tiene registro de que los guardaras. Si ya los habías generado antes, regenerarlos invalida los anteriores de inmediato.
-    action: Regenerar ahora
-    ack: Ya los guardé
+    title: Este dispositivo aún no confirmó guardar tus códigos de recuperación
+    body: 'Los códigos de recuperación se muestran en texto plano una sola vez. Si ya los guardaste en otro dispositivo, pulsa "Ya los guardé" y no hace falta regenerarlos.'
+    body_has_codes: 'Tu cuenta aún tiene {n} códigos de recuperación sin usar. Si ya los guardaste en otro dispositivo, pulsa "Ya los guardé"; regenerarlos invalida los antiguos de inmediato.'
+    title_missing: Tu cuenta no tiene códigos de recuperación sin usar
+    body_missing: Si pierdes todos tus dispositivos, necesitarás un código de recuperación para iniciar sesión. Genera y guarda un conjunto en la página de Seguridad.
+    action_missing: Generar códigos en Seguridad
+    status: Ver estado de los códigos
+    ack: Ya los guardé (confirmar en este dispositivo)
+    regenerate: Regenerar (invalida los antiguos)
   kpi:
     total: Eventos totales
     today: Eventos de hoy
