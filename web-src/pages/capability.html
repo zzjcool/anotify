@@ -1849,7 +1849,6 @@
           const val = Object.prototype.hasOwnProperty.call(envObj, key) ? envObj[key] : null;
           const path = fieldPathOf(val);
           if (path && VALUE_REF_RE.test(path)) out.add(path);
-          else if (val == null && VALUE_REF_RE.test("vars." + key)) out.add("vars." + key);
         }
         for (const lock of Array.isArray(locks) ? locks : []) {
           const name = isObj(lock) && typeof lock.name === "string" ? lock.name : "";
@@ -2388,7 +2387,7 @@
         );
         if (nodeNames.length) {
           const nodeQs = new URLSearchParams();
-          nodeQs.set("node", nodeNames[0]);
+          nodeQs.set("id", nodeNames[0]);
           if (ns) nodeQs.set("namespace", ns);
           actions.append(
             varsWarnLink(
@@ -2422,15 +2421,15 @@
           return;
         }
         const have = new Set();
-        let loaded = false;
-        let nodeLoaded = false;
         try {
           const cfg = await api("/v1/namespaces/" + encodeURIComponent(ns) + "/config");
           if (seq !== VARS_WARN_SEQ) return;
-          loaded = true;
           const vars = isObj(cfg && cfg.vars) ? cfg.vars : {};
           for (const k of Object.keys(vars)) have.add(k);
-        } catch (e) {}
+        } catch (e) {
+          if (seq === VARS_WARN_SEQ) clearVarsWarn();
+          return;
+        }
         const names = [];
         if (META) {
           for (const n of Array.isArray(META.deployCandidates) ? META.deployCandidates : []) if (n && n.name != null) names.push(String(n.name));
@@ -2441,21 +2440,18 @@
           try {
             const node = await api("/v1/nodes/" + encodeURIComponent(nodeName) + "?namespace=" + encodeURIComponent(ns));
             if (seq !== VARS_WARN_SEQ) return;
-            nodeLoaded = true;
-            loaded = true;
             const st = isObj(node && node.status) ? node.status : {};
             const spec = isObj(node && node.spec) ? node.spec : {};
             for (const map of [st.localVars, st.nodeVars, st.namespaceVars, st.machineVars, spec.vars]) {
               if (!isObj(map)) continue;
               for (const k of Object.keys(map)) have.add(k);
             }
-          } catch (e) {}
+          } catch (e) {
+            if (seq === VARS_WARN_SEQ) clearVarsWarn();
+            return;
+          }
         }
         if (seq !== VARS_WARN_SEQ) return;
-        if (!loaded || (nodeNames.length && !nodeLoaded)) {
-          clearVarsWarn();
-          return;
-        }
         const missing = refs.filter((ref) => !have.has(ref.slice(5)));
         if (!missing.length) {
           clearVarsWarn();

@@ -6920,9 +6920,11 @@ test("#1299 capability: requires.values 自动派生 env/workDir/locks 引用，
     const cap = Mock.state.capabilities.find((c) => c.ns === "default" && c.name === "fixer");
     cap.spec.run.env = {
       ROOT: { valueFrom: { fieldRef: { fieldPath: "vars.SOURCE_ROOT" } } },
+      DIRECT_ROOT: { valueFrom: { fieldRef: { fieldPath: "vars.DIRECT_ROOT" } } },
+      EXTRA_WD: { valueFrom: { fieldRef: { fieldPath: "vars.EXTRA_WD" } } },
       LITERAL: "plain",
     };
-    cap.spec.run.workDir = "$(vars.ROOT)/$(vars.DIRECT_ROOT)";
+    cap.spec.run.workDir = "$(vars.ROOT)/$(vars.DIRECT_ROOT)/$(vars.UNDECLARED_WD)/$(vars.LITERAL)";
     cap.spec.concurrency = { maxPerNode: 1, locks: plain(locks) };
     cap.spec.requires = { commands: ["git"], values: ["vars.MANUAL_EXTRA"] };
   };
@@ -6933,12 +6935,15 @@ test("#1299 capability: requires.values 自动派生 env/workDir/locks 引用，
   await run.settle();
   assert.equal(run.get("cap-requires-values").value, "vars.MANUAL_EXTRA", "已自动派生的值不再回填到额外要求框，手填的额外要求保留");
   const derivedText = run.get("cap-derived-values").textContent;
-  for (const ref of ["vars.SOURCE_ROOT", "vars.DIRECT_ROOT", "vars.REPO_DIR"]) {
+  for (const ref of ["vars.SOURCE_ROOT", "vars.DIRECT_ROOT", "vars.EXTRA_WD", "vars.REPO_DIR"]) {
     assert.ok(derivedText.includes(ref), "派生提示必须列出 " + ref + "：" + derivedText);
   }
-  run.get("cap-workdir").value = "$(vars.ROOT)/$(vars.DIRECT_ROOT)/$(vars.EXTRA_WD)";
+  assert.equal(derivedText.includes("vars.UNDECLARED_WD"), false, "env 缺键时不得按 workDir 名字派生 vars.X：" + derivedText);
+  assert.equal(derivedText.includes("vars.LITERAL"), false, "env 字面量键不得派生 vars.X：" + derivedText);
+  run.get("cap-workdir").value = "$(vars.ROOT)/$(vars.DIRECT_ROOT)/$(vars.EXTRA_WD)/$(vars.UNDECLARED_WD)";
   await run.get("cap-modal").fire("input");
   assert.ok(run.get("cap-derived-values").textContent.includes("vars.EXTRA_WD"), "改 workDir 后派生提示随输入更新");
+  assert.equal(run.get("cap-derived-values").textContent.includes("vars.UNDECLARED_WD"), false, "改 workDir 后 env 缺键仍不得派生 vars.X");
   run.get("cap-requires-values").value = "vars.MANUAL_EXTRA\nvars.SECOND_EXTRA";
   await run.get("cap-submit").fire("click");
   await run.settle();
@@ -6950,6 +6955,7 @@ test("#1299 capability: requires.values 自动派生 env/workDir/locks 引用，
     ["vars.DIRECT_ROOT", "vars.EXTRA_WD", "vars.MANUAL_EXTRA", "vars.REPO_DIR", "vars.SECOND_EXTRA", "vars.SOURCE_ROOT"].sort(),
     "requires.values 必须合并自动派生与额外要求，且 env 字面量不产生虚假引用",
   );
+  assert.equal(plain(spec.requires.values).includes("vars.UNDECLARED_WD"), false, "env 缺键的 workDir 引用不得进入 requires.values");
   assert.deepEqual(plain(spec.run.env).LITERAL, "plain");
   assert.deepEqual(plain(spec.concurrency.locks), plain(locks));
 });
@@ -7003,8 +7009,33 @@ test("#1299 capability: 保存后三层都缺 requires.values 给非阻塞警告
   assert.match(run.get("cap-vars-warn-title").textContent + " " + run.get("cap-vars-warn-text").textContent, /vars\.MISSING_XYZ/, "警告必须点名缺的变量");
   const links = b2Find(run.get("cap-vars-warn-actions"), (n) => n.tagName === "A").map((a) => a.getAttribute("href"));
   assert.ok(links.includes("namespace.html?name=default#namespace-vars-card"), "必须有本命名空间默认值深链：" + JSON.stringify(links));
-  assert.ok(links.some((href) => href === "node.html?node=anode-1&namespace=default#node-vars-card"), "必须有节点默认深链：" + JSON.stringify(links));
+  assert.ok(links.some((href) => href === "node.html?id=anode-1&namespace=default#node-vars-card"), "必须有节点默认深链：" + JSON.stringify(links));
   assert.ok(links.includes("docs.html#node"), "必须有本机值说明深链：" + JSON.stringify(links));
+});
+
+test("#1299 capability: 缺值检查任一读取失败时不显示误导性警告", async () => {
+  const saveFixerWithFailure = async (failPath) => {
+    const run = await b2Page("capability", "?namespace=default&name=fixer", (run) => {
+      const cap = run.Mock.state.capabilities.find((c) => c.ns === "default" && c.name === "fixer");
+      cap.spec.run.env = { ROOT: { valueFrom: { fieldRef: { fieldPath: "vars.MISSING_XYZ" } } } };
+      cap.spec.requires = { commands: ["git"], values: [] };
+      const real = run.A.api;
+      run.A.api = async (url, opts) => {
+        if (failPath(String(url))) throw new Error("boom");
+        return real(url, opts);
+      };
+    });
+    const edit = b2Find(run.get("cap-actions"), (n) => n.getAttribute && n.getAttribute("data-act") === "edit")[0];
+    await edit.fire("click");
+    await run.settle();
+    await run.get("cap-submit").fire("click");
+    await run.settle();
+    return run;
+  };
+  const nsFailed = await saveFixerWithFailure((url) => url === "/v1/namespaces/default/config");
+  assert.equal(nsFailed.get("cap-vars-warn").classList.contains("hidden"), true, "命名空间默认读取失败时不得按三层都没有报警");
+  const nodeFailed = await saveFixerWithFailure((url) => url === "/v1/nodes/anode-2?namespace=default");
+  assert.equal(nodeFailed.get("cap-vars-warn").classList.contains("hidden"), true, "任一节点默认读取失败时不得按三层都没有报警");
 });
 
 test("#1299 capability: 三层任一层有值时不报缺值警告，PATCH 保存后同样检查", async () => {
