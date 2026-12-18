@@ -2596,8 +2596,7 @@ pb:
     values_json: "Entrada completa de parámetros JSON"
     values_json_hint: "Envía el mismo objeto de parámetros que el formulario; solo se usa después de Aplicar."
     use_json: "Aplicar valores JSON"
-    render: "Renderizar (vista pura)"
-    dry_run: "Simular (comprobar conflictos, cero escrituras)"
+    dry_run: "Simulación (sin escritura, con comprobación de conflictos)"
     install: "Instalar (solo añadir)"
     install_new: "Instalar (solo añadir)"
     install_upgrade: "Actualizar instalación a v{n}"
@@ -2605,7 +2604,7 @@ pb:
     install_reinstall: "Reinstalar"
     install_reinstall_hint: "Este nombre de instalación se usó antes y ahora está desinstalado: al instalar de nuevo se recrea con esta versión."
     release_installed_version: "Versión instalada v{n}"
-    actions_hint: "El renderizado no lee conflictos. La simulación no guarda recibo. Cada instalación normal crea uno nuevo. Ninguna despliega automáticamente."
+    actions_hint: "La simulación lee el estado de conflictos actual y comprueba los conflictos de todo el playbook sin escribir recursos ni guardar recibo; Instalar escribe y crea un recibo nuevo. Ninguna de las dos despliega automáticamente."
     open_install: "Instalar / actualizar instalación"
     drawer_title: "Instalar este playbook"
     version_pick: "Versión a instalar"
@@ -2638,7 +2637,7 @@ pb:
     actual: "Valor actual almacenado"
     omitted: 'Omitido (valor predeterminado)'
     schema_loaded: 'Definición de valores cargada del manifiesto raíz original.'
-    dry_receipt: "Recibo de simulación (no guardado)"
+    dry_receipt: "Resultado de la simulación (conflictos comprobados, no guardado)"
     receipt: "Recibo de una instalación"
     created: "Creado"
     skipped: "Reutilizado"
@@ -2665,13 +2664,11 @@ pb:
     next_test: "Probar"
     next_source: "Crear origen de disparo"
     next_trace: "Ver trazas"
-    rendered: "Playbook renderizado (no simulación)"
-    rendered_hint: "Solo lee el playbook y los parámetros; sin comprobación de conflictos, escrituras ni recibo."
-    dry_hint: "Simulación completada: no se escribió ningún estado ni se guardó un registro de instalación."
-    dry_conclusion: "Simulación: {a} objetos nuevos, {r} reutilizados, sin escrituras"
+    dry_hint: "Simulación completada: conflictos comprobados; no se escribió ningún estado ni se guardó un registro de instalación."
+    dry_conclusion: "Simulación (conflictos comprobados): {a} objetos nuevos, {r} reutilizados, sin escrituras"
     installed_hint: "Recursos añadidos/reutilizados y nuevo recibo guardado; sin despliegue automático. Revise diferencias y pendientes."
-    atomic_conflict: "Conflicto atómico: cero escrituras de recursos o recibos."
-    release_conflict: "Conflicto de nombre de instalación: los nombres a reutilizar pertenecen a otra instalación. Sin ninguna escritura."
+    atomic_conflict: "Comprobación de conflictos fallida: conflicto atómico del playbook; cero escrituras de recursos o recibos."
+    release_conflict: "Comprobación de conflictos fallida: conflicto de nombre de instalación; los nombres a reutilizar pertenecen a otra instalación. Sin ninguna escritura."
     release_conflict_owner: "Pertenece a {release} (recibo de instalación {id})"
     dependency_missing: "Dependencias no satisfechas: instala primero estas capacidades en este espacio de nombres."
     invalid_installs: "El servidor no devolvió una vista agrupada válida."
@@ -2887,11 +2884,9 @@ work:
   checkup_title: Comprobación
   note: Detalles
   copy: Copiar
-  render_short: Previsualizar
-  dry_run_short: Simulación
+  dry_run_short: Simulación (sin escritura)
   install_short: Instalar
   code_json: JSON original
-  code_rendered: Resultado renderizado
   code_receipt: Recibo de instalación
 
 shell:

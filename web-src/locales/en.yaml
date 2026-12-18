@@ -2596,8 +2596,7 @@ pb:
     values_json: "Complete parameters JSON input"
     values_json_hint: "Sends the same parameters object as the form; used only after selecting Apply."
     use_json: "Apply JSON values"
-    render: "Render (pure preview)"
-    dry_run: "Dry-run (conflict check, zero writes)"
+    dry_run: "Dry run (no writes, includes conflict check)"
     install: "Install (add only)"
     install_new: "Install (add only)"
     install_upgrade: "Upgrade installation to v{n}"
@@ -2605,7 +2604,7 @@ pb:
     install_reinstall: "Reinstall"
     install_reinstall_hint: "This installation name was used before and is currently uninstalled: installing again recreates it from this version."
     release_installed_version: "Installed version v{n}"
-    actions_hint: "Render does not read conflict state. Dry-run stores no receipt. Every normal install creates a new receipt. None auto-deploys."
+    actions_hint: "Dry run reads the current conflict state and performs a conflict check on the whole playbook without writing resources or saving a receipt; Install writes and creates a new receipt. Neither deploys automatically."
     open_install: "Install / upgrade installation"
     drawer_title: "Install this playbook"
     version_pick: "Version to install"
@@ -2638,7 +2637,7 @@ pb:
     actual: "Actual stored value"
     omitted: 'Omitted (default)'
     schema_loaded: 'Values definition loaded from the raw root manifest.'
-    dry_receipt: "Dry-run receipt (not saved)"
+    dry_receipt: "Dry-run result (conflict check done, not saved)"
     receipt: "Single install receipt"
     created: "Created"
     skipped: "Reused"
@@ -2665,13 +2664,11 @@ pb:
     next_test: "Run a test"
     next_source: "Create a source"
     next_trace: "View traces"
-    rendered: "Rendered playbook (not dry-run)"
-    rendered_hint: "Playbook + parameters only; no conflict checks, resource writes or receipt."
-    dry_hint: "Dry run complete: no state was written and no install record was saved."
-    dry_conclusion: "Dry run: {a} objects added, {r} reused, nothing written"
+    dry_hint: "Dry run complete: conflict check done; no state was written and no install record was saved."
+    dry_conclusion: "Dry run (conflict check done): {a} objects added, {r} reused, nothing written"
     installed_hint: "Resources added/reused and a new receipt stored; not auto-deployed. Review unapplied and pending details."
-    atomic_conflict: "Atomic playbook conflict: zero resource or receipt writes."
-    release_conflict: "Installation name conflict: the names to reuse belong to another installation. Nothing was written."
+    atomic_conflict: "Conflict check failed: atomic playbook conflict; zero resource or receipt writes."
+    release_conflict: "Conflict check failed: installation name conflict; the names to reuse belong to another installation. Nothing was written."
     release_conflict_owner: "Owned by {release} (install receipt {id})"
     dependency_missing: "Dependencies not satisfied: install these capabilities in this namespace first."
     invalid_installs: "Server did not return a valid grouped installs view."
@@ -2887,11 +2884,9 @@ work:
   checkup_title: Checkup
   note: Details
   copy: Copy
-  render_short: Render preview
-  dry_run_short: Dry run
+  dry_run_short: Dry run (no writes)
   install_short: Install
   code_json: Raw JSON
-  code_rendered: Rendered output
   code_receipt: Install receipt
 
 shell:

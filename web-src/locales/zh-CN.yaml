@@ -2597,8 +2597,7 @@ pb:
     values_json: "完整安装参数 JSON 输入"
     values_json_hint: "与表单发送同一份安装参数；仅在点击采用后使用。"
     use_json: "采用 JSON 参数"
-    render: "渲染（纯预览）"
-    dry_run: "试装（冲突检查，零写入）"
+    dry_run: "试运行（不写入，含冲突检查）"
     install: "安装（只新增）"
     install_new: "安装（只新增）"
     install_upgrade: "升级安装到 v{n}"
@@ -2606,7 +2605,7 @@ pb:
     install_reinstall: "重新安装"
     install_reinstall_hint: "这个安装名此前装过、当前已卸载：装完会按这一版重新安装。"
     release_installed_version: "安装时版本 v{n}"
-    actions_hint: "渲染不读冲突库；试装不保存回执；每次普通安装都产生新回执。以上操作均不会自动部署。"
+    actions_hint: "试运行会读取当前冲突库，执行整份预案的冲突检查，不写入任何资源或安装记录；安装会写入并产生新回执。两者均不会自动部署。"
     open_install: "安装 / 升级安装"
     drawer_title: "安装这份预案"
     version_pick: "装哪个版本"
@@ -2639,7 +2638,7 @@ pb:
     actual: "库中实际值"
     omitted: '省略（使用默认值）'
     schema_loaded: '已从原始预案读取取值定义。'
-    dry_receipt: "试装回执（未保存）"
+    dry_receipt: "试运行结果（已做冲突检查，未保存）"
     receipt: "单次安装回执"
     created: "新建"
     skipped: "复用"
@@ -2666,13 +2665,11 @@ pb:
     next_test: "试跑"
     next_source: "创建触发源"
     next_trace: "查看链路"
-    rendered: "渲染结果（不是试装）"
-    rendered_hint: "只读取预案与安装参数；没有冲突判定、资源写入或回执。"
-    dry_hint: "试装完成：没有写入任何状态，也没有保存安装记录。"
-    dry_conclusion: "试装结论：新增 {a} 个对象 · 复用 {r} 个，没有任何写入"
+    dry_hint: "试运行完成：已做冲突检查，没有写入任何状态，也没有保存安装记录。"
+    dry_conclusion: "试运行结论（已做冲突检查）：新增 {a} 个对象 · 复用 {r} 个，没有任何写入"
     installed_hint: "已新增 / 复用资源并保存新回执；尚未自动部署。请查看未生效与未解析的引用。"
-    atomic_conflict: "整份预案冲突：所有资源与回执零写入。"
-    release_conflict: "安装名冲突：要复用的名字属于另一个安装，本次零写入。"
+    atomic_conflict: "冲突检查未通过：整份预案冲突，所有资源与回执零写入。"
+    release_conflict: "冲突检查未通过：安装名冲突，要复用的名字属于另一个安装，本次零写入。"
     release_conflict_owner: "占用方：{release}（安装记录 {id}）"
     dependency_missing: "依赖未满足：先在本命名空间装好这些能力"
     invalid_installs: "服务端未返回有效的 installs 折叠视图。"
@@ -2888,11 +2885,9 @@ work:
   checkup_title: 体检
   note: 说明
   copy: 复制
-  render_short: 渲染预览
-  dry_run_short: 试装检查
+  dry_run_short: 试运行（不写入）
   install_short: 安装
   code_json: JSON 原文
-  code_rendered: 渲染结果
   code_receipt: 安装回执
 
 shell:
