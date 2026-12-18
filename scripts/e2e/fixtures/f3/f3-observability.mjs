@@ -223,7 +223,7 @@ export async function observability(d, mode) {
     const failedLink = page.locator('#kpi-failed-link');
     assert.equal(await failedLink.count(), 1, '失败 KPI 必须有入口链接 #kpi-failed-link');
     assert.equal(await failedLink.evaluate(n => n.tagName), 'A', '入口必须是 <a>（不是 div + onclick）');
-    assert.equal(await failedLink.getAttribute('href'), 'orphans.html?view=failed', '入口指向阻塞任务页的失败任务视图（#1280）');
+    assert.equal(await failedLink.getAttribute('href'), 'orphans.html?view=failed&namespace=default', '入口指向阻塞任务页的失败任务视图（#1280）');
     assert.equal(await failedLink.locator('#kpi-failed').count(), 1, '链接必须包住 KPI 数字本身（#kpi-failed）');
     await page.waitForFunction(() => document.getElementById('notify-bell')?.dataset.failed != null, null, { timeout: 10000 });
     assert.equal(await page.locator('#notify-bell .notify-count').isVisible(), true, '#601：有失败任务时铃铛必须显示红点');

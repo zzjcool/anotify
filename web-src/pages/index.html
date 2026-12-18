@@ -1276,16 +1276,23 @@
       active: "overview",
       title: t("index.title", "总览"),
       username: username || "…",
-      /* 首页是唯一支持「全部命名空间」的页面：选择器多第一项（data-ns-id="*"），
+      /* 首页支持「全部命名空间」：选择器多第一项（data-ns-id="*"），
        * 全部模式下它带选中态，面包屑写「全部命名空间」。 */
       scopeAll: true,
       scopeAllActive: ALL,
+      scopeAllDropsParam: true,
     });
 
+    const eventsHref = ALL
+      ? "events.html?namespace=*"
+      : "events.html?namespace=" + encodeURIComponent(NS);
+    for (const id of ["events-open", "flow-open"]) {
+      const link = document.getElementById(id);
+      if (link) link.setAttribute("href", eventsHref);
+    }
     if (ALL) {
       const eventsOpen = document.getElementById("events-open");
       if (eventsOpen) {
-        eventsOpen.setAttribute("href", "events.html?namespace=*");
         eventsOpen.title = t("scope.all_namespaces", "全部命名空间");
       }
     }
@@ -1931,7 +1938,10 @@
         card.title = t("index.kpi.failed_none", "没有失败任务");
         return;
       }
-      card.setAttribute("href", ALL ? "orphans.html?view=failed&namespace=*" : "orphans.html?view=failed");
+      const failedHref = ALL
+        ? "orphans.html?view=failed&namespace=*"
+        : "orphans.html?view=failed&namespace=" + encodeURIComponent(NS);
+      card.setAttribute("href", failedHref);
       card.removeAttribute("aria-disabled");
       card.classList.add("card-hover");
       card.removeAttribute("title");
