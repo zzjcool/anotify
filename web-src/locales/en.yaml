@@ -224,10 +224,15 @@ common:
 index:
   title: Overview
   recovery_lost:
-    title: You haven't saved your recovery codes
-    body: Recovery codes are shown in plain text only once, and this browser has no record that you saved them. If you generated codes before, regenerating makes the old ones stop working immediately.
-    action: Regenerate now
-    ack: I've saved them
+    title: This device hasn't confirmed saving your recovery codes
+    body: 'Recovery codes are shown in plain text only once. If you already saved them on another device, click "I''ve saved them" — no need to regenerate.'
+    body_has_codes: 'Your account still has {n} unused recovery codes. If you already saved them on another device, click "I''ve saved them"; regenerating voids the old codes immediately.'
+    title_missing: Your account has no unused recovery codes
+    body_missing: You need a recovery code to sign in if you lose all your devices. Generate and save a set on the Security page.
+    action_missing: Generate recovery codes on Security
+    status: View recovery code status
+    ack: 'I''ve saved them (confirm on this device)'
+    regenerate: Regenerate (voids old codes)
   kpi:
     total: Total events
     today: Events today
