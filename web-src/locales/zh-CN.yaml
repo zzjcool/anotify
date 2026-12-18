@@ -414,6 +414,8 @@ task:
     current: 当前
   v4:
     diagnostics: "执行诊断"
+    conclusion_failed: "任务失败"
+    conclusion_failed_reason: "任务失败：{reason}"
     pending_title: "待执行 · 还没有派发出去"
     pending_checking: "正在确认原因…"
     pending_reason_label: "原因："
@@ -423,6 +425,7 @@ task:
     pending_waiting_title: "待执行 · 正在等待"
     pending_next_nodes: "查看在线节点"
     pending_next_logs: "查看上一次执行日志"
+    pending_next_config: "去命名空间页应用配置"
     pending_waiting_hint: "等待条件满足后会自动派发，不需要手动重试。"
     waiting_reason_label: "等待原因"
     next_attempt_label: "下次尝试"
@@ -872,6 +875,7 @@ docs:
     params: 参数说明
   back_top: 返回顶部
   toc:
+    object_model: 对象模型与事件旅程
     agent: 接入 Agent
     api: API 概览
     auth: 认证方式
@@ -887,6 +891,18 @@ docs:
     sources: '源产生事件，目标能力接收参数。源详情页的下游配置图只反映引用关系，不是执行成功的证明：事件有没有被接收要看事件流，任务有没有跑成功要看任务详情。deliveryId 默认去重 30 天，同一个 id 只表示「已接收」。'
     playbooks: "playbook.yaml 是唯一根清单，它引用的能力/源文件必须都在预案内。预案页只保存这份预案，不安装、不部署——安装是单独的 POST …/install，部署是能力的 POST …/deploy。"
     nodes: '节点配置可以逐台编辑；批量配置 API 逐节点原子，允许部分成功。保留期单位为秒，0 表示永久；默认值为日志/产物 604800 秒、事件与终态任务 2592000 秒，活动任务与引用保护仍然生效，用户的 workDir 不会被清理。配置版本与已应用版本显示的是服务端当前值，读不到时显示「未知」，不会填默认值。'
+  object_model:
+    title: 对象模型与一条事件的旅程
+    lede: '先认对象再看流程：下面用一张关系图串起命名空间里的对象，再用五行定义说明谁引用谁、一条事件怎样走完。'
+    glossary: 术语表
+    diagram_title: '对象关系与一条事件的路径'
+    defs:
+      namespace: '<b class="doc-em">Namespace（命名空间）</b>：隔离边界；能力、源、预案、任务和事件都归属于它。'
+      node: '<b class="doc-em">Node（节点）</b>：跑任务的本机（anode）；连上中枢并声明可运行的能力，由中枢把已部署的能力交给它执行。'
+      capability: '<b class="doc-em">Capability（能力）</b>：可执行脚本的定义；先部署到节点，任务才会执行。'
+      source: '<b class="doc-em">Source（源）</b>：事件入口；按事件类型把事件派发给下游能力。'
+      playbook: '<b class="doc-em">Playbook → Install → Deploy（预案 → 安装 → 部署）</b>：预案是可安装的清单；安装把能力与源写进命名空间，部署再把能力放到节点上。'
+    vars: '<b class="doc-em">Vars（三层变量）</b>：按 <b class="doc-em">本机值 &gt; 节点默认 &gt; 命名空间默认</b> 的顺序逐键解析，本机覆盖节点、节点覆盖命名空间；本机值来自节点上的 anode.yaml。'
   playbooks:
     title: 编写预案（playbook.yaml）
     intro: '一份预案就是一个目录：唯一的入口 playbook.yaml 列出包内引用的能力与源文件，安装时按 values 填参并渲染。下面是最小可保存的示例；凡是被引用的文件，都必须放在同一份预案里。'
