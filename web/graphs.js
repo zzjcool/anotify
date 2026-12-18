@@ -21,8 +21,6 @@
  *   · 任务字段走 v4：`metadata.name` / `status.phase`（小写六态）/ `status.attempt` /
  *     `spec.parentTaskId` / `spec.capability.name`。v3 的 `out` / 九态 / `capabilityId`
  *     不再存在，本模块也不再读它们。
- *   · 未解析的引用（`next` 指向一个不存在的能力）画成 `unknown` 节点 —— 那是
- *     `DownstreamResolved=False` 在图上的样子，不是"出口没接下游"。
  *
  * 两个图的语义差别（曾经混过一次，这里写死）：
  *
@@ -427,7 +425,7 @@
 				truncated = true;
 				return;
 			}
-			if (!capByName.has(name)) return; // 未解析的引用：节点已以 unknown 留下，没有下游
+			if (!capByName.has(name)) return;
 			for (const p of outEdges.get(name) || []) {
 				const to = refName(p.toRef);
 				if (!to) continue;
@@ -1057,7 +1055,7 @@
 			const graphIds = new Set(graphNodes.map((n) => n.id));
 			const injected = new Set();
 			for (const [cap, hits] of byCapability) {
-				if (graphIds.has(cap) || !goneCaps.has(cap) || !hits.length) continue;
+				if (graphIds.has(cap) || !hits.length) continue;
 				graphIds.add(cap);
 				injected.add(cap);
 				graphNodes.push({
@@ -1179,9 +1177,10 @@
 			const edgeKeys = new Set(graphEdges.map((e) => e.from + "\u0000" + e.to));
 			for (const tk of rows) {
 				const toCap = tk.capability && tk.capability.name;
-				if (!toCap || !injected.has(toCap)) continue;
+				if (!toCap) continue;
 				const fromCap = tk.parentTaskId ? capOfTask.get(tk.parentTaskId) : "";
-				if (!fromCap || !graphIds.has(fromCap)) continue;
+				if (!fromCap || !graphIds.has(fromCap) || !graphIds.has(toCap)) continue;
+				if (!injected.has(fromCap) && !injected.has(toCap)) continue;
 				const key = fromCap + "\u0000" + toCap;
 				if (edgeKeys.has(key)) continue;
 				edgeKeys.add(key);

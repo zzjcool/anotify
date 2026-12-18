@@ -4241,11 +4241,12 @@ test("graphs: sourceTopology 只取每个能力的最新版本，历史 next 与
 	const { sandbox } = loadMock({ graphs: true });
 	const G = sandbox.AnotifyGraphs;
 	const caps = [
-		{ metadata: { name: "anotify-triage", version: 5 }, spec: { next: ["anotify-implement", "anotify-record"] } },
+		{ metadata: { name: "anotify-triage", version: 5 }, spec: { next: ["anotify-implement", "anotify-record", "anotify-legacy"] } },
 		{ metadata: { name: "anotify-triage", version: 2 }, spec: { next: ["anotify-implement"] } },
 		{ metadata: { name: "anotify-triage", version: 27 }, spec: { next: ["anotify-implement-web", "anotify-record", "ghost-cap"] } },
 		{ metadata: { name: "anotify-implement-web", version: 11 }, spec: { next: [] } },
 		{ metadata: { name: "anotify-record", version: 1 }, spec: { next: [] } },
+		{ metadata: { name: "anotify-legacy", version: 1 }, spec: { next: [] } },
 	];
 	const src = {
 		metadata: { name: "hook" },
@@ -4263,17 +4264,17 @@ test("graphs: sourceTopology 只取每个能力的最新版本，历史 next 与
 		"1 条当前 next 边 + 1 条悬空引用都被正确取舍",
 	);
 	assert.equal(topo.nodes.some((n) => n.id === "anotify-implement"), false);
+	assert.equal(topo.nodes.some((n) => n.id === "anotify-legacy"), false, "旧版 next 指向的现存能力不进当前图");
+	assert.equal(topo.edges.some((e) => e.to === "anotify-legacy"), false);
 	assert.equal(topo.nodes.some((n) => n.unknown), false, "悬空引用不画节点");
 	assert.equal(topo.edges.some((e) => e.to === "ghost-cap" || e.to === "gone-target"), false);
-	assert.deepEqual(
-		plain(G.sourceTopology({
-			source: "hook",
-			capabilities: caps,
-			edges: [{ kind: "source", from: "hook", to: "ghost-cap" }],
-		}).edges),
-		[],
-		"只给边表时悬空引用同样不进图",
-	);
+	const edgeOnly = G.sourceTopology({
+		source: "hook",
+		capabilities: caps,
+		edges: [{ kind: "source", from: "hook", to: "ghost-cap" }],
+	});
+	assert.deepEqual(plain(edgeOnly.nodes), [], "只给边表时悬空引用同样不进图");
+	assert.deepEqual(plain(edgeOnly.edges), []);
 
 	const host = sandbox.document.createElement("div");
 	G.capabilityFlow(host, {
@@ -4484,17 +4485,48 @@ test("graphs: 已软删能力仍写原名 +（已删除）（#845），行被回
 		"历史已删子能力仍连回父能力",
 	);
 
+	const topoChain = G.sourceTopology({
+		source: {
+			metadata: { name: "deploy-hook" },
+			spec: { targets: [{ capability: "deploy" }, { capability: "notify" }] },
+		},
+		capabilities: [
+			{ metadata: { name: "deploy", version: 1 }, spec: { next: [] } },
+			{ metadata: { name: "notify", version: 1 }, spec: { next: [] } },
+		],
+	});
+	const grandchildTask = {
+		metadata: { name: "tsk_grandchild" },
+		spec: { capability: { name: "notify", version: 1 }, parentTaskId: "tsk_child" },
+		status: { phase: "succeeded", startedAt: "2026-11-01T00:00:11Z", finishedAt: "2026-11-01T00:00:15Z" },
+	};
+	const hostChain = sandbox.document.createElement("div");
+	G.taskChain(hostChain, {
+		tasks: [parentTask, childTask, grandchildTask],
+		baseGraph: topoChain,
+		sourceLabel: "deploy-hook",
+		deletedCapabilities: [{ name: "implement", version: 19, displayName: "anotify 修复并提 PR" }],
+		t,
+	});
+	assert.ok(
+		hostChain._graphSpec.edges.some((e) => e.from === "deploy" && e.to === "implement"),
+		"历史已删子能力仍连回父能力",
+	);
+	assert.ok(
+		hostChain._graphSpec.edges.some((e) => e.from === "implement" && e.to === "notify"),
+		"历史已删父能力仍连向仍存在的子能力",
+	);
+
 	const host2 = sandbox.document.createElement("div");
 	G.taskChain(host2, {
 		tasks: [task],
-		baseGraph: {
-			nodes: [{ id: "implement", label: "implement", kind: "unknown", entry: true, unknown: true }],
-			edges: [],
-		},
+		baseGraph: topo,
 		sourceLabel: "deploy-hook",
 		t,
 	});
 	const fallback = host2._graphSpec.nodes.find((n) => n.id === "implement");
+	assert.ok(fallback, "能力行已回收且底图无该节点时，历史任务仍要补回");
+	assert.equal(fallback.role, "unknown");
 	assert.equal(fallback.label, "implement");
 	assert.match(fallback.sub, /不存在/);
 
@@ -15534,7 +15566,7 @@ test('#579 HUD 完成比与条前缀都按任务卡数、与回放拍同源（tr
   const host = sandbox.document.createElement('div');
   G.taskChain(host, { tasks: trace.body.tasks, baseGraph: topology, sourceLabel: 'deploy-hook', t: stubT, animate: false });
   const spec = host._mountSpec;
-  assert.equal(spec.nodes.filter((n) => n.kind !== 'trigger' && n.kind !== 'pruned').length, 5,
+  assert.equal(spec.nodes.filter((n) => n.kind !== 'trigger' && n.kind !== 'pruned').length, 6,
     '有底图时节点按能力折叠（run-tests 两张卡 → 一个节点）—— 这正是按节点数会少算的现场');
   const cards = cardPhases(sandbox, trace.body.tasks);
   const open = cards.filter((p) => !TERMINAL_PHASES.includes(p)).length;
@@ -15547,7 +15579,7 @@ test('#579 HUD 完成比与条前缀都按任务卡数、与回放拍同源（tr
   assert.deepEqual([tally.tasks, tally.closed, tally.failed, tally.pending], [7, 4, 1, 3]);
   assert.equal(meta, cards.length + ' 个任务 · 回放 3.5s · 1 个失败', '条前缀的任务数与「回放 3.5s」同源（7 拍 × 0.5s）');
   assert.equal(done, '回放结束 · ' + (cards.length - open) + '/' + cards.length + ' 个任务已结束 · 1 个失败',
-    'HUD 完成比 = 页面上真实未结束的卡数（4/7），不是图节点数（4/5）');
+    'HUD 完成比 = 页面上真实未结束的卡数（4/7），不是图节点数（4/6）');
 });
 
 test('#579 同一能力两拍（一失败一未完成）不折叠：条与 HUD 都按 2 张卡说话', () => {
