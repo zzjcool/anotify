@@ -254,6 +254,25 @@ test('diffVars：改一个键 / 删一个键的差集口径', () => {
 	});
 });
 
+test('layerCounts：按三层来源统计，删除与无来源的行不计', () => {
+	const V = load();
+	assert.deepEqual(plain(V.layerCounts(null)), { local: 0, node: 0, namespace: 0 });
+	assert.deepEqual(plain(V.layerCounts([])), { local: 0, node: 0, namespace: 0 });
+	const rows = [
+		{ name: 'A', source: 'local' },
+		{ name: 'B', source: 'local' },
+		{ name: 'C', source: 'node' },
+		{ name: 'D', source: 'namespace' },
+		{ name: 'E', source: 'namespace' },
+		{ name: 'F', source: '' },
+		{ name: 'G', source: 'namespace', deleted: true },
+		{ name: 'H' },
+	];
+	assert.deepEqual(plain(V.layerCounts(rows)), { local: 2, node: 1, namespace: 2 });
+	const built = V.buildRows({ ...NODE_STATUS, required: V.requiredNames(CAPABILITIES), layer: 'node' });
+	assert.deepEqual(plain(V.layerCounts(built)), { local: 1, node: 1, namespace: 1 });
+});
+
 /* ------------------------------------------------------------------ *
  * ② 变异自证：把「缺但被要求」的判据改坏，上面的断言必须变红。
  * 不这样做的话，`missing: false` 恒成立也会绿 —— 那正是要拦的假绿。

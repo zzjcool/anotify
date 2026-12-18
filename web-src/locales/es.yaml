@@ -993,6 +993,9 @@ docs:
     node_note: "Registre Node y emita identidad duradera. Se intersectan namespaces declarados y autorizados; install nunca registra."
     resource: 'Recursos por espacio de nombres (protección de conflictos al guardar)'
     resource_note: 'Lee la lista de recursos; crea con apiVersion, kind, metadata y los campos de definición. Al editar se envían solo los campos escribibles y el token de versión: sin token devuelve 400, caducado devuelve 409 y conserva el borrador; DELETE usa el token de versión en la query.'
+    config_read_only: 'En la lista de endpoints, los endpoints <code class="doc-code">/config</code> son solo proyecciones de lectura de la configuración vigente; las escrituras de configuración de nodos y espacios de nombres van siempre por el endpoint <code class="doc-code">/yaml</code> correspondiente, con un documento YAML completo. <code class="doc-code">GET /v1/system/config</code> lee la retención del sistema; la superficie de escritura del administrador es <code class="doc-code">PUT /v1/system/config</code> y el YAML del sistema es de solo lectura.'
+    config_read_only_tag: '← solo proyección de lectura'
+    yaml_write_tag: '← superficie de escritura (YAML)'
 
 cliauth:
   title: Autorización de dispositivo CLI
@@ -1292,17 +1295,17 @@ caps:
   act:
     enable: 'Habilitar'
     disable: 'Deshabilitar'
-    test: 'Ejecución de prueba'
+    test: 'Ejecutar de verdad'
     disable_title: 'Deshabilitar la capacidad {name}'
-    disable_body: 'Tras deshabilitar «{name}», los eventos de origen y los emit de aguas arriba ya no crean tareas (se registra un hecho de poda capability_disabled). Las tareas en cola o en ejecución no se ven afectadas; desplegar nuevas versiones, crear versiones y las ejecuciones de prueba siguen funcionando.'
+    disable_body: 'Tras deshabilitar «{name}», los eventos de origen y los emit de aguas arriba ya no crean tareas (se registra un hecho de poda capability_disabled). Las tareas en cola o en ejecución no se ven afectadas; desplegar nuevas versiones, crear versiones y ejecutar de verdad siguen funcionando.'
   audit:
     title: 'Acciones recientes'
     loading: 'Cargando acciones recientes…'
-    empty: 'Aún no hay acciones manuales: habilitar / deshabilitar / ejecución de prueba aparecerán aquí.'
+    empty: 'Aún no hay acciones manuales: habilitar / deshabilitar / ejecutar de verdad aparecerán aquí.'
     actor_none: 'Sin principal de sesión (CLI / sistema)'
     act_enable: 'Habilitar'
     act_disable: 'Deshabilitar'
-    act_test: 'Ejecución de prueba'
+    act_test: 'Ejecutar de verdad'
     reason_label: 'Motivo: '
     version: 'Versión v{version}'
   cond:
@@ -1360,6 +1363,12 @@ caps:
     warn_text: '{nodes} ejecuta v{old}. Las fuentes y capacidades anteriores que la referencian por nombre simple siempre despachan la última versión: sus tareas nuevas esperan a que se despliegue.'
     warn_no_online: 'Ahora no hay ningún candidato de despliegue en línea: tras guardar, las tareas que la referencian también esperarán.'
     deploy_failed_title: 'El despliegue falló: {reason}'
+  vars_missing:
+    title: 'Guardado, pero aún faltan valores de variables'
+    body: 'Estos valores no están en ninguna de las tres capas: {values}. Los valores locales, los valores predeterminados del nodo y los del espacio de nombres se guardan en el hub; las tareas avisarán de valor faltante hasta que alguna capa lo aporte.'
+    namespace_link: 'Definir valor del espacio de nombres'
+    node_link: 'Definir valor del nodo'
+    local_link: 'Acerca de los valores locales'
   detail:
     back: 'Volver a capacidades'
     btn: 'Detalles'
@@ -1412,7 +1421,7 @@ caps:
     env_add: 'Añadir fila'
     env_del: 'Eliminar'
     env_empty: 'Sin variables de entorno'
-    env_hint: 'vars.* también debe declararse en requires.values; los valores solo están en el nodo, el hub no los guarda.'
+    env_hint: 'Los campos tomados de vars.* se añaden automáticamente a requires.values; los valores se resuelven por valor local -> valor del nodo -> valor del espacio de nombres (las tres capas se guardan en el hub).'
     env_key: 'Nombre'
     env_literal: 'Literal'
     env_value: 'Valor (cadena vacía es cadena vacía)'
@@ -1458,8 +1467,10 @@ caps:
     params_hint: 'Objeto JSON Schema; entra en la huella de contenido y cambiarlo crea una versión nueva.'
     requires_commands: 'Comandos del nodo (uno por línea)'
     requires_hint: 'Los nodos deben tener estos comandos instalados (se comprueba con LookPath).'
-    requires_values: 'Valores del nodo (vars.NAME por línea)'
-    requires_values_hint: 'Los nodos deben resolver estos valores (local -> nodo -> espacio de nombres).'
+    requires_values: 'Requisitos adicionales (vars.NAME por línea)'
+    requires_values_hint: 'Los nodos deben resolver estos valores (valor local -> valor del nodo -> valor del espacio de nombres; las tres capas se guardan en el hub). Las referencias vars.* en run.env / workDir / concurrency.locks se derivan automáticamente; aquí solo añade requisitos adicionales.'
+    derived_values: 'Derivado automáticamente: {values}'
+    derived_values_none: 'Derivado automáticamente: ninguno'
     result_ttl: 'Retención del resultado (s)'
     result_ttl_hint: '0 = no se limpia nunca.'
     save: 'Guardar'
@@ -1496,7 +1507,7 @@ caps:
     edit: 'Completa el script y su punto de entrada'
     nodes: 'Haz que un nodo en línea declare esta capacidad'
     capabilities: 'Crea antes las capacidades destino a las que entrega trabajo'
-    test: 'Ejecútalo una vez para confirmar que funciona en este espacio'
+    test: 'Ejecútalo de verdad para confirmar que funciona en este espacio'
     enable: 'Actívalo para que vuelva a crear tareas'
     none: 'Nada que hacer ahora; revisa tras la próxima comprobación'
     nodes_btn: 'Abrir nodos'
@@ -1562,10 +1573,10 @@ caps:
     enabled: 'Habilitada'
     disabled: 'Deshabilitada'
   test:
-    title: 'Ejecución de prueba'
-    title_named: 'Probar la capacidad {name}'
+    title: 'Ejecutar de verdad'
+    title_named: 'Ejecutar de verdad: {name}'
     rerun_from: "Se cargaron los parámetros de la tarea {task}; la versión es la actual por defecto."
-    hint: 'Una ejecución de prueba crea y despacha una tarea de verdad (no es una vista previa): el evento se marca origin=test y queda fuera de las estadísticas.'
+    hint: 'Ejecutar de verdad escribe y despacha (no es una vista previa): crea y despacha una tarea de verdad y registra una entrada de auditoría; el evento se marca origin=test y queda fuera de las estadísticas.'
     version: 'Versión'
     version_hint: 'Por defecto la versión live actual; una versión explícita debe existir.'
     params: 'Parámetros (generados desde la definición)'
@@ -1574,22 +1585,22 @@ caps:
     params_degraded: 'Este contrato de params (oneOf / allOf / $ref…) no se puede renderizar como formulario: rellena el JSON directamente.'
     params_empty: 'Esta capacidad no recibe params.'
     params_invalid: 'params debe ser un objeto JSON'
-    nodes: 'Limitar a nodos'
-    nodes_hint: 'Vacío = todos los nodos online que tienen esta versión; los candidatos salen de los candidatos de despliegue.'
-    nodes_none: 'No hay nodos candidatos de despliegue (déjalo vacío y el servidor elige).'
-    submit: 'Ejecución de prueba'
+    nodes: 'Nodos de diagnóstico (solo avisos, no despacho)'
+    nodes_hint: 'Vacío = sin alcance de diagnóstico; si eliges nodos, solo se usan para el aviso «ninguna máquina puede ejecutarlo» del recibo (los candidatos salen de los candidatos de despliegue). La máquina a la que se despacha la tarea la decide el despacho y esto no la cambia.'
+    nodes_none: 'No hay nodos candidatos de despliegue (vacío = sin alcance de diagnóstico).'
+    submit: 'Ejecutar de verdad'
     submitting: 'Enviando…'
     trace: 'ID de traza: '
     tasks: 'Tareas'
     tasks_none: 'Esta vez no se creó ninguna tarea (mira los avisos y las podas de abajo).'
     pruned: 'Podado'
     warnings: 'Avisos'
-    failed: 'La ejecución de prueba falló'
+    failed: 'Falló la ejecución de verdad'
     err_version: 'La versión debe ser un entero ≥ 1'
   toast:
     enabled: 'Capacidad {name} habilitada'
     disabled: 'Capacidad {name} deshabilitada'
-    test_sent: 'Ejecución de prueba enviada'
+    test_sent: 'Ejecución de verdad enviada'
     created: 'Capacidad {name} creada'
     deleted: 'Capacidad {name} eliminada'
     deployed: 'Nueva versión desplegada ({n} nodos)'
@@ -1888,19 +1899,19 @@ nodes:
     revision: 'Estado de configuración y aplicación'
     override_stale: 'El valor predeterminado inferior cambió; tu valor local sigue prevaleciendo'
     context: 'Contexto de espacio de nombres de los valores efectivos'
-    effective_vars: 'vars efectivos (anulación local > valor predeterminado del nodo, origen por clave)'
-    machine_vars: 'vars vigentes en este nodo (sin los valores predeterminados del espacio de nombres)'
-    vars_table_title: "Variables del espacio de nombres actual (valor / origen / quién lo necesita)"
-    vars_ns: "{ns}: variables del espacio de nombres actual (valor / origen / quién lo necesita)"
+    effective_vars: 'Valores efectivos (el valor local cubre el valor predeterminado del nodo; origen por clave)'
+    machine_vars: 'Valor local y valor predeterminado del nodo (vigentes en este nodo; sin el espacio de nombres)'
+    vars_table_title: "Valor por defecto del nodo y del espacio de nombres: valores efectivos (valor / origen / quién lo necesita)"
+    vars_ns: "{ns}: valor por defecto del nodo y del espacio de nombres: valores efectivos (valor / origen / quién lo necesita)"
     vars_truncated_basis: "La marca de obligatorio se basa solo en las primeras {n} capacidades; el resto no se cuenta"
     vars_col_name: "Nombre"
     vars_col_value: "Valor"
     vars_col_source: "Origen"
     vars_col_used: "Usado por"
     vars_col_ops: "Acciones"
-    vars_source_local: "Instantánea de la máquina"
-    vars_source_node: "Valor del nodo"
-    vars_source_namespace: "Espacio de nombres"
+    vars_source_local: "Valor local"
+    vars_source_node: "Valor por defecto del nodo"
+    vars_source_namespace: "Valor por defecto del espacio de nombres"
     vars_overridden_namespace: "El valor por defecto del espacio de nombres queda cubierto por {source} (cambiarlo aquí no tiene efecto)"
     vars_overridden_node: "El valor por defecto del nodo queda cubierto por {source} (cambiarlo aquí no tiene efecto)"
     vars_missing_value: "(falta)"
@@ -1930,12 +1941,15 @@ nodes:
     vars_err_value: "El valor no puede estar vacío; elimina la entrada si no la necesitas."
     vars_err_dup: "Ese nombre ya está en la tabla."
     vars_rename_impact: "{n} capacidades referencian {name}; tras renombrarlo no resolverán este valor."
-    vars_locked_local: "La instantánea de la máquina (anode.yaml) la aporta el propio nodo; el hub no puede cambiarla."
+    vars_locked_local: "Los valores locales vienen del anode.yaml del nodo; el hub no puede cambiarlos. Ábrelos en la página de nodos."
     vars_shadowed: "El valor efectivo viene de {source}; un valor por defecto del espacio de nombres no lo cambiará."
     vars_other_layer: "El valor efectivo viene de {source}; editar añade un valor por defecto del nodo en lugar de cambiar esa capa."
     vars_no_context: "Sin contexto de espacio de nombres: elige uno en la barra lateral para evaluar requisitos y faltantes."
     vars_missing_summary: "{n} variables obligatorias no tienen valor efectivo."
     vars_name_hint: "Nombre: empieza con letra o guion bajo, luego letras / dígitos / guiones bajos; el servidor exige mayúscula inicial y 64 caracteres como máximo."
+    vars_local_note: "Los valores locales vienen del anode.yaml del nodo (se escriben al instalar o reinstalar el nodo); el hub solo los muestra, no puede cambiarlos."
+    vars_local_link: "Ir a la página de nodos"
+    vars_layers_line: "Valor local {local} · Valor por defecto del nodo {node} · Valor por defecto del espacio de nombres {namespace}"
     source: "Origen"
     key: "Nombre / campo hoja"
     value: "Valor"
@@ -3052,9 +3066,9 @@ namespace:
     count_sources: "Fuentes"
     count_tasks: "Tareas"
     count_tasks_hint: "Las tareas se listan en el detalle del nodo (elige un nodo primero)"
-    effective: "Vars efectivas en un nodo"
+    effective: "Valores efectivos de un nodo"
     node: "Nodo"
-    effective_hint: 'Local > nodo > espacio de nombres, resuelto variable por variable; el servidor indica de dónde viene cada valor.'
+    effective_hint: 'Valor local > Valor por defecto del nodo > Valor por defecto del espacio de nombres, resuelto variable por variable; el servidor indica de dónde viene cada valor.'
     col_node: "Nodo"
     col_status: "Estado"
     node_online: "En línea"
@@ -3067,14 +3081,15 @@ namespace:
     revisions: "Revisión de configuración {config} · en vigor {effect}"
     revisions_pending: "Revisión de configuración {config} · aún no está en vigor"
     advanced: "Avanzado: editar como documento"
-    vars_table_title: "Vars por defecto"
+    vars_table_title: "Valores por defecto del espacio de nombres"
+    vars_table_scope: "El bloque plegable muestra los valores efectivos resueltos para el nodo elegido; guardar la tabla escribe la capa de valores por defecto del espacio de nombres."
     vars_raw_title: "JSON sin procesar (solo lectura)"
     yaml_title: "YAML del espacio de nombres"
     yaml_view: "Documento actual"
     saved: "Guardado: las tareas nuevas usarán este valor predeterminado del espacio de nombres de inmediato; las tareas ya aceptadas no se verán afectadas."
     vars_saved: "Guardado: los cambios de variables se escribieron en este documento YAML; las tareas nuevas los usan de inmediato y las ya aceptadas no se ven afectadas."
     context_namespace: "Contexto del espacio"
-    pick_node: "Elija un nodo para ver sus vars efectivas en este espacio."
+    pick_node: "Elige un nodo para ver sus valores efectivos en este espacio de nombres."
     no_nodes: "Todavía no hay nodos."
     no_serving_nodes: "Todavía no hay nodos que sirvan este espacio de nombres."
     no_serving_nodes_link: "Configurar la autorización en la página de Nodos"

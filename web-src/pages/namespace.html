@@ -55,21 +55,30 @@
     </section>
     <section class="card card-pad c2-stack" id="namespace-vars-card">
       <div class="card-title">{{t "namespace.v4.vars_table_title"}}</div>
-      <div class="field"><label class="field-label" for="namespace-node">{{t "namespace.v4.node"}}</label><select id="namespace-node" class="select"></select></div>
-      <div id="namespace-node-status" class="c2-note"></div>
-      <p id="namespace-node-truncated" class="field-hint" hidden></p>
-      <div id="namespace-context-revision" class="c2-note"></div>
-      <div id="namespace-nodes"></div>
-      <p id="namespace-vars-truncated" class="field-hint" hidden></p>
-      <div id="namespace-effective-vars"></div>
-      <p id="namespace-vars-missing" class="c2-note" role="status" hidden></p>
-      <div class="c2-actions">
-        <button id="namespace-vars-add" class="btn btn-ghost" type="button">{{t "nodes.v4.vars_add"}}</button>
-        <button id="namespace-vars-save" class="btn btn-primary" type="button" disabled>{{t "nodes.v4.vars_save"}}</button>
-        <button id="namespace-vars-reset" class="btn btn-ghost" type="button">{{t "nodes.v4.vars_reset"}}</button>
-      </div>
-      <div id="namespace-vars-state" class="c2-state" role="status"></div>
-      <datalist id="namespace-vars-suggest"></datalist>
+      <p class="c2-note" id="namespace-vars-local"><span>{{t "nodes.v4.vars_local_note"}}</span><a class="ns-empty-link" id="namespace-vars-local-link" href="nodes.html">{{t "nodes.v4.vars_local_link"}}</a></p>
+      <p class="c2-note" id="namespace-vars-scope">{{t "namespace.v4.vars_table_scope"}}</p>
+      <details class="ns-adv" id="namespace-effective-fold" open>
+        <summary>{{t "namespace.v4.effective"}}</summary>
+        <div class="ns-adv-body">
+          <p class="c2-note">{{t "namespace.v4.effective_hint"}}</p>
+          <div class="field"><label class="field-label" for="namespace-node">{{t "namespace.v4.node"}}</label><select id="namespace-node" class="select"></select></div>
+          <div id="namespace-node-status" class="c2-note"></div>
+          <p id="namespace-node-truncated" class="field-hint" hidden></p>
+          <div id="namespace-context-revision" class="c2-note"></div>
+          <div id="namespace-nodes"></div>
+          <p id="namespace-vars-truncated" class="field-hint" hidden></p>
+          <div id="namespace-vars-layers" class="c2-note"></div>
+          <div id="namespace-effective-vars"></div>
+          <p id="namespace-vars-missing" class="c2-note" role="status" hidden></p>
+          <div class="c2-actions">
+            <button id="namespace-vars-add" class="btn btn-ghost" type="button">{{t "nodes.v4.vars_add"}}</button>
+            <button id="namespace-vars-save" class="btn btn-primary" type="button" disabled>{{t "nodes.v4.vars_save"}}</button>
+            <button id="namespace-vars-reset" class="btn btn-ghost" type="button">{{t "nodes.v4.vars_reset"}}</button>
+          </div>
+          <div id="namespace-vars-state" class="c2-state" role="status"></div>
+          <datalist id="namespace-vars-suggest"></datalist>
+        </div>
+      </details>
     </section>
     <details class="ns-adv" id="ns-advanced">
       <summary>{{t "namespace.v4.advanced"}}</summary>
@@ -430,7 +439,11 @@
     markDirty: varsMarkDirty,
     setState: varsSetState,
   };
-  function renderVarsTable() { window.AnotifyVarsView.render(varsView); }
+  function renderVarsTable() {
+    window.AnotifyVarsView.render(varsView);
+    const counts = VT.layerCounts(varsRows);
+    $('namespace-vars-layers').textContent = varsRows.length ? n('vars_layers_line', { local: String(counts.local), node: String(counts.node), namespace: String(counts.namespace) }) : '';
+  }
   $('namespace-vars-add').onclick = () => {
     if (varsEditing) return varsSetState(n('vars_finish_edit'), true);
     const row = { name: '', value: '', source: '', usedBy: [], missing: false, locked: false, shadowed: false, owned: true, isNew: true };

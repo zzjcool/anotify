@@ -993,6 +993,9 @@ docs:
     node_note: "Node を登録し長期識別トークンを発行します。申告と認可は積集合、install は自動登録しません。"
     resource: 'ネームスペースのリソース（保存時の競合保護）'
     resource_note: 'リソース一覧を読み取ります。作成時は apiVersion・kind・metadata と定義フィールドを送ります。編集は書き込み可能なフィールドとバージョントークンだけを送ります。トークンが無いと 400、古いと 409 で下書きは保持されます。削除はクエリのバージョントークンを使います。'
+    config_read_only: 'エンドポイント一覧の <code class="doc-code">/config</code> エンドポイントは現在有効な設定の読み取り専用投影です。ノードとネームスペースの設定書き込みは、対応する <code class="doc-code">/yaml</code> エンドポイントに YAML 文書全体を送って行います。<code class="doc-code">GET /v1/system/config</code> はシステム保持期間を読み取り、管理者の書き込み面は <code class="doc-code">PUT /v1/system/config</code>、システム YAML は読み取り専用です。'
+    config_read_only_tag: '← 読み取り専用投影'
+    yaml_write_tag: '← 書き込み面（YAML）'
 
 cliauth:
   title: CLI デバイス認証
@@ -1292,17 +1295,17 @@ caps:
   act:
     enable: '有効化'
     disable: '無効化'
-    test: 'テスト実行'
+    test: '実際に実行'
     disable_title: '能力 {name} を無効化'
-    disable_body: '「{name}」を無効化すると、ソースイベントも上流の emit も新しいタスクを作らなくなります（capability_disabled の剪枝事実が残ります）。キュー済み・実行中のタスクには影響しません。新バージョンのデプロイ、バージョン作成、テスト実行は引き続き使えます。'
+    disable_body: '「{name}」を無効化すると、ソースイベントも上流の emit も新しいタスクを作らなくなります（capability_disabled の剪枝事実が残ります）。キュー済み・実行中のタスクには影響しません。新バージョンのデプロイ、バージョン作成、実際に実行は引き続き使えます。'
   audit:
     title: '最近の操作'
     loading: '最近の操作を読み込み中…'
-    empty: 'まだ手動操作の記録はありません。有効化 / 無効化 / テスト実行がここに残ります。'
+    empty: 'まだ手動操作の記録はありません。有効化 / 無効化 / 実際に実行がここに残ります。'
     actor_none: 'セッション主体なし（CLI / システム）'
     act_enable: '有効化'
     act_disable: '無効化'
-    act_test: 'テスト実行'
+    act_test: '実際に実行'
     reason_label: '理由：'
     version: 'バージョン v{version}'
   cond:
@@ -1360,6 +1363,12 @@ caps:
     warn_text: '{nodes} は v{old} を実行しています。裸の名前で参照しているソースと上流の能力は常に最新バージョンを配信します：それらの新しいタスクは新しいバージョンがデプロイされるまで実行されません。'
     warn_no_online: '現在オンラインのデプロイ候補がありません：保存後も参照元の新しいタスクは待ち続けます。'
     deploy_failed_title: 'デプロイに失敗しました：{reason}'
+  vars_missing:
+    title: '保存しましたが、まだ値のない変数があります'
+    body: 'これらの値は現在の三層のどこにもありません：{values}。ローカル値・ノード既定・名前空間既定はいずれも中枢に保存され、値がないままノードに配信されると欠落として報告されます。'
+    namespace_link: '名前空間既定を設定'
+    node_link: 'ノード既定を設定'
+    local_link: 'ローカル値の説明'
   detail:
     back: '能力一覧に戻る'
     btn: '詳細'
@@ -1412,7 +1421,7 @@ caps:
     env_add: '行を追加'
     env_del: '削除'
     env_empty: '環境変数はありません'
-    env_hint: 'vars.* は requires.values にも宣言が必要。値はノード上のみで、中枢は保存しません。'
+    env_hint: 'vars.* から取得するフィールドは requires.values に自動で入ります。値はローカル値 → ノード既定 → 名前空間既定の順に解決されます（三層とも中枢に保存）。'
     env_key: '名前'
     env_literal: 'リテラル'
     env_value: '値（空文字は空文字）'
@@ -1458,8 +1467,10 @@ caps:
     params_hint: 'JSON Schema オブジェクト。内容フィンガープリントに含まれ、変更すると新バージョンになります。'
     requires_commands: 'ノードのコマンド（1 行に 1 つ）'
     requires_hint: 'ノードにこれらのコマンドが必要です（LookPath で確認）。'
-    requires_values: 'ノードの値（1 行に vars.NAME）'
-    requires_values_hint: 'ノードがこれらの値を解決できる必要があります（ローカル → ノード既定 → 名前空間既定）。'
+    requires_values: '追加要件（1 行に vars.NAME）'
+    requires_values_hint: 'ノードがこれらの値を解決できる必要があります（ローカル値 → ノード既定 → 名前空間既定、三層とも中枢に保存）。run.env / workDir / concurrency.locks の vars.* 参照は自動派生するので、ここには追加要件だけを書きます。'
+    derived_values: '自動派生：{values}'
+    derived_values_none: '自動派生：なし'
     result_ttl: '結果保持（秒）'
     result_ttl_hint: '0 = 削除しない。'
     save: '保存'
@@ -1496,7 +1507,7 @@ caps:
     edit: 'スクリプトと実行入口を先に埋めてください'
     nodes: 'オンラインのノードにこの能力を宣言させてください'
     capabilities: '受け渡す下流の能力を先に用意してください'
-    test: '試しに一度実行して、このネームスペースで通るか確認'
+    test: '実際に実行して、このネームスペースで通るか確認'
     enable: '有効にすると再びタスクが作られます'
     none: '今はやることがありません（次の確認待ち）'
     nodes_btn: 'ノードを開く'
@@ -1562,10 +1573,10 @@ caps:
     enabled: '有効'
     disabled: '無効'
   test:
-    title: 'テスト実行'
-    title_named: '能力 {name} をテスト実行'
+    title: '実際に実行'
+    title_named: '実際に実行：{name}'
     rerun_from: "タスク {task} のパラメータを読み込みました。バージョンは既定で現在のものです。"
-    hint: 'テスト実行は実際にタスクを作成して配信します（プレビューではありません）。イベントには origin=test が付き、統計には含まれません。'
+    hint: '実際に実行は書き込みと配信を行います（プレビューではありません）。実際にタスクを作成して配信し、監査を 1 件記録します。イベントには origin=test が付き、統計には含まれません。'
     version: 'バージョン'
     version_hint: '既定は現在の live バージョン。明示する場合は既存のバージョンである必要があります。'
     params: 'パラメータ（定義から描画）'
@@ -1574,22 +1585,22 @@ caps:
     params_degraded: 'このパラメータ契約（oneOf / allOf / $ref など）はフォームにできないため、JSON を直接入力してください。'
     params_empty: 'この能力はパラメータを取りません。'
     params_invalid: 'params は JSON オブジェクトである必要があります'
-    nodes: 'ノードを限定'
-    nodes_hint: '空 = このバージョンを持つオンラインの全ノード。候補はデプロイ候補から取得します。'
-    nodes_none: 'デプロイ候補のノードがありません（空のままにするとサーバーが選びます）。'
-    submit: 'テスト実行'
+    nodes: '診断ノード（警告のみ、配信先に影響しません）'
+    nodes_hint: '空 = 診断範囲を限定しません。選ぶと、受領書の「実行できるマシンがない」警告をこれらのノードだけで判定します（候補はデプロイ候補から取得）。タスクが実際にどのマシンに配信されるかはディスパッチ側が決め、ここでは変わりません。'
+    nodes_none: 'デプロイ候補のノードがありません（空 = 診断範囲を限定しません）。'
+    submit: '実際に実行'
     submitting: '送信中…'
     trace: 'トレース ID: '
     tasks: 'タスク'
     tasks_none: '今回はタスクが作成されませんでした（下の警告と剪枝を参照）。'
     pruned: '剪枝'
     warnings: '警告'
-    failed: 'テスト実行に失敗しました'
+    failed: '実際の実行に失敗しました'
     err_version: 'バージョンは 1 以上の整数である必要があります'
   toast:
     enabled: '能力 {name} を有効化しました'
     disabled: '能力 {name} を無効化しました'
-    test_sent: 'テスト実行を送信しました'
+    test_sent: '実際に実行を送信しました'
     created: '能力 {name} を作成しました'
     deleted: '能力 {name} を削除しました'
     deployed: '新バージョンをデプロイしました（{n} 台）'
@@ -1888,21 +1899,21 @@ nodes:
     revision: '設定と適用の状態'
     override_stale: '下位の既定値が更新されましたが、本機の値が優先です'
     context: '有効値の名前空間コンテキスト'
-    effective_vars: '有効な vars（本機の上書き > ノード既定、キーごとに出所）'
-    machine_vars: 'このノードで実際に有効な vars（名前空間の既定を除く）'
-    vars_table_title: "現在の名前空間の変数一覧（値 / 出所 / 必要とする能力）"
-    vars_ns: "{ns}：現在の名前空間の変数一覧（値 / 出所 / 必要とする能力）"
+    effective_vars: '有効値（本機値がノード既定を上書き、キーごとに出所）'
+    machine_vars: '本機値とノード既定値（このノードで実際に有効、名前空間既定を除く）'
+    vars_table_title: "ノード既定値と名前空間既定値の有効値（値 / 出所 / 必要とする能力）"
+    vars_ns: "{ns}：ノード既定値と名前空間既定値の有効値（値 / 出所 / 必要とする能力）"
     vars_truncated_basis: "必須判定は先頭 {n} 件の能力のみに基づきます（それ以降は未計上）"
     vars_col_name: "名前"
     vars_col_value: "値"
     vars_col_source: "出所"
     vars_col_used: "使用する能力"
     vars_col_ops: "操作"
-    vars_source_local: "マシンのスナップショット"
+    vars_source_local: "本機値"
     vars_source_node: "ノード既定値"
-    vars_source_namespace: "名前空間"
-    vars_overridden_namespace: "名前空間の既定値は{source}で上書きされています（ここを変えても効きません）"
-    vars_overridden_node: "ノードの既定値は{source}で上書きされています（ここを変えても効きません）"
+    vars_source_namespace: "名前空間既定値"
+    vars_overridden_namespace: "名前空間既定値は{source}で上書きされています（ここを変えても効きません）"
+    vars_overridden_node: "ノード既定値は{source}で上書きされています（ここを変えても効きません）"
     vars_missing_value: "（欠落）"
     vars_required_badge: "必須"
     vars_used_by_n: "{n} 個の能力"
@@ -1930,12 +1941,15 @@ nodes:
     vars_err_value: "値は空にできません。不要なら削除してください。"
     vars_err_dup: "その名前は既に表にあります。"
     vars_rename_impact: "{n} 個の能力が {name} を参照しています。改名するとこの値を解決できなくなります。"
-    vars_locked_local: "マシンのスナップショット（anode.yaml）はノード自身が提供するため、ハブからは変更できません。"
-    vars_shadowed: "現在の有効値は {source} 由来です。名前空間の既定値を書いても変わりません。"
+    vars_locked_local: "本機値はノードの anode.yaml が提供するため、ハブからは変更できません。ノードページで確認してください。"
+    vars_shadowed: "現在の有効値は {source} 由来です。名前空間既定値を書いても変わりません。"
     vars_other_layer: "現在の有効値は {source} 由来です。編集するとこのノードの既定値を追加します（その層を書き換えるのではありません）。"
     vars_no_context: "名前空間のコンテキストがありません。サイドバーで名前空間を選ぶと、能力の要求と欠落を判定できます。"
     vars_missing_summary: "{n} 個の必須変数に有効値がありません。"
     vars_name_hint: "名前: 英字または下線で開始し、英字 / 数字 / 下線のみ。サーバーは大文字開始・64 文字以内を要求します。"
+    vars_local_note: "本機値はノードの anode.yaml（ノードのインストール / 再インストール時に書き込み）が提供し、ハブは読み取り専用です。"
+    vars_local_link: "ノードページへ"
+    vars_layers_line: "本機値 {local} · ノード既定値 {node} · 名前空間既定値 {namespace}"
     source: "出所"
     key: "名前 / リーフフィールド"
     value: "値"
@@ -3052,9 +3066,9 @@ namespace:
     count_sources: "ソース"
     count_tasks: "タスク"
     count_tasks_hint: "タスク一覧はノード詳細にあります（先にノードを選択）"
-    effective: "あるノードの有効変数"
+    effective: "あるノードの有効値"
     node: "ノード"
-    effective_hint: 'ローカル > ノード > ネームスペースの順に、変数ごとに解決します。各値の出所はサーバーが示します。'
+    effective_hint: '本機値 > ノード既定値 > 名前空間既定値 の順に、変数ごとに解決します。各値の出所はサーバーが示します。'
     col_node: "ノード"
     col_status: "状態"
     node_online: "オンライン"
@@ -3067,14 +3081,15 @@ namespace:
     revisions: "設定リビジョン {config} · 反映済み {effect}"
     revisions_pending: "設定リビジョン {config} · まだ反映されていません"
     advanced: "上級：ドキュメントとして編集"
-    vars_table_title: "既定の変数"
+    vars_table_title: "名前空間既定値"
+    vars_table_scope: "下の折りたたみは選択ノードで解決した有効値です。表の保存は名前空間既定層に書き込みます。"
     vars_raw_title: "生 JSON（読み取り専用）"
     yaml_title: "ネームスペース YAML"
     yaml_view: "現在のドキュメント"
     saved: "保存しました：新しいタスクはこのネームスペースの既定値をすぐに使います。既に受け付けたタスクには影響しません。"
     vars_saved: "保存しました：変数の変更をこの YAML 文書に書き込みました。新しいタスクにはすぐ反映され、既に受け付けたタスクには影響しません。"
     context_namespace: "ネームスペースのコンテキスト"
-    pick_node: "ノードを選ぶと、このネームスペースでの有効変数が表示されます。"
+    pick_node: "ノードを選ぶと、このネームスペースでの有効値が表示されます。"
     no_nodes: "ノードがまだありません。"
     no_serving_nodes: "このネームスペースにサービスするノードはまだありません。"
     no_serving_nodes_link: "ノードページで承認を設定"
