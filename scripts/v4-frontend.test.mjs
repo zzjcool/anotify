@@ -6888,6 +6888,91 @@ test('#1276 node: YAML 保存后变量总览自动刷新；生效 vars/limits �
   assert.equal(unloadWarns(page), false, 'YAML 保存成功后草稿标记清零');
 });
 
+test('#1299 三层变量界面名统一：四语言共用本机值 / 节点默认 / 命名空间默认三词，旧称不再出现', () => {
+  const names = {
+    'zh-CN': { local: '本机值', node: '节点默认', namespace: '命名空间默认', card: '命名空间默认值', fold: '某台节点的有效值' },
+    en: { local: 'Local value', node: 'Node default', namespace: 'Namespace default', card: 'Namespace defaults', fold: 'Effective values for a node' },
+    ja: { local: '本機値', node: 'ノード既定値', namespace: '名前空間既定値', card: '名前空間既定値', fold: 'あるノードの有効値' },
+    es: { local: 'Valor local', node: 'Valor por defecto del nodo', namespace: 'Valor por defecto del espacio de nombres', card: 'Valores por defecto del espacio de nombres', fold: 'Valores efectivos de un nodo' },
+  };
+  const stale = {
+    'zh-CN': /本机快照|默认变量|有效变量/,
+    en: /Machine snapshot|Default variables|Effective vars/,
+    ja: /マシンのスナップショット|既定の変数|有効変数/,
+    es: /Instantánea de la máquina|Vars por defecto|Vars efectivas/,
+  };
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+    const val = (key) => entries.get(key)?.value;
+    const n = names[lang];
+    assert.equal(val('nodes.v4.vars_source_local'), n.local, `${lang} 本机层名`);
+    assert.equal(val('nodes.v4.vars_source_node'), n.node, `${lang} 节点默认层名`);
+    assert.equal(val('nodes.v4.vars_source_namespace'), n.namespace, `${lang} 命名空间默认层名`);
+    assert.equal(val('namespace.v4.vars_table_title'), n.card, `${lang} 命名空间页卡标题`);
+    assert.ok(val('namespace.v4.vars_table_scope').length > 10, `${lang} 说明表面保存的是命名空间默认层`);
+    assert.equal(val('namespace.v4.effective'), n.fold, `${lang} 节点有效值折叠块标题`);
+    assert.ok(val('nodes.v4.vars_layers_line').includes(n.local) && val('nodes.v4.vars_layers_line').includes(n.node) && val('nodes.v4.vars_layers_line').includes(n.namespace), `${lang} 三层统计行用同一组三词`);
+    assert.ok(val('namespace.v4.effective_hint').includes(n.local) && val('namespace.v4.effective_hint').includes(n.node) && val('namespace.v4.effective_hint').includes(n.namespace), `${lang} 折叠块说明用同一组三词`);
+    for (const key of ['nodes.v4.vars_locked_local', 'nodes.v4.vars_local_note']) {
+      assert.ok(val(key).includes('anode.yaml'), `${lang} ${key} 必须说明本机值来自节点 anode.yaml`);
+    }
+    const nsWord = { 'zh-CN': '命名空间', en: 'namespace', ja: '名前空間', es: 'espacio' }[lang];
+    for (const key of ['nodes.v4.vars_table_title', 'nodes.v4.vars_ns']) {
+      assert.ok(val(key).toLowerCase().includes(nsWord.toLowerCase()), `${lang} ${key} 必须保留命名空间口径`);
+    }
+    for (const key of ['nodes.v4.vars_source_local', 'nodes.v4.vars_source_node', 'nodes.v4.vars_source_namespace', 'nodes.v4.vars_locked_local', 'nodes.v4.vars_shadowed', 'nodes.v4.vars_other_layer', 'nodes.v4.vars_overridden_namespace', 'nodes.v4.vars_overridden_node', 'nodes.v4.vars_table_title', 'nodes.v4.vars_ns', 'nodes.v4.machine_vars', 'nodes.v4.effective_vars', 'namespace.v4.vars_table_title', 'namespace.v4.effective', 'namespace.v4.effective_hint', 'namespace.v4.pick_node']) {
+      assert.doesNotMatch(String(val(key)), stale[lang], `${lang} ${key} 残留旧称`);
+    }
+  }
+});
+
+test('#1299 命名空间页把节点有效值收进独立折叠块，两页都说明本机层并链到节点页', async () => {
+  const nsHtml = readFileSync(path.join(ROOT, 'web-src/pages/namespace.html'), 'utf8');
+  assert.match(nsHtml, /id="namespace-vars-card"[\s\S]*?class="card-title">\{\{t "namespace\.v4\.vars_table_title"\}\}<\/div>/);
+  assert.match(nsHtml, /<p class="c2-note" id="namespace-vars-local"><span>\{\{t "nodes\.v4\.vars_local_note"\}\}<\/span><a class="ns-empty-link" id="namespace-vars-local-link" href="nodes\.html">\{\{t "nodes\.v4\.vars_local_link"\}\}<\/a><\/p>/);
+  assert.match(nsHtml, /<p class="c2-note" id="namespace-vars-scope">\{\{t "namespace\.v4\.vars_table_scope"\}\}<\/p>/);
+  const foldStart = nsHtml.indexOf('id="namespace-effective-fold"');
+  const foldEnd = nsHtml.indexOf('</details>', foldStart);
+  assert.ok(foldStart > 0 && foldEnd > foldStart, '命名空间页必须有节点有效值折叠块');
+  assert.match(nsHtml.slice(foldStart, foldEnd), /<details class="ns-adv" id="namespace-effective-fold" open>|<summary>\{\{t "namespace\.v4\.effective"\}\}<\/summary>/);
+  const fold = nsHtml.slice(foldStart, foldEnd);
+  for (const needle of ['id="namespace-node"', 'id="namespace-nodes"', 'id="namespace-effective-vars"', 'id="namespace-vars-layers"', 'id="namespace-vars-add"']) {
+    assert.ok(fold.includes(needle), '节点有效值折叠块必须包含 ' + needle);
+  }
+  assert.ok(foldStart > nsHtml.indexOf('id="namespace-vars-card"'), '折叠块在命名空间默认值卡内');
+  const nodeHtml = readFileSync(path.join(ROOT, 'web-src/pages/node.html'), 'utf8');
+  assert.match(nodeHtml, /<p class="c2-note" id="node-vars-local"><span>\{\{t "nodes\.v4\.vars_local_note"\}\}<\/span><a class="nd-vars-link" id="node-vars-local-link" href="nodes\.html">\{\{t "nodes\.v4\.vars_local_link"\}\}<\/a><\/p>/);
+
+  const dict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const fmt = (key, vars) => dict[key].replace(/\{(\w+)\}/g, (m, name) => (Object.hasOwn(vars, name) ? String(vars[name]) : m));
+  const rowsOf = (host) => b2Find(host, n => n && n.tagName === 'TR' && n.dataset && n.dataset.key);
+  const countsOf = (rows) => {
+    const counts = { local: 0, node: 0, namespace: 0 };
+    for (const row of rows) {
+      const src = row.dataset.source || '';
+      if (Object.hasOwn(counts, src)) counts[src]++;
+    }
+    return counts;
+  };
+  const ns = await b2Page('namespace', '?name=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
+  let nsRows = [];
+  for (let i = 0; i < 200 && !nsRows.length; i++) { nsRows = rowsOf(ns.get('namespace-effective-vars')); if (!nsRows.length) await new Promise(setImmediate); }
+  assert.ok(nsRows.length > 0, '命名空间页有效值表必须渲染出行');
+  assert.equal(ns.get('namespace-vars-layers').textContent, fmt('nodes.v4.vars_layers_line', countsOf(nsRows)), '命名空间页三层统计与表格来源一致');
+  assert.match(ns.get('namespace-vars-layers').textContent, /本机值 \d+ · 节点默认 \d+ · 命名空间默认 \d+/);
+
+  const node = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
+  let nodeRows = [];
+  for (let i = 0; i < 200 && !nodeRows.length; i++) { nodeRows = rowsOf(node.get('node-vars-table')); if (!nodeRows.length) await new Promise(setImmediate); }
+  assert.ok(nodeRows.length > 0, '节点页变量表必须渲染出行');
+  assert.equal(node.get('node-vars-title').textContent, fmt('nodes.v4.vars_ns', { ns: 'default' }), '节点页标题用统一后的变量总览名');
+  assert.equal(node.get('node-vars-layers').textContent, fmt('nodes.v4.vars_layers_line', countsOf(nodeRows)), '节点页三层统计与表格来源一致');
+  assert.match(node.get('node-vars-layers').textContent, /本机值 \d+ · 节点默认 \d+ · 命名空间默认 \d+/);
+});
+
 test('#1232 capability: 条件行不再同值两次——正常态只出现一次「正常」，异常态仍带不同依据', async () => {
   const has = (node, cls) => String(node?.className || '').split(/\s+/).includes(cls);
   const bodyOf = row => b2Find(row, n => has(n, 'cap-cond-body'))[0];
@@ -17143,6 +17228,9 @@ const SUBTITLE_ALLOW = {
   "security.recovery.desc_prefix": "后果：丢失全部设备时的唯一后路（恢复码的用途）",
   "index.heatmap.unit": "单位/量纲：条/天",
   "nodes.v4.wizard_name_hint": "校验规则：节点名的字符集与长度",
+  "nodes.v4.vars_local_note": "口径：本机值由节点 anode.yaml 提供，中枢只读",
+  "namespace.v4.effective_hint": "口径：三层优先序与来源由服务端给出",
+  "namespace.v4.vars_table_scope": "口径：折叠块看有效值，表面保存的是命名空间默认层",
   "nodes.v4.wizard_ns_hint": "后果/口径：选择全部或部分命名空间决定派发范围",
   "admin.forbidden.body": "错误态：403 说明与申请权限的路径",
   "pb.v4.unapplied_hint": "后果/操作：复用不改参数，需比较后人工编辑",
