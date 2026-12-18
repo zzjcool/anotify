@@ -70,6 +70,10 @@
 			const direct = t("code.event_reason." + raw, "");
 			return direct || t("code.route_reason." + raw, raw);
 		}
+		if (kind === "prune") {
+			const direct = t("prune." + raw, "");
+			return direct || t("code.route_reason." + raw, raw);
+		}
 		const prefix = CODE_PREFIX[kind];
 		return prefix ? t(prefix + raw, raw) : raw;
 	}
@@ -78,7 +82,7 @@
 		const prefix = CODE_PREFIX[kind];
 		const dict = window.AnotifyI18n;
 		if (!raw || !prefix || !dict) return null;
-		if (kind === "eventReason" && !Object.hasOwn(dict, prefix + raw) && Object.hasOwn(dict, "code.route_reason." + raw)) {
+		if ((kind === "eventReason" || kind === "prune") && !Object.hasOwn(dict, prefix + raw) && Object.hasOwn(dict, "code.route_reason." + raw)) {
 			return null;
 		}
 		return Object.hasOwn(dict, prefix + raw) ? null : "未知状态码：" + raw;
@@ -99,6 +103,13 @@
 		max_hops: "trace",
 		budget: "trace",
 		concurrency_active: "trace",
+		router_failed: "task",
+		outcome_dropped: "task",
+		outcome_error: "task",
+		outcome_not_declared: "task",
+		no_decision: "task",
+		decision_already_taken: "task",
+		target_not_declared: "task",
 	};
 
 	function stateProjection(kind, state, ctx) {
@@ -196,9 +207,11 @@
 			const detail = str(s.detail || s.pruneDetail || c.detail);
 			const ns = str(s.namespace || c.namespace);
 			const traceUID = str(s.traceUID || c.traceUID);
-			const sourceName = str(s.source || c.source);
+			const rawSource = str(s.source || c.source);
+			const sourceName = rawSource === "route" ? "" : rawSource;
 			const payload = isObj(s.payload) ? s.payload : isObj(c.payload) ? c.payload : {};
 			const capName = str(s.capability || c.capability || payload.to || payload.capability);
+			const taskId = str(s.taskId || payload.taskId || c.taskId);
 			const eventId = str(s.eventId || s.name || c.eventId);
 			const label = reason ? codeLabel("prune", reason) : "—";
 			const target = PRUNE_TARGET[reason] || "";
@@ -221,6 +234,12 @@
 					: linkAction("capabilities", t("state.action_capability", "查看能力"), ns ? "capabilities.html?namespace=" + enc(ns) : "capabilities.html");
 			} else if (target === "trace") {
 				primary = traceUID && ns ? linkAction("trace", t("state.action_trace", "查看链路"), traceHref(ns, traceUID)) : null;
+			} else if (target === "task") {
+				primary = taskId && ns
+					? linkAction("task", t("state.action_open_task", "打开受影响任务"), taskHref(ns, taskId))
+					: traceUID && ns
+						? linkAction("trace", t("state.action_trace", "查看链路"), traceHref(ns, traceUID))
+						: null;
 			}
 			const replayable = s.replayable === true || c.replayable === true;
 			const actions = [];
@@ -294,12 +313,15 @@
 					"结局未派发：{outcome}",
 				);
 				action = openTask(taskId);
-			} else if (eventType === "outcome_error" || eventType === "outcome_not_declared") {
-				conclusion = t(
-					"state.route_outcome_error",
-					{ reason: codeLabel("routeReason", eventType) },
-					"结局派发失败：{reason}",
-				);
+			} else if (eventType === "outcome_not_declared") {
+				conclusion = codeLabel("routeReason", "outcome_not_declared");
+				severity = "error";
+				action = openTask(taskId);
+			} else if (eventType === "outcome_error") {
+				const failureReason = str(payload.error);
+				conclusion = failureReason
+					? t("state.route_outcome_error", { reason: failureReason }, "结局派发失败：{reason}")
+					: codeLabel("routeReason", "outcome_error");
 				severity = "error";
 				action = openTask(taskId);
 			} else if (eventType === "no_decision") {
@@ -339,9 +361,10 @@
 					reason: ev.pruned.reason,
 					detail: ev.pruned.detail,
 					capability: ev.pruned.capability || payload.to || payload.capability || "",
-					source: involved.kind === "Source" ? involved.name : "",
+					source: involved.kind === "Source" && involved.name !== "route" ? involved.name : "",
 					namespace: ev.namespace,
 					traceUID: ev.traceUID,
+					payload,
 					eventId: ev.name,
 					replayable: ev.replayable,
 				});

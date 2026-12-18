@@ -5558,6 +5558,79 @@ test("stateProjection: shared state→conclusion/severity/action covers task/pen
   });
   assert.equal(missing.action.id, "task");
   assert.equal(A.codeLabel("routeReason", "task_failed"), zh["code.route_reason.task_failed"]);
+  for (const code of ["router_failed", "outcome_dropped", "outcome_error", "outcome_not_declared", "no_decision"]) {
+    assert.equal(A.pruneReason(code), zh["code.route_reason." + code]);
+    assert.equal(A.codeLabel("prune", code), zh["code.route_reason." + code]);
+  }
+  assert.equal(A.pruneReason("param_missing"), zh["prune.param_missing"]);
+  const routerPrune = A.stateProjection("prune", {
+    reason: "router_failed", namespace: "prod", traceUID: "tr-9", payload: { taskId: "tsk_13", error: "boom" },
+  });
+  assert.equal(routerPrune.conclusion, "已剪枝：" + zh["code.route_reason.router_failed"]);
+  assert.equal(routerPrune.action.id, "task");
+  assert.equal(routerPrune.action.href, "task.html?namespace=prod&id=tsk_13");
+  const tracePrune = A.stateProjection("prune", {
+    reason: "outcome_error", namespace: "prod", traceUID: "tr-9", payload: { error: "boom" },
+  });
+  assert.equal(tracePrune.conclusion, "已剪枝：" + zh["code.route_reason.outcome_error"]);
+  assert.equal(tracePrune.action.id, "trace");
+  assert.equal(tracePrune.action.href, "trace.html?namespace=prod&traceUID=tr-9");
+  const routeSourcePrune = A.stateProjection("prune", { reason: "no_target", namespace: "prod", source: "route" });
+  assert.equal(routeSourcePrune.action.id, "sources");
+  assert.equal(routeSourcePrune.action.href, "sources.html?namespace=prod");
+  const dropped = A.stateProjection("route", {
+    reason: "outcome_dropped", namespace: "prod", payload: { taskId: "tsk_14", outcome: "notify" },
+  });
+  assert.equal(dropped.conclusion, "结局未派发：notify");
+  assert.equal(dropped.action.href, "task.html?namespace=prod&id=tsk_14");
+  const outcomeErr = A.stateProjection("route", {
+    reason: "outcome_error", namespace: "prod", payload: { taskId: "tsk_15", error: "dispatch boom" },
+  });
+  assert.equal(outcomeErr.severity, "error");
+  assert.equal(outcomeErr.conclusion, "结局派发失败：dispatch boom");
+  assert.equal(outcomeErr.action.id, "task");
+  const noDeclared = A.stateProjection("route", {
+    reason: "outcome_not_declared", namespace: "prod", payload: { taskId: "tsk_16" },
+  });
+  assert.equal(noDeclared.severity, "error");
+  assert.equal(noDeclared.conclusion, zh["code.route_reason.outcome_not_declared"]);
+  const noDecision = A.stateProjection("route", {
+    reason: "no_decision", namespace: "prod", payload: { taskId: "tsk_17" },
+  });
+  assert.equal(noDecision.conclusion, "任务成功但没有判决结局");
+  const routerFailed = A.stateProjection("route", {
+    reason: "router_failed", namespace: "prod", payload: { taskId: "tsk_18" },
+  });
+  assert.equal(routerFailed.conclusion, "任务未成功，结局未执行");
+  assert.equal(routerFailed.action.href, "task.html?namespace=prod&id=tsk_18");
+  const eventPrune = A.stateProjection("event", {
+    name: "evt_route_nt", namespace: "prod", traceUID: "tr-e", reason: "Pruned", eventType: "no_target",
+    involvedObject: { kind: "Source", name: "route" }, payload: {},
+    pruned: { reason: "no_target", detail: "none" },
+  });
+  assert.equal(eventPrune.action.id, "sources");
+  assert.equal(eventPrune.action.href, "sources.html?namespace=prod");
+  assert.equal(eventPrune.conclusion, "已剪枝：" + zh["prune.no_target"]);
+  const eventParam = A.stateProjection("event", {
+    name: "evt_route_param", namespace: "prod", traceUID: "tr-e", reason: "Pruned", eventType: "param_missing",
+    involvedObject: { kind: "Source", name: "route" }, payload: { capability: "run-tests" },
+    pruned: { reason: "param_missing", detail: "missing" },
+  });
+  assert.equal(eventParam.action.id, "capability");
+  assert.equal(eventParam.action.href, "capability.html?namespace=prod&name=run-tests");
+  const eventRouter = A.stateProjection("event", {
+    name: "evt_route_rf", namespace: "prod", traceUID: "tr-e", reason: "Pruned", eventType: "router_failed",
+    involvedObject: { kind: "Source", name: "route" }, payload: { taskId: "tsk_19" },
+    pruned: { reason: "router_failed", detail: "route failed" },
+  });
+  assert.equal(eventRouter.conclusion, "已剪枝：" + zh["code.route_reason.router_failed"]);
+  assert.equal(eventRouter.action.id, "task");
+  assert.equal(eventRouter.action.href, "task.html?namespace=prod&id=tsk_19");
+  const eventNormal = A.stateProjection("event", {
+    name: "evt_normal", namespace: "prod", reason: "Ingested", eventType: "deploy", payload: {},
+  });
+  assert.equal(eventNormal.kind, "event");
+  assert.equal(eventNormal.action, null);
 });
 
 test("events prune chip: next-step actions and replay dry-run/replay endpoints", async () => {
@@ -5576,22 +5649,25 @@ test("events prune chip: next-step actions and replay dry-run/replay endpoints",
   assert.ok(next, "prune chip carries a next-step action");
   assert.equal(next.getAttribute("href"), "capability.html?namespace=default&name=run-tests");
   assert.equal(b2Text(next), zh["state.action_edit_capability"]);
-  const sourcePrune = await b2Page("events", "?namespace=prod", ({ sandbox, Mock }) => {
+  const sourcePrune = await b2Page("events", "?namespace=prod&traceId=trace_mock_src", ({ sandbox, Mock }) => {
     sandbox.AnotifyI18n = zh;
     Mock.state.prunes.push({
       ns: "prod", traceUID: "trace_mock_src", task: null, event: "evt_mock_src_prune",
       to: null, reason: "no_target", detail: "no targets",
     });
     Mock.state.events.push({
-      ns: "prod", name: "evt_mock_src_prune", reason: "Pruned", eventType: "nightly",
-      traceUID: "trace_mock_src", involvedObject: { kind: "Source", name: "nightly" },
+      ns: "prod", name: "evt_mock_src_prune", reason: "Pruned", eventType: "no_target",
+      traceUID: "trace_mock_src", involvedObject: { kind: "Source", name: "route" },
       payload: {}, prunedCount: 1, createdAt: new Date().toISOString(), deliveredAt: new Date().toISOString(),
     });
   });
   const srcRow = b2Find(sourcePrune.get("ev-list"), (n) => n.getAttribute && n.getAttribute("data-uid") === "evt_mock_uid_evt_mock_src_prune")[0];
   assert.ok(srcRow, "source prune row rendered");
   const srcNext = b2Find(srcRow, (n) => n.getAttribute && n.getAttribute("data-ev-prune-next") != null)[0];
-  assert.equal(srcNext.getAttribute("href"), "source-detail.html?namespace=prod&name=nightly");
+  assert.equal(srcNext.getAttribute("data-ev-prune-next"), "sources");
+  assert.equal(srcNext.getAttribute("href"), "sources.html?namespace=prod");
+  assert.equal(b2Text(srcNext), zh["state.action_source"]);
+  assert.notEqual(srcNext.getAttribute("href"), "source-detail.html?namespace=prod&name=route");
 
   const delivery = rowOf("evt_mock_uid_evt_mock_1");
   assert.ok(delivery, "delivery row with representative prune rendered");
@@ -5619,6 +5695,114 @@ test("events prune chip: next-step actions and replay dry-run/replay endpoints",
   const refreshedStatus = b2Find(refreshed, (n) => n.getAttribute && n.getAttribute("data-ev-replay-status") != null)[0];
   assert.ok(refreshedStatus && b2Text(refreshedStatus).includes("已重放"), "replay result survives refresh");
   assert.ok(run.calls.filter((c) => String(c.url).includes("/console/events")).length > eventCallsBefore, "real replay refreshes list");
+});
+
+test("events route observation rows: human reason labels, trace/task next steps, no reserved route source link", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const run = await b2Page("events", "?namespace=prod&traceId=trace_mock_route_rows", ({ sandbox, Mock }) => {
+    sandbox.AnotifyI18n = zh;
+    const at = new Date().toISOString();
+    Mock.state.prunes.push(
+      { ns: "prod", traceUID: "trace_mock_route_rows", task: null, event: "evt_mock_route_rf", to: null, reason: "router_failed", detail: "router failed" },
+      { ns: "prod", traceUID: "trace_mock_route_rows", task: null, event: "evt_mock_route_pm", to: "run-tests", reason: "param_missing", detail: "missing suite" },
+    );
+    Mock.state.events.push(
+      {
+        ns: "prod", name: "evt_mock_route_rf", reason: "Pruned", eventType: "router_failed",
+        traceUID: "trace_mock_route_rows", involvedObject: { kind: "Source", name: "route" },
+        payload: { taskId: "tsk_mock_route", capability: "ghost", error: "boom" },
+        prunedCount: 1, createdAt: at, deliveredAt: at,
+      },
+      {
+        ns: "prod", name: "evt_mock_route_pm", reason: "Pruned", eventType: "param_missing",
+        traceUID: "trace_mock_route_rows", involvedObject: { kind: "Source", name: "route" },
+        payload: { capability: "run-tests", reason: "param_missing", detail: "missing suite" },
+        prunedCount: 1, createdAt: at, deliveredAt: at,
+      },
+    );
+  });
+  const rowOf = (uid) => b2Find(run.get("ev-list"), (n) => n.getAttribute && n.getAttribute("data-uid") === uid)[0];
+  const rfRow = rowOf("evt_mock_uid_evt_mock_route_rf");
+  assert.ok(rfRow, "router_failed route row rendered");
+  const rfChip = b2Find(rfRow, (n) => n.className === "ev-chip ev-warn")[0];
+  assert.ok(rfChip, "route prune chip rendered");
+  assert.ok(b2Text(rfChip).startsWith("已剪枝：" + zh["code.route_reason.router_failed"]));
+  assert.equal(b2Text(rfChip).includes("router_failed"), false, "route observation chip must not show raw wire code");
+  const rfNext = b2Find(rfRow, (n) => n.getAttribute && n.getAttribute("data-ev-prune-next") != null)[0];
+  assert.equal(rfNext.getAttribute("data-ev-prune-next"), "task");
+  assert.equal(rfNext.getAttribute("href"), "task.html?namespace=prod&id=tsk_mock_route");
+  const pmRow = rowOf("evt_mock_uid_evt_mock_route_pm");
+  assert.ok(pmRow, "param_missing route row rendered");
+  const pmNext = b2Find(pmRow, (n) => n.getAttribute && n.getAttribute("data-ev-prune-next") != null)[0];
+  assert.equal(pmNext.getAttribute("data-ev-prune-next"), "capability");
+  assert.equal(pmNext.getAttribute("href"), "capability.html?namespace=prod&name=run-tests");
+});
+
+test("events replay cancel: no replay request and controls stay enabled", async () => {
+  const run = await b2Page("events", "?namespace=default");
+  run.A.confirmDanger = async (opts) => {
+    run.confirmCalls.push(opts || {});
+    return false;
+  };
+  const row = b2Find(run.get("ev-list"), (n) => n.getAttribute && n.getAttribute("data-uid") === "evt_mock_uid_evt_mock_1")[0];
+  const real = b2Find(row, (n) => n.getAttribute && n.getAttribute("data-ev-replay") === "run")[0];
+  await real.fire("click");
+  await run.settle();
+  assert.equal(run.confirmCalls.length, 1, "real replay asks confirmation");
+  assert.equal(run.calls.filter((c) => /\/events\/.+\/replay$/.test(String(c.url))).length, 0, "cancelled confirmation sends no replay request");
+  assert.equal(real.disabled, false, "run button re-enabled after cancel");
+  const dry = b2Find(row, (n) => n.getAttribute && n.getAttribute("data-ev-replay") === "dry")[0];
+  assert.equal(dry.disabled, false, "dry button re-enabled after cancel");
+});
+
+test("events replay invalid response shapes: inline error and busy flags clear", async () => {
+  const run = await b2Page("events", "?namespace=default", ({ sandbox }) => {
+    const inner = sandbox.fetch;
+    sandbox.fetch = (url, init) => {
+      if (/\/events\/.+\/replay$/.test(String(url))) {
+        const body = JSON.parse(String(init && init.body || "{}"));
+        return Promise.resolve(jsonResponse(body.dryRun
+          ? { dryRun: true, targets: "nope", pruned: [] }
+          : { dryRun: false, eventId: "", tasks: [] }));
+      }
+      return inner(url, init);
+    };
+  });
+  const row = b2Find(run.get("ev-list"), (n) => n.getAttribute && n.getAttribute("data-uid") === "evt_mock_uid_evt_mock_1")[0];
+  const dry = b2Find(row, (n) => n.getAttribute && n.getAttribute("data-ev-replay") === "dry")[0];
+  const real = b2Find(row, (n) => n.getAttribute && n.getAttribute("data-ev-replay") === "run")[0];
+  await dry.fire("click");
+  await run.settle();
+  const status = b2Find(row, (n) => n.getAttribute && n.getAttribute("data-ev-replay-status") != null)[0];
+  assert.equal(status.getAttribute("data-state"), "error");
+  assert.match(b2Text(status), /重放响应形状不正确/);
+  assert.equal(dry.disabled, false, "dry button re-enabled after invalid dry-run shape");
+  await real.fire("click");
+  await run.settle();
+  const refreshed = b2Find(run.get("ev-list"), (n) => n.getAttribute && n.getAttribute("data-uid") === "evt_mock_uid_evt_mock_1")[0];
+  const refreshedStatus = b2Find(refreshed, (n) => n.getAttribute && n.getAttribute("data-ev-replay-status") != null)[0];
+  assert.equal(refreshedStatus.getAttribute("data-state"), "error");
+  assert.match(b2Text(refreshedStatus), /重放响应形状不正确/);
+  const refreshedReal = b2Find(refreshed, (n) => n.getAttribute && n.getAttribute("data-ev-replay") === "run")[0];
+  assert.equal(refreshedReal.disabled, false, "run button re-enabled after invalid replay shape");
+});
+
+test("mock replay preserves origin and projects replayedFromEventId on the event wire", async () => {
+  const { req, Mock } = loadMock();
+  const orig = Mock.state.events.find((e) => e.name === "evt_mock_1");
+  orig.origin = "test";
+  const res = await req("/v1/namespaces/default/events/evt_mock_1/replay", jsonInit("POST", { dryRun: false }));
+  assert.equal(res.status, 200);
+  const created = Mock.state.events.find((e) => e.name === res.body.eventId);
+  assert.equal(created.origin, "test");
+  assert.equal(created.replayedFromEventId, "evt_mock_1");
+  const list = (await req("/v1/namespaces/default/events?trace=" + res.body.traceId)).body;
+  const row = list.items.find((e) => e.metadata.name === res.body.eventId);
+  assert.equal(row.spec.origin, "test");
+  assert.equal(row.spec.replayedFromEventId, "evt_mock_1");
 });
 
 test("events replay failure: inline error and busy flags clear on failure", async () => {
@@ -5663,13 +5847,29 @@ test("state projection locale keys exist in all four languages", () => {
     "code.route_reason.outcome_not_declared", "code.route_reason.decision_already_taken",
     "code.route_reason.no_decision", "code.route_reason.router_failed", "code.route_reason.outcome_dropped",
     "code.route_reason.outcome_error",
-    "prune.concurrency_active", "prune.downstream_missing",
+    "prune.concurrency_active", "prune.downstream_missing", "prune.target_not_declared",
   ];
   for (const lang of LANGS) {
     const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), "utf8"), lang).entries;
     for (const key of keys) {
       assert.ok(entries.get(key)?.value?.trim(), `${lang} missing ${key}`);
     }
+    const dict = Object.fromEntries([...entries].map(([k, v]) => [k, v.value]));
+    const { A, sandbox } = loadAnotify();
+    sandbox.AnotifyI18n = dict;
+    const prune = A.stateProjection("prune", {
+      reason: "router_failed", namespace: "prod", traceUID: "tr-lang", payload: { taskId: "tsk_lang" },
+    });
+    assert.equal(prune.conclusion, dict["state.pruned"].replace("{reason}", dict["code.route_reason.router_failed"]));
+    assert.equal(prune.action.id, "task");
+    const error = A.stateProjection("route", {
+      reason: "outcome_error", namespace: "prod", payload: { taskId: "tsk_lang", error: "boom" },
+    });
+    assert.equal(error.conclusion, dict["state.route_outcome_error"].replace("{reason}", "boom"));
+    const undeclared = A.stateProjection("route", {
+      reason: "outcome_not_declared", namespace: "prod", payload: { taskId: "tsk_lang" },
+    });
+    assert.equal(undeclared.conclusion, dict["code.route_reason.outcome_not_declared"]);
   }
 });
 

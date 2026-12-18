@@ -1778,6 +1778,7 @@ prune:
   downstream_missing: la capacidad de destino no existe
   max_hops: presupuesto de saltos agotado (cadena demasiado profunda)
   budget: este trace superó su presupuesto de tareas
+  target_not_declared: el destino no está declarado en next de la capacidad padre
 state:
   unknown: Estado desconocido
   failed: 'La ejecución falló: {reason}'

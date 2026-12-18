@@ -1778,6 +1778,7 @@ prune:
   downstream_missing: the downstream capability does not exist
   max_hops: hop budget exhausted (chain too deep)
   budget: this trace hits its task budget
+  target_not_declared: the target is not declared in the parent capability's next
 state:
   unknown: Unknown state
   failed: 'Execution failed: {reason}'

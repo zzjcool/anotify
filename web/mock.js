@@ -2168,7 +2168,9 @@
 				involvedObject: clone(ev.involvedObject || {}),
 				traceUID: ev.traceUID || null,
 				eventType: ev.eventType || null,
+				origin: ev.origin || "source",
 				deliveryId: ev.deliveryId || null,
+				replayedFromEventId: ev.replayedFromEventId || null,
 				payload: clone(ev.payload || {}),
 				signature: ev.signature ? clone(ev.signature) : null,
 			},
@@ -4918,6 +4920,7 @@
 			involvedObject: { kind: "Source", name: row.name, uid: "src_mock_" + row.name },
 			traceUID: "trace_mock_run" + (state.events.length + 1),
 			eventType: o.eventType || row.name,
+			origin: o.origin || "source",
 			deliveryId: deliveryId,
 			payload: payload,
 			signature: o.signature || null,
@@ -5413,6 +5416,7 @@
 		const receipt = deliver(row, {
 			payload: ev.payload || {},
 			eventType: ev.eventType,
+			origin: ev.origin || "source",
 			deliveryId: null,
 		});
 		const replayEv = state.events.find((e) => e.ns === ns && e.name === receipt.eventId);

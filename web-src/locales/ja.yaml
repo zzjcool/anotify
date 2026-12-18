@@ -1778,6 +1778,7 @@ prune:
   downstream_missing: 下流能力が存在しません
   max_hops: hop 予算を超過（チェーンが深すぎます）
   budget: この trace のタスク数が予算を超過しました
+  target_not_declared: ターゲットが親能力の next に宣言されていません
 state:
   unknown: 状態不明
   failed: '実行失敗：{reason}'

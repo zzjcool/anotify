@@ -1779,6 +1779,7 @@ prune:
   downstream_missing: 下游能力不存在
   max_hops: 超出 hop 预算（链路太深）
   budget: 本次 trace 任务数超出预算
+  target_not_declared: 目标未在父能力的 next 中声明
 state:
   unknown: 状态未知
   failed: '执行失败：{reason}'

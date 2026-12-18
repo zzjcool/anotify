@@ -637,14 +637,13 @@
 
     function eventCapability(event) {
       const payload = event.payload && typeof event.payload === "object" ? event.payload : {};
-      const pruned = event.pruned && typeof event.pruned === "object" ? event.pruned : {};
-      const name = pruned.capability || payload.to || payload.capability || "";
+      const name = payload.to || payload.capability || "";
       return typeof name === "string" ? name : "";
     }
 
     function eventSource(event) {
       const involved = event.involvedObject && typeof event.involvedObject === "object" ? event.involvedObject : {};
-      return involved.kind === "Source" && involved.name ? String(involved.name) : "";
+      return involved.kind === "Source" && involved.name && involved.name !== "route" ? String(involved.name) : "";
     }
 
     function replayable(event) {
@@ -771,6 +770,7 @@
           source: eventSource(event),
           namespace: event.namespace,
           traceUID: event.traceUID,
+          payload: event.payload,
           eventId: event.name,
           replayable: replayable(event),
         });
