@@ -294,7 +294,7 @@ export async function observability(d, mode) {
       assert.match(await page.locator('#trace-tasks [data-task="tsk_mock_4"]').innerText(), /3\/3/);
       await shot('nonempty-graph-pruned');
       await archiveCalls();
-      await page.locator('#trace-tasks [data-task="tsk_mock_5"] a').click();
+      await page.locator('#trace-tasks [data-task="tsk_mock_5"] .tr-head > a.tr-id').click();
       await page.waitForURL((u) => u.pathname.endsWith('/task.html') && u.searchParams.get('namespace') === 'default' && u.searchParams.get('id') === 'tsk_mock_5' && u.searchParams.get('from') === 'trace' && u.searchParams.get('name') === 'trace_mock_t1');
       await page.locator('#task-phase').waitFor();
       const taskFactsDict = await page.evaluate(() => Object.assign({}, window.AnotifyI18n || {}));
@@ -342,7 +342,7 @@ export async function observability(d, mode) {
       new RegExp(firstTask.status.attempt + '/' + firstTask.status.maxAttempts));
     await shot('nonempty-graph-pruned');
     await archiveCalls();
-    await page.locator('#trace-tasks [data-task="' + firstTask.metadata.name + '"] a').click();
+    await page.locator('#trace-tasks [data-task="' + firstTask.metadata.name + '"] .tr-head > a.tr-id').click();
     await page.waitForURL((u) => u.pathname.endsWith('/task.html') && u.searchParams.get('namespace') === 'default' && u.searchParams.get('id') === firstTask.metadata.name && u.searchParams.get('from') === 'trace' && u.searchParams.get('name') === traceId);
     await page.locator('#task-phase').waitFor();
     assert.equal(await page.locator('#task-phase').getAttribute('data-phase'), firstTask.status.phase);

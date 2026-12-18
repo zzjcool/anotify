@@ -2552,6 +2552,39 @@ trace:
     slowest: 'Slowest task'
     failed: Failed
 
+  task_failure_label: Failure reason
+  task_actions:
+    logs: View logs
+    rerun: Rerun
+    capability: Open capability
+  observation:
+    fallback_label: Fallback task
+    resume_label: Resumed task
+    detail_label: Details
+    not_prune: "Task failures and automatic resumes are real task facts, not pruning, so they are not listed under Pruning reasons above."
+    label:
+      task_failed: Task failed
+      downstream_missing: Downstream capability missing
+      auto_resumed: Auto-resumed
+      no_decision: No decision submitted
+      router_failed: Routing dispatch failed
+      outcome_dropped: Outcome has no actions
+      outcome_not_declared: Outcome not declared
+      outcome_error: Outcome dispatch failed
+      target_not_declared: Target not declared
+    sentence:
+      task_failed: "Task {task} failed: {reason}"
+      downstream_missing: "Downstream capability {capability} does not exist; task {task} was not dispatched"
+      auto_resumed: "Task {task} failed ({reason}); the platform resumed it as {rerun} (round {round}/{max})"
+      auto_resumed_plain: "Task {task} failed ({reason}); the platform resumed it as {rerun}"
+      no_decision: "Task {task} submitted no decision, so no outcome was dispatched"
+      router_failed: "Routing dispatch for task {task} failed: {error}"
+      router_failed_no_task: "Routing dispatch for capability {capability} failed: {error}"
+      outcome_dropped: "Task {task} chose outcome {outcome}, which has no actions; nothing was dispatched"
+      outcome_not_declared: "Task {task} chose undeclared outcome {outcome}"
+      outcome_error: "Outcome {outcome} for task {task} failed to dispatch: {error}"
+      outcome_error_plain: "Outcome dispatch for task {task} failed: {error}"
+      target_not_declared: "Target {capability} was not declared by task {task}; the submission was rejected"
   v4:
     graph: "Actual business task chain"
     tasks: "Tasks / attempts / waiting diagnostics"
