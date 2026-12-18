@@ -566,6 +566,14 @@
     facts.append(chip(x('platform'), (n.status.os || n.status.arch) ? (n.status.os || '—') + '/' + (n.status.arch || '—') : '', 'os/arch'));
     facts.append(chip(x('ns_label'), (n.spec?.namespaces || []).map(v => v === '*' ? x('ns_all') : v).join(', '), t('authorized_title')));
     facts.append(chip(x('version_label'), n.agentVersion, xc('version_hint')));
+    const upgradeState = A.nodeUpgradeState(n), upgradeTarget = n.targetVersion || '';
+    if (upgradeState) {
+      const badge = make('span', 'badge ' + (upgradeState === 'latest' ? 'badge-success' : 'badge-warn'),
+        upgradeState === 'latest' ? t('upgrade_latest') : t('upgrade_available', { version: upgradeTarget }));
+      badge.dataset.upgradeState = upgradeState;
+      if (upgradeTarget) badge.dataset.targetVersion = upgradeTarget;
+      facts.append(badge);
+    }
     if (n.supervisor === 'none') {
       const sup = make('span', 'badge badge-warn', t('upgrade_supervisor_none'));
       sup.dataset.supervisor = 'none';
@@ -702,8 +710,7 @@
       host.replaceChildren(make('p', 'c2-note is-error', reasonText(e)));
     }
   }
-  /* #626：「不可撤销」只留给删除与轮换；「已是最新」要问过一次中枢才知道。 */
-  let latestTarget = '', upgrading = '', actionBusy = false, actionTimers = [], upgradeTimer = 0;
+  let upgrading = '', actionBusy = false, actionTimers = [], upgradeTimer = 0;
   let upgradeRefreshTimer = 0, upgradeRefreshes = 0;
   const UPGRADE_WAIT_MS = 120000, UPGRADE_REFRESH_MS = 5000, UPGRADE_REFRESH_MAX = 24;
   const occupantCount = () => (n.instances || []).filter(inst => inst.occupancy === 'occupied').length;
@@ -732,7 +739,7 @@
       }, 3100));
     }
   }
-  /* #626：「升级中…」必须有出口 —— 节点不回来/升级失败时，这个事实条不能挂到会话结束。 */
+  /* #626：更新节点程序期间必须有出口 —— 节点不回来/更新失败时，这个事实条不能挂到会话结束。 */
   function armUpgradeWait() {
     clearTimeout(upgradeTimer); clearTimeout(upgradeRefreshTimer);
     upgradeRefreshes = 0;
@@ -767,13 +774,16 @@
     drain.disabled = actionBusy;
     resume.disabled = actionBusy;
     if (upgrading && n.agentVersion === upgrading) { upgrading = ''; clearTimeout(upgradeTimer); clearTimeout(upgradeRefreshTimer); }
-    const latest = !!latestTarget && latestTarget === n.agentVersion;
+    const state = A.nodeUpgradeState(n), target = n.targetVersion || '';
+    const latest = state === 'latest';
     upgrade.textContent = latest ? t('upgrade_latest') : t('upgrade');
     upgrade.disabled = actionBusy || !online || latest;
-    upgrade.title = latest ? t('latest_hint', { version: latestTarget })
+    upgrade.title = latest ? t('latest_hint', { version: target })
       : !online ? t('upgrade_offline_hint', { name: n.name })
-        : n.supervisor === 'none' ? t('upgrade_supervisor_none_hint') : '';
+        : n.supervisor === 'none' ? t('upgrade_supervisor_none_hint')
+          : state === 'available' ? t('upgrade_available', { version: target }) : '';
     upgrade.dataset.supervisor = n.supervisor || 'unknown';
+    upgrade.dataset.upgradeState = state;
   }
   function setBusy(busy) { actionBusy = busy; renderActions(); }
   async function reconcileNode(receipt) {
@@ -828,7 +838,7 @@
       const value = await write(path + '/upgrade', {}, 'POST');
       if (value?.status !== 'sent' && value?.status !== 'up_to_date') throw new Error('Invalid NodeUpgradeResult');
       const target = String(value.targetVersion || '');
-      latestTarget = target; upgrading = value.status === 'sent' ? target : '';
+      upgrading = value.status === 'sent' ? target : '';
       await loadFacts();
       actionState(value.status === 'up_to_date'
         ? t('upgrade_up_to_date', { version: target || unk() })
@@ -881,8 +891,6 @@
     $('node-load-state').textContent = t('loading'); $('node-load-state').setAttribute('aria-busy', 'true');
     try {
       await A.ready();
-      /* #626：页头刷新 = 重新问一次中枢。上一次的「已是最新」不能跨刷新把升级按钮永久禁用。 */
-      latestTarget = '';
       await loadFacts(); await loadRelated(); $('node-body').hidden = false; $('node-load-state').replaceChildren();
       await refreshVars(force);
       /* 刷新不覆盖正在编辑的草稿：loadYAML 只在 yamlDirty 为假时才回填输入框。 */

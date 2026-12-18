@@ -7259,6 +7259,7 @@
 		const configRevision = st.configRevision ?? null, appliedRevision = st.appliedRevision ?? null;
 		const lastSeenAt = st.lastSeenAt ? String(st.lastSeenAt) : null;
 		const agentVersion = st.agentVersion ? String(st.agentVersion) : null;
+		const targetVersion = st.targetVersion ? String(st.targetVersion) : null;
 		const appliedHash = st.appliedHash ? String(st.appliedHash) : null;
 		const appliedNumber = Number(String(appliedRevision ?? ""));
 		const everConnected = st.online === true || agentVersion != null || appliedHash != null || (Number.isFinite(appliedNumber) && appliedNumber > 0);
@@ -7287,7 +7288,7 @@
 				perCapability: { ...obj(nodeLimits.perCapability), ...obj(localLimits.perCapability) },
 			},
 			configRevision, appliedRevision, appliedHash,
-			agentVersion,
+			agentVersion, targetVersion,
 			lastSeenAt, pending,
 			drainedAt: st.draining === true && st.drainedAt ? String(st.drainedAt) : null,
 			drainedBy: st.draining === true && st.drainedBy ? String(st.drainedBy) : "",
@@ -7325,6 +7326,12 @@
 	}
 	function nodeDrainActive(n) {
 		return Boolean(n && n.draining === true && n.connectState !== "draining");
+	}
+	function nodeUpgradeState(n) {
+		const target = n && n.targetVersion ? String(n.targetVersion) : "";
+		if (!target) return "";
+		if (target === "dev" || target.includes("dirty")) return "available";
+		return n.agentVersion === target ? "latest" : "available";
 	}
 	function nodeConnectLabel(n) {
 		const state = n && n.connectState;
@@ -7766,6 +7773,7 @@
 		nodeConnectLabel,
 		nodeConnectTone,
 		nodeDrainActive,
+		nodeUpgradeState,
 		fmt,
 		loadMe,
 		logout,

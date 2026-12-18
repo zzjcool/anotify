@@ -15,7 +15,7 @@ common:
   truncated: 先頭 {n} 件のみ表示しています（実際の件数はもっと多い）
   aux_failed: '取得できませんでした（{reason}）'
   save_failed_fields: '保存できませんでした：{n} か所の修正が必要です'
-  preview_failed_fields: '試行に失敗しました：{n} か所の修正が必要です'
+  preview_failed_fields: '試運転に失敗しました：{n} か所の修正が必要です'
   save_failed_raw: 'JSON 原文'
   save_failed_copy: 'コピー'
   unknown: '不明'
@@ -993,6 +993,9 @@ docs:
     node_note: "Node を登録し長期識別トークンを発行します。申告と認可は積集合、install は自動登録しません。"
     resource: 'ネームスペースのリソース（保存時の競合保護）'
     resource_note: 'リソース一覧を読み取ります。作成時は apiVersion・kind・metadata と定義フィールドを送ります。編集は書き込み可能なフィールドとバージョントークンだけを送ります。トークンが無いと 400、古いと 409 で下書きは保持されます。削除はクエリのバージョントークンを使います。'
+    config_read_only: 'エンドポイント一覧の <code class="doc-code">/config</code> エンドポイントは現在有効な設定の読み取り専用投影です。ノードとネームスペースの設定書き込みは、対応する <code class="doc-code">/yaml</code> エンドポイントに YAML 文書全体を送って行います。<code class="doc-code">GET /v1/system/config</code> はシステム保持期間を読み取り、管理者の書き込み面は <code class="doc-code">PUT /v1/system/config</code>、システム YAML は読み取り専用です。'
+    config_read_only_tag: '← 読み取り専用投影'
+    yaml_write_tag: '← 書き込み面（YAML）'
 
 cliauth:
   title: CLI デバイス認証
@@ -1292,17 +1295,17 @@ caps:
   act:
     enable: '有効化'
     disable: '無効化'
-    test: 'テスト実行'
+    test: '実際に実行'
     disable_title: '能力 {name} を無効化'
-    disable_body: '「{name}」を無効化すると、ソースイベントも上流の emit も新しいタスクを作らなくなります（capability_disabled の剪枝事実が残ります）。キュー済み・実行中のタスクには影響しません。新バージョンのデプロイ、バージョン作成、テスト実行は引き続き使えます。'
+    disable_body: '「{name}」を無効化すると、ソースイベントも上流の emit も新しいタスクを作らなくなります（capability_disabled の剪枝事実が残ります）。キュー済み・実行中のタスクには影響しません。新バージョンのデプロイ、バージョン作成、実際に実行は引き続き使えます。'
   audit:
     title: '最近の操作'
     loading: '最近の操作を読み込み中…'
-    empty: 'まだ手動操作の記録はありません。有効化 / 無効化 / テスト実行がここに残ります。'
+    empty: 'まだ手動操作の記録はありません。有効化 / 無効化 / 実際に実行がここに残ります。'
     actor_none: 'セッション主体なし（CLI / システム）'
     act_enable: '有効化'
     act_disable: '無効化'
-    act_test: 'テスト実行'
+    act_test: '実際に実行'
     reason_label: '理由：'
     version: 'バージョン v{version}'
   cond:
@@ -1360,6 +1363,12 @@ caps:
     warn_text: '{nodes} は v{old} を実行しています。裸の名前で参照しているソースと上流の能力は常に最新バージョンを配信します：それらの新しいタスクは新しいバージョンがデプロイされるまで実行されません。'
     warn_no_online: '現在オンラインのデプロイ候補がありません：保存後も参照元の新しいタスクは待ち続けます。'
     deploy_failed_title: 'デプロイに失敗しました：{reason}'
+  vars_missing:
+    title: '保存しましたが、まだ値のない変数があります'
+    body: 'これらの値は現在の三層のどこにもありません：{values}。ローカル値・ノード既定・名前空間既定はいずれも中枢に保存され、値がないままノードに配信されると欠落として報告されます。'
+    namespace_link: '名前空間既定を設定'
+    node_link: 'ノード既定を設定'
+    local_link: 'ローカル値の説明'
   detail:
     back: '能力一覧に戻る'
     btn: '詳細'
@@ -1412,7 +1421,7 @@ caps:
     env_add: '行を追加'
     env_del: '削除'
     env_empty: '環境変数はありません'
-    env_hint: 'vars.* は requires.values にも宣言が必要。値はノード上のみで、中枢は保存しません。'
+    env_hint: 'vars.* から取得するフィールドは requires.values に自動で入ります。値はローカル値 → ノード既定 → 名前空間既定の順に解決されます（三層とも中枢に保存）。'
     env_key: '名前'
     env_literal: 'リテラル'
     env_value: '値（空文字は空文字）'
@@ -1458,8 +1467,10 @@ caps:
     params_hint: 'JSON Schema オブジェクト。内容フィンガープリントに含まれ、変更すると新バージョンになります。'
     requires_commands: 'ノードのコマンド（1 行に 1 つ）'
     requires_hint: 'ノードにこれらのコマンドが必要です（LookPath で確認）。'
-    requires_values: 'ノードの値（1 行に vars.NAME）'
-    requires_values_hint: 'ノードがこれらの値を解決できる必要があります（ローカル → ノード既定 → 名前空間既定）。'
+    requires_values: '追加要件（1 行に vars.NAME）'
+    requires_values_hint: 'ノードがこれらの値を解決できる必要があります（ローカル値 → ノード既定 → 名前空間既定、三層とも中枢に保存）。run.env / workDir / concurrency.locks の vars.* 参照は自動派生するので、ここには追加要件だけを書きます。'
+    derived_values: '自動派生：{values}'
+    derived_values_none: '自動派生：なし'
     result_ttl: '結果保持（秒）'
     result_ttl_hint: '0 = 削除しない。'
     save: '保存'
@@ -1496,7 +1507,7 @@ caps:
     edit: 'スクリプトと実行入口を先に埋めてください'
     nodes: 'オンラインのノードにこの能力を宣言させてください'
     capabilities: '受け渡す下流の能力を先に用意してください'
-    test: '試しに一度実行して、このネームスペースで通るか確認'
+    test: '実際に実行して、このネームスペースで通るか確認'
     enable: '有効にすると再びタスクが作られます'
     none: '今はやることがありません（次の確認待ち）'
     nodes_btn: 'ノードを開く'
@@ -1562,10 +1573,10 @@ caps:
     enabled: '有効'
     disabled: '無効'
   test:
-    title: 'テスト実行'
-    title_named: '能力 {name} をテスト実行'
+    title: '実際に実行'
+    title_named: '実際に実行：{name}'
     rerun_from: "タスク {task} のパラメータを読み込みました。バージョンは既定で現在のものです。"
-    hint: 'テスト実行は実際にタスクを作成して配信します（プレビューではありません）。イベントには origin=test が付き、統計には含まれません。'
+    hint: '実際に実行は書き込みと配信を行います（プレビューではありません）。実際にタスクを作成して配信し、監査を 1 件記録します。イベントには origin=test が付き、統計には含まれません。'
     version: 'バージョン'
     version_hint: '既定は現在の live バージョン。明示する場合は既存のバージョンである必要があります。'
     params: 'パラメータ（定義から描画）'
@@ -1574,22 +1585,22 @@ caps:
     params_degraded: 'このパラメータ契約（oneOf / allOf / $ref など）はフォームにできないため、JSON を直接入力してください。'
     params_empty: 'この能力はパラメータを取りません。'
     params_invalid: 'params は JSON オブジェクトである必要があります'
-    nodes: 'ノードを限定'
-    nodes_hint: '空 = このバージョンを持つオンラインの全ノード。候補はデプロイ候補から取得します。'
-    nodes_none: 'デプロイ候補のノードがありません（空のままにするとサーバーが選びます）。'
-    submit: 'テスト実行'
+    nodes: '診断ノード（警告のみ、配信先に影響しません）'
+    nodes_hint: '空 = 診断範囲を限定しません。選ぶと、受領書の「実行できるマシンがない」警告をこれらのノードだけで判定します（候補はデプロイ候補から取得）。タスクが実際にどのマシンに配信されるかはディスパッチ側が決め、ここでは変わりません。'
+    nodes_none: 'デプロイ候補のノードがありません（空 = 診断範囲を限定しません）。'
+    submit: '実際に実行'
     submitting: '送信中…'
     trace: 'トレース ID: '
     tasks: 'タスク'
     tasks_none: '今回はタスクが作成されませんでした（下の警告と剪枝を参照）。'
     pruned: '剪枝'
     warnings: '警告'
-    failed: 'テスト実行に失敗しました'
+    failed: '実際の実行に失敗しました'
     err_version: 'バージョンは 1 以上の整数である必要があります'
   toast:
     enabled: '能力 {name} を有効化しました'
     disabled: '能力 {name} を無効化しました'
-    test_sent: 'テスト実行を送信しました'
+    test_sent: '実際に実行を送信しました'
     created: '能力 {name} を作成しました'
     deleted: '能力 {name} を削除しました'
     deployed: '新バージョンをデプロイしました（{n} 台）'
@@ -1713,14 +1724,14 @@ nodes:
     version_unknown: 不明（旧バージョン）
     stale_hint: 新しいバージョンがあります
     latest: 最新です
-    btn: アップグレード
-    sending: アップグレード中…
-    confirm: '{name} の agent をアップグレードしますか？ノード上のバイナリを置き換えて agent を再起動します。実行中のタスクは完了を待ちます（grace 20 秒）。'
-    sent: 'アップグレードを開始しました。ノードの再起動後に有効になります（しばらくしてから更新すると新しいバージョンが見えます）'
-    failed: 'アップグレードに失敗: '
-    ack_failed: 'ノード上のアップグレードが失敗しました: '
+    btn: ノードプログラムを更新
+    sending: ノードプログラムを更新中…
+    confirm: '{name} のノードプログラムを更新しますか？ノード上のバイナリを置き換えて agent を再起動します。実行中のタスクは完了を待ちます（grace 20 秒）。'
+    sent: 'ノードプログラムの更新を開始しました。ノードの再起動後に有効になります（しばらくしてから更新すると新しいバージョンが見えます）'
+    failed: 'ノードプログラムの更新に失敗: '
+    ack_failed: 'ノード上のノードプログラム更新が失敗しました: '
     ack_stale: ノードが応答していません（切断された可能性があります）
-    no_binary_hint: ハブが agent バイナリを持っていないため（ANOTIFY_AGENT_BIN）、自己アップグレードは使えません。ノード上で anotify-agent upgrade を実行するか、インストールスクリプトを再実行してください
+    no_binary_hint: ハブがノードプログラムを持っていないため（ANOTIFY_AGENT_BIN）、リモート更新は使えません。ノード上で anotify-agent upgrade を実行するか、インストールスクリプトを再実行してください
     err:
       need_root: 'root 権限が必要です。ノード上で実行: sudo anotify-agent upgrade'
       bad_sha: ハブのバイナリが改変された可能性があるため拒否しました
@@ -1958,35 +1969,36 @@ nodes:
     not_draining: "このノードはすでに排出中ではありません。"
     drained_by: "実行者 {actor}"
     drained_at: "排出: {time}"
-    upgrade: "更新を要求"
-    upgrade_title: "{name} を更新しますか？"
-    upgrade_confirm: "ノードは中枢が同梱する新しいバージョンをダウンロードして自動で再起動します。再起動中（通常 10 秒未満）は新しいタスクを受け取りませんが、実行中のタスクには影響しません。"
+    upgrade: "ノードプログラムを更新"
+    upgrade_title: "{name} のノードプログラムを更新しますか？"
+    upgrade_confirm: "ノードは中枢が同梱するノードプログラムをダウンロードして agent を再起動します。実行中のタスクは完了を待ち、再起動中（通常 10 秒未満）は新しいタスクを受け取りません。"
     upgrade_latest: "最新です"
-    latest_hint: "このノードはすでに最新バージョン {version} です。"
-    upgrade_offline_hint: "{name} はオフラインです。接続が戻ってから更新できます。"
-    upgrade_up_to_date: "すでに最新バージョン {version} です。"
-    upgrade_sent: "{name} に {version} への更新を通知しました。ノードは自動で再起動します。"
-    upgrade_no_binary: "この中枢はノードのバイナリを同梱していないため、リモート更新はできません。"
-    upgrade_failed: "更新は完了しませんでした。ノードは旧バージョンのままです（{error}）。"
-    upgrading: "更新中…"
-    upgrade_timeout: "更新が 2 分以内に完了しませんでした：ノードがまだダウンロード中か、失敗した可能性があります。再試行できます。"
-    upgrade_timeline: "アップグレードの進行状況"
+    upgrade_available: "v{version} に更新可能"
+    latest_hint: "このノードのノードプログラムはすでに最新バージョン {version} です。"
+    upgrade_offline_hint: "{name} はオフラインです。接続が戻ってからノードプログラムを更新できます。"
+    upgrade_up_to_date: "ノードプログラムはすでに最新バージョン {version} です。"
+    upgrade_sent: "{name} にノードプログラムの {version} への更新を通知しました。ノードは自動で再起動します。"
+    upgrade_no_binary: "この中枢はノードプログラムを同梱していないため、リモート更新はできません。"
+    upgrade_failed: "ノードプログラムの更新は完了しませんでした。ノードは旧バージョンのままです（{error}）。"
+    upgrading: "ノードプログラムを更新中…"
+    upgrade_timeout: "ノードプログラムの更新が 2 分以内に完了しませんでした：ノードがまだダウンロード中か、失敗した可能性があります。再試行できます。"
+    upgrade_timeline: "ノードプログラム更新の進行状況"
     upgrade_phase_downloaded: "ダウンロード済み"
     upgrade_phase_verified: "検証済み"
     upgrade_phase_drained: "新規受付を停止"
     upgrade_phase_replaced: "バイナリを置換済み"
     upgrade_phase_restarting: "再起動中"
     upgrade_phase_reconnected: "新しいバージョンで再接続"
-    upgrade_status_sent: "アップグレード中"
-    upgrade_status_ok: "アップグレード完了"
-    upgrade_status_failed: "アップグレード失敗"
+    upgrade_status_sent: "ノードプログラム更新中"
+    upgrade_status_ok: "ノードプログラム更新完了"
+    upgrade_status_failed: "ノードプログラム更新失敗"
     upgrade_status_stuck: "手動での再起動が必要"
     upgrade_failed_reason: "{phase} で停止：{reason}"
     upgrade_failed_only_reason: "理由：{reason}"
     upgrade_stuck_hint: "バイナリは置換されましたが、プロセスが新しいバージョンで再起動していません。ノードで anode を再起動してください（systemctl restart anode など）。"
     upgrade_from_to: "{from} → {to}"
     upgrade_supervisor_none: "プロセス管理なし"
-    upgrade_supervisor_none_hint: "このノードにはプロセス管理（systemd など）がありません。アップグレードは自己再起動に依存し、失敗時は手動での再起動が必要です。"
+    upgrade_supervisor_none_hint: "このノードにはプロセス管理（systemd など）がありません。ノードプログラムの更新は自己再起動に依存し、失敗時は手動での再起動が必要です。"
     failed_unknown: "もう一度お試しください。失敗が続く場合は管理者に詳細を送ってください。"
     retry: "再試行"
     rotate_failed: "ローテーションできませんでした：{error}"
@@ -2066,22 +2078,23 @@ sources:
     override: "今回のペイロード上書き（JSON、任意）"
     omitted: "空なら payload を省略します。cron/manual は設定値に浅い上書きを適用し、webhook の既定値は {}、sample はヒントのみです。"
     suggestions: "ペイロード候補（クリックで参照をコピー）"
-    suggest_dry: "今回のプレビュー入力から"
+    suggest_dry: "今回の試運転入力から"
     suggest_event: "最新の実イベントから"
     suggest_sample: '例のペイロードから（ヒントのみ）'
     suggest_schema: '契約に書かれたフィールドから'
     suggest_payload: '静的ペイロードから'
-    preview: "プレビュー結果（永続書き込みなし）"
-    receipt: "受付結果"
+    preview: "試運転の結果（書き込みなし）"
+    receipt: "受付結果（イベント書き込み済み）"
     accepted: "イベントを受け付けました。タスク成功を意味しません。"
     duplicate: '重複排除キーの重複：元のイベントとトレースを返し、再配信せず、タスク成功も保証しません。'
     dedup: '重複排除キーは既定で 30 日間保持します：同じソースの同じキーは「受信済み」を意味するだけで、下流の実行成功を保証しません。内容を変えた場合や再実行には新しいキーを使ってください。期間を過ぎれば同じキーも再受信できますが、再生はできません。'
     no_target: "対象なしも有効：イベント/trace を保持し no_target で枝刈り、タスクはなし。"
     event_id: "イベント ID"
     fire: "今すぐ実行"
-    saved_dry: "保存済みソースをプレビュー"
+    fire_submit: "今すぐ実行（イベントを書き込んで配信）"
+    saved_dry: "試運転（書き込みなし）"
     more: "その他の操作"
-    saved_dry_hint: "プレビューのみ（イベントを作成しません）。「今すぐ実行」はイベントを作成して配送します"
+    saved_dry_hint: "「試運転」は対象とパラメータを解決するだけで、イベントの書き込みもタスクの配信もしません。「今すぐ実行」はイベントを書き込んでタスクを配信します。"
     yaml: "元の YAML"
     yaml_hint: '読み取り専用：保存された定義から再構築。認証情報は書き込み専用。マスク済み config を含みます'
     yaml_loading: "YAML を生成中…"
@@ -2120,7 +2133,8 @@ sources:
     poll_secret_set: '書き込み専用です。空欄なら保存済みの値が維持され、空欄で上書きされることはありません'
     poll_cred_pair: '認証情報の名前とヘッダーは両方入力するか、両方空欄にしてください'
     poll_env_whole: '項目全体をペイロードにする'
-    draft_dry: "下書きをプレビュー（保存不要）"
+    draft_dry: "下書きを試運転（書き込みなし）"
+    draft_label: "下書き（未保存）"
     sender: "送信元"
     sender_hint: "外部システムの送り方と、こちらの読み取り方"
     sender_github: "GitHub webhook"
@@ -2588,8 +2602,7 @@ pb:
     values_json: "完全なパラメータ JSON 入力"
     values_json_hint: "フォームと同じパラメータオブジェクトを送ります。採用後にのみ使用します。"
     use_json: "JSON 値を採用"
-    render: "レンダー（純粋プレビュー）"
-    dry_run: "試行（競合確認、書き込みゼロ）"
+    dry_run: "試行（書き込みなし、競合確認あり）"
     install: "インストール（追加のみ）"
     install_new: "インストール（追加のみ）"
     install_upgrade: "v{n} にアップグレードインストール"
@@ -2597,7 +2610,7 @@ pb:
     install_reinstall: "再インストール"
     install_reinstall_hint: "このインストール名は過去にインストール済みで現在はアンインストールされています：この版で作り直します。"
     release_installed_version: "インストール時のバージョン v{n}"
-    actions_hint: "レンダーは競合状態を読みません。試行は受領書を保存せず、通常インストールは毎回新しい受領書を作ります。自動デプロイはありません。"
+    actions_hint: "試行は現在の競合状態を読み、プレイブック全体の競合確認を行います。何も書き込まず、受領書も保存しません。インストールは書き込みを行い新しい受領書を作ります。どちらも自動デプロイはしません。"
     open_install: "インストール / アップグレードインストール"
     drawer_title: "このプレイブックをインストール"
     version_pick: "インストールするバージョン"
@@ -2630,7 +2643,7 @@ pb:
     actual: "保存されている実際の値"
     omitted: '省略（既定値）'
     schema_loaded: '元ルートマニフェストから値定義を読み込みました。'
-    dry_receipt: "試行受領書（未保存）"
+    dry_receipt: "試行受領書（競合確認済み・未保存）"
     receipt: "単一のインストール受領書"
     created: "新規作成"
     skipped: "再利用"
@@ -2657,13 +2670,11 @@ pb:
     next_test: "試行"
     next_source: "トリガーソースを作成"
     next_trace: "実行トレースを見る"
-    rendered: "レンダー結果（試行ではありません）"
-    rendered_hint: "プレイブックとパラメータのみを読み込みます。競合判定・リソース書き込み・受領書はありません。"
-    dry_hint: "試行完了：状態は書き込まれず、インストール受領書も保存されません。"
-    dry_conclusion: "試行結果：{a} 件を新規・{r} 件を再利用、書き込みなし"
+    dry_hint: "試行完了：競合確認済み。状態は書き込まれず、インストール受領書も保存されません。"
+    dry_conclusion: "試行（競合確認済み）：{a} 件を新規・{r} 件を再利用、書き込みなし"
     installed_hint: "リソースを追加／再利用し新しい受領書を保存しました。自動デプロイはしません。未適用・未解決を確認してください。"
-    atomic_conflict: "プレイブック全体の競合：リソース・受領書の書き込みゼロ。"
-    release_conflict: "インストール名の競合：再利用する名前が別インストールのものです。今回の書き込みはゼロです。"
+    atomic_conflict: "競合確認で失敗：プレイブック全体の競合、リソース・受領書の書き込みゼロ。"
+    release_conflict: "競合確認で失敗：インストール名の競合、再利用する名前が別インストールのものです。今回の書き込みはゼロです。"
     release_conflict_owner: "所有元：{release}（インストール受領書 {id}）"
     dependency_missing: "依存関係が未充足です：先にこの名前空間でこれらの能力をインストールしてください。"
     invalid_installs: "サーバーの installs ビューが不正です。"
@@ -2879,11 +2890,9 @@ work:
   checkup_title: 点検
   note: 説明
   copy: コピー
-  render_short: プレビュー
-  dry_run_short: ドライラン
+  dry_run_short: 試行（書き込みなし）
   install_short: インストール
   code_json: JSON 原文
-  code_rendered: レンダー結果
   code_receipt: インストール受領書
 
 shell:
