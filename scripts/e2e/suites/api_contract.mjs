@@ -295,6 +295,17 @@ async function main() {
 		taskItems.some((it) => it?.metadata?.name === pingTaskId),
 		JSON.stringify(taskItems.map((it) => it?.metadata?.name)),
 	);
+	const capTaskList = await H.req(B, V.P.tasks(NS) + "?capability=" + encodeURIComponent("contract.ping") + "&limit=50", { session });
+	V.expectStatus("tasks 列表按 capability 过滤 → 200", capTaskList, 200);
+	const capTaskItems = V.assertListEnvelope("tasks?capability 列表", capTaskList, "TaskList");
+	H.check(
+		"capability 过滤只返回 contract.ping 的任务",
+		capTaskItems.length === 1 && capTaskItems[0]?.metadata?.name === pingTaskId && capTaskItems[0]?.spec?.capability?.name === "contract.ping",
+		JSON.stringify(capTaskItems.map((it) => ({ id: it?.metadata?.name, cap: it?.spec?.capability?.name }))),
+	);
+	const noCapTasks = await H.req(B, V.P.tasks(NS) + "?capability=" + encodeURIComponent("contract.none"), { session });
+	V.expectStatus("tasks 列表按不存在的能力过滤 → 200", noCapTasks, 200);
+	H.eq("不存在的 capability 过滤返回空列表", V.assertListEnvelope("tasks?capability=contract.none", noCapTasks, "TaskList").length, 0);
 	// 未知 query 参数 → 400：静默忽略会让 `?phase=running`（v3 写法）拿到**未过滤的全量**
 	// 列表，客户端以为筛过了（taskAPI.list 的显式白名单）。
 	V.expectReason(
