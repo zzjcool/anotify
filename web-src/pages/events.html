@@ -86,6 +86,39 @@
     align-items: center;
     gap: 6px;
   }
+  .ev-prune-group {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .ev-replay-actions {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .ev-replay-btn {
+    font-family: inherit;
+    cursor: pointer;
+  }
+  .ev-replay-btn:disabled {
+    opacity: .55;
+    cursor: default;
+  }
+  .ev-replay-status {
+    font-size: 11px;
+    color: var(--muted);
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .ev-replay-error {
+    color: var(--error);
+  }
   /* 字段网格：6 个字段同权重（label 11px faint / value 12.5px text）。
      列宽按容器断点走，不用 auto-fit —— uid 这类 20+ 字的 mono 值必须整行放得下，
      否则「事件 UID」列会被拉成两行。窄屏 1 列 / 中屏 2 列 / 宽屏 3 列两行。 */
@@ -380,7 +413,7 @@
   (function () {
     "use strict";
     const A = window.Anotify;
-    const { el, api, ready, readScope, model, t, copyText, loadErrorNode, pruneReason } = A;
+    const { el, api, ready, readScope, model, t, copyText, loadErrorNode, pruneReason, stateProjection } = A;
     const NS_PARAM = (() => {
       try {
         return (new URLSearchParams(location.search).get("namespace") || "").trim();
@@ -595,11 +628,169 @@
       });
     }
 
+    const replayBusy = new Set();
+    const replayResults = new Map();
+
+    function traceHref(namespace, traceUID) {
+      return "trace.html?namespace=" + encodeURIComponent(namespace) + "&traceUID=" + encodeURIComponent(traceUID);
+    }
+
+    function eventCapability(event) {
+      const payload = event.payload && typeof event.payload === "object" ? event.payload : {};
+      const pruned = event.pruned && typeof event.pruned === "object" ? event.pruned : {};
+      const name = pruned.capability || payload.to || payload.capability || "";
+      return typeof name === "string" ? name : "";
+    }
+
+    function eventSource(event) {
+      const involved = event.involvedObject && typeof event.involvedObject === "object" ? event.involvedObject : {};
+      return involved.kind === "Source" && involved.name ? String(involved.name) : "";
+    }
+
+    function replayable(event) {
+      return event.reason === "Ingested" && !!event.name && !!event.namespace;
+    }
+
+    function paintReplayStatus(status, result) {
+      if (!status) return;
+      if (!result) {
+        status.setAttribute("hidden", "");
+        status.textContent = "";
+        status.classList.remove("ev-replay-error");
+        status.removeAttribute("data-state");
+        return;
+      }
+      status.removeAttribute("hidden");
+      status.hidden = false;
+      status.classList.toggle("ev-replay-error", result.kind === "error");
+      status.setAttribute("data-state", result.kind || "success");
+      const kids = [el("span", { text: result.text })];
+      if (result.href) {
+        kids.push(el("a", { class: "ev-chip-link", href: result.href, text: " " + t("events.v4.trace", "查看链路") }));
+      }
+      status.replaceChildren(...kids);
+    }
+
+    async function replayEvent(event, mode, buttons, status) {
+      const key = event.uid || event.name;
+      if (!event.name || !event.namespace || replayBusy.has(key)) return;
+      replayBusy.add(key);
+      for (const b of buttons) b.disabled = true;
+      try {
+        const dryRun = mode === "dry";
+        if (!dryRun) {
+          const ok = await A.confirmDanger({
+            title: t("events.v4.replay_confirm_title", "重放这条事件？"),
+            body: t("events.v4.replay_confirm_body", "会按当前源配置再接收一次原事件并可能新建任务；原事件保持不变。"),
+            confirmLabel: t("events.v4.replay", "重放"),
+            danger: false,
+          });
+          if (!ok) return;
+        }
+        const url = "/v1/namespaces/" + encodeURIComponent(event.namespace) +
+          "/events/" + encodeURIComponent(event.name) + "/replay";
+        const doc = await api(url, { method: "POST", body: JSON.stringify({ dryRun }) });
+        if (dryRun) {
+          if (!doc || doc.dryRun !== true || !Array.isArray(doc.targets) || !Array.isArray(doc.pruned)) {
+            throw new Error(t("events.v4.replay_bad_response", "重放响应形状不正确"));
+          }
+          const result = {
+            kind: "success",
+            text: t(
+              "events.v4.replay_dry_result",
+              { targets: String(doc.targets.length), pruned: String(doc.pruned.length) },
+              "试运行：命中 {targets} 个目标，剪枝 {pruned} 个",
+            ),
+          };
+          replayResults.set(key, result);
+          paintReplayStatus(status, result);
+        } else {
+          if (!doc || doc.dryRun !== false || typeof doc.eventId !== "string" || !doc.eventId) {
+            throw new Error(t("events.v4.replay_bad_response", "重放响应形状不正确"));
+          }
+          const tasks = Array.isArray(doc.tasks) ? doc.tasks.length : 0;
+          const result = {
+            kind: "success",
+            text: t(
+              "events.v4.replay_done",
+              { event: doc.eventId, tasks: String(tasks) },
+              "已重放：新事件 {event}，新建 {tasks} 个任务",
+            ),
+            href: doc.traceId ? traceHref(event.namespace, doc.traceId) : "",
+          };
+          replayResults.set(key, result);
+          paintReplayStatus(status, result);
+          await refresh();
+        }
+      } catch (error) {
+        const detail = A.errorLine ? A.errorLine(error) : String((error && error.message) || error);
+        const result = {
+          kind: "error",
+          text: t("events.v4.replay_failed", { msg: detail }, "重放失败：{msg}"),
+        };
+        replayResults.set(key, result);
+        paintReplayStatus(status, result);
+      } finally {
+        replayBusy.delete(key);
+        for (const b of buttons) b.disabled = false;
+      }
+    }
+
+    function replayControls(event) {
+      const box = el("span", { class: "ev-replay-actions" });
+      const status = el("span", { class: "ev-replay-status", "data-ev-replay-status": "", role: "status" });
+      const key = event.uid || event.name;
+      const dry = el("button", {
+        type: "button",
+        class: "ev-chip ev-chip-link ev-replay-btn",
+        "data-ev-replay": "dry",
+        title: t("events.v4.replay_dry_hint", "只预览命中与剪枝，不写入"),
+        text: t("events.v4.replay_dry", "试运行"),
+      });
+      const run = el("button", {
+        type: "button",
+        class: "ev-chip ev-chip-link ev-replay-btn",
+        "data-ev-replay": "run",
+        text: t("events.v4.replay", "重放"),
+      });
+      const buttons = [dry, run];
+      dry.addEventListener("click", () => replayEvent(event, "dry", buttons, status));
+      run.addEventListener("click", () => replayEvent(event, "run", buttons, status));
+      paintReplayStatus(status, replayResults.get(key));
+      box.append(dry, run, status);
+      return box;
+    }
+
     function outcomeChip(event) {
       if (event.prunedCount > 0 && event.pruned) {
         const more = event.prunedCount > 1 ? " +" + (event.prunedCount - 1) : "";
-        return el("span", { class: "ev-chip ev-warn",
-          text: t("events.v4.outcome_pruned", "已剪枝") + "：" + pruneReason(event.pruned.reason) + more });
+        const projection = stateProjection("prune", {
+          reason: event.pruned.reason,
+          detail: event.pruned.detail,
+          capability: eventCapability(event),
+          source: eventSource(event),
+          namespace: event.namespace,
+          traceUID: event.traceUID,
+          eventId: event.name,
+          replayable: replayable(event),
+        });
+        const group = el("span", { class: "ev-prune-group" });
+        group.append(el("span", {
+          class: "ev-chip ev-warn",
+          title: event.pruned.detail || projection.conclusion,
+          text: t("events.v4.outcome_pruned", "已剪枝") + "：" + pruneReason(event.pruned.reason) + more,
+        }));
+        if (projection.action && projection.action.href) {
+          group.append(el("a", {
+            class: "ev-chip ev-chip-link",
+            href: projection.action.href,
+            "data-ev-prune-next": projection.action.id || "next",
+            title: t("events.v4.prune_next", "下一步"),
+            text: projection.action.label,
+          }));
+        }
+        if (replayable(event)) group.append(replayControls(event));
+        return group;
       }
       if (event.dispatched > 0) {
         return el("span", { class: "ev-chip",
@@ -625,6 +816,9 @@
               title: A.codeTitle("eventReason", event.reason) })
           : null,
       );
+      if (!(event.prunedCount > 0 && event.pruned) && replayable(event)) {
+        chips.append(replayControls(event));
+      }
       const head = el("div", { class: "ev-row-head" }, chips);
       if (event.traceUID) {
         const actions = el("div", { class: "ev-row-actions" });
@@ -715,6 +909,7 @@
 
     async function reset() {
       clearFailedSnapshots();
+      replayResults.clear();
       filters = readFilters();
       // 收起态的「N 个生效」药丸与 filters 同源，随每次 reset 重画（含首屏与切换命名空间）。
       paintFilterCount();

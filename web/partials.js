@@ -58,12 +58,18 @@
 		waitingReason: "task.v4.waiting_reason.",
 		reclaimReason: "code.reclaim_reason.",
 		taskReason: "code.task_reason.",
+		routeReason: "code.route_reason.",
 	};
 	function codeLabel(kind, code) {
 		const raw = code == null ? "" : String(code);
 		if (!raw) return raw;
 		if (kind === "reclaimReason") return t("code.reclaim_reason." + raw, raw);
 		if (kind === "taskReason") return t("code.task_reason." + raw, raw);
+		if (kind === "routeReason") return t("code.route_reason." + raw, raw);
+		if (kind === "eventReason") {
+			const direct = t("code.event_reason." + raw, "");
+			return direct || t("code.route_reason." + raw, raw);
+		}
 		const prefix = CODE_PREFIX[kind];
 		return prefix ? t(prefix + raw, raw) : raw;
 	}
@@ -72,10 +78,293 @@
 		const prefix = CODE_PREFIX[kind];
 		const dict = window.AnotifyI18n;
 		if (!raw || !prefix || !dict) return null;
+		if (kind === "eventReason" && !Object.hasOwn(dict, prefix + raw) && Object.hasOwn(dict, "code.route_reason." + raw)) {
+			return null;
+		}
 		return Object.hasOwn(dict, prefix + raw) ? null : "未知状态码：" + raw;
 	}
 	function pruneReason(reason) {
 		return codeLabel("prune", reason);
+	}
+
+	const PRUNE_TARGET = {
+		no_target: "source",
+		event_schema: "source",
+		param_schema: "capability",
+		param_type: "capability",
+		param_missing: "capability",
+		capability_disabled: "capability",
+		no_match: "capability",
+		downstream_missing: "capability",
+		max_hops: "trace",
+		budget: "trace",
+		concurrency_active: "trace",
+	};
+
+	function stateProjection(kind, state, ctx) {
+		if (kind && typeof kind === "object") {
+			ctx = state;
+			state = kind;
+			kind = state.kind || state.stateKind || "";
+		}
+		const s = state && typeof state === "object" ? state : {};
+		const c = ctx && typeof ctx === "object" ? ctx : {};
+		const enc = encodeURIComponent;
+		const str = (v) => (v == null ? "" : String(v));
+		const query = (parts) => parts.filter(Boolean).join("&");
+		const taskHref = (ns, id, hash) =>
+			id ? "task.html?" + query([ns ? "namespace=" + enc(ns) : "", "id=" + enc(id)]) + (hash || "") : "";
+		const traceHref = (ns, uid) =>
+			uid ? "trace.html?" + query([ns ? "namespace=" + enc(ns) : "", "traceUID=" + enc(uid)]) : "";
+		const sourceHref = (ns, name) =>
+			name ? "source-detail.html?" + query([ns ? "namespace=" + enc(ns) : "", "name=" + enc(name)]) : "sources.html";
+		const capabilityHref = (ns, name) =>
+			name ? "capability.html?" + query([ns ? "namespace=" + enc(ns) : "", "name=" + enc(name)]) : "capabilities.html";
+		const linkAction = (id, label, href) => ({ id, label, href });
+		const replayAction = (eventId, ns) => ({
+			id: "replay",
+			label: t("events.v4.replay", "重放"),
+			replay: true,
+			eventId,
+			namespace: ns,
+		});
+
+		if (kind === "task") {
+			const phase = str(s.phase).toLowerCase();
+			const taskId = str(s.name || s.id || s.taskId || c.taskId);
+			const ns = str(s.namespace || c.namespace);
+			const traceUID = str(s.traceUID || c.traceUID);
+			const capName = str((s.capability && s.capability.name) || s.capability || c.capability);
+			const self = c.taskPage === true || c.self === true;
+			const taskLink = (hash) => (self ? hash || "" : taskHref(ns, taskId, hash));
+			const capAction = capName
+				? linkAction("capability", t("state.action_deploy", "去能力详情查看并部署"), capabilityHref(ns, capName))
+				: linkAction("capabilities", t("state.action_capability", "查看能力"), ns ? "capabilities.html?namespace=" + enc(ns) : "capabilities.html");
+			if (phase === "failed") {
+				const reasonCode = str(
+					(s.result && s.result.error && s.result.error.reason) || s.failureReason || s.errorReason || c.failureReason,
+				);
+				const reasonLabel = reasonCode ? codeLabel("taskReason", reasonCode) : "";
+				const logs = taskId
+					? linkAction("logs", t("state.action_logs", "看这次日志"), taskLink("#task-logs"))
+					: null;
+				const rerun = { id: "rerun", label: t("state.action_rerun", "重跑") };
+				const actions = [logs, rerun].filter(Boolean);
+				return {
+					kind,
+					conclusion: reasonLabel
+						? t("state.failed", { reason: reasonLabel }, "执行失败：{reason}")
+						: t("state.failed_no_reason", "执行失败"),
+					severity: "error",
+					action: logs || actions[0] || null,
+					actions,
+				};
+			}
+			if (phase === "pending") {
+				const waiting = str(s.waitingReason || c.waitingReason);
+				let action = null;
+				if (waiting === "retry_backoff") {
+					action = taskId
+						? linkAction("logs", t("task.v4.pending_next_logs", "查看上一次执行日志"), taskLink("#task-logs"))
+						: null;
+				} else if (waiting === "waiting_for_slot" || waiting === "no_eligible_node") {
+					action = linkAction("nodes", t("task.v4.pending_next_nodes", "查看在线节点"), "nodes.html");
+				} else if (waiting === "waiting_for_predecessor" && traceUID && ns) {
+					action = linkAction("trace", t("events.v4.trace", "查看链路"), traceHref(ns, traceUID));
+				} else if (waiting === "waiting_for_config" && ns) {
+					action = linkAction("namespace", t("state.action_config", "去应用配置"), "namespace.html?name=" + enc(ns));
+				} else {
+					action = capAction;
+				}
+				return {
+					kind,
+					conclusion: waiting
+						? t("state.pending_waiting", { reason: codeLabel("waitingReason", waiting) }, "待执行：{reason}")
+						: t("state.pending", "待执行 · 还没有派发出去"),
+					severity: "warn",
+					action,
+					actions: action ? [action] : [],
+				};
+			}
+			const phaseLabel = phase ? codeLabel("phase", phase) : t("state.unknown", "状态未知");
+			const severity = phase === "succeeded" ? "success" : phase === "running" ? "info" : "neutral";
+			return { kind, conclusion: phaseLabel, severity, action: null, actions: [] };
+		}
+
+		if (kind === "prune") {
+			const reason = str(s.reason || s.pruneReason || c.reason);
+			const detail = str(s.detail || s.pruneDetail || c.detail);
+			const ns = str(s.namespace || c.namespace);
+			const traceUID = str(s.traceUID || c.traceUID);
+			const sourceName = str(s.source || c.source);
+			const payload = isObj(s.payload) ? s.payload : isObj(c.payload) ? c.payload : {};
+			const capName = str(s.capability || c.capability || payload.to || payload.capability);
+			const eventId = str(s.eventId || s.name || c.eventId);
+			const label = reason ? codeLabel("prune", reason) : "—";
+			const target = PRUNE_TARGET[reason] || "";
+			let primary = null;
+			if (target === "source") {
+				primary = sourceName
+					? linkAction(
+						"source",
+						t("state.action_edit_source", "去源详情改配置"),
+						sourceHref(ns, sourceName),
+					)
+					: linkAction("sources", t("state.action_source", "查看源"), ns ? "sources.html?namespace=" + enc(ns) : "sources.html");
+			} else if (target === "capability") {
+				primary = capName
+					? linkAction(
+						"capability",
+						t("state.action_edit_capability", "去能力改参数"),
+						capabilityHref(ns, capName),
+					)
+					: linkAction("capabilities", t("state.action_capability", "查看能力"), ns ? "capabilities.html?namespace=" + enc(ns) : "capabilities.html");
+			} else if (target === "trace") {
+				primary = traceUID && ns ? linkAction("trace", t("state.action_trace", "查看链路"), traceHref(ns, traceUID)) : null;
+			}
+			const replayable = s.replayable === true || c.replayable === true;
+			const actions = [];
+			if (primary) actions.push(primary);
+			if (replayable && eventId && ns) actions.push(replayAction(eventId, ns));
+			return {
+				kind,
+				conclusion: t("state.pruned", { reason: label }, "已剪枝：{reason}"),
+				severity: "warn",
+				detail,
+				action: primary || actions[0] || null,
+				actions,
+			};
+		}
+
+		if (kind === "route" || kind === "observation") {
+			const eventType = str(s.reason || s.eventType || c.reason);
+			const payload = isObj(s.payload) ? s.payload : isObj(c.payload) ? c.payload : {};
+			const ns = str(s.namespace || c.namespace);
+			const traceUID = str(s.traceUID || c.traceUID);
+			const taskId = str(payload.taskId || s.taskId || c.taskId);
+			const resumeTasks = Array.isArray(payload.resumeTasks) ? payload.resumeTasks.map(String).filter(Boolean) : [];
+			const rerunTaskId = str(payload.rerunTaskId || resumeTasks[0] || "");
+			const fallbackTasks = Array.isArray(payload.fallbackTasks)
+				? payload.fallbackTasks.map(String).filter(Boolean)
+				: [];
+			const capName = str(payload.capability || s.capability || c.capability);
+			const openTask = (id) =>
+				id && ns ? linkAction("task", t("state.action_open_task", "打开受影响任务"), taskHref(ns, id)) : null;
+			let conclusion = "";
+			let severity = "warn";
+			let action = null;
+			if (eventType === "task_failed") {
+				const failureReason = str(payload.failureReason);
+				conclusion = failureReason
+					? t("state.route_task_failed", { reason: codeLabel("taskReason", failureReason) }, "任务失败：{reason}")
+					: t("code.route_reason.task_failed", "任务失败");
+				severity = "error";
+				action = openTask(taskId);
+			} else if (eventType === "downstream_missing") {
+				conclusion = t(
+					"state.route_downstream_missing",
+					{ capability: capName || "—" },
+					"下游能力不存在：{capability}",
+				);
+				severity = "error";
+				action = openTask(taskId) || (capName && ns
+					? linkAction("capability", t("state.action_capability", "查看能力"), capabilityHref(ns, capName))
+					: null);
+			} else if (eventType === "auto_resumed") {
+				conclusion = t(
+					"state.route_auto_resumed",
+					{
+						round: payload.round == null ? "—" : String(payload.round),
+						maxRounds: payload.maxRounds == null ? "—" : String(payload.maxRounds),
+					},
+					"已自动续跑（第 {round}/{maxRounds} 轮）",
+				);
+				severity = "info";
+				action = rerunTaskId && ns
+					? linkAction(
+						"task",
+						t("state.action_open_resume_task", "打开续跑任务"),
+						taskHref(ns, rerunTaskId),
+					)
+					: openTask(taskId);
+			} else if (eventType === "outcome_dropped") {
+				conclusion = t(
+					"state.route_outcome_dropped",
+					{ outcome: str(payload.outcome) || "—" },
+					"结局未派发：{outcome}",
+				);
+				action = openTask(taskId);
+			} else if (eventType === "outcome_error" || eventType === "outcome_not_declared") {
+				conclusion = t(
+					"state.route_outcome_error",
+					{ reason: codeLabel("routeReason", eventType) },
+					"结局派发失败：{reason}",
+				);
+				severity = "error";
+				action = openTask(taskId);
+			} else if (eventType === "no_decision") {
+				conclusion = t("state.route_no_decision", "任务成功但没有判决结局");
+				action = openTask(taskId);
+			} else if (eventType === "router_failed") {
+				conclusion = t("state.route_router_failed", "任务未成功，结局未执行");
+				action = openTask(taskId);
+			} else {
+				const label = codeLabel("routeReason", eventType) || codeLabel("prune", eventType) || eventType;
+				conclusion = t("state.route_observation", { reason: label }, "路由观察：{reason}");
+				action = openTask(taskId);
+				if (!action && capName && ns) {
+					action = linkAction("capability", t("state.action_capability", "查看能力"), capabilityHref(ns, capName));
+				}
+				if (!action && traceUID && ns) {
+					action = linkAction("trace", t("state.action_trace", "查看链路"), traceHref(ns, traceUID));
+				}
+			}
+			const actions = action ? [action] : [];
+			const linkedTasks = [];
+			if (taskId) linkedTasks.push({ id: taskId, role: "failed" });
+			for (const id of fallbackTasks) linkedTasks.push({ id, role: "fallback" });
+			for (const id of resumeTasks) linkedTasks.push({ id, role: "resume" });
+			if (rerunTaskId && !linkedTasks.some((x) => x.id === rerunTaskId)) {
+				linkedTasks.push({ id: rerunTaskId, role: "resume" });
+			}
+			return { kind: "route", conclusion, severity, action, actions, linkedTasks, payload };
+		}
+
+		if (kind === "event") {
+			const ev = s;
+			if (ev.pruned) {
+				const payload = isObj(ev.payload) ? ev.payload : {};
+				const involved = isObj(ev.involvedObject) ? ev.involvedObject : {};
+				return stateProjection("prune", {
+					reason: ev.pruned.reason,
+					detail: ev.pruned.detail,
+					capability: ev.pruned.capability || payload.to || payload.capability || "",
+					source: involved.kind === "Source" ? involved.name : "",
+					namespace: ev.namespace,
+					traceUID: ev.traceUID,
+					eventId: ev.name,
+					replayable: ev.replayable,
+				});
+			}
+			const label = codeLabel("eventReason", ev.reason || ev.eventType || "");
+			return {
+				kind,
+				conclusion: label || t("state.unknown", "状态未知"),
+				severity: "neutral",
+				action: null,
+				actions: [],
+			};
+		}
+
+		const code = str(s.reason || s.code || s.eventType || "");
+		const label = code ? codeLabel("routeReason", code) : "";
+		return {
+			kind,
+			conclusion: label || t("state.unknown", "状态未知"),
+			severity: str(s.severity) || "neutral",
+			action: null,
+			actions: [],
+		};
 	}
 
 	const REDUCE_MOTION =
@@ -7800,6 +8089,7 @@
 		codeLabel,
 		codeTitle,
 		pruneReason,
+		stateProjection,
 		upgradeErrorCode,
 		upgradeErrorText,
 		upgradeAckStale,
