@@ -2,6 +2,7 @@
 common:
   skip_to_content: 跳到主内容
   close: 关闭
+  crumb_label: 面包屑
   omitted: '留空（用默认值）'
   origin_test: '手动试跑'
   action:
@@ -224,10 +225,15 @@ common:
 index:
   title: 总览
   recovery_lost:
-    title: 你还没有保存恢复码
-    body: 恢复码明文只在生成时显示一次，这台浏览器里没有你确认保存过的记录。之前生成过的话，重新生成会立即使旧码失效。
-    action: 现在重新生成
-    ack: 我已保存
+    title: 这台设备还没有确认保存过恢复码
+    body: 恢复码明文只在生成时显示一次。如果已经在其他设备保存过，点「我已保存」即可，无需重新生成。
+    body_has_codes: '账号里还有 {n} 个可用恢复码。如果已经在其他设备保存过，点「我已保存」即可；重新生成会立即使旧码失效。'
+    title_missing: 你的账号还没有可用恢复码
+    body_missing: 丢失全部设备时需要恢复码才能登录。请到安全页生成并保存一组恢复码。
+    action_missing: 去安全页生成恢复码
+    status: 查看恢复码状态
+    ack: 我已保存（本机确认）
+    regenerate: 重新生成（会作废旧码）
   kpi:
     total: 事件总数
     today: 今日事件
@@ -404,6 +410,11 @@ task:
   chain_title: 链路
   back_events: '返回事件流'
   back_orphans: '返回阻塞任务'
+  back_capability: '返回能力详情'
+  back_node: '返回节点详情'
+  back_source: '返回源详情'
+  back_trace: '返回链路'
+  back_overview: '返回总览'
   missing_id_hint: 深链需要带上任务 id，例如 task.html?id=tsk_xxx。
   not_found_hint: 任务不存在——可能已被清理，或不属于当前命名空间。
   node:
@@ -2516,6 +2527,10 @@ trace:
   subtitle: '一条 trace 的全貌：谁触发的、走了哪条路、每个任务多久'
   back: 返回事件流
   back_source: 返回源详情
+  back_capability: 返回能力详情
+  back_node: 返回节点详情
+  back_trace: 返回上一条链路
+  back_overview: 返回总览
   refresh: 刷新
   loading: 正在加载链路…
   no_id: "从事件流点「查看链路」打开，或在地址后加上 ?traceId=trc_…（事件流每行的链路 ID）。"
@@ -2559,6 +2574,39 @@ trace:
     slowest: '最慢任务'
     failed: 失败
 
+  task_failure_label: 失败原因
+  task_actions:
+    logs: 看日志
+    rerun: 重跑
+    capability: 打开能力
+  observation:
+    fallback_label: 兜底任务
+    resume_label: 续跑任务
+    detail_label: 详情
+    not_prune: "任务失败与自动续跑是真实任务事实，不是剪枝，所以不计入上方的「剪枝原因」。"
+    label:
+      task_failed: 任务失败
+      downstream_missing: 下游能力不存在
+      auto_resumed: 自动续跑
+      no_decision: 没有提交判决
+      router_failed: 路由派发失败
+      outcome_dropped: 结局没有动作
+      outcome_not_declared: 结局未声明
+      outcome_error: 结局派发失败
+      target_not_declared: 目标未声明
+    sentence:
+      task_failed: "任务 {task} 执行失败，原因：{reason}"
+      downstream_missing: "下游能力 {capability} 不存在，任务 {task} 没有派发出去"
+      auto_resumed: "任务 {task} 失败（{reason}），平台已自动续跑为 {rerun}（第 {round}/{max} 轮）"
+      auto_resumed_plain: "任务 {task} 失败（{reason}），平台已自动续跑为 {rerun}"
+      no_decision: "任务 {task} 没有提交判决，结局没有派发"
+      router_failed: "任务 {task} 的路由派发失败：{error}"
+      router_failed_no_task: "能力 {capability} 的路由派发失败：{error}"
+      outcome_dropped: "任务 {task} 选择了结局 {outcome}，它没有动作，未派发下游"
+      outcome_not_declared: "任务 {task} 选择了未声明的结局 {outcome}"
+      outcome_error: "任务 {task} 的结局 {outcome} 派发失败：{error}"
+      outcome_error_plain: "任务 {task} 的结局派发失败：{error}"
+      target_not_declared: "目标 {capability} 没有在任务 {task} 里声明，提交被拒绝"
   v4:
     graph: "真实业务任务链"
     tasks: "任务 / 尝试 / 等待诊断"

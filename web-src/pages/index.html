@@ -667,6 +667,19 @@
     gap: 8px;
     margin-left: auto;
   }
+  .rec-lost.is-gentle {
+    background: var(--surface-2);
+    border-color: var(--line);
+  }
+  .rec-lost.is-gentle .rec-lost-mark {
+    color: var(--muted);
+  }
+  .rec-lost.is-gentle .rec-lost-title {
+    color: var(--text);
+  }
+  .rec-lost.is-gentle .rec-lost-body {
+    color: var(--muted);
+  }
 </style>
 {{end}} {{define "content"}}
 <div id="page-main">
@@ -702,16 +715,39 @@
         </svg>
       </span>
       <div class="rec-lost-text">
-        <div class="rec-lost-title">{{t "index.recovery_lost.title"}}</div>
-        <p class="rec-lost-body">{{t "index.recovery_lost.body"}}</p>
+        <div class="rec-lost-title" id="recovery-lost-title">
+          {{t "index.recovery_lost.title"}}
+        </div>
+        <p class="rec-lost-body" id="recovery-lost-body">
+          {{t "index.recovery_lost.body"}}
+        </p>
       </div>
       <div class="rec-lost-acts">
-        <a class="btn btn-sm" href="security.html#recovery-regen-btn"
-          >{{t "index.recovery_lost.action"}}</a
+        <button
+          type="button"
+          id="recovery-lost-ack"
+          class="btn btn-primary btn-sm"
         >
-        <button type="button" id="recovery-lost-ack" class="btn btn-ghost btn-sm">
           {{t "index.recovery_lost.ack"}}
         </button>
+        <a
+          id="recovery-lost-status"
+          class="btn btn-ghost btn-sm"
+          href="security.html#recovery"
+          >{{t "index.recovery_lost.status"}}</a
+        >
+        <a
+          id="recovery-lost-regen"
+          class="btn btn-danger btn-sm"
+          href="security.html#recovery-regen-btn"
+          >{{t "index.recovery_lost.regenerate"}}</a
+        >
+        <a
+          id="recovery-lost-action"
+          class="btn btn-primary btn-sm hidden"
+          href="security.html#recovery-regen-btn"
+          >{{t "index.recovery_lost.action_missing"}}</a
+        >
       </div>
     </div>
 
@@ -1266,7 +1302,7 @@
     (function redirectLegacyMsg() {
       const legacyMsg = qs.get("msg");
       if (!legacyMsg) return;
-      location.replace("task.html?id=" + encodeURIComponent(legacyMsg));
+      location.replace("task.html?id=" + encodeURIComponent(legacyMsg) + "&from=index");
     })();
     // 占位；load() 里用 /v1/auth/me 覆盖，避免硬编码名字与侧栏不一致（#21）
     let username = qs.get("u") || "";
@@ -1297,20 +1333,115 @@
       }
     }
 
-    /* #715：本机没有「我已保存」的确认位 → 首屏指回去重新生成（旧码会立即失效）。 */
-    function showRecoveryNudge(me) {
-      const box = document.getElementById("recovery-lost");
-      if (!box || !me || !me.username) return;
-      if (window.MockApi) return; // #715：mock 预览的用户永远是 demo、不会有确认位，别让假数据挂一条真告警
-      if (window.Anotify.recoveryAcked(me.username)) return;
-      box.classList.remove("hidden");
+    function resetRecoveryNudge(box) {
+      box.classList.add("hidden");
+      box.classList.remove("is-gentle");
+      box.removeAttribute("data-kind");
+      for (const id of [
+        "recovery-lost-ack",
+        "recovery-lost-status",
+        "recovery-lost-regen",
+        "recovery-lost-action",
+      ]) {
+        document.getElementById(id)?.classList.add("hidden");
+      }
       const ack = document.getElementById("recovery-lost-ack");
+      if (ack) ack.onclick = null;
+    }
+
+    async function showRecoveryNudge(me) {
+      const box = document.getElementById("recovery-lost");
+      if (!box) return;
+      resetRecoveryNudge(box);
+      if (!me || !me.username) return;
+      if (window.MockApi) return; // #715：mock 预览的用户永远是 demo、不会有确认位，别让假数据挂一条真告警
+      let status = null;
+      try {
+        status = await api("/v1/auth/recovery/status");
+      } catch {
+        return;
+      }
+      if (!status || typeof status.hasCodes !== "boolean") return;
+      const title = document.getElementById("recovery-lost-title");
+      const body = document.getElementById("recovery-lost-body");
+      const ack = document.getElementById("recovery-lost-ack");
+      const statusLink = document.getElementById("recovery-lost-status");
+      const regen = document.getElementById("recovery-lost-regen");
+      const action = document.getElementById("recovery-lost-action");
+      if (!status.hasCodes) {
+        box.dataset.kind = "missing";
+        if (title) {
+          title.textContent = t(
+            "index.recovery_lost.title_missing",
+            "你的账号还没有可用恢复码",
+          );
+        }
+        if (body) {
+          body.textContent = t(
+            "index.recovery_lost.body_missing",
+            "丢失全部设备时需要恢复码才能登录。请到安全页生成并保存一组恢复码。",
+          );
+        }
+        if (action) {
+          action.textContent = t(
+            "index.recovery_lost.action_missing",
+            "去安全页生成恢复码",
+          );
+          action.href = "security.html#recovery-regen-btn";
+          action.classList.remove("hidden");
+        }
+        box.classList.remove("hidden");
+        return;
+      }
+      if (window.Anotify.recoveryAcked(me.username)) return;
+      box.dataset.kind = "gentle";
+      box.classList.add("is-gentle");
+      if (title) {
+        title.textContent = t(
+          "index.recovery_lost.title",
+          "这台设备还没有确认保存过恢复码",
+        );
+      }
+      if (body) {
+        body.textContent = Number.isFinite(status.unusedCount)
+          ? t(
+              "index.recovery_lost.body_has_codes",
+              { n: String(status.unusedCount) },
+              "账号里还有 {n} 个可用恢复码。如果已经在其他设备保存过，点「我已保存」即可；重新生成会立即使旧码失效。",
+            )
+          : t(
+              "index.recovery_lost.body",
+              "恢复码明文只在生成时显示一次。如果已经在其他设备保存过，点「我已保存」即可，无需重新生成。",
+            );
+      }
       if (ack) {
+        ack.textContent = t(
+          "index.recovery_lost.ack",
+          "我已保存（本机确认）",
+        );
+        ack.classList.remove("hidden");
         ack.onclick = () => {
           window.Anotify.ackRecoveryCodes(me.username);
           box.classList.add("hidden");
         };
       }
+      if (statusLink) {
+        statusLink.textContent = t(
+          "index.recovery_lost.status",
+          "查看恢复码状态",
+        );
+        statusLink.href = "security.html#recovery";
+        statusLink.classList.remove("hidden");
+      }
+      if (regen) {
+        regen.textContent = t(
+          "index.recovery_lost.regenerate",
+          "重新生成（会作废旧码）",
+        );
+        regen.href = "security.html#recovery-regen-btn";
+        regen.classList.remove("hidden");
+      }
+      box.classList.remove("hidden");
     }
 
     /* V4 statistics and Event envelopes share the explicit active namespace.
@@ -1646,7 +1777,7 @@
         me = await window.Anotify.loadMe();
         if (me) username = me.displayName || me.username || username;
       } catch { /* Keep the authenticated shell's existing name, not fake data. */ }
-      showRecoveryNudge(me);
+      showRecoveryNudge(me).catch(() => {});
       renderKpis();
       renderHeatmap();
       // 四步卡不阻塞主数据：它自己 catch 自己的失败，坏了也不拿走首页其余部分。
@@ -1662,7 +1793,7 @@
      * metadata.namespace），不是当前范围 —— 全部模式下读当前范围会拼出 `*`。 */
     function traceLink(ns, uid) {
       return "trace.html?namespace=" + encodeURIComponent(ns) +
-        "&traceId=" + encodeURIComponent(uid);
+        "&traceUID=" + encodeURIComponent(uid) + "&from=index";
     }
 
     async function loadEvents() {
@@ -1828,7 +1959,7 @@
           onNodeClick(task) {
             // 任务也在那条 trace 的 ns 里（全部模式下不能读「当前范围」）。
             location.href = "task.html?namespace=" + encodeURIComponent(flowNs) +
-              "&id=" + encodeURIComponent(task.name);
+              "&id=" + encodeURIComponent(task.name) + "&from=index";
           },
         });
       } catch (error) {

@@ -1,6 +1,7 @@
 common:
   skip_to_content: メインコンテンツへ
   close: 閉じる
+  crumb_label: パンくずリスト
   omitted: '空（既定値を使用）'
   origin_test: '手動試走'
   action:
@@ -223,10 +224,15 @@ common:
 index:
   title: 概要
   recovery_lost:
-    title: リカバリーコードを保存していません
-    body: リカバリーコードの平文は生成時に一度だけ表示されます。このブラウザーには保存済みの記録がありません。以前に生成している場合、再生成すると古いコードはすぐに使えなくなります。
-    action: いますぐ再生成
-    ack: 保存しました
+    title: この端末ではリカバリーコードの保存をまだ確認していません
+    body: リカバリーコードの平文は生成時に一度だけ表示されます。別の端末で保存済みの場合は「保存しました」を押せばよく、再生成は不要です。
+    body_has_codes: 'アカウントには未使用のリカバリーコードが {n} 個あります。別の端末で保存済みの場合は「保存しました」を押してください。再生成すると古いコードはすぐに使えなくなります。'
+    title_missing: アカウントに未使用のリカバリーコードがありません
+    body_missing: すべての端末を失ったときはリカバリーコードでしかサインインできません。セキュリティページでコードを生成して保存してください。
+    action_missing: セキュリティページでコードを生成
+    status: リカバリーコードの状態を見る
+    ack: 保存しました（この端末で確認）
+    regenerate: 再生成（古いコードは無効になります）
   kpi:
     total: イベント総数
     today: 今日のイベント
@@ -403,6 +409,11 @@ task:
   chain_title: トレース
   back_events: 'イベント一覧に戻る'
   back_orphans: '滞留タスクに戻る'
+  back_capability: '能力詳細へ戻る'
+  back_node: 'ノード詳細へ戻る'
+  back_source: 'ソース詳細へ戻る'
+  back_trace: 'トレースへ戻る'
+  back_overview: '概要に戻る'
   missing_id_hint: ディープリンクにはタスク id が必要です（例：task.html?id=tsk_xxx）。
   not_found_hint: このタスクは存在しません。削除されたか、別のネームスペースに属している可能性があります。
   node:
@@ -2515,6 +2526,10 @@ trace:
   subtitle: '1 本のトレースの全体像 — 何が起点で、どの経路を通り、各タスクがどれだけかかったか'
   back: イベント一覧へ戻る
   back_source: ソース詳細へ戻る
+  back_capability: 能力詳細へ戻る
+  back_node: ノード詳細へ戻る
+  back_trace: 前のトレースへ戻る
+  back_overview: 概要に戻る
   refresh: 更新
   loading: トレースを読み込み中…
   no_id: "イベント一覧の「トレースを開く」から開くか、アドレスに ?traceId=trc_…（各イベントのトレース ID）を追加してください。"
@@ -2558,6 +2573,39 @@ trace:
     slowest: '最遅タスク'
     failed: 失敗
 
+  task_failure_label: 失敗の理由
+  task_actions:
+    logs: ログを見る
+    rerun: 再実行
+    capability: 能力を開く
+  observation:
+    fallback_label: フォールバックタスク
+    resume_label: 再開タスク
+    detail_label: 詳細
+    not_prune: "タスクの失敗と自動再開は実際のタスク事実であり、枝刈りではないため、上の「枝刈りの理由」には表示されません。"
+    label:
+      task_failed: タスク失敗
+      downstream_missing: 下流能力が存在しない
+      auto_resumed: 自動再開
+      no_decision: 判定が未提出
+      router_failed: ルーティング配信失敗
+      outcome_dropped: 結果にアクションなし
+      outcome_not_declared: 結果が未宣言
+      outcome_error: 結果の配信失敗
+      target_not_declared: ターゲットが未宣言
+    sentence:
+      task_failed: "タスク {task} が失敗しました。理由：{reason}"
+      downstream_missing: "下流能力 {capability} が存在しないため、タスク {task} は配信されませんでした"
+      auto_resumed: "タスク {task} が失敗しました（{reason}）。プラットフォームは {rerun} として自動再開しました（{round}/{max} 回目）"
+      auto_resumed_plain: "タスク {task} が失敗しました（{reason}）。プラットフォームは {rerun} として自動再開しました"
+      no_decision: "タスク {task} は判定を提出しなかったため、結果は配信されませんでした"
+      router_failed: "タスク {task} のルーティング配信に失敗しました：{error}"
+      router_failed_no_task: "能力 {capability} のルーティング配信に失敗しました：{error}"
+      outcome_dropped: "タスク {task} は結果 {outcome} を選択しましたがアクションがないため、下流は配信されませんでした"
+      outcome_not_declared: "タスク {task} は未宣言の結果 {outcome} を選択しました"
+      outcome_error: "タスク {task} の結果 {outcome} の配信に失敗しました：{error}"
+      outcome_error_plain: "タスク {task} の結果の配信に失敗しました：{error}"
+      target_not_declared: "ターゲット {capability} はタスク {task} で宣言されていないため、提出は拒否されました"
   v4:
     graph: "実際の業務タスク連鎖"
     tasks: "タスク / 試行 / 待機診断"

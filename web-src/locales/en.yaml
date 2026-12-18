@@ -1,6 +1,7 @@
 common:
   skip_to_content: Skip to content
   close: Close
+  crumb_label: Breadcrumb
   omitted: 'Empty (use the default)'
   origin_test: 'Manual test run'
   action:
@@ -223,10 +224,15 @@ common:
 index:
   title: Overview
   recovery_lost:
-    title: You haven't saved your recovery codes
-    body: Recovery codes are shown in plain text only once, and this browser has no record that you saved them. If you generated codes before, regenerating makes the old ones stop working immediately.
-    action: Regenerate now
-    ack: I've saved them
+    title: This device hasn't confirmed saving your recovery codes
+    body: 'Recovery codes are shown in plain text only once. If you already saved them on another device, click "I''ve saved them" — no need to regenerate.'
+    body_has_codes: 'Your account still has {n} unused recovery codes. If you already saved them on another device, click "I''ve saved them"; regenerating voids the old codes immediately.'
+    title_missing: Your account has no unused recovery codes
+    body_missing: You need a recovery code to sign in if you lose all your devices. Generate and save a set on the Security page.
+    action_missing: Generate recovery codes on Security
+    status: View recovery code status
+    ack: 'I''ve saved them (confirm on this device)'
+    regenerate: Regenerate (voids old codes)
   kpi:
     total: Total events
     today: Events today
@@ -403,6 +409,11 @@ task:
   chain_title: Trace
   back_events: 'Back to events'
   back_orphans: 'Back to blocked tasks'
+  back_capability: 'Back to capability'
+  back_node: 'Back to node'
+  back_source: 'Back to source'
+  back_trace: 'Back to trace'
+  back_overview: 'Back to overview'
   missing_id_hint: Deep links must carry a task id, for example task.html?id=tsk_xxx.
   not_found_hint: This task does not exist — it may have been cleaned up, or it belongs to another namespace.
   node:
@@ -2515,6 +2526,10 @@ trace:
   subtitle: 'One trace end to end — what triggered it, which path it took, how long each task ran'
   back: Back to events
   back_source: Back to source
+  back_capability: Back to capability
+  back_node: Back to node
+  back_trace: Back to previous trace
+  back_overview: Back to overview
   refresh: Refresh
   loading: Loading trace…
   no_id: "Open it from \"Open trace\" in the event stream, or add ?traceId=trc_… (the trace ID shown on each event)."
@@ -2558,6 +2573,39 @@ trace:
     slowest: 'Slowest task'
     failed: Failed
 
+  task_failure_label: Failure reason
+  task_actions:
+    logs: View logs
+    rerun: Rerun
+    capability: Open capability
+  observation:
+    fallback_label: Fallback task
+    resume_label: Resumed task
+    detail_label: Details
+    not_prune: "Task failures and automatic resumes are real task facts, not pruning, so they are not listed under Pruning reasons above."
+    label:
+      task_failed: Task failed
+      downstream_missing: Downstream capability missing
+      auto_resumed: Auto-resumed
+      no_decision: No decision submitted
+      router_failed: Routing dispatch failed
+      outcome_dropped: Outcome has no actions
+      outcome_not_declared: Outcome not declared
+      outcome_error: Outcome dispatch failed
+      target_not_declared: Target not declared
+    sentence:
+      task_failed: "Task {task} failed: {reason}"
+      downstream_missing: "Downstream capability {capability} does not exist; task {task} was not dispatched"
+      auto_resumed: "Task {task} failed ({reason}); the platform resumed it as {rerun} (round {round}/{max})"
+      auto_resumed_plain: "Task {task} failed ({reason}); the platform resumed it as {rerun}"
+      no_decision: "Task {task} submitted no decision, so no outcome was dispatched"
+      router_failed: "Routing dispatch for task {task} failed: {error}"
+      router_failed_no_task: "Routing dispatch for capability {capability} failed: {error}"
+      outcome_dropped: "Task {task} chose outcome {outcome}, which has no actions; nothing was dispatched"
+      outcome_not_declared: "Task {task} chose undeclared outcome {outcome}"
+      outcome_error: "Outcome {outcome} for task {task} failed to dispatch: {error}"
+      outcome_error_plain: "Outcome dispatch for task {task} failed: {error}"
+      target_not_declared: "Target {capability} was not declared by task {task}; the submission was rejected"
   v4:
     graph: "Actual business task chain"
     tasks: "Tasks / attempts / waiting diagnostics"

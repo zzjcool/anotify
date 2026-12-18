@@ -592,30 +592,62 @@ async function main() {
 		});
 		const shown = await page.evaluate(() => {
 			const box = document.getElementById("recovery-lost");
-			const link = box && box.querySelector("a");
+			const ack = document.getElementById("recovery-lost-ack");
+			const status = document.getElementById("recovery-lost-status");
+			const regen = document.getElementById("recovery-lost-regen");
 			return {
 				visible: !!box && !box.classList.contains("hidden"),
+				gentle: !!box && box.classList.contains("is-gentle"),
+				title: (
+					document.getElementById("recovery-lost-title")?.textContent || ""
+				).trim(),
 				text: (box?.textContent || "").trim(),
-				href: link ? link.getAttribute("href") : "",
+				ackText: (ack?.textContent || "").trim(),
+				ackHidden: !!ack?.classList.contains("hidden"),
+				ackClass: ack?.className || "",
+				statusHref: status?.getAttribute("href") || "",
+				statusHidden: !!status?.classList.contains("hidden"),
+				regenText: (regen?.textContent || "").trim(),
+				regenHref: regen?.getAttribute("href") || "",
+				regenHidden: !!regen?.classList.contains("hidden"),
+				regenClass: regen?.className || "",
 			};
 		});
 		H.check(
-			"#715 没确认过保存 → 首页出现提醒条",
-			shown.visible,
+			"#1306 服务端有码但本机未确认 → 首页显示温和提示，不声称从未保存",
+			shown.visible &&
+				shown.gentle &&
+				/这台设备还没有确认保存过恢复码/.test(shown.title) &&
+				!/你还没有保存恢复码/.test(shown.title),
 			JSON.stringify(shown),
 		);
 		H.check(
-			"#715 提醒写明重新生成会让旧码失效",
+			"#1306 提醒写明重新生成会让旧码失效",
 			/旧码/.test(shown.text) && /失效/.test(shown.text),
 			shown.text,
 		);
+		H.check(
+			"#1306 主按钮是「我已保存（本机确认）」",
+			!shown.ackHidden &&
+				/我已保存（本机确认）/.test(shown.ackText) &&
+				/btn-primary/.test(shown.ackClass),
+			JSON.stringify(shown),
+		);
 		H.eq(
-			"#715 提醒指向 security.html#recovery-regen-btn",
-			shown.href,
-			"security.html#recovery-regen-btn",
+			"#1306 次要入口查看恢复码状态指向安全页恢复码区块",
+			!shown.statusHidden && shown.statusHref === "security.html#recovery",
+			true,
+		);
+		H.check(
+			"#1306 重新生成降为危险次要动作并标明作废旧码",
+			!shown.regenHidden &&
+				/会作废旧码/.test(shown.regenText) &&
+				/btn-danger/.test(shown.regenClass) &&
+				shown.regenHref === "security.html#recovery-regen-btn",
+			JSON.stringify(shown),
 		);
 
-		await page.click("#recovery-lost a");
+		await page.click("#recovery-lost-regen");
 		await page.waitForURL(/\/security\.html#recovery-regen-btn$/, {
 			timeout: 10000,
 		});
@@ -708,6 +740,50 @@ async function main() {
 				return !!box && !box.classList.contains("hidden");
 			}),
 			"重新生成后提醒条没有再出现",
+		);
+		await page.route("**/v1/auth/recovery/status", (route) =>
+			route.fulfill({
+				status: 200,
+				contentType: "application/json",
+				body: JSON.stringify({ unusedCount: 0, hasCodes: false }),
+			}),
+		);
+		await page.reload({ waitUntil: "load", timeout: 15000 });
+		await H.waitForAppReady(page, "workspace", {
+			dataAnchor: "#sidebar-username",
+		});
+		await page.waitForSelector("#recovery-lost:not(.hidden)", {
+			timeout: 10000,
+		});
+		const missing = await page.evaluate(() => {
+			const box = document.getElementById("recovery-lost");
+			const title = document.getElementById("recovery-lost-title");
+			const action = document.getElementById("recovery-lost-action");
+			const ack = document.getElementById("recovery-lost-ack");
+			return {
+				visible: !!box && !box.classList.contains("hidden"),
+				gentle: !!box && box.classList.contains("is-gentle"),
+				kind: box?.dataset.kind || "",
+				title: (title?.textContent || "").trim(),
+				actionHidden: !!action?.classList.contains("hidden"),
+				actionHref: action?.getAttribute("href") || "",
+				ackHidden: !!ack?.classList.contains("hidden"),
+			};
+		});
+		H.check(
+			"#1306 服务端无可用恢复码 → 首页告警且不要求本机确认",
+			missing.visible &&
+				!missing.gentle &&
+				missing.kind === "missing" &&
+				/没有可用恢复码/.test(missing.title) &&
+				missing.ackHidden,
+			JSON.stringify(missing),
+		);
+		H.check(
+			"#1306 无可用码时主入口去安全页生成恢复码",
+			!missing.actionHidden &&
+				missing.actionHref === "security.html#recovery-regen-btn",
+			JSON.stringify(missing),
 		);
 		await page.close();
 		await ctx.close();

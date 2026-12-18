@@ -5132,6 +5132,37 @@
 		return o.fallback ? String(o.fallback) : "";
 	}
 
+	function crumbBar(host, opts) {
+		if (!host) return null;
+		const o = opts && typeof opts === "object" ? opts : {};
+		host.replaceChildren();
+		host.setAttribute(
+			"aria-label",
+			String(o.label || t("common.crumb_label", "面包屑")),
+		);
+		if (o.href) {
+			host.append(
+				el("a", {
+					class: "page-crumb-link",
+					href: String(o.href),
+					text: String(o.back || ""),
+				}),
+				el("span", {
+					class: "page-crumb-sep",
+					"aria-hidden": "true",
+					text: "›",
+				}),
+			);
+		}
+		host.append(
+			el("span", {
+				class: "page-crumb-current",
+				text: String(o.current == null ? "" : o.current),
+			}),
+		);
+		return host;
+	}
+
 	function actionMenu(items) {
 		const wrap = el("div", { class: "act-menu" });
 		const trigger = el("button", {
@@ -8088,6 +8119,7 @@
 		listState, // #585：列表状态 ⇄ URL + 详情页「返回列表」带回筛选
 		tabs, // #1116/#1107：tablist 的 roving tabindex + 方向键，选中页签写 #tab=
 		listBackHref,
+		crumbBar,
 		actionMenu,
 		closeActionMenus,
 		reflowActionMenus,

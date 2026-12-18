@@ -80,7 +80,7 @@
 {{end}}
 {{define "content"}}
 <div id="page-main"><div class="page c2-stack">
-  <div class="page-head"><div class="min-w-0"><h2 class="page-title" id="head-name">{{t "nodes.v4.config"}}</h2></div>
+  <div class="page-head"><div class="min-w-0"><nav id="node-crumb" class="page-crumb" aria-label="{{t "common.crumb_label"}}"></nav><h2 class="page-title" id="head-name">{{t "nodes.v4.config"}}</h2></div>
     <div class="page-actions"><a id="node-back" class="btn btn-ghost" href="nodes.html">{{t "nodes.v4.back"}}</a><button id="node-refresh" class="btn btn-ghost" type="button" data-palette-refresh>{{t "nodes.v4.refresh"}}</button></div>
   </div>
   <div id="node-load-state" role="status"></div>
@@ -177,6 +177,8 @@
   let n, nodeId = '', config;
   A.mountLayout({ active: 'nodes', title: t('config') });
   $('node-back').href = A.listBackHref('nodes.html', 'nodes.html');
+  const paintCrumb = label => A.crumbBar($('node-crumb'), { href: $('node-back').href, back: A.t('common.nav.nodes', '节点'), current: label || name });
+  paintCrumb('');
   const make = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; };
   const msg = (id, text, error = false) => { $(id).textContent = text; $(id).classList.toggle('is-error', error); };
   /* #626：动作失败的句子只写人话 —— 已知原因（升级码 / 版本冲突）翻成四语言，未知给一句通用失败；
@@ -531,6 +533,7 @@
   /* ---------- ND-5：顶部事实条 ---------- */
   function renderFacts() {
     $('head-name').textContent = n.name; document.title = n.name + ' · Anotify';
+    paintCrumb(n.name);
     $('node-reinstall-card').hidden = n.status.online !== false;
     renderActions();
     const facts = $('node-facts'); facts.replaceChildren();
@@ -688,7 +691,7 @@
       const phase = (task.status && task.status.phase) || '';
       const phaseLabel = phase && phase !== 'succeeded' ? A.codeLabel('phase', phase) : '';
       const row = make('div', 'c2-row'), link = make('a', null, task.metadata.name + (phaseLabel ? ' · ' + phaseLabel : ''));
-      link.href = 'task.html?namespace=' + encodeURIComponent(namespace) + '&id=' + encodeURIComponent(task.metadata.name);
+      link.href = 'task.html?namespace=' + encodeURIComponent(namespace) + '&id=' + encodeURIComponent(task.metadata.name) + '&from=node&name=' + encodeURIComponent(name);
       row.appendChild(link); host.appendChild(row);
     }
     if (shown.length >= TASKS.length) return;

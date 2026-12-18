@@ -1,6 +1,7 @@
 common:
   skip_to_content: Ir al contenido
   close: Cerrar
+  crumb_label: Ruta de navegación
   omitted: 'Vacío (usar el valor por defecto)'
   origin_test: 'Ejecución manual'
   action:
@@ -223,10 +224,15 @@ common:
 index:
   title: Resumen
   recovery_lost:
-    title: Aún no guardaste tus códigos de recuperación
-    body: El texto plano de los códigos se muestra una sola vez y este navegador no tiene registro de que los guardaras. Si ya los habías generado antes, regenerarlos invalida los anteriores de inmediato.
-    action: Regenerar ahora
-    ack: Ya los guardé
+    title: Este dispositivo aún no confirmó guardar tus códigos de recuperación
+    body: 'Los códigos de recuperación se muestran en texto plano una sola vez. Si ya los guardaste en otro dispositivo, pulsa "Ya los guardé" y no hace falta regenerarlos.'
+    body_has_codes: 'Tu cuenta aún tiene {n} códigos de recuperación sin usar. Si ya los guardaste en otro dispositivo, pulsa "Ya los guardé"; regenerarlos invalida los antiguos de inmediato.'
+    title_missing: Tu cuenta no tiene códigos de recuperación sin usar
+    body_missing: Si pierdes todos tus dispositivos, necesitarás un código de recuperación para iniciar sesión. Genera y guarda un conjunto en la página de Seguridad.
+    action_missing: Generar códigos en Seguridad
+    status: Ver estado de los códigos
+    ack: Ya los guardé (confirmar en este dispositivo)
+    regenerate: Regenerar (invalida los antiguos)
   kpi:
     total: Eventos totales
     today: Eventos de hoy
@@ -403,6 +409,11 @@ task:
   chain_title: Traza
   back_events: 'Volver a eventos'
   back_orphans: 'Volver a tareas bloqueadas'
+  back_capability: 'Volver a la capacidad'
+  back_node: 'Volver al nodo'
+  back_source: 'Volver al origen'
+  back_trace: 'Volver a la traza'
+  back_overview: 'Volver al resumen'
   missing_id_hint: Los enlaces directos deben incluir el id de la tarea, por ejemplo task.html?id=tsk_xxx.
   not_found_hint: Esta tarea no existe; puede que se haya eliminado o que pertenezca a otro espacio de nombres.
   node:
@@ -2515,6 +2526,10 @@ trace:
   subtitle: 'Una traza completa — qué la activó, qué ruta siguió y cuánto tardó cada tarea'
   back: Volver a eventos
   back_source: Volver al origen
+  back_capability: Volver a la capacidad
+  back_node: Volver al nodo
+  back_trace: Volver a la traza anterior
+  back_overview: Volver al resumen
   refresh: Actualizar
   loading: Cargando traza…
   no_id: "Ábrela desde «Abrir traza» en el flujo de eventos, o añade ?traceId=trc_… (el ID de traza que aparece en cada evento)."
@@ -2558,6 +2573,39 @@ trace:
     slowest: 'Tarea más lenta'
     failed: Fallidas
 
+  task_failure_label: Motivo del fallo
+  task_actions:
+    logs: Ver registros
+    rerun: Reejecutar
+    capability: Abrir capacidad
+  observation:
+    fallback_label: Tarea de respaldo
+    resume_label: Tarea reanudada
+    detail_label: Detalles
+    not_prune: "Los fallos de tareas y las reanudaciones automáticas son hechos reales de la tarea, no podas, por lo que no aparecen en «Motivos de poda»."
+    label:
+      task_failed: Tarea fallida
+      downstream_missing: Falta la capacidad destino
+      auto_resumed: Reanudación automática
+      no_decision: No se envió decisión
+      router_failed: Falló el despacho de ruteo
+      outcome_dropped: El resultado no tiene acciones
+      outcome_not_declared: Resultado no declarado
+      outcome_error: Falló el despacho del resultado
+      target_not_declared: Destino no declarado
+    sentence:
+      task_failed: "La tarea {task} falló: {reason}"
+      downstream_missing: "La capacidad destino {capability} no existe; la tarea {task} no se despachó"
+      auto_resumed: "La tarea {task} falló ({reason}); la plataforma la reanudó como {rerun} (ronda {round}/{max})"
+      auto_resumed_plain: "La tarea {task} falló ({reason}); la plataforma la reanudó como {rerun}"
+      no_decision: "La tarea {task} no envió decisión, así que no se despachó ningún resultado"
+      router_failed: "Falló el despacho de ruteo de la tarea {task}: {error}"
+      router_failed_no_task: "Falló el despacho de ruteo de la capacidad {capability}: {error}"
+      outcome_dropped: "La tarea {task} eligió el resultado {outcome}, que no tiene acciones; no se despachó nada"
+      outcome_not_declared: "La tarea {task} eligió el resultado no declarado {outcome}"
+      outcome_error: "Falló el despacho del resultado {outcome} de la tarea {task}: {error}"
+      outcome_error_plain: "Falló el despacho del resultado de la tarea {task}: {error}"
+      target_not_declared: "La tarea {task} no declaró el destino {capability}; el envío fue rechazado"
   v4:
     graph: "Cadena real de tareas"
     tasks: "Tareas / intentos / espera"

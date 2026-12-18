@@ -446,7 +446,7 @@ add('graph-prod-node-click',async d=>{
   const capId=ids.find(id=>id!=='__trigger__'&&id);
   assert.ok(capId,'底图应包含这次执行的能力节点：'+JSON.stringify(ids));
   const node=d.page.locator('#trace-graph [data-node-id="'+capId+'"]');await node.waitFor();assert.equal(await node.count(),1);
-  await node.click();await d.page.waitForURL('**/task.html?namespace=prod&id='+taskId,{waitUntil:'domcontentloaded'});
+  await node.click();await d.page.waitForURL((u) => u.pathname.endsWith('/task.html') && u.searchParams.get('namespace') === 'prod' && u.searchParams.get('id') === taskId && u.searchParams.get('from') === 'trace' && u.searchParams.get('name') === traceUID,{waitUntil:'domcontentloaded'});
   const id=taskId;
   await d.page.waitForFunction(id=>__f3Calls.some(c=>c.url==='/v1/namespaces/prod/tasks/'+id&&c.result?.metadata?.name===id),id);
   assert.equal(await d.page.locator('#msg-sub').innerText(),'prod · '+id);
