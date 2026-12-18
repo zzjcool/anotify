@@ -20772,3 +20772,158 @@ test('#1300 docs 资源端点清单标明 /config 仅是读投影、写面走 YA
     assert.ok((entries.get('docs.v4.yaml_write_tag')?.value || '').trim(), `${lang} 缺 docs.v4.yaml_write_tag`);
   }
 });
+
+test('#1305 capability detail referenced-by: lists source targets and upstream capability next links', async () => {
+  const run = await b2Page('capability', '?namespace=default&name=analyze-pr');
+  const sec = b2Find(run.get('cap-body'), n => n.getAttribute && n.getAttribute('data-sec') === 'referenced-by')[0];
+  assert.ok(sec, 'referenced-by section renders');
+  assert.match(b2Text(sec), /被谁引用/);
+  assert.deepEqual(
+    b2Find(sec, n => n.tagName === 'A').map(a => a.getAttribute('href')).sort(),
+    ['capability.html?namespace=default&name=fixer', 'source-detail.html?namespace=default&name=manual-smoke'],
+  );
+  assert.equal(b2Find(sec, n => n.getAttribute && n.getAttribute('data-ref-kind') === 'source').length, 1);
+  assert.equal(b2Find(sec, n => n.getAttribute && n.getAttribute('data-ref-kind') === 'capability').length, 1);
+  const urls = run.calls.map(c => String(c.url));
+  assert.ok(urls.includes('/v1/namespaces/default/edges'), 'must fetch the edge projection');
+  assert.ok(urls.includes('/v1/namespaces/default/sources?limit=500'), 'must fetch sources independently');
+});
+
+test('#1305 capability detail referenced-by: pinned name@version references resolve to the base capability and dedupe', async () => {
+  const run = await b2Page('capability', '?namespace=default&name=lint-fix');
+  const sec = b2Find(run.get('cap-body'), n => n.getAttribute && n.getAttribute('data-sec') === 'referenced-by')[0];
+  const refs = b2Find(sec, n => n.getAttribute && n.getAttribute('data-ref-kind') === 'capability');
+  assert.deepEqual(refs.map(n => n.getAttribute('data-ref')), ['analyze-pr', 'fixer']);
+  assert.deepEqual(
+    refs.flatMap(n => b2Find(n, a => a.tagName === 'A').map(a => a.getAttribute('href'))),
+    ['capability.html?namespace=default&name=analyze-pr', 'capability.html?namespace=default&name=fixer'],
+  );
+});
+
+test('#1305 capability detail referenced-by: empty state and optional source enrichment failure', async () => {
+  const empty = await b2Page('capability', '?namespace=default&name=archive');
+  const emptySec = b2Find(empty.get('cap-body'), n => n.getAttribute && n.getAttribute('data-sec') === 'referenced-by')[0];
+  assert.match(b2Text(emptySec), /还没有源或上游能力引用它/);
+  assert.equal(b2Find(emptySec, n => n.tagName === 'A').length, 0);
+  const degraded = await b2Page('capability', '?namespace=default&name=analyze-pr', ({ sandbox }) => {
+    const inner = sandbox.fetch;
+    sandbox.fetch = (url, init) => {
+      if (String(url).includes('/sources?')) {
+        return Promise.resolve(jsonResponse({ reason: 'internal', message: 'boom' }, 500));
+      }
+      return inner(url, init);
+    };
+  });
+  const degradedSec = b2Find(degraded.get('cap-body'), n => n.getAttribute && n.getAttribute('data-sec') === 'referenced-by')[0];
+  assert.deepEqual(
+    b2Find(degradedSec, n => n.tagName === 'A').map(a => a.getAttribute('href')).sort(),
+    ['capability.html?namespace=default&name=fixer', 'source-detail.html?namespace=default&name=manual-smoke'],
+  );
+});
+
+test('#1305 capability detail referenced-by: failure clears loading, keeps the page and retries', async () => {
+  let fail = true;
+  const run = await b2Page('capability', '?namespace=default&name=analyze-pr', ({ sandbox }) => {
+    const inner = sandbox.fetch;
+    sandbox.fetch = (url, init) => {
+      if (String(url) === '/v1/namespaces/default/edges' && fail) {
+        fail = false;
+        return Promise.resolve(jsonResponse({ reason: 'internal', message: 'boom' }, 500));
+      }
+      return inner(url, init);
+    };
+  });
+  const body = run.get('cap-body');
+  const sec = b2Find(body, n => n.getAttribute && n.getAttribute('data-sec') === 'referenced-by')[0];
+  assert.match(b2Text(sec), /引用方加载失败/);
+  assert.equal(b2Text(sec).includes('正在加载引用方'), false);
+  assert.ok(b2Find(body, n => n.getAttribute && n.getAttribute('data-sec') === 'resolved').length, 'main capability sections still render when referrers fail');
+  const retry = b2Find(sec, n => n.tagName === 'BUTTON')[0];
+  assert.ok(retry, 'failure state offers retry');
+  await retry.fire('click');
+  await run.settle();
+  assert.equal(b2Text(sec).includes('引用方加载失败'), false);
+  assert.deepEqual(
+    b2Find(sec, n => n.tagName === 'A').map(a => a.getAttribute('href')).sort(),
+    ['capability.html?namespace=default&name=fixer', 'source-detail.html?namespace=default&name=manual-smoke'],
+  );
+});
+
+test('#1305 source-detail referenced-by: lists other referrers of its target capabilities and excludes itself', async () => {
+  const run = await b2Page('source-detail', '?namespace=default&name=nightly');
+  const sec = b2Find(run.get('src-detail-body'), n => n.getAttribute && n.getAttribute('data-sec') === 'referenced-by')[0];
+  assert.ok(sec, 'referenced-by section renders on source detail');
+  assert.match(b2Text(sec), /被谁引用/);
+  const rows = b2Find(sec, n => n.getAttribute && n.getAttribute('data-ref-target'));
+  assert.deepEqual(rows.map(n => n.getAttribute('data-ref-target')), ['run-tests']);
+  assert.deepEqual(
+    b2Find(rows[0], n => n.tagName === 'A').map(a => a.getAttribute('href')).sort(),
+    [
+      'capability.html?namespace=default&name=analyze-pr',
+      'capability.html?namespace=default&name=lint-fix',
+      'capability.html?namespace=default&name=run-tests',
+    ],
+  );
+  assert.equal(b2Text(rows[0]).includes('nightly'), false, 'the source itself is not a referrer');
+  const urls = run.calls.map(c => String(c.url));
+  assert.ok(urls.includes('/v1/namespaces/default/edges'));
+  assert.ok(urls.includes('/v1/namespaces/default/sources?limit=500'));
+});
+
+test('#1305 source-detail referenced-by: other source referrers link to source detail', async () => {
+  const run = await b2Page('source-detail', '?namespace=default&name=manual-smoke', ({ sandbox }) => {
+    const inner = sandbox.fetch;
+    sandbox.fetch = async (url, init) => {
+      if (String(url) === '/v1/namespaces/default/edges') {
+        return jsonResponse({ items: [
+          { from: 'fixer', to: 'analyze-pr', kind: 'capability' },
+          { from: 'manual-smoke', to: 'analyze-pr', kind: 'source' },
+          { from: 'other-source', to: 'analyze-pr@2', kind: 'source' },
+        ] });
+      }
+      return inner(url, init);
+    };
+  });
+  const sec = b2Find(run.get('src-detail-body'), n => n.getAttribute && n.getAttribute('data-sec') === 'referenced-by')[0];
+  assert.deepEqual(
+    b2Find(sec, n => n.tagName === 'A').map(a => a.getAttribute('href')).sort(),
+    [
+      'capability.html?namespace=default&name=analyze-pr',
+      'capability.html?namespace=default&name=fixer',
+      'source-detail.html?namespace=default&name=other-source',
+    ],
+  );
+  assert.equal(b2Find(sec, n => n.tagName === 'A').some(a => String(a.getAttribute('href')).includes('manual-smoke')), false);
+});
+
+test('#1305 source-detail referenced-by: empty states for self-only target and no targets, plus retry after failure', async () => {
+  const hook = await b2Page('source-detail', '?namespace=default&name=deploy-hook');
+  const hookSec = b2Find(hook.get('src-detail-body'), n => n.getAttribute && n.getAttribute('data-sec') === 'referenced-by')[0];
+  assert.match(b2Text(hookSec), /没有其他引用方/);
+  assert.equal(b2Find(hookSec, n => n.tagName === 'A').length, 1, 'only the target capability link remains');
+  const noop = await b2Page('source-detail', '?namespace=prod&name=prod-noop');
+  const noopSec = b2Find(noop.get('src-detail-body'), n => n.getAttribute && n.getAttribute('data-sec') === 'referenced-by')[0];
+  assert.match(b2Text(noopSec), /这个源没有目标能力/);
+  assert.equal(b2Find(noopSec, n => n.tagName === 'A').length, 0);
+  let fail = true;
+  const retryRun = await b2Page('source-detail', '?namespace=default&name=nightly', ({ sandbox }) => {
+    const inner = sandbox.fetch;
+    sandbox.fetch = (url, init) => {
+      if (String(url) === '/v1/namespaces/default/edges' && fail) {
+        fail = false;
+        return Promise.resolve(jsonResponse({ reason: 'internal', message: 'boom' }, 500));
+      }
+      return inner(url, init);
+    };
+  });
+  const retrySec = b2Find(retryRun.get('src-detail-body'), n => n.getAttribute && n.getAttribute('data-sec') === 'referenced-by')[0];
+  assert.match(b2Text(retrySec), /引用方加载失败/);
+  assert.equal(b2Text(retrySec).includes('正在加载引用方'), false);
+  assert.ok(b2Find(retryRun.get('src-detail-body'), n => n.getAttribute && n.getAttribute('data-sec') === 'basic').length, 'basic section still renders');
+  const retry = b2Find(retrySec, n => n.tagName === 'BUTTON')[0];
+  assert.ok(retry, 'failure state offers retry');
+  await retry.fire('click');
+  await retryRun.settle();
+  assert.equal(b2Text(retrySec).includes('引用方加载失败'), false);
+  assert.match(b2Text(retrySec), /analyze-pr/);
+});
