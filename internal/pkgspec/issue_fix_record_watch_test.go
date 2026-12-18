@@ -12,13 +12,28 @@ const recordWatchGhStub = `#!/bin/sh
 printf '%s\n' "$*" >> "$GH_LOG"
 case "$1 $2" in
   'issue view')
-    printf '%s\n' "${GH_ISSUE_STATE:-OPEN}"
+    num=$3
+    var="GH_ISSUE_STATE_$num"
+    eval "st=\${$var:-}"
+    [ -n "$st" ] || st=${GH_ISSUE_STATE:-OPEN}
+    printf '%s\n' "$st"
     ;;
   'issue comment')
     exit 0
     ;;
+  'issue close')
+    exit "${GH_ISSUE_CLOSE_EXIT:-0}"
+    ;;
   'pr comment')
     exit 0
+    ;;
+  'pr list')
+    if [ "${GH_PR_LIST_EXIT:-0}" -ne 0 ]; then exit "${GH_PR_LIST_EXIT}"; fi
+    num=$(printf '%s' "$*" | sed -n 's/.*Refs #\([0-9][0-9]*\) in:body.*/\1/p')
+    var="GH_PR_LIST_$num"
+    eval "v=\${$var:-}"
+    [ -n "$v" ] || v=${GH_PR_LIST:-[]}
+    printf '%s\n' "$v"
     ;;
   'pr merge')
     exit "${GH_MERGE_EXIT:-0}"
@@ -34,6 +49,7 @@ case "$1 $2" in
     case "$*" in
       *"headRefName,isCrossRepository"*) printf '%s\n' "${GH_HEAD:-feature-branch} ${GH_CROSS:-false}" ;;
       *"--json headRefName"*) printf '%s\n' "${GH_HEAD:-feature-branch}" ;;
+      *"--json body"*) printf '%s\n' "${GH_PR_BODY:-}" ;;
       *"--json state"*) printf '%s\n' "${GH_PR_STATE:-OPEN}" ;;
       *"--json mergeStateStatus"*) printf '%s\n' "${GH_MERGE_STATE:-CLEAN}" ;;
       *) printf '%s\n' "${GH_PR_STATE:-OPEN}" ;;
