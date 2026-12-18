@@ -6964,6 +6964,169 @@ test('#1232 capability: 条件行不再同值两次——正常态只出现一�
   assert.equal(b2Text(badBody).includes('不满足 不满足'), false, '异常态也不得同值两次');
 });
 
+test("#1299 capability: requires.values 自动派生 env/workDir/locks 引用，额外要求仍可手填", async () => {
+  const locks = [{ name: "repo:$(vars.REPO_DIR)", mode: "exclusive" }];
+  const seed = ({ Mock }) => {
+    const cap = Mock.state.capabilities.find((c) => c.ns === "default" && c.name === "fixer");
+    cap.spec.run.env = {
+      ROOT: { valueFrom: { fieldRef: { fieldPath: "vars.SOURCE_ROOT" } } },
+      DIRECT_ROOT: { valueFrom: { fieldRef: { fieldPath: "vars.DIRECT_ROOT" } } },
+      EXTRA_WD: { valueFrom: { fieldRef: { fieldPath: "vars.EXTRA_WD" } } },
+      LITERAL: "plain",
+    };
+    cap.spec.run.workDir = "$(vars.ROOT)/$(vars.DIRECT_ROOT)/$(vars.UNDECLARED_WD)/$(vars.LITERAL)";
+    cap.spec.concurrency = { maxPerNode: 1, locks: plain(locks) };
+    cap.spec.requires = { commands: ["git"], values: ["vars.MANUAL_EXTRA"] };
+  };
+  const run = await b2Page("capability", "?namespace=default&name=fixer", seed);
+  const edit = b2Find(run.get("cap-actions"), (n) => n.getAttribute && n.getAttribute("data-act") === "edit")[0];
+  assert.ok(edit, "详情页必须有编辑按钮");
+  await edit.fire("click");
+  await run.settle();
+  assert.equal(run.get("cap-requires-values").value, "vars.MANUAL_EXTRA", "已自动派生的值不再回填到额外要求框，手填的额外要求保留");
+  const derivedText = run.get("cap-derived-values").textContent;
+  for (const ref of ["vars.SOURCE_ROOT", "vars.DIRECT_ROOT", "vars.EXTRA_WD", "vars.REPO_DIR"]) {
+    assert.ok(derivedText.includes(ref), "派生提示必须列出 " + ref + "：" + derivedText);
+  }
+  assert.equal(derivedText.includes("vars.UNDECLARED_WD"), false, "env 缺键时不得按 workDir 名字派生 vars.X：" + derivedText);
+  assert.equal(derivedText.includes("vars.LITERAL"), false, "env 字面量键不得派生 vars.X：" + derivedText);
+  run.get("cap-workdir").value = "$(vars.ROOT)/$(vars.DIRECT_ROOT)/$(vars.EXTRA_WD)/$(vars.UNDECLARED_WD)";
+  await run.get("cap-modal").fire("input");
+  assert.ok(run.get("cap-derived-values").textContent.includes("vars.EXTRA_WD"), "改 workDir 后派生提示随输入更新");
+  assert.equal(run.get("cap-derived-values").textContent.includes("vars.UNDECLARED_WD"), false, "改 workDir 后 env 缺键仍不得派生 vars.X");
+  run.get("cap-requires-values").value = "vars.MANUAL_EXTRA\nvars.SECOND_EXTRA";
+  await run.get("cap-submit").fire("click");
+  await run.settle();
+  const created = run.calls.filter((c) => c.opts && c.opts.method === "POST").at(-1);
+  assert.ok(created, "改内容必须 POST 新版本");
+  const spec = JSON.parse(created.opts.body).spec;
+  assert.deepEqual(
+    plain(spec.requires.values).slice().sort(),
+    ["vars.DIRECT_ROOT", "vars.EXTRA_WD", "vars.MANUAL_EXTRA", "vars.REPO_DIR", "vars.SECOND_EXTRA", "vars.SOURCE_ROOT"].sort(),
+    "requires.values 必须合并自动派生与额外要求，且 env 字面量不产生虚假引用",
+  );
+  assert.equal(plain(spec.requires.values).includes("vars.UNDECLARED_WD"), false, "env 缺键的 workDir 引用不得进入 requires.values");
+  assert.deepEqual(plain(spec.run.env).LITERAL, "plain");
+  assert.deepEqual(plain(spec.concurrency.locks), plain(locks));
+});
+
+test("#1299 capability: env/requires_values 提示统一为三层且都保存在中枢", () => {
+  const langs = ["zh-CN", "en", "ja", "es"];
+  const dicts = new Map(langs.map((lang) => [lang, Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales", lang + ".yaml"), "utf8"), lang).entries]
+      .map(([k, v]) => [k, v.value]),
+  )]));
+  const keys = [
+    "caps.form.env_hint",
+    "caps.form.requires_values",
+    "caps.form.requires_values_hint",
+    "caps.form.derived_values",
+    "caps.form.derived_values_none",
+    "caps.vars_missing.title",
+    "caps.vars_missing.body",
+    "caps.vars_missing.namespace_link",
+    "caps.vars_missing.node_link",
+    "caps.vars_missing.local_link",
+  ];
+  for (const lang of langs) {
+    for (const key of keys) assert.ok(String(dicts.get(lang)[key] || "").trim(), lang + " 缺少 " + key);
+  }
+  const zh = dicts.get("zh-CN");
+  for (const term of ["本机值", "节点默认", "命名空间默认", "中枢"]) {
+    assert.ok(zh["caps.form.env_hint"].includes(term), "env_hint 缺 " + term);
+    assert.ok(zh["caps.form.requires_values_hint"].includes(term), "requires_values_hint 缺 " + term);
+  }
+  assert.ok(!/中枢不保存|does not store|保存しません|no los guarda/.test(langs.map((l) => dicts.get(l)["caps.form.env_hint"] + " " + dicts.get(l)["caps.form.requires_values_hint"]).join(" ")), "提示不得再说值只在本机或中枢不保存");
+});
+
+test("#1299 capability: 保存后三层都缺 requires.values 给非阻塞警告与去填值深链", async () => {
+  const seed = ({ Mock }) => {
+    const cap = Mock.state.capabilities.find((c) => c.ns === "default" && c.name === "fixer");
+    cap.spec.run.env = { ROOT: { valueFrom: { fieldRef: { fieldPath: "vars.MISSING_XYZ" } } } };
+    cap.spec.requires = { commands: ["git"], values: [] };
+  };
+  const run = await b2Page("capability", "?namespace=default&name=fixer", seed);
+  const edit = b2Find(run.get("cap-actions"), (n) => n.getAttribute && n.getAttribute("data-act") === "edit")[0];
+  await edit.fire("click");
+  await run.settle();
+  await run.get("cap-submit").fire("click");
+  await run.settle();
+  const capModal = run.get("cap-modal");
+  assert.ok(capModal.classList.contains("hidden") || capModal.classList.contains("is-closing"), "缺值警告不阻塞保存：编辑器照常关闭");
+  assert.ok(run.Mock.state.capabilities.some((c) => c.ns === "default" && c.name === "fixer" && c.version === 2), "保存后新版本已落库");
+  const warn = run.get("cap-vars-warn");
+  assert.equal(warn.classList.contains("hidden"), false, "三层都没有值时保存后必须显示警告");
+  assert.match(run.get("cap-vars-warn-title").textContent + " " + run.get("cap-vars-warn-text").textContent, /vars\.MISSING_XYZ/, "警告必须点名缺的变量");
+  const links = b2Find(run.get("cap-vars-warn-actions"), (n) => n.tagName === "A").map((a) => a.getAttribute("href"));
+  assert.ok(links.includes("namespace.html?name=default#namespace-vars-card"), "必须有本命名空间默认值深链：" + JSON.stringify(links));
+  assert.ok(links.some((href) => href === "node.html?id=anode-1&namespace=default#node-vars-card"), "必须有节点默认深链：" + JSON.stringify(links));
+  assert.ok(links.includes("docs.html#node"), "必须有本机值说明深链：" + JSON.stringify(links));
+});
+
+test("#1299 capability: 缺值检查任一读取失败时不显示误导性警告", async () => {
+  const saveFixerWithFailure = async (failPath) => {
+    const run = await b2Page("capability", "?namespace=default&name=fixer", (run) => {
+      const cap = run.Mock.state.capabilities.find((c) => c.ns === "default" && c.name === "fixer");
+      cap.spec.run.env = { ROOT: { valueFrom: { fieldRef: { fieldPath: "vars.MISSING_XYZ" } } } };
+      cap.spec.requires = { commands: ["git"], values: [] };
+      const real = run.A.api;
+      run.A.api = async (url, opts) => {
+        if (failPath(String(url))) throw new Error("boom");
+        return real(url, opts);
+      };
+    });
+    const edit = b2Find(run.get("cap-actions"), (n) => n.getAttribute && n.getAttribute("data-act") === "edit")[0];
+    await edit.fire("click");
+    await run.settle();
+    await run.get("cap-submit").fire("click");
+    await run.settle();
+    return run;
+  };
+  const nsFailed = await saveFixerWithFailure((url) => url === "/v1/namespaces/default/config");
+  assert.equal(nsFailed.get("cap-vars-warn").classList.contains("hidden"), true, "命名空间默认读取失败时不得按三层都没有报警");
+  const nodeFailed = await saveFixerWithFailure((url) => url === "/v1/nodes/anode-2?namespace=default");
+  assert.equal(nodeFailed.get("cap-vars-warn").classList.contains("hidden"), true, "任一节点默认读取失败时不得按三层都没有报警");
+});
+
+test("#1299 capability: 三层任一层有值时不报缺值警告，PATCH 保存后同样检查", async () => {
+  const saveFixer = async (seed) => {
+    const run = await b2Page("capability", "?namespace=default&name=fixer", seed);
+    const edit = b2Find(run.get("cap-actions"), (n) => n.getAttribute && n.getAttribute("data-act") === "edit")[0];
+    await edit.fire("click");
+    await run.settle();
+    await run.get("cap-submit").fire("click");
+    await run.settle();
+    return run;
+  };
+  const missingSeed = ({ Mock }) => {
+    const cap = Mock.state.capabilities.find((c) => c.ns === "default" && c.name === "fixer");
+    cap.spec.run.env = { ROOT: { valueFrom: { fieldRef: { fieldPath: "vars.MISSING_XYZ" } } } };
+    cap.spec.requires = { commands: ["git"], values: [] };
+  };
+  const withLayer = {
+    namespace: ({ Mock }) => { missingSeed({ Mock }); Mock.state.nsVars.default.MISSING_XYZ = "ns"; },
+    node: ({ Mock }) => { missingSeed({ Mock }); Mock.state.nodes.find((n) => n.name === "anode-1").spec.vars.MISSING_XYZ = "node"; },
+    local: ({ Mock }) => { missingSeed({ Mock }); Mock.state.nodes.find((n) => n.name === "anode-1").facts.localVars.MISSING_XYZ = "local"; },
+  };
+  for (const [layer, seed] of Object.entries(withLayer)) {
+    const run = await saveFixer(seed);
+    assert.equal(run.get("cap-vars-warn").classList.contains("hidden"), true, layer + " 层有值时不应报缺值警告");
+  }
+  const patched = await b2Page("capability", "?namespace=default&name=deploy-preview");
+  const edit = b2Find(patched.get("cap-actions"), (n) => n.getAttribute && n.getAttribute("data-act") === "edit")[0];
+  await edit.fire("click");
+  await patched.settle();
+  patched.get("cap-display-name").value = "预览部署（改名）";
+  await patched.get("cap-submit").fire("click");
+  await patched.settle();
+  const writes = patched.calls.filter((c) => c.opts && c.opts.method && c.opts.method !== "GET");
+  assert.equal(writes.length, 1, "只改显示名走一次 PATCH");
+  assert.equal(writes[0].opts.method, "PATCH");
+  const warn = patched.get("cap-vars-warn");
+  assert.equal(warn.classList.contains("hidden"), false, "PATCH 保存后也要检查缺值");
+  assert.match(patched.get("cap-vars-warn-title").textContent + " " + patched.get("cap-vars-warn-text").textContent, /vars\.SLACK_WEBHOOK/);
+});
+
 test('#1233 playbooks: 条目按能力/源分组只写一次标题，行内只留 name@rev，正常态不渲染状态词', async () => {
   const has = (node, cls) => String(node?.className || '').split(/\s+/).includes(cls);
   const zh = () => Object.fromEntries(
@@ -14896,6 +15059,7 @@ test('R2 A1 capability editor: 只改 displayName 不走新版本、也不丢 co
 	const locks = [{ name: 'repo:$(vars.REPO_DIR)', mode: 'exclusive' }];
 	const seed = ({ Mock }) => {
 		const cap = Mock.state.capabilities.find((c) => c.ns === 'default' && c.name === 'fixer');
+		cap.spec.requires = { commands: ['git'], values: ['vars.REPO_DIR'] };
 		cap.spec.concurrency = { maxPerNode: 2, locks: plain(locks) };
 	};
 	const openEditorOf = async (run) => {
@@ -19053,3 +19217,151 @@ test('#1295 playbook: 整行卸载与详情页一致，有安装记录给撤销�
   assert.equal(rapidButton.disabled, false, '卸载完成后按钮状态恢复');
 });
 
+test("#1298 capability: 试跑改名真跑一次并改写诊断节点与后果说明（四语言一致）", async () => {
+  const read = (lang) => Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales", lang + ".yaml"), "utf8"), lang).entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const locale = Object.fromEntries(LANGS.map((lang) => [lang, read(lang)]));
+  const zh = locale["zh-CN"];
+  assert.equal(zh["caps.act.test"], "真跑一次");
+  assert.equal(zh["caps.test.title"], "真跑一次");
+  assert.equal(zh["caps.test.submit"], "真跑一次");
+  assert.equal(zh["caps.audit.act_test"], "真跑一次");
+  assert.equal(zh["caps.test.title_named"], "真跑一次：{name}");
+  assert.match(zh["caps.test.hint"], /写入并派发/);
+  assert.match(zh["caps.test.hint"], /不是预览/);
+  assert.match(zh["caps.test.hint"], /真的建任务/);
+  assert.match(zh["caps.test.hint"], /审计/);
+  assert.equal(zh["caps.test.nodes"], "诊断节点（只影响提醒，不影响派发）");
+  assert.match(zh["caps.test.nodes_hint"], /不限定诊断范围/);
+  assert.match(zh["caps.test.nodes_hint"], /提醒/);
+  assert.match(zh["caps.test.nodes_hint"], /不受这里影响/);
+  assert.equal(zh["caps.test.nodes_hint"].includes("所有持有该版本的在线节点"), false, "节点选择不再声称限定派发目标");
+  assert.match(zh["caps.test.nodes_none"], /不限定诊断范围/);
+  assert.match(zh["caps.act.disable_body"], /真跑一次照旧可用/);
+  assert.match(zh["caps.audit.empty"], /真跑一次/);
+  assert.match(zh["caps.next.test"], /真跑一次/);
+  assert.match(zh["caps.toast.test_sent"], /真跑一次/);
+  assert.match(zh["caps.test.failed"], /真跑一次/);
+
+  const terms = {
+    en: {
+      term: "Run for real",
+      nodes: /Diagnostic nodes \(warnings only, not dispatch\)/,
+      hint: /writes and dispatches/,
+      nodesHint: /not changed by this/,
+      toast: /Run for real/,
+      next: /Run it for real/,
+    },
+    es: {
+      term: "Ejecutar de verdad",
+      nodes: /Nodos de diagnóstico \(solo avisos, no despacho\)/,
+      hint: /escribe y despacha/,
+      nodesHint: /no la cambia/,
+      toast: /de verdad/,
+      next: /Ejecútalo de verdad/,
+    },
+    ja: {
+      term: "実際に実行",
+      nodes: /診断ノード（警告のみ、配信先に影響しません）/,
+      hint: /書き込みと配信/,
+      nodesHint: /変わりません/,
+      toast: /実際に実行/,
+      next: /実際に実行/,
+    },
+  };
+  for (const [lang, rule] of Object.entries(terms)) {
+    const dict = locale[lang];
+    for (const key of ["caps.act.test", "caps.test.title", "caps.test.submit", "caps.audit.act_test"]) {
+      assert.equal(dict[key], rule.term, lang + " " + key);
+    }
+    assert.ok(dict["caps.test.title_named"].includes(rule.term), lang + " 弹层标题");
+    assert.match(dict["caps.test.hint"], rule.hint, lang + " 后果说明");
+    assert.match(dict["caps.test.nodes"], rule.nodes, lang + " 诊断节点");
+    assert.match(dict["caps.test.nodes_hint"], rule.nodesHint, lang + " 节点 hint");
+    assert.match(dict["caps.toast.test_sent"], rule.toast, lang + " toast");
+    assert.match(dict["caps.next.test"], rule.next, lang + " 下一步");
+  }
+  const markup = readFileSync(path.join(ROOT, "web-src/pages/capability.html"), "utf8");
+  for (const key of ["caps.test.title", "caps.test.hint", "caps.test.nodes", "caps.test.nodes_hint", "caps.test.submit"]) {
+    assert.ok(markup.includes('{{t "' + key + '"}}'), "模板绑定 " + key);
+  }
+
+  const toasts = [];
+  const run = await b2Page("capability", "?namespace=default&name=analyze-pr", ({ sandbox, A }) => {
+    sandbox.AnotifyI18n = zh;
+    A.toast = (text) => toasts.push(String(text));
+  });
+  const auditSection = () => b2Find(run.get("cap-body"), (n) => n.getAttribute && n.getAttribute("data-sec") === "audit")[0];
+  assert.match(b2Text(auditSection()), /启用 \/ 停用 \/ 真跑一次/, "最近操作为空时列出真跑一次");
+  const testBtn = b2Find(run.get("cap-actions"), (n) => n.dataset && n.dataset.act === "test")[0];
+  assert.ok(testBtn, "动作条有真跑一次入口");
+  assert.equal(b2Text(testBtn).trim(), "真跑一次");
+  await testBtn.fire("click");
+  await run.settle();
+  assert.equal(b2Text(run.get("test-title")).trim(), "真跑一次：analyze-pr");
+  const cb = b2Find(run.get("test-nodes"), (n) => n.tagName === "INPUT" && n.getAttribute("value") === "anode-1")[0];
+  assert.ok(cb, "诊断节点来自部署候选");
+  cb.checked = true;
+  await cb.fire("change");
+  run.get("test-version").value = "0";
+  await run.get("test-submit").fire("click");
+  await run.settle();
+  assert.match(b2Text(run.get("test-result")), /真跑一次失败/, "客户端校验失败标题用新称谓");
+  assert.equal(
+    run.calls.filter((c) => c.opts && c.opts.method === "POST" && /\/capabilities\/analyze-pr\/test$/.test(c.url)).length,
+    0,
+    "版本非法不提交",
+  );
+  run.get("test-version").value = "2";
+  await run.get("test-submit").fire("click");
+  await run.settle();
+  await run.settle();
+  const testCall = run.calls
+    .filter((c) => c.opts && c.opts.method === "POST" && /\/capabilities\/analyze-pr\/test$/.test(c.url))
+    .at(-1);
+  assert.ok(testCall, "真跑一次必须 POST …/test");
+  assert.deepEqual(JSON.parse(testCall.opts.body).nodes, ["anode-1"], "所选诊断节点随请求提交（只影响回执提醒）");
+  assert.equal(toasts.at(-1), "真跑一次已提交");
+  assert.match(b2Text(run.get("test-result")), /任务/, "回执面板照常渲染");
+  assert.match(b2Text(auditSection()), /真跑一次/, "审计行动作名用新称谓");
+});
+
+test('#1300 docs 资源端点清单标明 /config 仅是读投影、写面走 YAML', () => {
+  const docs = readFileSync(path.join(ROOT, 'web-src/pages/docs.html'), 'utf8');
+  const node = /<section id="node"[\s\S]*?<\/section>/.exec(docs);
+  assert.ok(node, 'docs 页面必须有 #node 段');
+  const resourceAt = node[0].indexOf('{{t "docs.v4.resource"}}');
+  assert.ok(resourceAt >= 0, '#node 段必须有资源小节标题');
+  const listMatch = /<pre class="code-body">([\s\S]*?)<\/pre>/.exec(node[0].slice(resourceAt));
+  assert.ok(listMatch, '资源小节必须列出端点清单');
+  const list = listMatch[1];
+  assert.match(list, /^GET \/v1\/nodes\/\{name\}\/config\b/m, '节点 /config 读投影仍须列出');
+  assert.match(list, /^GET \/v1\/namespaces\/\{namespace\}\/config\b/m, '命名空间 /config 读投影仍须列出');
+  assert.doesNotMatch(list, /^PUT \/v1\/nodes\/\{name\}\/config\b/m, '/config 不得再作为写面列出');
+  assert.match(list, /^PUT \/v1\/nodes\/\{name\}\/yaml\b/m, '节点配置写面必须是 YAML');
+  assert.match(list, /^PUT \/v1\/namespaces\/\{namespace\}\/yaml\b/m, '命名空间配置写面必须是 YAML');
+  assert.match(list, /^GET \/v1\/nodes\/\{name\}\/config\s+\{\{t "docs\.v4\.config_read_only_tag"\}\}/m, '节点 /config 行要标明仅读投影');
+  assert.match(list, /^GET \/v1\/namespaces\/\{namespace\}\/config\s+\{\{t "docs\.v4\.config_read_only_tag"\}\}/m, '命名空间 /config 行要标明仅读投影');
+  assert.match(list, /^PUT \/v1\/nodes\/\{name\}\/yaml\s+\{\{t "docs\.v4\.yaml_write_tag"\}\}/m, '节点 YAML 行要标明是写面');
+  assert.match(list, /^PUT \/v1\/namespaces\/\{namespace\}\/yaml\s+\{\{t "docs\.v4\.yaml_write_tag"\}\}/m, '命名空间 YAML 行要标明是写面');
+  assert.match(node[0], /\{\{tHTML "docs\.v4\.config_read_only"\}\}/, '资源小节必须说明 /config 仅读投影、写面走 YAML');
+  const notes = {
+    'zh-CN': { readOnly: /读投影/, write: /写[^]*\/yaml|\/yaml[^]*写/, system: /系统保留期/ },
+    en: { readOnly: /read projection/i, write: /\/yaml/i, system: /system retention/i },
+    es: { readOnly: /proyecciones? de lectura/i, write: /\/yaml/i, system: /retención del sistema/i },
+    ja: { readOnly: /読み取り専用投影/, write: /\/yaml/, system: /システム保持期間/ },
+  };
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+    const note = entries.get('docs.v4.config_read_only')?.value || '';
+    assert.ok(note.length > 40, `${lang} 缺 docs.v4.config_read_only 说明`);
+    assert.match(note, notes[lang].readOnly, `${lang} 说明要点明 /config 仅是读投影`);
+    assert.match(note, notes[lang].write, `${lang} 说明要点明写面走 YAML`);
+    assert.match(note, notes[lang].system, `${lang} 说明要交代系统保留期端点`);
+    assert.doesNotMatch(note, /PUT \/v1\/nodes\/\{name\}\/config/, `${lang} 说明不得把 PUT /config 当写面`);
+    assert.ok((entries.get('docs.v4.config_read_only_tag')?.value || '').trim(), `${lang} 缺 docs.v4.config_read_only_tag`);
+    assert.ok((entries.get('docs.v4.yaml_write_tag')?.value || '').trim(), `${lang} 缺 docs.v4.yaml_write_tag`);
+  }
+});
