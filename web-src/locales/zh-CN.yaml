@@ -994,6 +994,9 @@ docs:
     node_note: "先登记 Node，再签发长期身份令牌。本机申报与授权取交集；install 不自动注册。"
     resource: '命名空间资源（含保存冲突保护）'
     resource_note: '读取资源列表；创建时提交 apiVersion、kind、metadata 与定义字段。编辑只提交可写字段与版本令牌：缺令牌返回 400，过期返回 409 并保留草稿；删除用 query 里的版本令牌。'
+    config_read_only: '端点清单里的 <code class="doc-code">/config</code> 端点只提供读投影（当前生效的配置值）；节点与命名空间的配置写入统一走对应的 <code class="doc-code">/yaml</code> 端点，提交整份 YAML 文档。<code class="doc-code">GET /v1/system/config</code> 读取系统保留期，管理员写面是 <code class="doc-code">PUT /v1/system/config</code>，系统 YAML 只读。'
+    config_read_only_tag: '← 仅读投影'
+    yaml_write_tag: '← 写面（YAML）'
 
 cliauth:
   title: CLI 设备授权

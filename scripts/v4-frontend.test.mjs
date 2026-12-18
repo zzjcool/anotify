@@ -19042,3 +19042,41 @@ test('#1295 playbook: 整行卸载与详情页一致，有安装记录给撤销�
   assert.equal(rapidButton.disabled, false, '卸载完成后按钮状态恢复');
 });
 
+test('#1300 docs 资源端点清单标明 /config 仅是读投影、写面走 YAML', () => {
+  const docs = readFileSync(path.join(ROOT, 'web-src/pages/docs.html'), 'utf8');
+  const node = /<section id="node"[\s\S]*?<\/section>/.exec(docs);
+  assert.ok(node, 'docs 页面必须有 #node 段');
+  const resourceAt = node[0].indexOf('{{t "docs.v4.resource"}}');
+  assert.ok(resourceAt >= 0, '#node 段必须有资源小节标题');
+  const listMatch = /<pre class="code-body">([\s\S]*?)<\/pre>/.exec(node[0].slice(resourceAt));
+  assert.ok(listMatch, '资源小节必须列出端点清单');
+  const list = listMatch[1];
+  assert.match(list, /^GET \/v1\/nodes\/\{name\}\/config\b/m, '节点 /config 读投影仍须列出');
+  assert.match(list, /^GET \/v1\/namespaces\/\{namespace\}\/config\b/m, '命名空间 /config 读投影仍须列出');
+  assert.doesNotMatch(list, /^PUT \/v1\/nodes\/\{name\}\/config\b/m, '/config 不得再作为写面列出');
+  assert.match(list, /^PUT \/v1\/nodes\/\{name\}\/yaml\b/m, '节点配置写面必须是 YAML');
+  assert.match(list, /^PUT \/v1\/namespaces\/\{namespace\}\/yaml\b/m, '命名空间配置写面必须是 YAML');
+  assert.match(list, /^GET \/v1\/nodes\/\{name\}\/config\s+\{\{t "docs\.v4\.config_read_only_tag"\}\}/m, '节点 /config 行要标明仅读投影');
+  assert.match(list, /^GET \/v1\/namespaces\/\{namespace\}\/config\s+\{\{t "docs\.v4\.config_read_only_tag"\}\}/m, '命名空间 /config 行要标明仅读投影');
+  assert.match(list, /^PUT \/v1\/nodes\/\{name\}\/yaml\s+\{\{t "docs\.v4\.yaml_write_tag"\}\}/m, '节点 YAML 行要标明是写面');
+  assert.match(list, /^PUT \/v1\/namespaces\/\{namespace\}\/yaml\s+\{\{t "docs\.v4\.yaml_write_tag"\}\}/m, '命名空间 YAML 行要标明是写面');
+  assert.match(node[0], /\{\{tHTML "docs\.v4\.config_read_only"\}\}/, '资源小节必须说明 /config 仅读投影、写面走 YAML');
+  const notes = {
+    'zh-CN': { readOnly: /读投影/, write: /写[^]*\/yaml|\/yaml[^]*写/, system: /系统保留期/ },
+    en: { readOnly: /read projection/i, write: /\/yaml/i, system: /system retention/i },
+    es: { readOnly: /proyecciones? de lectura/i, write: /\/yaml/i, system: /retención del sistema/i },
+    ja: { readOnly: /読み取り専用投影/, write: /\/yaml/, system: /システム保持期間/ },
+  };
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+    const note = entries.get('docs.v4.config_read_only')?.value || '';
+    assert.ok(note.length > 40, `${lang} 缺 docs.v4.config_read_only 说明`);
+    assert.match(note, notes[lang].readOnly, `${lang} 说明要点明 /config 仅是读投影`);
+    assert.match(note, notes[lang].write, `${lang} 说明要点明写面走 YAML`);
+    assert.match(note, notes[lang].system, `${lang} 说明要交代系统保留期端点`);
+    assert.doesNotMatch(note, /PUT \/v1\/nodes\/\{name\}\/config/, `${lang} 说明不得把 PUT /config 当写面`);
+    assert.ok((entries.get('docs.v4.config_read_only_tag')?.value || '').trim(), `${lang} 缺 docs.v4.config_read_only_tag`);
+    assert.ok((entries.get('docs.v4.yaml_write_tag')?.value || '').trim(), `${lang} 缺 docs.v4.yaml_write_tag`);
+  }
+});
+
