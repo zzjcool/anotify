@@ -1,0 +1,477 @@
+{{define "title"}}{{t "tasks.title"}}{{end}}
+{{define "style"}}
+<style>
+  .tasks-stack { display: grid; gap: 16px; min-width: 0; }
+  .tasks-filters { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: end; }
+  .tasks-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .tasks-filter-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+  .tasks-card { overflow: hidden; }
+  .tasks-list { display: grid; min-width: 0; }
+  .tasks-summary { padding: 14px 16px; color: var(--muted); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+  .tasks-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .tasks-main { display: grid; gap: 8px; min-width: 0; }
+  .tasks-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
+  .tasks-id { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+  .tasks-cap { color: var(--accent-strong); font-size: 12.5px; text-decoration: none; overflow-wrap: anywhere; }
+  .tasks-cap:hover { text-decoration: underline; }
+  .tasks-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; min-width: 0; font-size: 12px; color: var(--muted); }
+  .tasks-meta-item { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; }
+  .tasks-meta-label { color: var(--faint); font-size: 11px; }
+  .tasks-link { color: var(--accent-strong); text-decoration: none; overflow-wrap: anywhere; }
+  .tasks-link:hover { text-decoration: underline; }
+  .tasks-result { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; min-width: 0; font-size: 12px; color: var(--muted); }
+  .tasks-reason { color: var(--pill-error-fg); font-weight: 500; overflow-wrap: anywhere; }
+  .tasks-wait { color: var(--pill-warn-fg); overflow-wrap: anywhere; }
+  .tasks-message { overflow-wrap: anywhere; }
+  .tasks-pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 16px; }
+  .tasks-page { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .tasks-skel-id { width: 34ch; max-width: 65%; height: 14px; }
+  .tasks-skel-meta { width: 52ch; max-width: 88%; height: 12px; }
+  @media (min-width: 720px) {
+    .tasks-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (min-width: 1020px) {
+    .tasks-filters { grid-template-columns: minmax(140px, 0.8fr) repeat(4, minmax(0, 1fr)) auto; }
+  }
+</style>
+{{end}}
+{{define "content"}}
+<div id="page-main">
+  <div class="page tasks-stack">
+    <div class="page-head">
+      <div class="min-w-0"><h2 class="page-title">{{t "common.nav.tasks"}}</h2></div>
+      <div class="page-actions">
+        <button id="tasks-refresh" class="btn btn-ghost" type="button" data-palette-refresh>{{t "tasks.refresh"}}</button>
+      </div>
+    </div>
+    <form id="tasks-filters" class="card card-pad" role="search">
+      <div class="tasks-filters">
+        <div class="tasks-field">
+          <label class="field-label" for="tasks-status">{{t "tasks.status_label"}}</label>
+          <select id="tasks-status" class="select">
+            <option value="">{{t "tasks.status_all"}}</option>
+          </select>
+        </div>
+        <div class="tasks-field">
+          <label class="field-label" for="tasks-capability">{{t "tasks.capability_label"}}</label>
+          <input id="tasks-capability" class="input" type="search" autocomplete="off" placeholder="{{t "tasks.capability_ph"}}" data-palette-search />
+        </div>
+        <div class="tasks-field">
+          <label class="field-label" for="tasks-node">{{t "tasks.node_label"}}</label>
+          <input id="tasks-node" class="input" autocomplete="off" placeholder="{{t "tasks.node_ph"}}" />
+        </div>
+        <div class="tasks-field">
+          <label class="field-label" for="tasks-trace">{{t "tasks.trace_label"}}</label>
+          <input id="tasks-trace" class="input" autocomplete="off" placeholder="{{t "tasks.trace_ph"}}" />
+        </div>
+        <div class="tasks-field">
+          <label class="field-label" for="tasks-limit">{{t "tasks.limit_label"}}</label>
+          <select id="tasks-limit" class="select">
+            <option value="20">20</option>
+            <option value="50" selected>50</option>
+            <option value="100">100</option>
+            <option value="200">200</option>
+          </select>
+        </div>
+        <div class="tasks-filter-actions">
+          <button id="tasks-clear" class="btn btn-ghost" type="button" hidden>{{t "tasks.clear"}}</button>
+        </div>
+      </div>
+    </form>
+    <section class="card tasks-card" aria-live="polite">
+      <div id="tasks-summary" class="tasks-summary">{{t "tasks.loading"}}</div>
+      <div id="tasks-list" class="tasks-list" aria-busy="true">
+        <div class="list-row tasks-row" aria-hidden="true"><span class="skeleton tasks-skel-id"></span><span class="skeleton tasks-skel-meta"></span></div>
+        <div class="list-row tasks-row" aria-hidden="true"><span class="skeleton tasks-skel-id"></span><span class="skeleton tasks-skel-meta"></span></div>
+        <div class="list-row tasks-row" aria-hidden="true"><span class="skeleton tasks-skel-id"></span><span class="skeleton tasks-skel-meta"></span></div>
+      </div>
+      <div class="tasks-pager">
+        <span id="tasks-page" class="tasks-page"></span>
+        <div class="tasks-filter-actions">
+          <button id="tasks-prev" class="btn btn-ghost btn-sm" type="button" disabled>{{t "tasks.pager_prev"}}</button>
+          <button id="tasks-next" class="btn btn-ghost btn-sm" type="button" disabled>{{t "tasks.pager_next"}}</button>
+        </div>
+      </div>
+    </section>
+  </div>
+</div>
+{{end}}
+{{define "script"}}
+<script>
+(() => {
+  const A = window.Anotify, $ = id => document.getElementById(id);
+  const t = (key, vars, fallback) => A.t("tasks." + key, vars, fallback);
+  const ALL_NS = (() => {
+    try {
+      return (new URLSearchParams(location.search).get("namespace") || "").trim() === "*";
+    } catch (e) {
+      return false;
+    }
+  })();
+  A.mountLayout({ active: "tasks", title: t("title", null, "任务"), scopeAll: ALL_NS, scopeAllActive: ALL_NS });
+  const make = (tag, cls, text) => {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  };
+  const SERVER_LIMIT = 500;
+  const PHASES = ["pending", "running", "succeeded", "failed", "cancelled", "abandoned"];
+  const PHASE_BADGE = {
+    succeeded: "badge-success",
+    failed: "badge-error",
+    running: "badge-accent",
+    pending: "badge-warn",
+    cancelled: "badge-neutral",
+    abandoned: "badge-neutral",
+  };
+  const FILTER_KEYS = ["status", "capability", "nodeId", "traceId"];
+  const EMPTY_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17"/></svg>';
+  const statusSelect = $("tasks-status");
+  for (const phase of PHASES) {
+    const option = document.createElement("option");
+    option.value = phase;
+    option.textContent = A.codeLabel("phase", phase);
+    statusSelect.append(option);
+  }
+  const state = A.listState({
+    page: "tasks.html",
+    keys: ["status", "capability", "nodeId", "traceId", "limit", "page"],
+    defaults: { status: "", capability: "", nodeId: "", traceId: "", limit: "50", page: "1" },
+    bind: { status: "tasks-status", capability: "tasks-capability", nodeId: "tasks-node", traceId: "tasks-trace", limit: "tasks-limit" },
+  });
+  const list = $("tasks-list"), summary = $("tasks-summary");
+  const refresh = $("tasks-refresh"), clearBtn = $("tasks-clear"), prevBtn = $("tasks-prev"), nextBtn = $("tasks-next"), pageInfo = $("tasks-page");
+  let busy = false, generation = 0, loadedOnce = false;
+  const view = { items: [], truncated: false, totalPages: 0, page: 1, pageSize: 50 };
+
+  function normalizeLimit(raw) {
+    const n = Number.parseInt(String(raw == null ? "" : raw), 10);
+    return Number.isFinite(n) && n >= 1 && n <= 500 ? n : 50;
+  }
+
+  function activeCount() {
+    return FILTER_KEYS.filter(key => String(state.get(key) || "").trim() !== "").length;
+  }
+
+  function shapeFilters() {
+    const limit = normalizeLimit(state.get("limit"));
+    if (String(limit) !== state.get("limit")) state.set("limit", String(limit));
+    return {
+      status: String(state.get("status") || "").trim(),
+      capability: String(state.get("capability") || "").trim(),
+      nodeId: String(state.get("nodeId") || "").trim(),
+      traceId: String(state.get("traceId") || "").trim(),
+      limit,
+    };
+  }
+
+  function paintClear() {
+    clearBtn.hidden = activeCount() === 0;
+  }
+
+  function renderPager() {
+    const total = view.totalPages || 0;
+    const page = view.page || 1;
+    if (!total) {
+      pageInfo.textContent = "";
+      prevBtn.disabled = true;
+      nextBtn.disabled = true;
+      return;
+    }
+    pageInfo.textContent = t("page_of", { page: String(page), pages: String(total) }, "第 {page} / {pages} 页");
+    prevBtn.disabled = busy || page <= 1;
+    nextBtn.disabled = busy || page >= total;
+  }
+
+  function setBusy(flag) {
+    busy = flag;
+    refresh.disabled = flag;
+    if (flag) {
+      refresh.setAttribute("aria-busy", "true");
+      list.setAttribute("aria-busy", "true");
+    } else {
+      refresh.removeAttribute("aria-busy");
+      list.removeAttribute("aria-busy");
+    }
+    renderPager();
+  }
+
+  function showSkeleton() {
+    list.replaceChildren(
+      make("div", "list-row tasks-row"),
+      make("div", "list-row tasks-row"),
+      make("div", "list-row tasks-row"),
+    );
+    for (const row of list.children) {
+      row.setAttribute("aria-hidden", "true");
+      row.append(make("span", "skeleton tasks-skel-id"), make("span", "skeleton tasks-skel-meta"));
+    }
+  }
+
+  function taskLink(ns, id) {
+    return "task.html?namespace=" + encodeURIComponent(ns) + "&id=" + encodeURIComponent(id || "");
+  }
+
+  function taskRow(task) {
+    const ns = task.namespace || "";
+    const box = make("article", "list-row tasks-row");
+    box.dataset.task = task.name || "";
+    box.dataset.phase = task.phase || "";
+    const main = make("div", "tasks-main");
+    const head = make("div", "tasks-head");
+    if (ALL_NS) head.append(make("span", "badge badge-neutral badge-sm mono", "#" + (ns || "—")));
+    const idNode = make(ns && task.name ? "a" : "span", "tasks-id mono", task.name || "—");
+    if (ns && task.name) idNode.href = taskLink(ns, task.name);
+    head.append(idNode);
+    if (task.phase) head.append(make("span", "badge badge-sm " + (PHASE_BADGE[task.phase] || "badge-neutral"), A.codeLabel("phase", task.phase)));
+    if (task.capability && task.capability.name) {
+      const capText = task.capability.name + (task.capability.version != null ? "@" + task.capability.version : "");
+      const capNode = make(ns ? "a" : "span", "tasks-cap", capText);
+      if (ns) capNode.href = "capability.html?namespace=" + encodeURIComponent(ns) + "&name=" + encodeURIComponent(task.capability.name);
+      head.append(capNode);
+    }
+    if (task.name) {
+      const copy = make("button", "btn btn-ghost btn-sm", t("copy_id", null, "复制任务 ID"));
+      copy.type = "button";
+      copy.addEventListener("click", () => A.copyText(copy, () => String(task.name)));
+      head.append(copy);
+    }
+    main.append(head);
+    const meta = make("div", "tasks-meta");
+    if (task.nodeName) {
+      const item = make("span", "tasks-meta-item");
+      item.append(make("span", "tasks-meta-label", t("node_label", null, "节点")));
+      const link = make(ns ? "a" : "span", "tasks-link mono", task.nodeName);
+      if (ns) link.href = "node.html?namespace=" + encodeURIComponent(ns) + "&id=" + encodeURIComponent(task.nodeName);
+      item.append(link);
+      meta.append(item);
+    }
+    if (task.traceUID) {
+      const item = make("span", "tasks-meta-item");
+      item.append(make("span", "tasks-meta-label", t("trace_label", null, "链路 ID")));
+      const link = make(ns ? "a" : "span", "tasks-link mono", task.traceUID);
+      if (ns) link.href = "trace.html?namespace=" + encodeURIComponent(ns) + "&traceUID=" + encodeURIComponent(task.traceUID);
+      item.append(link);
+      meta.append(item);
+    }
+    if (task.maxAttempts != null) {
+      const item = make("span", "tasks-meta-item");
+      item.append(make("span", "tasks-meta-label", t("attempt_label", null, "尝试")));
+      item.append(make("span", "mono", String(task.attempt == null ? 0 : task.attempt) + "/" + String(task.maxAttempts)));
+      meta.append(item);
+    }
+    if (task.creationTimestamp) {
+      const item = make("span", "tasks-meta-item");
+      item.append(make("span", "tasks-meta-label", t("created_label", null, "创建")));
+      item.append(A.fmt.time(task.creationTimestamp, { mode: "relative" }));
+      meta.append(item);
+    }
+    if (meta.children.length) main.append(meta);
+    if (task.phase === "pending" && task.waitingReason) {
+      const wait = make("div", "tasks-result");
+      wait.append(make("span", "tasks-wait", A.codeLabel("waitingReason", task.waitingReason)));
+      main.append(wait);
+    }
+    const err = task.result && task.result.error;
+    if (err && (err.reason || err.message)) {
+      const result = make("div", "tasks-result");
+      if (err.reason) result.append(make("span", "tasks-reason", A.codeLabel("taskReason", err.reason)));
+      if (err.message) {
+        const message = make("span", "tasks-message", String(err.message));
+        message.setAttribute("data-raw-content", "");
+        result.append(message);
+      }
+      main.append(result);
+    }
+    box.append(main);
+    return box;
+  }
+
+  function paintView() {
+    const pageSize = view.pageSize || 50;
+    const total = Math.max(1, Math.ceil(view.items.length / pageSize));
+    let page = Number.parseInt(String(state.get("page") || ""), 10);
+    if (!Number.isFinite(page) || page < 1) page = 1;
+    if (page > total) page = total;
+    if (String(page) !== state.get("page")) state.set("page", String(page));
+    view.totalPages = total;
+    view.page = page;
+    if (!view.items.length) {
+      summary.textContent = t("count", { n: "0" }, "任务 {n} 条");
+      if (activeCount() > 0) list.replaceChildren(A.noMatchNode(clearFilters));
+      else list.replaceChildren(A.emptyNode({
+        icon: EMPTY_ICON,
+        title: t("empty_title", null, "还没有任务"),
+        desc: t("empty_hint", null, "任务派发后会出现在这里。"),
+      }));
+      renderPager();
+      return;
+    }
+    const countText = t("count", { n: String(view.items.length) }, "任务 {n} 条");
+    const truncText = view.truncated
+      ? " · " + (ALL_NS
+        ? t("truncated_all", { n: String(SERVER_LIMIT) }, "部分命名空间仅显示前 {n} 条任务，请用筛选缩小范围")
+        : t("truncated", { n: String(SERVER_LIMIT) }, "仅显示前 {n} 条任务，请用筛选缩小范围"))
+      : "";
+    summary.textContent = countText + truncText;
+    const start = (page - 1) * pageSize;
+    const rows = view.items.slice(start, start + pageSize).map(taskRow);
+    list.replaceChildren(...rows);
+    renderPager();
+  }
+
+  async function resolveNode(value) {
+    if (!value) return null;
+    try {
+      const doc = await A.api("/v1/nodes?limit=500");
+      if (!doc || doc.kind !== "NodeList" || !Array.isArray(doc.items)) return null;
+      const hit = doc.items.find(item => {
+        const meta = item && item.metadata;
+        return meta && (meta.name === value || meta.uid === value);
+      });
+      if (!hit) return null;
+      const meta = hit.metadata;
+      return { id: String(meta.uid || meta.name), name: String(meta.name || value) };
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function matches(task, filters, node) {
+    if (filters.status && task.phase !== filters.status) return false;
+    if (filters.capability && String((task.capability && task.capability.name) || "") !== filters.capability) return false;
+    if (filters.traceId && String(task.traceUID || "") !== filters.traceId) return false;
+    if (filters.nodeId) {
+      const want = node ? node.name : filters.nodeId;
+      if (String(task.nodeName || "") !== want) return false;
+    }
+    return true;
+  }
+
+  function taskParams(filters, node) {
+    const params = new URLSearchParams({ limit: String(SERVER_LIMIT) });
+    if (filters.status) params.set("status", filters.status);
+    if (filters.capability) params.set("capability", filters.capability);
+    if (filters.traceId) params.set("traceId", filters.traceId);
+    if (filters.nodeId && node) params.set("nodeId", node.id);
+    return params;
+  }
+
+  async function requestTasks(base, params) {
+    const read = async query => {
+      const doc = await A.api(base + "?" + query.toString());
+      if (!doc || doc.kind !== "TaskList" || !Array.isArray(doc.items)) throw new Error("malformed TaskList");
+      return doc.items;
+    };
+    try {
+      return await read(params);
+    } catch (error) {
+      if (!params.has("capability") || error.status !== 400 || error.reason !== "unknown_field") throw error;
+      const retry = new URLSearchParams(params);
+      retry.delete("capability");
+      return await read(retry);
+    }
+  }
+
+  async function fetchTasks(filters) {
+    const node = await resolveNode(filters.nodeId);
+    const params = taskParams(filters, node);
+    const tasks = [];
+    let truncated = false;
+    const absorb = (items, ns) => {
+      if (items.length >= SERVER_LIMIT) truncated = true;
+      for (const item of items) {
+        const task = A.model.task(item);
+        task.namespace = task.namespace || ns;
+        if (matches(task, filters, node)) tasks.push(task);
+      }
+    };
+    if (!ALL_NS) {
+      const base = A.nsPath("tasks");
+      const scope = A.readScope().namespace || "";
+      absorb(await requestTasks(base, new URLSearchParams(params)), scope);
+    } else {
+      const nsDoc = await A.api("/v1/namespaces");
+      if (!nsDoc || nsDoc.kind !== "NamespaceList" || !Array.isArray(nsDoc.items)) throw new Error("malformed NamespaceList");
+      const names = nsDoc.items.map(item => item && item.metadata && item.metadata.name).filter(Boolean);
+      const batches = await Promise.all(names.map(ns => requestTasks("/v1/namespaces/" + encodeURIComponent(ns) + "/tasks", new URLSearchParams(params))));
+      batches.forEach((items, i) => absorb(items, names[i]));
+    }
+    tasks.sort((a, b) => String(b.creationTimestamp || "").localeCompare(String(a.creationTimestamp || "")) || String(b.name || "").localeCompare(String(a.name || "")));
+    return { items: tasks, truncated };
+  }
+
+  function clearFilters() {
+    for (const key of FILTER_KEYS) state.set(key, "");
+    state.set("page", "1");
+    paintClear();
+    load({ skeleton: true });
+  }
+
+  async function load(options) {
+    const opts = options && typeof options === "object" ? options : {};
+    const current = ++generation;
+    if (opts.skeleton || !loadedOnce) showSkeleton();
+    setBusy(true);
+    try {
+      await A.ready();
+      if (current !== generation) return;
+      const filters = shapeFilters();
+      const result = await fetchTasks(filters);
+      if (current !== generation) return;
+      loadedOnce = true;
+      view.items = result.items;
+      view.truncated = result.truncated;
+      view.pageSize = filters.limit;
+      paintView();
+      state.restoreScroll();
+    } catch (error) {
+      if (current !== generation) return;
+      view.items = [];
+      view.totalPages = 0;
+      view.pageSize = normalizeLimit(state.get("limit"));
+      summary.textContent = "";
+      list.replaceChildren(A.loadErrorNode(error, () => load({ skeleton: true })));
+      renderPager();
+    } finally {
+      if (current === generation) setBusy(false);
+    }
+  }
+
+  function applyFilters() {
+    state.set("status", statusSelect.value);
+    state.set("capability", $("tasks-capability").value.trim());
+    state.set("nodeId", $("tasks-node").value.trim());
+    state.set("traceId", $("tasks-trace").value.trim());
+    state.set("limit", $("tasks-limit").value);
+    state.set("page", "1");
+    paintClear();
+    load({ skeleton: true });
+  }
+
+  function goPage(delta) {
+    if (busy || !view.totalPages) return;
+    const next = Math.min(view.totalPages, Math.max(1, (view.page || 1) + delta));
+    if (next === view.page) return;
+    state.set("page", String(next));
+    paintView();
+  }
+
+  $("tasks-filters").addEventListener("submit", event => {
+    event.preventDefault();
+    applyFilters();
+  });
+  for (const id of ["tasks-status", "tasks-capability", "tasks-node", "tasks-trace", "tasks-limit"]) {
+    $(id).addEventListener("change", applyFilters);
+  }
+  clearBtn.addEventListener("click", clearFilters);
+  refresh.addEventListener("click", () => load());
+  prevBtn.addEventListener("click", () => goPage(-1));
+  nextBtn.addEventListener("click", () => goPage(1));
+  paintClear();
+  A.mountPullRefresh(() => load());
+  load({ skeleton: true });
+})();
+</script>
+{{end}}

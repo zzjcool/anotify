@@ -61,6 +61,7 @@ const LOGIN_NEXT_PAGES = [
 	"source-detail.html",
 	"sources.html",
 	"task.html",
+	"tasks.html",
 	"trace.html",
 ];
 
@@ -7576,6 +7577,334 @@ test('#1280 orphans 失败视图全部模式：逐个命名空间取 failed 并�
   assert.match(String(run.get('orp-summary').textContent), /失败任务\s*2\s*条/);
 });
 
+test('#1302 tasks 观察组入口与四语言标题文案', () => {
+  const labels = { 'zh-CN': '任务', en: 'Tasks', ja: 'タスク', es: 'Tareas' };
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+    assert.equal(entries.get('common.nav.tasks')?.value, labels[lang], lang + ': sidebar tasks label');
+    assert.equal(entries.get('tasks.title')?.value, labels[lang], lang + ': tasks page title');
+  }
+  const partials = readFileSync(path.join(ROOT, 'web/partials.js'), 'utf8');
+  assert.match(partials, /id: "tasks",\s*labelKey: "common\.nav\.tasks",\s*fallback: "任务",\s*href: "tasks\.html",\s*icon: "tasks"/, 'observe nav declares the tasks page');
+  const page = readFileSync(path.join(ROOT, 'web-src/pages/tasks.html'), 'utf8');
+  assert.match(page, /\{\{t "common\.nav\.tasks"\}\}/, 'page heading uses the shared nav label');
+  assert.match(page, /A\.mountLayout\(\{ active: "tasks"/, 'page mounts itself as the tasks nav entry');
+});
+
+test('#1302 tasks 列表：status=failed 深链直接列出失败任务并链接任务/能力/节点/链路', async () => {
+  const layouts = [];
+  const run = await b2Page('tasks', '?namespace=default&status=failed', r => { r.A.mountLayout = opts => layouts.push(opts); });
+  assert.equal(layouts.length, 1);
+  assert.equal(layouts[0].active, 'tasks');
+  assert.equal(layouts[0].scopeAll, false);
+  assert.equal(layouts[0].scopeAllActive, false);
+  assert.equal(run.get('tasks-status').value, 'failed', 'URL status is written back to the select');
+  assert.equal(run.get('tasks-capability').value, '');
+  assert.equal(run.get('tasks-node').value, '');
+  assert.equal(run.get('tasks-trace').value, '');
+  assert.equal(run.get('tasks-limit').value, '50');
+  const taskCalls = run.calls.filter(c => {
+    const u = new URL(String(c.url), 'https://x.test');
+    return u.pathname === '/v1/namespaces/default/tasks';
+  });
+  assert.equal(taskCalls.length, 1);
+  const q = new URL(String(taskCalls[0].url), 'https://x.test').searchParams;
+  assert.equal(q.get('limit'), '500');
+  assert.equal(q.get('status'), 'failed');
+  assert.equal(q.get('capability'), null);
+  assert.equal(q.get('traceId'), null);
+  assert.equal(q.get('nodeId'), null);
+  const rows = b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task);
+  assert.deepEqual(rows.map(n => n.dataset.task), ['tsk_mock_4']);
+  assert.equal(rows[0].dataset.phase, 'failed');
+  const rowText = b2Text(rows[0]);
+  assert.match(rowText, /tsk_mock_4/);
+  assert.match(rowText, /run-tests@3/);
+  assert.match(rowText, /max_attempts_exceeded/);
+  assert.match(rowText, /script_failed/);
+  const rawMessage = b2Find(rows[0], n => n.getAttribute && n.getAttribute('data-raw-content') === '')[0];
+  assert.equal(b2Text(rawMessage).trim(), 'script_failed ×3', 'server error message stays a raw-content leaf');
+  const hrefOf = n => String(n.href || n.getAttribute('href') || '');
+  const textLink = text => b2Find(rows[0], n => n.tagName === 'A' && n.textContent === text)[0];
+  assert.equal(hrefOf(textLink('tsk_mock_4')), 'task.html?namespace=default&id=tsk_mock_4');
+  assert.equal(hrefOf(textLink('run-tests@3')), 'capability.html?namespace=default&name=run-tests');
+  assert.equal(hrefOf(textLink('anode-1')), 'node.html?namespace=default&id=anode-1');
+  assert.equal(hrefOf(textLink('trace_mock_t1')), 'trace.html?namespace=default&traceUID=trace_mock_t1');
+  assert.equal(run.get('tasks-clear').hidden, false, 'active filter exposes clear');
+  assert.equal(run.get('tasks-prev').disabled, true);
+  assert.equal(run.get('tasks-next').disabled, true);
+  assert.equal(run.get('tasks-refresh').disabled, false);
+  assert.equal(run.get('tasks-list').getAttribute('aria-busy'), null);
+  assert.equal(run.get('tasks-summary').textContent, '任务 1 条');
+  assert.equal(run.get('tasks-page').textContent, '第 1 / 1 页');
+});
+
+test('#1302 tasks 过滤：URL 读回、能力/节点/trace/状态查询与清除筛选', async () => {
+  const urls = [];
+  const run = await b2Page('tasks', '?namespace=default&status=failed&capability=run-tests&nodeId=anode-1&traceId=trace_mock_t1', ({ sandbox }) => {
+    sandbox.history = {
+      replaceState: (_state, _title, url) => {
+        const written = String(url);
+        urls.push(written);
+        const at = written.indexOf('?');
+        sandbox.location.search = at >= 0 ? written.slice(at) : '';
+      },
+    };
+  }, { pathname: '/tasks.html' });
+  assert.equal(run.get('tasks-status').value, 'failed');
+  assert.equal(run.get('tasks-capability').value, 'run-tests');
+  assert.equal(run.get('tasks-node').value, 'anode-1');
+  assert.equal(run.get('tasks-trace').value, 'trace_mock_t1');
+  const tasksCalls = () => run.calls.filter(c => {
+    const u = new URL(String(c.url), 'https://x.test');
+    return /\/v1\/namespaces\/[^/]+\/tasks$/.test(u.pathname);
+  });
+  const lastQuery = () => new URL(String(tasksCalls().at(-1).url), 'https://x.test').searchParams;
+  let q = lastQuery();
+  assert.equal(q.get('limit'), '500');
+  assert.equal(q.get('status'), 'failed');
+  assert.equal(q.get('capability'), 'run-tests');
+  assert.equal(q.get('traceId'), 'trace_mock_t1');
+  assert.equal(q.get('nodeId'), 'node_mock_anode-1', 'node name resolves to the node API uid');
+  assert.ok(run.calls.some(c => String(c.url) === '/v1/nodes?limit=500'), 'node filter resolves through /v1/nodes');
+  assert.deepEqual(b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task).map(n => n.dataset.task), ['tsk_mock_4']);
+
+  await run.get('tasks-clear').fire('click');
+  await run.settle();
+  const defaultTasks = run.Mock.state.tasks.filter(t => t.ns === 'default');
+  assert.equal(b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task).length, defaultTasks.length);
+  assert.equal(run.get('tasks-status').value, '');
+  assert.equal(run.get('tasks-capability').value, '');
+  assert.equal(run.get('tasks-node').value, '');
+  assert.equal(run.get('tasks-trace').value, '');
+  assert.equal(run.get('tasks-clear').hidden, true);
+  let cleared = new URL(urls.at(-1), 'https://x.test').searchParams;
+  for (const key of ['status', 'capability', 'nodeId', 'traceId', 'page']) assert.equal(cleared.get(key), null, key + ' is removed on clear');
+
+  run.get('tasks-capability').value = 'run-tests';
+  await run.get('tasks-capability').fire('change');
+  await run.settle();
+  q = lastQuery();
+  assert.equal(q.get('capability'), 'run-tests');
+  assert.deepEqual(b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task).map(n => n.dataset.task).sort(), ['tsk_mock_4', 'tsk_mock_5']);
+  assert.match(String(urls.at(-1)), /[?&]capability=run-tests(&|$)/);
+
+  run.get('tasks-trace').value = 'trace_mock_t1';
+  await run.get('tasks-trace').fire('change');
+  await run.settle();
+  q = lastQuery();
+  assert.equal(q.get('traceId'), 'trace_mock_t1');
+  assert.deepEqual(b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task).map(n => n.dataset.task).sort(), ['tsk_mock_4', 'tsk_mock_5']);
+  assert.match(String(urls.at(-1)), /[?&]traceId=trace_mock_t1(&|$)/);
+
+  run.get('tasks-node').value = 'anode-1';
+  await run.get('tasks-node').fire('change');
+  await run.settle();
+  q = lastQuery();
+  assert.equal(q.get('nodeId'), 'node_mock_anode-1');
+  assert.deepEqual(b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task).map(n => n.dataset.task), ['tsk_mock_4']);
+  assert.match(String(urls.at(-1)), /[?&]nodeId=anode-1(&|$)/);
+
+  run.get('tasks-status').value = 'failed';
+  await run.get('tasks-status').fire('change');
+  await run.settle();
+  q = lastQuery();
+  assert.equal(q.get('status'), 'failed');
+  assert.deepEqual(b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task).map(n => n.dataset.task), ['tsk_mock_4']);
+  assert.match(String(urls.at(-1)), /[?&]status=failed(&|$)/);
+  assert.equal(run.get('tasks-clear').hidden, false);
+});
+
+test('#1302 tasks 分页：page/limit 读回、上下页切页、筛后回第一页、越界夹回末页', async () => {
+  const seed = ({ Mock, sandbox }) => {
+    urls.push('');
+    const now = Date.now();
+    Mock.state.tasks = [0, 1, 2, 3, 4].map(i => ({
+      ns: 'default',
+      name: 'tsk_page_' + i,
+      traceUID: 'trace_page',
+      capability: i === 4 ? 'cap-b' : 'cap-a',
+      capabilityVersion: 1,
+      params: {},
+      phase: 'succeeded',
+      attempt: 1,
+      maxAttempts: 3,
+      nodeName: 'anode-1',
+      instanceId: 1,
+      startedAt: new Date(now - i * 1000 - 500).toISOString(),
+      finishedAt: new Date(now - i * 1000).toISOString(),
+      createdAt: new Date(now - i * 1000).toISOString(),
+      envDiagnostics: [],
+      result: { summary: null, artifacts: [], error: null },
+      attempts: [],
+    }));
+    sandbox.history = {
+      replaceState: (_state, _title, url) => {
+        const written = String(url);
+        urls.push(written);
+        const at = written.indexOf('?');
+        sandbox.location.search = at >= 0 ? written.slice(at) : '';
+      },
+    };
+  };
+  const urls = [];
+  const run = await b2Page('tasks', '?namespace=default&limit=2&page=2', seed, { pathname: '/tasks.html' });
+  const rows = () => b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task).map(n => n.dataset.task);
+  assert.deepEqual(rows(), ['tsk_page_2', 'tsk_page_3'], 'page 2 shows the second slice');
+  assert.equal(run.get('tasks-page').textContent, '第 2 / 3 页');
+  assert.equal(run.get('tasks-prev').disabled, false);
+  assert.equal(run.get('tasks-next').disabled, false);
+  assert.equal(run.get('tasks-summary').textContent, '任务 5 条');
+  await run.get('tasks-next').fire('click');
+  assert.deepEqual(rows(), ['tsk_page_4']);
+  assert.equal(run.get('tasks-page').textContent, '第 3 / 3 页');
+  assert.equal(run.get('tasks-next').disabled, true);
+  assert.equal(new URL(urls.at(-1), 'https://x.test').searchParams.get('page'), '3');
+  await run.get('tasks-prev').fire('click');
+  assert.deepEqual(rows(), ['tsk_page_2', 'tsk_page_3']);
+  assert.equal(new URL(urls.at(-1), 'https://x.test').searchParams.get('page'), '2');
+
+  run.get('tasks-capability').value = 'cap-a';
+  await run.get('tasks-capability').fire('change');
+  await run.settle();
+  assert.deepEqual(rows(), ['tsk_page_0', 'tsk_page_1'], 'filter change resets to page 1');
+  assert.equal(run.get('tasks-page').textContent, '第 1 / 2 页');
+  assert.equal(run.get('tasks-summary').textContent, '任务 4 条');
+  const lastUrl = new URL(urls.at(-1), 'https://x.test');
+  assert.equal(lastUrl.searchParams.get('capability'), 'cap-a');
+  assert.equal(lastUrl.searchParams.has('page'), false, 'default page is removed from the URL');
+
+  urls.length = 0;
+  const clamped = await b2Page('tasks', '?namespace=default&limit=2&page=99', seed, { pathname: '/tasks.html' });
+  const clampedRows = b2Find(clamped.get('tasks-list'), n => n.dataset && n.dataset.task).map(n => n.dataset.task);
+  assert.deepEqual(clampedRows, ['tsk_page_4']);
+  assert.equal(clamped.get('tasks-page').textContent, '第 3 / 3 页');
+  assert.equal(new URL(urls.at(-1), 'https://x.test').searchParams.get('page'), '3', 'out-of-range page clamps to the last page and writes back');
+});
+
+test('#1302 tasks 能力参数兼容：旧服务端 400 unknown_field 时重试且仍按能力过滤', async () => {
+  let rejected = 0;
+  const attempted = [];
+  const run = await b2Page('tasks', '?namespace=default&capability=run-tests', ({ A }) => {
+    const base = A.api;
+    A.api = async (url, opts) => {
+      if (String(url).includes('/tasks?')) attempted.push(String(url));
+      if (String(url).includes('/tasks?') && String(url).includes('capability=')) {
+        rejected += 1;
+        throw Object.assign(new Error('unknown query capability'), { status: 400, reason: 'unknown_field' });
+      }
+      return base(url, opts);
+    };
+  });
+  assert.equal(rejected, 1);
+  assert.equal(attempted.length, 2);
+  const first = new URL(attempted[0], 'https://x.test').searchParams;
+  const retry = new URL(attempted[1], 'https://x.test').searchParams;
+  assert.equal(first.get('capability'), 'run-tests');
+  assert.equal(retry.get('capability'), null);
+  assert.equal(retry.get('limit'), '500');
+  assert.deepEqual(b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task).map(n => n.dataset.task).sort(), ['tsk_mock_4', 'tsk_mock_5']);
+  assert.equal(b2Text(run.get('tasks-list')).includes('unknown query capability'), false);
+  assert.equal(run.get('tasks-summary').textContent, '任务 2 条');
+});
+
+test('#1302 tasks 空态、无匹配与失败路径都收口 busy 且可重试', async () => {
+  const empty = await b2Page('tasks', '?namespace=default', ({ Mock }) => { Mock.state.tasks = []; });
+  assert.match(b2Text(empty.get('tasks-list')), /还没有任务/);
+  assert.match(b2Text(empty.get('tasks-list')), /任务派发后会出现在这里/);
+  assert.equal(empty.get('tasks-summary').textContent, '任务 0 条');
+  assert.equal(empty.get('tasks-list').getAttribute('aria-busy'), null);
+  assert.equal(empty.get('tasks-refresh').disabled, false);
+  assert.equal(empty.get('tasks-prev').disabled, true);
+  assert.equal(empty.get('tasks-next').disabled, true);
+
+  const noMatch = await b2Page('tasks', '?namespace=default&capability=no-such-capability');
+  assert.match(b2Text(noMatch.get('tasks-list')), /没有符合筛选条件的条目/);
+  assert.equal(noMatch.get('tasks-clear').hidden, false);
+  const inlineClear = b2Find(noMatch.get('tasks-list'), n => n.tagName === 'BUTTON')[0];
+  assert.ok(inlineClear, 'no-match state offers a clear action');
+  await inlineClear.fire('click');
+  await noMatch.settle();
+  assert.equal(noMatch.get('tasks-capability').value, '');
+  assert.equal(noMatch.get('tasks-clear').hidden, true);
+  assert.ok(b2Find(noMatch.get('tasks-list'), n => n.dataset && n.dataset.task).length > 0);
+
+  let fail = true;
+  const broken = await b2Page('tasks', '?namespace=default', ({ A }) => {
+    const base = A.api;
+    A.api = (url, opts) => fail && String(url).includes('/tasks?') ? Promise.reject(new Error('tasks offline')) : base(url, opts);
+  });
+  assert.match(b2Text(broken.get('tasks-list')), /tasks offline/);
+  assert.equal(broken.get('tasks-refresh').disabled, false);
+  assert.equal(broken.get('tasks-list').getAttribute('aria-busy'), null);
+  assert.equal(broken.get('tasks-prev').disabled, true);
+  assert.equal(broken.get('tasks-next').disabled, true);
+  assert.equal(broken.get('tasks-summary').textContent, '');
+  const retry = b2Find(broken.get('tasks-list'), n => n.tagName === 'BUTTON' && n.getAttribute('data-err-action') === 'retry')[0];
+  assert.ok(retry, 'load failure offers retry');
+  fail = false;
+  await retry.fire('click');
+  await broken.settle();
+  assert.ok(b2Find(broken.get('tasks-list'), n => n.dataset && n.dataset.task).length > 0);
+  assert.equal(broken.get('tasks-refresh').disabled, false);
+  assert.equal(broken.get('tasks-list').getAttribute('aria-busy'), null);
+  assert.equal(b2Text(broken.get('tasks-list')).includes('tasks offline'), false);
+});
+
+test('#1302 tasks 晚到的旧请求不覆盖新筛选结果也不丢 busy 收口', async () => {
+  const deferred = [];
+  const run = await b2Page('tasks', '?namespace=default', ({ A }) => {
+    const base = A.api;
+    A.api = (url, opts) => {
+      const target = String(url);
+      if (target.includes('/tasks?') && target.includes('capability=run-tests')) {
+        return new Promise((resolve, reject) => { deferred.push(() => base(url, opts).then(resolve, reject)); });
+      }
+      return base(url, opts);
+    };
+  });
+  run.get('tasks-capability').value = 'run-tests';
+  await run.get('tasks-capability').fire('change');
+  await run.settle();
+  assert.equal(deferred.length, 1);
+  assert.equal(run.get('tasks-refresh').disabled, true);
+  assert.equal(run.get('tasks-list').getAttribute('aria-busy'), 'true');
+  run.get('tasks-capability').value = 'lint-fix';
+  await run.get('tasks-capability').fire('change');
+  await run.settle();
+  const rows = () => b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task).map(n => n.dataset.task);
+  assert.deepEqual(rows(), ['tsk_mock_3']);
+  await deferred[0]();
+  await run.settle();
+  assert.deepEqual(rows(), ['tsk_mock_3'], 'stale response is ignored');
+  assert.equal(run.get('tasks-capability').value, 'lint-fix');
+  assert.equal(run.get('tasks-refresh').disabled, false);
+  assert.equal(run.get('tasks-list').getAttribute('aria-busy'), null);
+});
+
+test('#1302 tasks 全部命名空间：逐个命名空间取任务并合并、行带命名空间徽标与链接', async () => {
+  const layouts = [];
+  const run = await b2Page('tasks', '?namespace=*', r => { r.A.mountLayout = opts => layouts.push(opts); });
+  assert.equal(layouts[0].scopeAll, true);
+  assert.equal(layouts[0].scopeAllActive, true);
+  const taskUrls = run.calls.map(c => String(c.url)).filter(u => /\/tasks(\?|$)/.test(u));
+  for (const ns of ['default', 'prod', 'team-a']) {
+    assert.ok(taskUrls.some(u => new URL(u, 'https://x.test').pathname === `/v1/namespaces/${ns}/tasks`), 'requests tasks for ' + ns);
+  }
+  assert.equal(taskUrls.some(u => u.includes('/v1/namespaces/*/tasks')), false, 'never requests a wildcard namespace path');
+  for (const u of taskUrls) assert.equal(new URL(u, 'https://x.test').searchParams.get('limit'), '500');
+  const rows = b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task);
+  assert.equal(rows.length, run.Mock.state.tasks.length);
+  const rowOf = id => rows.find(r => r.dataset.task === id);
+  const badgeOf = row => b2Text(b2Find(row, n => String(n.className || '').split(/\s+/).includes('badge'))[0]).trim();
+  assert.equal(badgeOf(rowOf('tsk_mock_4')), '#default');
+  assert.equal(badgeOf(rowOf('tsk_mock_9')), '#prod');
+  const hrefOf = n => String(n.href || n.getAttribute('href') || '');
+  const idLink = row => b2Find(row, n => String(n.className || '').split(/\s+/).includes('tasks-id'))[0];
+  assert.equal(hrefOf(idLink(rowOf('tsk_mock_4'))), 'task.html?namespace=default&id=tsk_mock_4');
+  assert.equal(hrefOf(idLink(rowOf('tsk_mock_9'))), 'task.html?namespace=prod&id=tsk_mock_9');
+});
+
 function resumeMemory(harness) {
   const mem = new Map();
   harness.run.sandbox.sessionStorage = {
@@ -14500,11 +14829,12 @@ test('S1 nav IA: observe/resources/credentials headers are disclosure buttons an
       assert.deepEqual(buttons.map(b => b.getAttribute('aria-expanded')), ['observe', 'resources', 'credentials'].map(k => expectedFolded.has(k) ? 'false' : 'true'), 'aria-expanded replays remembered state except the active group');
       const groupLinks = groups.map(g => g.children.filter(n => n.tagName === 'A'));
       const links = b2Find(nav, n => n.tagName === 'A' && n.className.split(/\s+/).includes('side-link'));
-      assert.equal(links.length, 11, 'all eleven pages keep a sidebar link');
+      assert.equal(links.length, 12, 'all twelve pages keep a sidebar link');
       const hidden = links.filter(a => a.className.split(/\s+/).includes('hidden'));
       const rememberedHidden = buttons.reduce((sum, b, i) => sum + (expectedFolded.has(b.getAttribute('data-nav-group')) ? groupLinks[i].length : 0), 0);
       assert.equal(hidden.length, rememberedHidden, 'only remembered folded inactive groups hide their links');
-      assert.deepEqual(groupLinks.map(l => l.length), [3, 5, 3], 'observe 3 / execution resources 5 / credentials and account 3');
+      assert.deepEqual(groupLinks.map(l => l.length), [4, 5, 3], 'observe 4 / execution resources 5 / credentials and account 3');
+      assert.deepEqual(groupLinks[0].map(l => l.getAttribute('href')), ['index.html', 'events.html', 'tasks.html', 'orphans.html'], 'observe places tasks between events and blocked tasks');
       assert.equal(groupLinks[1].slice(-1)[0].getAttribute('href'), 'namespaces.html', 'namespace management stays in the execution resources group');
       assert.ok(links.every(a => a.children.length === 2), 'every link stays icon then label, no second line of gloss');
       assert.ok(links.every(a => !String(a.children[1].className || '').split(/\s+/).includes('side-link-hint')), 'the removed gloss channel does not survive on the label node');
@@ -18316,7 +18646,7 @@ test('#1290 术语与导航一致性：orphans 四语言同名、docs 目录对�
 });
 
 test('#1290 active nav group auto-expands while remembered folds persist and toggles still write', async () => {
-  for (const [active, expanded] of [['events', 'observe'], ['sources', 'resources'], ['keys', 'credentials']]) {
+  for (const [active, expanded] of [['events', 'observe'], ['tasks', 'observe'], ['sources', 'resources'], ['keys', 'credentials']]) {
     const stored = 'observe,resources,credentials';
     const run = loadAnotify({ storage: { 'anotify-nav-groups': stored } });
     const doc = run.sandbox.document, ids = new Map(), timers = [];
