@@ -57,6 +57,13 @@
 (() => {
   const A = Anotify, $ = id => document.getElementById(id);
   const t = (key, vars, fallback) => A.t("orphans." + key, vars, fallback);
+  const NS_PARAM = (() => {
+    try {
+      return (new URLSearchParams(location.search).get("namespace") || "").trim();
+    } catch (e) {
+      return "";
+    }
+  })();
   const TRACE_ID = (() => {
     try {
       return (new URLSearchParams(location.search).get("traceId") || "").trim();
@@ -64,14 +71,8 @@
       return "";
     }
   })();
-  const ALL_NS = (() => {
-    try {
-      return (new URLSearchParams(location.search).get("namespace") || "").trim() === "*";
-    } catch (e) {
-      return false;
-    }
-  })();
-  A.mountLayout({ active: "orphans", title: t("title"), scopeAll: ALL_NS, scopeAllActive: ALL_NS });
+  const ALL_NS = !NS_PARAM || NS_PARAM === "*";
+  A.mountLayout({ active: "orphans", title: t("title"), scopeAll: true, scopeAllActive: ALL_NS });
   const make = (tag, cls, text) => {
     const n = document.createElement(tag);
     if (cls) n.className = cls;
@@ -238,10 +239,9 @@
 
   async function failedTasks(scope) {
     const listTasks = async ns => {
-      let path = "/v1/namespaces/" + encodeURIComponent(ns) + "/tasks?status=failed";
-      if (TRACE_ID) path += "&traceId=" + encodeURIComponent(TRACE_ID);
-      path += "&limit=" + FAILED_LIMIT;
-      const doc = await A.api(path);
+      const params = new URLSearchParams({ status: "failed", limit: String(FAILED_LIMIT) });
+      if (TRACE_ID) params.set("traceId", TRACE_ID);
+      const doc = await A.api("/v1/namespaces/" + encodeURIComponent(ns) + "/tasks?" + params.toString());
       if (!doc || doc.kind !== "TaskList" || !Array.isArray(doc.items)) throw new Error("malformed TaskList");
       return TRACE_ID ? doc.items.filter(item => String((item && item.spec && item.spec.traceUID) || "") === TRACE_ID) : doc.items;
     };
@@ -278,7 +278,7 @@
       }
       return;
     }
-    const scope = ALL_NS ? "*" : A.readScope().namespace;
+    const scope = ALL_NS ? "*" : (NS_PARAM || A.readScope().namespace);
     const age = state.get("age");
     refresh.disabled = true;
     refresh.setAttribute("aria-busy", "true");

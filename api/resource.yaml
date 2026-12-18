@@ -2157,7 +2157,7 @@ paths:
       security: [{session: []}]
       summary: "列出命名空间内的任务（最新在前）"
       description: |
-        查询参数是**封闭集合**（`limit`/`status`/`traceId`/`nodeId`），未知参数 →
+        查询参数是**封闭集合**（`limit`/`status`/`traceId`/`nodeId`/`capability`），未知参数 →
         400 `unknown_field`（不静默忽略）。`limit` 缺省 50、>500 折回 50。
       parameters:
         - name: limit
@@ -2176,6 +2176,11 @@ paths:
         - name: nodeId
           in: query
           required: false
+          schema: {type: string}
+        - name: capability
+          in: query
+          required: false
+          description: "按能力名过滤（spec.capability.name）"
           schema: {type: string}
       responses:
         '200':

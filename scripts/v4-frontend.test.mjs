@@ -8,7 +8,7 @@
 //
 // 跑法：`node --test scripts/v4-frontend.test.mjs`
 
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
@@ -5022,20 +5022,21 @@ test("F2b2 events controller: actual filter/page/refresh/scope clicks reset opaq
       Mock.state.events.push({ ...src, name: 'evt_page_probe_' + i, createdAt: new Date(Date.parse(src.createdAt) - (i + 1) * 1000).toISOString() });
     }
   });
+  const eventCalls = () => run.calls.filter(c => String(c.url).includes('/console/events'));
   run.get('ev-limit').value = '10';
   await run.get('ev-filters').fire('submit'); await run.settle();
   assert.match(urls.at(-1), /limit=10/, '#585：每页数量写进 URL');
   assert.equal(run.get('ev-list').children.length, 10);
   await run.get('ev-more').fire('click'); await run.settle();
   assert.equal(run.get('ev-list').children.length, 12);
-  assert.match(run.calls.at(-1).url, /continue=/);
+  assert.match(eventCalls().at(-1).url, /continue=/);
   await run.get('ev-refresh').fire('click'); await run.settle();
   assert.equal(run.get('ev-list').children.length, 12);
   assert.equal(new Set(run.get('ev-list').children.map(n => n.getAttribute('data-uid'))).size, 12);
   run.get('ev-source').value = 'deploy-hook';
   run.get('ev-trace').value = 'trace_mock_t1';
   await run.get('ev-filters').fire('submit'); await run.settle();
-  const filtered = run.calls.at(-1).url;
+  const filtered = eventCalls().at(-1).url;
   assert.match(filtered, /source=deploy-hook/);
   assert.match(filtered, /traceId=trace_mock_t1/);
   assert.equal(filtered.includes('continue='), false);
@@ -5059,8 +5060,8 @@ test("F2b2 events controller: actual filter/page/refresh/scope clicks reset opaq
   const clear = b2Find(run.get('ev-list'), n => n.tagName === 'BUTTON' && /清除筛选|paging\.clear_filters/.test(n.textContent));
   assert.equal(clear.length, 1, '筛出 0 条必须给「清除筛选」按钮（#585）');
   await clear[0].fire('click'); await run.settle();
-  assert.equal(run.calls.at(-1).url.includes('source='), false, '清除筛选后请求不再带 source');
-  assert.equal(run.calls.at(-1).url.includes('traceId='), false, '清除筛选后请求不再带 traceId');
+  assert.equal(eventCalls().at(-1).url.includes('source='), false, '清除筛选后请求不再带 source');
+  assert.equal(eventCalls().at(-1).url.includes('traceId='), false, '清除筛选后请求不再带 traceId');
   assert.equal(urls.at(-1).includes('source='), false, '清除筛选同时退出 URL');
 });
 
@@ -5093,6 +5094,219 @@ test("F2b2 events controller: 刷新用同 uid 的新事实替换已列出的行
   );
 });
 
+test("events failure marker: 投递行标出该 trace 的失败任务数并链到可用的失败任务列表", async () => {
+  const run = await b2Page('events', '?namespace=default');
+  const rows = b2Find(run.get('ev-list'), n => n.tagName === 'ARTICLE' && n.getAttribute('data-uid'));
+  assert.ok(rows.length > 0, '事件流必须先渲染出行');
+  const failedTask = run.Mock.state.tasks.find(t => t.ns === 'default' && t.traceUID === 'trace_mock_t1' && t.phase === 'failed');
+  assert.ok(failedTask, '种子 trace_mock_t1 必须有 failed 任务');
+  const row = rows.find(n => n.getAttribute('data-uid') === 'evt_mock_uid_evt_mock_1');
+  assert.ok(row, 'trace_mock_t1 的投递行要在首屏');
+  const link = b2Find(row, n => n.tagName === 'A' && n.getAttribute('data-ev-failed') != null)[0];
+  assert.ok(link, '失败任务必须标在行上');
+  assert.equal(link.getAttribute('data-ev-failed'), '1');
+  const href = link.getAttribute('href');
+  assert.equal(href, 'orphans.html?view=failed&namespace=default&traceId=trace_mock_t1');
+  const target = href.split('?')[0];
+  assert.ok(existsSync(path.join(ROOT, 'web-src/pages', target)), '失败标记的落点页必须真实存在：' + target);
+  const targetRun = await b2Page('orphans', '?' + href.split('?')[1]);
+  const targetRows = b2Find(targetRun.get('orp-list'), n => String(n.className || '').includes('orp-id'));
+  assert.deepEqual(targetRows.map(n => n.textContent), ['tsk_mock_4'], '落点页按 namespace + traceId 列出该链路的失败任务');
+  assert.equal(b2Text(link).trim(), '含失败 1');
+  const noFailed = rows.find(n => n.getAttribute('data-uid') === 'evt_mock_uid_evt_mock_4');
+  assert.ok(noFailed, '无 trace 的事件行也在列表里');
+  assert.equal(
+    b2Find(noFailed, n => n.tagName === 'A' && n.getAttribute('data-ev-failed') != null).length,
+    0,
+    '没有失败任务的 trace 不得显示失败标记',
+  );
+  const taskCalls = run.calls.filter(c => /\/tasks\?/.test(c.url));
+  assert.equal(taskCalls.length, 1, '首屏每个命名空间只拉一次失败任务列表');
+  assert.match(taskCalls[0].url, /^\/v1\/namespaces\/default\/tasks\?status=failed&limit=500$/);
+});
+
+test("events failure marker: 刷新重取失败事实并更新计数，不沿用旧快照", async () => {
+  const run = await b2Page('events', '?namespace=default');
+  const rowOf = uid => b2Find(run.get('ev-list'), n => n.getAttribute && n.getAttribute('data-uid') === uid)[0];
+  const failedOf = row => b2Find(row, n => n.tagName === 'A' && n.getAttribute('data-ev-failed') != null)[0];
+  assert.equal(failedOf(rowOf('evt_mock_uid_evt_mock_1')).getAttribute('data-ev-failed'), '1');
+  const sample = run.Mock.state.tasks.find(t => t.phase === 'failed');
+  run.Mock.state.tasks.push({ ...sample, name: 'tsk_mock_failed_probe', traceUID: 'trace_mock_t1' });
+  await run.get('ev-refresh').fire('click');
+  await run.settle();
+  assert.equal(failedOf(rowOf('evt_mock_uid_evt_mock_1')).getAttribute('data-ev-failed'), '2');
+});
+
+test("events failure marker: 全部命名空间下按事件自己的 ns 取失败数并链到该 ns 任务列表", async () => {
+  const run = await b2Page('events', '?namespace=*', ({ Mock }) => {
+    const sample = Mock.state.tasks.find(t => t.phase === 'failed');
+    Mock.state.tasks.push({ ...sample, ns: 'prod', name: 'tsk_mock_prod_failed', traceUID: 'trace_mock_t2' });
+  });
+  const rows = b2Find(run.get('ev-list'), n => n.tagName === 'ARTICLE' && n.getAttribute('data-uid'));
+  const prodRow = rows.find(n => n.getAttribute('data-uid') === 'evt_mock_uid_evt_mock_5');
+  assert.ok(prodRow, 'prod 事件要在全部命名空间视图里');
+  const link = b2Find(prodRow, n => n.tagName === 'A' && n.getAttribute('data-ev-failed') != null)[0];
+  assert.ok(link);
+  assert.equal(link.getAttribute('data-ev-failed'), '1');
+  const href = link.getAttribute('href');
+  assert.equal(href, 'orphans.html?view=failed&namespace=prod&traceId=trace_mock_t2');
+  assert.ok(existsSync(path.join(ROOT, 'web-src/pages', href.split('?')[0])), '失败标记落点必须是仓库里存在的页面');
+  const targetRun = await b2Page('orphans', '?' + href.split('?')[1], ({ Mock }) => {
+    const sample = Mock.state.tasks.find(t => t.phase === 'failed');
+    Mock.state.tasks.push({ ...sample, ns: 'prod', name: 'tsk_mock_prod_failed', traceUID: 'trace_mock_t2' });
+  });
+  const targetRows = b2Find(targetRun.get('orp-list'), n => String(n.className || '').includes('orp-id'));
+  assert.deepEqual(targetRows.map(n => n.textContent), ['tsk_mock_prod_failed'], '落点页按事件自己的 ns 列出失败任务');
+  const taskCalls = run.calls.filter(c => /\/tasks\?/.test(c.url));
+  assert.equal(taskCalls.some(c => /\/v1\/namespaces\/\*\/tasks/.test(c.url)), false, '不得拿 * 当命名空间');
+  assert.ok(taskCalls.some(c => /\/v1\/namespaces\/prod\/tasks\?status=failed&limit=500$/.test(c.url)));
+});
+
+test("events failure marker: 失败任务读取失败不拖垮事件流且不留 busy", async () => {
+  const run = await b2Page('events', '?namespace=default', ({ sandbox }) => {
+    const inner = sandbox.fetch;
+    sandbox.fetch = async (url, init) => {
+      if (String(url).includes('/tasks?')) {
+        return jsonResponse({ apiVersion: 'anotify/v1', kind: 'Status', status: 'Failure', code: 500, reason: 'internal', message: 'boom' }, 500);
+      }
+      return inner(url, init);
+    };
+  });
+  const rows = b2Find(run.get('ev-list'), n => n.tagName === 'ARTICLE' && n.getAttribute('data-uid'));
+  assert.ok(rows.length > 0, '任务接口挂掉时事件行仍要渲染');
+  assert.equal(
+    b2Find(run.get('ev-list'), n => n.getAttribute && n.getAttribute('data-ev-failed') != null).length,
+    0,
+    '取不到失败数就不显示标记',
+  );
+  assert.equal(run.get('ev-list').getAttribute('aria-busy'), null, 'busy 必须被收尾');
+  assert.equal(run.get('ev-refresh').disabled, false);
+});
+
+test("events failure marker: 慢失败任务请求不阻塞事件流，返回后补上标记", async () => {
+  let releaseTasks = null;
+  const run = await b2Page('events', '?namespace=default', ({ sandbox }) => {
+    const inner = sandbox.fetch;
+    sandbox.fetch = (url, init) => {
+      if (String(url).includes('/tasks?')) {
+        const response = inner(url, init);
+        return new Promise(resolve => { releaseTasks = () => resolve(response); });
+      }
+      return inner(url, init);
+    };
+  });
+  const rows = b2Find(run.get('ev-list'), n => n.tagName === 'ARTICLE' && n.getAttribute('data-uid'));
+  assert.ok(rows.length > 0, '失败任务接口还没返回时事件行已经渲染');
+  assert.equal(run.get('ev-list').getAttribute('aria-busy'), null, '慢失败查询不得把事件列表留在 busy');
+  assert.equal(run.get('ev-refresh').disabled, false, '慢失败查询不得禁用刷新');
+  assert.equal(
+    b2Find(run.get('ev-list'), n => n.getAttribute && n.getAttribute('data-ev-failed') != null).length,
+    0,
+    '失败数返回前先不显示标记',
+  );
+  assert.ok(releaseTasks, '事件页必须已经发起失败任务查询');
+  releaseTasks();
+  await run.settle();
+  const row = b2Find(run.get('ev-list'), n => n.getAttribute && n.getAttribute('data-uid') === 'evt_mock_uid_evt_mock_1')[0];
+  const link = b2Find(row, n => n.tagName === 'A' && n.getAttribute('data-ev-failed') != null)[0];
+  assert.ok(link, '失败查询返回后要补上标记');
+  assert.equal(link.getAttribute('data-ev-failed'), '1');
+});
+
+test("events failure marker: 失败任务命中 500 上限时按 traceId 精确补查", async () => {
+  const run = await b2Page('events', '?namespace=default', ({ Mock }) => {
+    const sample = Mock.state.tasks.find(t => t.phase === 'failed');
+    const newest = new Date(Date.now() + 60000).toISOString();
+    for (let i = 0; i < 500; i++) {
+      Mock.state.tasks.push({ ...sample, name: 'tsk_mock_bulk_' + i, traceUID: 'trace_bulk_' + i, createdAt: newest });
+    }
+  });
+  const row = b2Find(run.get('ev-list'), n => n.getAttribute && n.getAttribute('data-uid') === 'evt_mock_uid_evt_mock_1')[0];
+  const link = b2Find(row, n => n.tagName === 'A' && n.getAttribute('data-ev-failed') != null)[0];
+  assert.ok(link, '快照不完整时缺失 trace 要精确补查并补上标记');
+  assert.equal(link.getAttribute('data-ev-failed'), '1');
+  const calls = run.calls.map(c => String(c.url));
+  assert.ok(calls.some(u => /\/v1\/namespaces\/default\/tasks\?status=failed&limit=500$/.test(u)), '先拉满 500 条失败快照');
+  assert.equal(
+    calls.filter(u => /\/v1\/namespaces\/default\/tasks\?status=failed&traceId=trace_mock_t1&limit=500$/.test(u)).length,
+    1,
+    '同一 trace 的精确补查去重，只发一次',
+  );
+});
+
+test("events failure marker: 精确补查失败后允许下一轮重试", async () => {
+  let attempts = 0;
+  const run = await b2Page('events', '?namespace=default&limit=2', ({ Mock, sandbox }) => {
+    const sample = Mock.state.tasks.find(t => t.phase === 'failed');
+    const newest = new Date(Date.now() + 60000).toISOString();
+    for (let i = 0; i < 500; i++) {
+      Mock.state.tasks.push({ ...sample, name: 'tsk_mock_bulk_' + i, traceUID: 'trace_bulk_' + i, createdAt: newest });
+    }
+    const inner = sandbox.fetch;
+    sandbox.fetch = (url, init) => {
+      if (String(url).includes('/tasks?') && String(url).includes('traceId=trace_mock_t1')) {
+        attempts += 1;
+        if (attempts === 1) {
+          return Promise.resolve(jsonResponse({ apiVersion: 'anotify/v1', kind: 'Status', status: 'Failure', code: 500, reason: 'internal', message: 'boom' }, 500));
+        }
+      }
+      return inner(url, init);
+    };
+  });
+  const failedOf = () => {
+    const row = b2Find(run.get('ev-list'), n => n.getAttribute && n.getAttribute('data-uid') === 'evt_mock_uid_evt_mock_1')[0];
+    return row ? b2Find(row, n => n.tagName === 'A' && n.getAttribute('data-ev-failed') != null)[0] : null;
+  };
+  assert.equal(attempts, 1, '首屏必须尝试精确补查');
+  assert.equal(failedOf(), null, '瞬时失败不伪造失败数');
+  await run.get('ev-more').fire('click');
+  await run.settle();
+  assert.equal(attempts, 2, '下一轮加载必须重试同一条 trace 的精确补查');
+  const link = failedOf();
+  assert.ok(link);
+  assert.equal(link.getAttribute('data-ev-failed'), '1');
+});
+
+test("events failure marker: 刷新后旧一代失败任务响应被丢弃", async () => {
+  let releaseFirst = null;
+  let first = true;
+  const run = await b2Page('events', '?namespace=default', ({ sandbox }) => {
+    const inner = sandbox.fetch;
+    sandbox.fetch = (url, init) => {
+      if (String(url).includes('/tasks?') && first) {
+        first = false;
+        const response = inner(url, init);
+        return new Promise(resolve => { releaseFirst = () => resolve(response); });
+      }
+      return inner(url, init);
+    };
+  });
+  assert.ok(releaseFirst, '首屏失败任务请求已发出并挂起');
+  const sample = run.Mock.state.tasks.find(t => t.phase === 'failed');
+  run.Mock.state.tasks.push({ ...sample, name: 'tsk_mock_failed_after_refresh', traceUID: 'trace_mock_t1' });
+  await run.get('ev-refresh').fire('click');
+  await run.settle();
+  const failedOf = () => {
+    const row = b2Find(run.get('ev-list'), n => n.getAttribute && n.getAttribute('data-uid') === 'evt_mock_uid_evt_mock_1')[0];
+    return b2Find(row, n => n.tagName === 'A' && n.getAttribute('data-ev-failed') != null)[0];
+  };
+  assert.equal(failedOf().getAttribute('data-ev-failed'), '2', '刷新后的新一代响应生效');
+  releaseFirst();
+  await run.settle();
+  assert.equal(failedOf().getAttribute('data-ev-failed'), '2', '旧一代延迟响应必须丢弃');
+});
+
+test("events failure marker: 翻页沿用同 ns 的失败任务快照，不重复请求", async () => {
+  const run = await b2Page('events', '?namespace=default');
+  const taskCalls = () => run.calls.filter(c => /\/tasks\?/.test(c.url)).length;
+  assert.equal(taskCalls(), 1);
+  run.get('ev-limit').value = '2';
+  await run.get('ev-filters').fire('submit'); await run.settle();
+  assert.equal(taskCalls(), 2, '改筛选重新取事实');
+  await run.get('ev-more').fire('click'); await run.settle();
+  assert.equal(taskCalls(), 2, '加载更多同 ns 不重拉失败快照');
+});
+
 test("F2b2 events controller: 带筛选深链进场时首屏就画「N 个生效」药丸（#385）", async () => {
   const filtered = await b2Page('events', '?namespace=default&source=deploy-hook');
   const badge = filtered.get('ev-filters-active');
@@ -5112,23 +5326,24 @@ test("#1303 events filters: default exclusion is explicit, category/range/status
   assert.match(page, /events\.v4\.default_note/);
   assert.match(page, /events\.v4\.filter_hint/);
   const run = await b2Page('events', '?namespace=default');
-  assert.match(String(run.calls.at(-1).url), /[?&]category=source(&|$)/, '默认发给接口的类别是外部投递');
+  const eventUrl = r => String(r.calls.filter(c => String(c.url).includes('/console/events')).at(-1).url);
+  assert.match(eventUrl(run), /[?&]category=source(&|$)/, '默认发给接口的类别是外部投递');
   assert.equal(run.get('ev-status-notice').hidden, true);
   run.get('ev-category').value = 'route';
   await run.get('ev-category').fire('change'); await run.settle();
-  assert.match(String(run.calls.at(-1).url), /[?&]category=route(&|$)/);
+  assert.match(eventUrl(run), /[?&]category=route(&|$)/);
   run.get('ev-range').value = '24h';
   await run.get('ev-range').fire('change'); await run.settle();
-  assert.match(String(run.calls.at(-1).url), /[?&]range=24h(&|$)/);
+  assert.match(eventUrl(run), /[?&]range=24h(&|$)/);
   run.get('ev-status').value = 'failed';
   await run.get('ev-status').fire('change'); await run.settle();
-  assert.match(String(run.calls.at(-1).url), /[?&]status=failed(&|$)/);
+  assert.match(eventUrl(run), /[?&]status=failed(&|$)/);
   assert.equal(run.get('ev-status-notice').hidden, false);
   await run.get('ev-show-all').fire('click'); await run.settle();
-  assert.match(String(run.calls.at(-1).url), /[?&]category=all(&|$)/, '一键查看全部必须落到查询');
+  assert.match(eventUrl(run), /[?&]category=all(&|$)/, '一键查看全部必须落到查询');
   assert.equal(run.get('ev-status').value, 'failed', '查看全部只改类别，不清除其它筛选');
   const legacyRoute = await b2Page('events', '?namespace=default&source=route');
-  assert.match(String(legacyRoute.calls.at(-1).url), /[?&]category=route(&|$)/, '旧 source=route 深链仍直接看到剪枝行');
+  assert.match(eventUrl(legacyRoute), /[?&]category=route(&|$)/, '旧 source=route 深链仍直接看到剪枝行');
 });
 
 test("#1303 events rows: trace ID copy, failed chip links to failed tasks, source links to source detail", async () => {
@@ -5164,7 +5379,7 @@ test("#1303 events rows: trace ID copy, failed chip links to failed tasks, sourc
   const targetRun = await b2Page('orphans', '?' + href.split('?')[1]);
   const targetRows = b2Find(targetRun.get('orp-list'), n => String(n.className || '').includes('orp-id'));
   assert.deepEqual(targetRows.map(n => n.textContent), ['tsk_mock_4'], '落点页按 namespace + traceId 列出该链路的失败任务');
-  assert.ok(targetRun.calls.some(c => /\/v1\/namespaces\/default\/tasks\?status=failed&traceId=trace_mock_t1&limit=500$/.test(String(c.url))), '失败落点必须带 traceId 精确过滤');
+  assert.ok(targetRun.calls.some(c => /\/v1\/namespaces\/default\/tasks\?status=failed&limit=500&traceId=trace_mock_t1$/.test(String(c.url))), '失败落点必须带 traceId 精确过滤');
   assert.ok(rows.some(row => {
     const a = b2Find(row, n => n.tagName === 'A' && /Open trace|查看链路|events\.v4\.trace/.test(n.textContent))[0];
     return a && String(a.getAttribute('href')).includes('traceId=') && !String(a.getAttribute('href')).includes('traceUID=');
@@ -6620,7 +6835,7 @@ test("F2b2 index failed KPI: zero is not a link, real count keeps the events ent
   assert.equal(emptyCard.getAttribute('aria-disabled'), 'true', '#601：不可点要有可读的语义');
   assert.equal(b2Text(empty.get('kpi-failed-sub')).trim(), '没有失败任务', '#601：副行写结论，不是口径说明');
   const busy = await b2Page('index', '?namespace=default');
-  assert.equal(busy.get('kpi-failed-link').getAttribute('href'), 'orphans.html?view=failed', '#1280：失败 KPI 落到阻塞任务页的失败任务视图');
+  assert.equal(busy.get('kpi-failed-link').getAttribute('href'), 'orphans.html?view=failed&namespace=default', '#1280：失败 KPI 落到阻塞任务页的失败任务视图并保留单 ns 范围');
   assert.equal(busy.get('kpi-failed-link').getAttribute('aria-disabled'), null);
   assert.notEqual(b2Text(busy.get('kpi-failed-sub')).trim(), '没有失败任务');
 });
@@ -7403,14 +7618,16 @@ test('#1063 events: ?namespace=* 跨 ns 读；单 ns 行为不变', async () => 
 });
 
 test('#1063 index: 全部命名空间模式下「全部事件 →」带 ?namespace=*，失败 KPI 落 orphans', async () => {
-  const all = await b2Page('index', '?namespace=*');
+  const all = await b2Page('index', '?namespace=*', ({ Mock }) => { Mock.state.events = []; });
   assert.equal(all.get('events-open').getAttribute('href'), 'events.html?namespace=*', '全部模式跳事件页必须带上全部范围');
+  assert.equal(all.get('flow-open').getAttribute('href'), 'events.html?namespace=*', '全部模式链路卡入口也必须带上全部范围');
   assert.equal(all.get('kpi-failed-link').getAttribute('href'), 'orphans.html?view=failed&namespace=*', '#1280：全部模式的失败 KPI 必须带上失败视图与全部范围');
-  const single = await b2Page('index', '?namespace=default');
-  assert.equal(single.get('events-open').getAttribute('href'), null, '单 ns 模式不改写事件页链接（沿用静态 href）');
-  assert.equal(single.get('kpi-failed-link').getAttribute('href'), 'orphans.html?view=failed', '#1280：单 ns 模式的失败 KPI 落到失败任务视图（范围由 localStorage 跟随）');
+  const single = await b2Page('index', '?namespace=default', ({ Mock }) => { Mock.state.events = []; });
+  assert.equal(single.get('events-open').getAttribute('href'), 'events.html?namespace=default', '单 ns 模式跳事件页也必须带上单 ns 范围');
+  assert.equal(single.get('flow-open').getAttribute('href'), 'events.html?namespace=default', '单 ns 模式链路卡入口也必须带上单 ns 范围');
+  assert.equal(single.get('kpi-failed-link').getAttribute('href'), 'orphans.html?view=failed&namespace=default', '#1280：单 ns 模式的失败 KPI 落到失败任务视图并带显式范围');
   const source = readFileSync(path.join(ROOT, 'web-src/pages/index.html'), 'utf8');
-  assert.match(source, /id="events-open"[^>]*href="events\.html"/, '静态链接仍指向事件页（JS 只在全部模式加范围）');
+  assert.match(source, /id="events-open"[^>]*href="events\.html"/, '静态链接仍指向事件页（JS 按当前范围改写 href）');
   assert.match(source, /id="kpi-failed-link"\s*\n\s*href="orphans\.html\?view=failed"/, '静态 KPI 落点也是失败任务视图');
   assert.equal(/status=failed/.test(source), false, '首页不得再留一个自称不生效的 status 深链');
 });
@@ -7487,7 +7704,7 @@ test('#1063 通知铃：落点是阻塞任务页，不是全量事件流', async
     const bell = await settleBell(h);
     assert.equal(bell.dataset.failed, '2');
     bell.click();
-    assert.equal(String(h.run.sandbox.location.href), 'orphans.html?view=failed', '铃铛落点必须是失败任务视图');
+    assert.equal(String(h.run.sandbox.location.href), 'orphans.html?view=failed&namespace=default', '铃铛落点必须是失败任务视图并保留当前单 ns 范围');
   } finally { for (const id of h.timers) clearInterval(id); }
 });
 
@@ -7575,7 +7792,7 @@ test('#1220 通道不再长回来：页面没有 .page-sub，首页标题是常�
   }
 });
 
-test('#1085 orphans: ?namespace=* 原样进请求，布局画成全部命名空间；单 ns / 裸 URL 行为不变', async () => {
+test('#1085 orphans: ?namespace=* 原样进请求，布局画成全部命名空间；单 ns 常驻能力、裸 URL 默认全部', async () => {
   const layouts = [];
   const orphanPage = (search, options) => b2Page('orphans', search, run => {
     run.A.mountLayout = opts => layouts.push(opts);
@@ -7598,15 +7815,73 @@ test('#1085 orphans: ?namespace=* 原样进请求，布局画成全部命名空�
   const single = await orphanPage('?namespace=default', storedProd);
   const singleCall = single.calls.filter(c => String(c.url).includes('/v1/orphans')).at(-1);
   assert.match(singleCall.url, /namespace=default/);
-  assert.equal(layouts[1].scopeAll, false, '单 ns 模式的选择器 DOM 与今天逐字不变');
-  assert.equal(layouts[1].scopeAllActive, false);
+  assert.equal(layouts[1].scopeAll, true, '单 ns 模式也常驻「全部命名空间」能力');
+  assert.equal(layouts[1].scopeAllActive, false, '单 ns 模式当前态不是全部');
   const singleRows = b2Find(single.get('orp-list'), n => String(n.className || '').includes('orp-id'));
   assert.ok(singleRows.length, '单 ns 模式必须照旧列出孤儿任务');
   assert.ok(singleRows.every(n => n.tagName === 'A' && /namespace=default/.test(String(n.href || n.getAttribute('href')))), '单 ns 的行必须链到本 ns 的任务详情');
   const bare = await orphanPage('', storedProd);
   const bareCall = bare.calls.filter(c => String(c.url).includes('/v1/orphans')).at(-1);
-  assert.match(bareCall.url, /namespace=prod/, '裸 URL 仍按持久化范围取数（既有行为不变）');
-  assert.equal(layouts[2].scopeAll, false);
+  assert.match(bareCall.url, /namespace=\*/, '裸 URL 默认全部命名空间（与总览同一默认）');
+  assert.equal(layouts[2].scopeAll, true);
+  assert.equal(layouts[2].scopeAllActive, true);
+});
+
+test('#1292 events: 裸 URL 默认全部命名空间，单 ns 仍常驻全部能力', async () => {
+  const layouts = [];
+  const eventPage = (search, options) => b2Page('events', search, run => {
+    run.A.mountLayout = opts => layouts.push(opts);
+  }, options);
+  const storedProd = { storage: { 'anotify.scope': JSON.stringify({ namespace: 'prod' }) } };
+  const bare = await eventPage('', storedProd);
+  const bareCall = bare.calls.filter(c => String(c.url).includes('/console/events')).at(-1);
+  assert.match(bareCall.url, /namespace=\*/, '裸 events URL 默认跨 ns 读（与总览同一默认）');
+  assert.equal(layouts[0].scopeAll, true);
+  assert.equal(layouts[0].scopeAllActive, true);
+  const single = await eventPage('?namespace=default', storedProd);
+  const singleCall = single.calls.filter(c => String(c.url).includes('/console/events')).at(-1);
+  assert.match(singleCall.url, /namespace=default/);
+  assert.equal(layouts[1].scopeAll, true, '单 ns 模式仍声明全部命名空间能力');
+  assert.equal(layouts[1].scopeAllActive, false, '单 ns 模式当前态不是全部');
+  const all = await eventPage('?namespace=*', storedProd);
+  assert.equal(layouts[2].scopeAll, true);
+  assert.equal(layouts[2].scopeAllActive, true);
+});
+
+test('#1292 选择器：能力与当前态拆开，单 ns 常驻「全部命名空间」且可切回；总览保持裸 URL 表示全部', async () => {
+  const h = await layoutHarness({ search: '?namespace=default', storage: { 'anotify.scope': JSON.stringify({ namespace: 'default' }) } });
+  try {
+    h.run.sandbox.location.href = 'https://anotify.test/events.html?namespace=default';
+    h.run.sandbox.location.search = '?namespace=default';
+    h.run.A.mountLayout({ active: 'events', scopeAll: true, scopeAllActive: false });
+    let all = null;
+    for (let i = 0; i < 40 && !all; i++) {
+      await new Promise(setImmediate);
+      all = b2Find(h.doc.getElementById('scope-switcher'), n => n.getAttribute && n.getAttribute('data-ns-id') === '*')[0] || null;
+    }
+    assert.ok(all, '单 ns 模式菜单必须常驻 [data-ns-id="*"]');
+    assert.equal(all.getAttribute('aria-checked'), 'false');
+    assert.equal(String(h.ids.get('scope-crumb').textContent), '#default');
+    all.click();
+    assert.equal(h.assigned.length, 1, '切到全部必须整页导航');
+    assert.match(h.assigned[0], /namespace=\*/);
+    assert.equal(JSON.parse(h.run.store.get('anotify.scope')).namespace, 'default', '切全部不写 localStorage');
+  } finally { for (const id of h.timers) clearInterval(id); }
+  const hi = await layoutHarness({ search: '?namespace=prod', storage: { 'anotify.scope': JSON.stringify({ namespace: 'prod' }) } });
+  try {
+    hi.run.sandbox.location.href = 'https://anotify.test/index.html?namespace=prod';
+    hi.run.sandbox.location.search = '?namespace=prod';
+    hi.run.A.mountLayout({ active: 'overview', scopeAll: true, scopeAllActive: false, scopeAllDropsParam: true });
+    let all = null;
+    for (let i = 0; i < 40 && !all; i++) {
+      await new Promise(setImmediate);
+      all = b2Find(hi.doc.getElementById('scope-switcher'), n => n.getAttribute && n.getAttribute('data-ns-id') === '*')[0] || null;
+    }
+    assert.ok(all, '总览单 ns 菜单也常驻全部项');
+    all.click();
+    assert.equal(hi.assigned.length, 1);
+    assert.equal(hi.assigned[0], 'https://anotify.test/index.html', '总览切全部仍落到不带 namespace 的裸 URL');
+  } finally { for (const id of hi.timers) clearInterval(id); }
 });
 
 test('#1280 orphans 失败视图：?view=failed 列真实失败任务，不再请求 /v1/orphans', async () => {
@@ -11569,6 +11844,55 @@ test('R1 A2d capability detail observed: taskId/24h 计数/emits(ok)/pruned/50 �
     {},
     'mock 与真后端同形：没有最近任务就是 {}（不是 {tasks:{total:0}}，也不是 null）',
   );
+});
+
+test('#1302 capability detail: observed taskId links to task page and recent tasks filter by capability', async () => {
+  const run = await b2Page('capability', '?namespace=default&name=run-tests');
+  const observed = b2Find(run.get('cap-body'), n => n.getAttribute && n.getAttribute('data-sec') === 'observed')[0];
+  assert.ok(observed, 'observed section must render');
+  const observedLink = b2Find(observed, n => n.tagName === 'A' && n.getAttribute('href') === 'task.html?namespace=default&id=tsk_mock_5')[0];
+  assert.ok(observedLink, 'observed taskId must link to task detail with namespace');
+  const taskCall = run.calls.find(c => /\/v1\/namespaces\/default\/tasks\?/.test(String(c.url)));
+  assert.ok(taskCall, 'recent tasks must load from /tasks');
+  const parsed = new URL(taskCall.url, 'http://fixture');
+  assert.equal(parsed.searchParams.get('capability'), 'run-tests');
+  assert.equal(parsed.searchParams.get('limit'), '10');
+  const recent = b2Find(observed, n => n.getAttribute && n.getAttribute('data-sec') === 'recent-tasks')[0];
+  assert.ok(recent, 'recent tasks entry must render');
+  assert.match(b2Text(recent), /最近任务（最多 10 条）/);
+  assert.deepEqual(
+    b2Find(recent, n => n.tagName === 'A').map(a => a.getAttribute('href')).sort(),
+    ['task.html?namespace=default&id=tsk_mock_4', 'task.html?namespace=default&id=tsk_mock_5'],
+  );
+  const failedRow = b2Find(recent, n => n.getAttribute && n.getAttribute('data-task') === 'tsk_mock_4')[0];
+  assert.ok(failedRow, 'failed task row must appear in recent tasks');
+  assert.equal(failedRow.getAttribute('data-phase'), 'failed');
+});
+
+test('#1302 capability detail: recent tasks failure clears on retry', async () => {
+  let attempts = 0;
+  const run = await b2Page('capability', '?namespace=default&name=fixer', (r) => {
+    const orig = r.A.api;
+    r.A.api = async (url, opts) => {
+      if (String(url).includes('/tasks?')) {
+        attempts += 1;
+        if (attempts === 1) throw new Error('tasks offline');
+      }
+      return orig(url, opts);
+    };
+  });
+  const observed = b2Find(run.get('cap-body'), n => n.getAttribute && n.getAttribute('data-sec') === 'observed')[0];
+  const recent = b2Find(observed, n => n.getAttribute && n.getAttribute('data-sec') === 'recent-tasks')[0];
+  assert.match(b2Text(recent), /最近任务加载失败/);
+  assert.equal(b2Find(recent, n => n.tagName === 'A').length, 0, 'failed load must not render stale rows');
+  const retry = b2Find(recent, n => n.tagName === 'BUTTON')[0];
+  assert.ok(retry, 'failure state must offer retry');
+  await retry.fire('click');
+  await run.settle();
+  assert.equal(attempts, 2);
+  assert.match(b2Text(recent), /最近任务（最多 10 条）/);
+  assert.ok(b2Find(recent, n => n.tagName === 'A').some(a => a.getAttribute('href') === 'task.html?namespace=default&id=tsk_mock_1'));
+  assert.equal(b2Text(recent).includes('最近任务加载失败'), false);
 });
 
 test('#1294 capability detail: 在线节点更新汇总、逐节点状态与按 nodes 的更新落后节点动作', async () => {
