@@ -106,6 +106,7 @@ common:
     overview: 总览
     orphans: 阻塞任务
     events: 事件流
+    tasks: 任务
     capabilities: 能力
     playbooks: "预案"
     nodes: 节点
@@ -530,6 +531,32 @@ task:
       abandoned: "已放弃"
       requeued: "已重排"
   unset: "未设置"
+
+tasks:
+  title: 任务
+  status_label: 状态
+  status_all: 全部状态
+  capability_label: 能力
+  capability_ph: 按能力名筛选
+  node_label: 节点
+  node_ph: 节点名或 ID
+  trace_label: 链路 ID
+  trace_ph: 链路 ID
+  limit_label: 每页数量
+  clear: 清除筛选
+  refresh: 刷新
+  loading: 正在读取任务…
+  copy_id: 复制任务 ID
+  count: "任务 {n} 条"
+  truncated: "仅显示前 {n} 条任务，请用筛选缩小范围"
+  truncated_all: "部分命名空间仅显示前 {n} 条任务，请用筛选缩小范围"
+  empty_title: 还没有任务
+  empty_hint: 任务派发后会出现在这里。
+  pager_prev: 上一页
+  pager_next: 下一页
+  page_of: "第 {page} / {pages} 页"
+  attempt_label: 尝试
+  created_label: 创建
 
 login:
   title: 登录

@@ -105,6 +105,7 @@ common:
     overview: Overview
     orphans: Blocked tasks
     events: Event Stream
+    tasks: Tasks
     capabilities: Capabilities
     playbooks: "Playbooks"
     nodes: Nodes
@@ -529,6 +530,32 @@ task:
       abandoned: "Abandoned"
       requeued: "Requeued"
   unset: "Not set"
+
+tasks:
+  title: Tasks
+  status_label: Status
+  status_all: All statuses
+  capability_label: Capability
+  capability_ph: Filter by capability name
+  node_label: Node
+  node_ph: Node name or ID
+  trace_label: Trace ID
+  trace_ph: Trace ID
+  limit_label: Per page
+  clear: Clear filters
+  refresh: Refresh
+  loading: Loading tasks…
+  copy_id: Copy task ID
+  count: "{n} tasks"
+  truncated: "Showing the first {n} tasks; narrow the filters to see more"
+  truncated_all: "Some namespaces show only the first {n} tasks; narrow the filters to see more"
+  empty_title: No tasks yet
+  empty_hint: Dispatched tasks will appear here.
+  pager_prev: Previous
+  pager_next: Next
+  page_of: "Page {page} of {pages}"
+  attempt_label: Attempt
+  created_label: Created
 
 login:
   title: Sign in

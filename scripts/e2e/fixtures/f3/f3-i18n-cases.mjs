@@ -12,7 +12,7 @@ const anchors = {admin:'#kpi-messages',capabilities:'[data-cap]',capability:'#ca
 '404':'.nf-page',orphans:'#orp-list','source-detail':'#src-detail[data-source]',
   // 源只读详情页：渲染成功后才带 data-source（空态/404 不带），所以它是吊吊的事实锤。
   'source-detail':'#src-detail[data-source]',
-  sources:'#src-list [data-name]',trace:'#trace-tasks [data-task]'};
+  sources:'#src-list [data-name]',tasks:'#tasks-list [data-task]',trace:'#trace-tasks [data-task]'};
 const pkgFiles = {
   'playbook.yaml': 'apiVersion: anotify/v1\nkind: Playbook\nmetadata:\n  name: f3-locale-package\n  version: 1\nspec:\n  values: { type: object }\n  capabilities:\n    - cap.yaml\n  sources: []\n',
   'cap.yaml': 'metadata:\n  name: f3-locale-cap\nspec:\n  next: [notify, f3-locale-missing]\n  run:\n    entrypoint: run.sh\n    files:\n      run.sh: |\n        #!/bin/sh\n        echo locale\n',

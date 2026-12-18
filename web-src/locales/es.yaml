@@ -105,6 +105,7 @@ common:
     overview: Resumen
     orphans: Tareas bloqueadas
     events: Flujo de eventos
+    tasks: Tareas
     capabilities: Capacidades
     playbooks: "Playbooks"
     nodes: Nodos
@@ -529,6 +530,32 @@ task:
       abandoned: "Abandonada"
       requeued: "Replanificada"
   unset: "Sin definir"
+
+tasks:
+  title: Tareas
+  status_label: Estado
+  status_all: Todos los estados
+  capability_label: Capacidad
+  capability_ph: Filtrar por nombre de capacidad
+  node_label: Nodo
+  node_ph: Nombre o ID del nodo
+  trace_label: ID de traza
+  trace_ph: ID de traza
+  limit_label: Por página
+  clear: Limpiar filtros
+  refresh: Actualizar
+  loading: Cargando tareas…
+  copy_id: Copiar ID de tarea
+  count: "{n} tareas"
+  truncated: "Se muestran las primeras {n} tareas; acota los filtros para ver más"
+  truncated_all: "Algunos espacios de nombres muestran solo las primeras {n} tareas; acota los filtros para ver más"
+  empty_title: Aún no hay tareas
+  empty_hint: Las tareas despachadas aparecerán aquí.
+  pager_prev: Anterior
+  pager_next: Siguiente
+  page_of: "Página {page} de {pages}"
+  attempt_label: Intento
+  created_label: Creada
 
 login:
   title: Iniciar sesión
