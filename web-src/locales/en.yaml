@@ -413,6 +413,8 @@ task:
     current: Current
   v4:
     diagnostics: "Execution diagnostics"
+    conclusion_failed: "Task failed"
+    conclusion_failed_reason: "Task failed: {reason}"
     pending_title: "Pending · not dispatched yet"
     pending_checking: "Checking the reason…"
     pending_reason_label: "Reason: "
@@ -422,6 +424,7 @@ task:
     pending_waiting_title: "Pending · waiting"
     pending_next_nodes: "See online nodes"
     pending_next_logs: "See the previous attempt's logs"
+    pending_next_config: "Open the namespace to apply config"
     pending_waiting_hint: "It is dispatched automatically once the condition clears; no manual retry is needed."
     waiting_reason_label: "Waiting reason"
     next_attempt_label: "Next attempt"
@@ -871,6 +874,7 @@ docs:
     params: Parameters
   back_top: Back to top
   toc:
+    object_model: Object model and event journey
     agent: Connect Agent
     api: API overview
     auth: Authentication
@@ -886,6 +890,18 @@ docs:
     sources: 'Sources produce events; target capabilities receive params. The downstream graph on a source page mirrors references — it is not proof of execution success: check the event stream for ingestion and the task detail for execution. A deliveryId is de-duplicated for 30 days by default; the same id only means "already received".'
     playbooks: "playbook.yaml is the only root manifest, and every capability/source file it references must be inside the playbook. The playbooks page only stores that playbook: installing is a separate POST …/install and deploying is a capability POST …/deploy."
     nodes: 'Node configuration is edited per node. The batch API is atomic per node and permits partial success. Retention is in seconds and 0 means forever; defaults are 604800 s for logs/artifacts and 2592000 s for events and terminal tasks, active tasks and reference protection still apply, and a user workDir is never deleted. Config revision and the revision in effect on the node show the server''s current values; when unreadable they show unknown rather than an assumed default.'
+  object_model:
+    title: Object model and the journey of an event
+    lede: 'Start with the objects, then follow the flow: one relationship map links the objects in a namespace, and five definitions show what references what and how an event travels.'
+    glossary: Glossary
+    diagram_title: 'Object relationships and event path'
+    defs:
+      namespace: '<b class="doc-em">Namespace</b>: the isolation boundary; capabilities, sources, playbooks, tasks and events all belong to it.'
+      node: '<b class="doc-em">Node</b>: the machine that runs tasks (anode); it connects to the hub, declares the capabilities it can run, and receives deployed capabilities for execution.'
+      capability: '<b class="doc-em">Capability</b>: the definition of an executable script; tasks run only after it is deployed to a node.'
+      source: '<b class="doc-em">Source</b>: the event entrance; it dispatches events to downstream capabilities by event type.'
+      playbook: '<b class="doc-em">Playbook → Install → Deploy</b>: a playbook is an installable manifest; install writes its capabilities and sources into a namespace, and deploy puts capabilities on nodes.'
+    vars: '<b class="doc-em">Vars (three layers)</b>: resolved per key as <b class="doc-em">local value &gt; node default &gt; namespace default</b>, where local overrides node and node overrides namespace; the local value comes from anode.yaml on the node.'
   playbooks:
     title: Writing a playbook (playbook.yaml)
     intro: 'A playbook is one directory: its single entry playbook.yaml lists the capability and source files inside the package, and install-time values fill the parameters. Below is the smallest saveable example; every referenced file must live in the same playbook.'
@@ -1598,6 +1614,13 @@ caps:
     truncated: 'Only the latest {n} are listed; earlier ones are not shown'
     unavailable: 'This capability has no run history yet (it appears after the first run)'
     window: 'Counts cover the last 24 hours'
+  referenced:
+    title: 'Referenced by'
+    loading: 'Loading referrers…'
+    error: 'Could not load referrers'
+    empty: 'No source or upstream capability references it yet'
+    sources: 'From sources'
+    capabilities: 'From upstream capabilities'
   resolved:
     empty: 'Terminal capability: it ends when done and hands off to nothing'
     missing: 'Does not resolve'
@@ -3095,6 +3118,12 @@ source_detail:
   recent_loading: 'Loading recent receipts…'
   recent_empty: 'This source has no receipt events yet.'
   recent_error: 'Recent receipts failed to load'
+  referenced_title: 'Referenced by'
+  referenced_hint: 'Other sources or upstream capabilities that reference the target capabilities of this source (excluding this source itself)'
+  referenced_loading: 'Loading referrers…'
+  referenced_error: 'Could not load referrers'
+  referenced_empty: 'This source has no target capabilities to reverse-lookup'
+  referenced_none: 'No other referrers'
   view_trace: 'View trace'
   no_name_hint: 'Open a source from the source list, or put ?namespace=<ns>&name=<name> in the address.'
   audit_title: 'Recent activity'

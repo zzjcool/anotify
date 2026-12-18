@@ -6623,6 +6623,100 @@ test('#1282 task/trace: protocol labels and codes render in human language with 
   assert.equal(b2Text(rowNext).includes('T'), false);
 });
 
+test('#1304 task failure conclusion promotes primary logs action and reuses waiting reason guidance', async () => {
+  const dict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const zhPage = (search, setup) => b2Page('task', search, ({ sandbox, Mock }) => {
+    sandbox.AnotifyI18n = { ...dict };
+    if (setup) setup({ Mock, sandbox });
+  });
+  const failed = await zhPage('?namespace=default&id=tsk_mock_4');
+  const conclusion = failed.get('task-conclusion');
+  assert.ok(conclusion, 'failed task renders a conclusion block');
+  assert.ok(String(conclusion.className).includes('is-error'), 'failure conclusion uses the error tone');
+  const conclusionText = b2Text(conclusion);
+  assert.ok(conclusionText.includes(dict['task.v4.conclusion_failed_reason'].replace('{reason}', dict['code.task_reason.max_attempts_exceeded'])));
+  assert.equal(conclusionText.includes('max_attempts_exceeded'), false, 'conclusion humanizes the failure reason');
+  const viewLogs = failed.get('task-view-logs');
+  assert.ok(viewLogs, 'conclusion exposes the logs action');
+  assert.ok(String(viewLogs.className).includes('btn-primary'), 'logs action is the primary button');
+  assert.equal(b2Text(viewLogs), dict['task.v4.attempt_logs']);
+  const logs = failed.get('task-logs');
+  const scrolls = [];
+  logs.scrollIntoView = opts => { scrolls.push(opts); };
+  await viewLogs.fire('click');
+  await failed.settle();
+  const logCall = failed.calls.filter(c => /\/logs\?/.test(String(c.url))).at(-1);
+  assert.match(String(logCall.url), /[?&]attempt=3(&|$)/, 'primary logs action opens the failed attempt');
+  assert.match(b2Text(failed.get('logs-output')), /attempt 3: max_attempts_exceeded/);
+  assert.equal(failed.get('logs-previous').value, 'attempt:3');
+  assert.equal(scrolls.length, 1, 'primary logs action scrolls the logs card into view');
+  assert.equal(scrolls[0].block, 'start');
+  assert.ok(logs.classList.contains('task-logs-flash'), 'primary logs action highlights the logs card');
+
+  const unknown = await zhPage('?namespace=default&id=tsk_mock_4', ({ Mock }) => {
+    Mock.state.tasks.find(t => t.name === 'tsk_mock_4').result.error.reason = 'not_a_known_code';
+  });
+  const unknownText = b2Text(unknown.get('task-conclusion'));
+  assert.ok(unknownText.includes(dict['task.v4.conclusion_failed']));
+  assert.equal(unknownText.includes('not_a_known_code'), false, 'unknown failure codes are not leaked raw');
+
+  const never = await zhPage('?namespace=default&id=tsk_mock_4', ({ Mock }) => {
+    const task = Mock.state.tasks.find(t => t.name === 'tsk_mock_4');
+    task.attempt = 0;
+    task.startedAt = null;
+    task.finishedAt = '2026-11-24T22:50:00Z';
+    task.result.error = { reason: 'timeout', message: 'timeout' };
+  });
+  assert.ok(never.get('task-view-logs'), 'a failed task that never ran still exposes the logs action');
+  const before = never.calls.filter(c => /\/logs\?/.test(String(c.url))).length;
+  await never.get('task-view-logs').fire('click');
+  await never.settle();
+  assert.equal(never.calls.filter(c => /\/logs\?/.test(String(c.url))).length, before, 'never-run failed task does not request logs');
+  assert.match(b2Text(never.get('logs-output')), /任务已结束，且从未执行/);
+
+  const cases = [
+    ['retry_backoff', '#task-logs', 'task.v4.pending_next_logs'],
+    ['waiting_for_slot', 'nodes.html', 'task.v4.pending_next_nodes'],
+    ['no_eligible_node', 'nodes.html', 'task.v4.pending_next_nodes'],
+    ['waiting_for_config', 'namespace.html?name=default', 'task.v4.pending_next_config'],
+    ['not_deployed', 'capability.html?namespace=default&name=notify', 'task.v4.pending_next'],
+    ['waiting_for_predecessor', 'trace.html?namespace=default&traceUID=trace_mock_t1', 'events.v4.trace'],
+  ];
+  for (const [reason, href, labelKey] of cases) {
+    const page = await zhPage('?namespace=default&id=tsk_mock_7', ({ Mock }) => {
+      Mock.state.tasks.find(t => t.name === 'tsk_mock_7').waitingReason = reason;
+    });
+    const diag = page.get('task-pending-diagnosis');
+    assert.ok(diag, reason + ' must render pending diagnosis');
+    assert.ok(b2Text(diag).includes(dict['task.v4.waiting_reason.' + reason]), reason + ' must render the human waiting reason');
+    assert.ok(b2Text(diag).includes(reason), reason + ' keeps its raw code beside the human label');
+    const fact = b2Find(page.get('task-facts'), n => n.getAttribute && n.getAttribute('data-field') === 'waitingReason')[0];
+    assert.ok(fact && b2Text(fact).includes(dict['task.v4.waiting_reason.' + reason]), reason + ' reuses the same human label in facts');
+    const link = b2Find(diag, n => n.tagName === 'A')[0];
+    assert.equal(link.getAttribute('href'), href, reason + ' points at its next step');
+    assert.equal(b2Text(link), dict[labelKey]);
+  }
+  const noTrace = await zhPage('?namespace=default&id=tsk_mock_7', ({ Mock }) => {
+    const task = Mock.state.tasks.find(t => t.name === 'tsk_mock_7');
+    task.waitingReason = 'waiting_for_predecessor';
+    task.traceUID = null;
+  });
+  assert.equal(
+    b2Find(noTrace.get('task-pending-diagnosis'), n => n.tagName === 'A')[0].getAttribute('href'),
+    'capability.html?namespace=default&name=notify',
+    'predecessor without a trace falls back to the capability',
+  );
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+    for (const key of ['task.v4.conclusion_failed', 'task.v4.conclusion_failed_reason', 'task.v4.pending_next_config']) {
+      assert.ok(entries.get(key)?.value, `${lang} missing ${key}`);
+    }
+  }
+});
+
 test('#1283 task logs/emissions: human labels, distinct reload, aligned tail default, 20 per emissions page', async () => {
   const zh = () => Object.fromEntries(
     [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
@@ -21050,4 +21144,159 @@ test('#1300 docs 资源端点清单标明 /config 仅是读投影、写面走 YA
     assert.ok((entries.get('docs.v4.config_read_only_tag')?.value || '').trim(), `${lang} 缺 docs.v4.config_read_only_tag`);
     assert.ok((entries.get('docs.v4.yaml_write_tag')?.value || '').trim(), `${lang} 缺 docs.v4.yaml_write_tag`);
   }
+});
+
+test('#1305 capability detail referenced-by: lists source targets and upstream capability next links', async () => {
+  const run = await b2Page('capability', '?namespace=default&name=analyze-pr');
+  const sec = b2Find(run.get('cap-body'), n => n.getAttribute && n.getAttribute('data-sec') === 'referenced-by')[0];
+  assert.ok(sec, 'referenced-by section renders');
+  assert.match(b2Text(sec), /被谁引用/);
+  assert.deepEqual(
+    b2Find(sec, n => n.tagName === 'A').map(a => a.getAttribute('href')).sort(),
+    ['capability.html?namespace=default&name=fixer', 'source-detail.html?namespace=default&name=manual-smoke'],
+  );
+  assert.equal(b2Find(sec, n => n.getAttribute && n.getAttribute('data-ref-kind') === 'source').length, 1);
+  assert.equal(b2Find(sec, n => n.getAttribute && n.getAttribute('data-ref-kind') === 'capability').length, 1);
+  const urls = run.calls.map(c => String(c.url));
+  assert.ok(urls.includes('/v1/namespaces/default/edges'), 'must fetch the edge projection');
+  assert.ok(urls.includes('/v1/namespaces/default/sources?limit=500'), 'must fetch sources independently');
+});
+
+test('#1305 capability detail referenced-by: pinned name@version references resolve to the base capability and dedupe', async () => {
+  const run = await b2Page('capability', '?namespace=default&name=lint-fix');
+  const sec = b2Find(run.get('cap-body'), n => n.getAttribute && n.getAttribute('data-sec') === 'referenced-by')[0];
+  const refs = b2Find(sec, n => n.getAttribute && n.getAttribute('data-ref-kind') === 'capability');
+  assert.deepEqual(refs.map(n => n.getAttribute('data-ref')), ['analyze-pr', 'fixer']);
+  assert.deepEqual(
+    refs.flatMap(n => b2Find(n, a => a.tagName === 'A').map(a => a.getAttribute('href'))),
+    ['capability.html?namespace=default&name=analyze-pr', 'capability.html?namespace=default&name=fixer'],
+  );
+});
+
+test('#1305 capability detail referenced-by: empty state and optional source enrichment failure', async () => {
+  const empty = await b2Page('capability', '?namespace=default&name=archive');
+  const emptySec = b2Find(empty.get('cap-body'), n => n.getAttribute && n.getAttribute('data-sec') === 'referenced-by')[0];
+  assert.match(b2Text(emptySec), /还没有源或上游能力引用它/);
+  assert.equal(b2Find(emptySec, n => n.tagName === 'A').length, 0);
+  const degraded = await b2Page('capability', '?namespace=default&name=analyze-pr', ({ sandbox }) => {
+    const inner = sandbox.fetch;
+    sandbox.fetch = (url, init) => {
+      if (String(url).includes('/sources?')) {
+        return Promise.resolve(jsonResponse({ reason: 'internal', message: 'boom' }, 500));
+      }
+      return inner(url, init);
+    };
+  });
+  const degradedSec = b2Find(degraded.get('cap-body'), n => n.getAttribute && n.getAttribute('data-sec') === 'referenced-by')[0];
+  assert.deepEqual(
+    b2Find(degradedSec, n => n.tagName === 'A').map(a => a.getAttribute('href')).sort(),
+    ['capability.html?namespace=default&name=fixer', 'source-detail.html?namespace=default&name=manual-smoke'],
+  );
+});
+
+test('#1305 capability detail referenced-by: failure clears loading, keeps the page and retries', async () => {
+  let fail = true;
+  const run = await b2Page('capability', '?namespace=default&name=analyze-pr', ({ sandbox }) => {
+    const inner = sandbox.fetch;
+    sandbox.fetch = (url, init) => {
+      if (String(url) === '/v1/namespaces/default/edges' && fail) {
+        fail = false;
+        return Promise.resolve(jsonResponse({ reason: 'internal', message: 'boom' }, 500));
+      }
+      return inner(url, init);
+    };
+  });
+  const body = run.get('cap-body');
+  const sec = b2Find(body, n => n.getAttribute && n.getAttribute('data-sec') === 'referenced-by')[0];
+  assert.match(b2Text(sec), /引用方加载失败/);
+  assert.equal(b2Text(sec).includes('正在加载引用方'), false);
+  assert.ok(b2Find(body, n => n.getAttribute && n.getAttribute('data-sec') === 'resolved').length, 'main capability sections still render when referrers fail');
+  const retry = b2Find(sec, n => n.tagName === 'BUTTON')[0];
+  assert.ok(retry, 'failure state offers retry');
+  await retry.fire('click');
+  await run.settle();
+  assert.equal(b2Text(sec).includes('引用方加载失败'), false);
+  assert.deepEqual(
+    b2Find(sec, n => n.tagName === 'A').map(a => a.getAttribute('href')).sort(),
+    ['capability.html?namespace=default&name=fixer', 'source-detail.html?namespace=default&name=manual-smoke'],
+  );
+});
+
+test('#1305 source-detail referenced-by: lists other referrers of its target capabilities and excludes itself', async () => {
+  const run = await b2Page('source-detail', '?namespace=default&name=nightly');
+  const sec = b2Find(run.get('src-detail-body'), n => n.getAttribute && n.getAttribute('data-sec') === 'referenced-by')[0];
+  assert.ok(sec, 'referenced-by section renders on source detail');
+  assert.match(b2Text(sec), /被谁引用/);
+  const rows = b2Find(sec, n => n.getAttribute && n.getAttribute('data-ref-target'));
+  assert.deepEqual(rows.map(n => n.getAttribute('data-ref-target')), ['run-tests']);
+  assert.deepEqual(
+    b2Find(rows[0], n => n.tagName === 'A').map(a => a.getAttribute('href')).sort(),
+    [
+      'capability.html?namespace=default&name=analyze-pr',
+      'capability.html?namespace=default&name=lint-fix',
+      'capability.html?namespace=default&name=run-tests',
+    ],
+  );
+  assert.equal(b2Text(rows[0]).includes('nightly'), false, 'the source itself is not a referrer');
+  const urls = run.calls.map(c => String(c.url));
+  assert.ok(urls.includes('/v1/namespaces/default/edges'));
+  assert.ok(urls.includes('/v1/namespaces/default/sources?limit=500'));
+});
+
+test('#1305 source-detail referenced-by: other source referrers link to source detail', async () => {
+  const run = await b2Page('source-detail', '?namespace=default&name=manual-smoke', ({ sandbox }) => {
+    const inner = sandbox.fetch;
+    sandbox.fetch = async (url, init) => {
+      if (String(url) === '/v1/namespaces/default/edges') {
+        return jsonResponse({ items: [
+          { from: 'fixer', to: 'analyze-pr', kind: 'capability' },
+          { from: 'manual-smoke', to: 'analyze-pr', kind: 'source' },
+          { from: 'other-source', to: 'analyze-pr@2', kind: 'source' },
+        ] });
+      }
+      return inner(url, init);
+    };
+  });
+  const sec = b2Find(run.get('src-detail-body'), n => n.getAttribute && n.getAttribute('data-sec') === 'referenced-by')[0];
+  assert.deepEqual(
+    b2Find(sec, n => n.tagName === 'A').map(a => a.getAttribute('href')).sort(),
+    [
+      'capability.html?namespace=default&name=analyze-pr',
+      'capability.html?namespace=default&name=fixer',
+      'source-detail.html?namespace=default&name=other-source',
+    ],
+  );
+  assert.equal(b2Find(sec, n => n.tagName === 'A').some(a => String(a.getAttribute('href')).includes('manual-smoke')), false);
+});
+
+test('#1305 source-detail referenced-by: empty states for self-only target and no targets, plus retry after failure', async () => {
+  const hook = await b2Page('source-detail', '?namespace=default&name=deploy-hook');
+  const hookSec = b2Find(hook.get('src-detail-body'), n => n.getAttribute && n.getAttribute('data-sec') === 'referenced-by')[0];
+  assert.match(b2Text(hookSec), /没有其他引用方/);
+  assert.equal(b2Find(hookSec, n => n.tagName === 'A').length, 1, 'only the target capability link remains');
+  const noop = await b2Page('source-detail', '?namespace=prod&name=prod-noop');
+  const noopSec = b2Find(noop.get('src-detail-body'), n => n.getAttribute && n.getAttribute('data-sec') === 'referenced-by')[0];
+  assert.match(b2Text(noopSec), /这个源没有目标能力/);
+  assert.equal(b2Find(noopSec, n => n.tagName === 'A').length, 0);
+  let fail = true;
+  const retryRun = await b2Page('source-detail', '?namespace=default&name=nightly', ({ sandbox }) => {
+    const inner = sandbox.fetch;
+    sandbox.fetch = (url, init) => {
+      if (String(url) === '/v1/namespaces/default/edges' && fail) {
+        fail = false;
+        return Promise.resolve(jsonResponse({ reason: 'internal', message: 'boom' }, 500));
+      }
+      return inner(url, init);
+    };
+  });
+  const retrySec = b2Find(retryRun.get('src-detail-body'), n => n.getAttribute && n.getAttribute('data-sec') === 'referenced-by')[0];
+  assert.match(b2Text(retrySec), /引用方加载失败/);
+  assert.equal(b2Text(retrySec).includes('正在加载引用方'), false);
+  assert.ok(b2Find(retryRun.get('src-detail-body'), n => n.getAttribute && n.getAttribute('data-sec') === 'basic').length, 'basic section still renders');
+  const retry = b2Find(retrySec, n => n.tagName === 'BUTTON')[0];
+  assert.ok(retry, 'failure state offers retry');
+  await retry.fire('click');
+  await retryRun.settle();
+  assert.equal(b2Text(retrySec).includes('引用方加载失败'), false);
+  assert.match(b2Text(retrySec), /analyze-pr/);
 });

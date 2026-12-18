@@ -413,6 +413,8 @@ task:
     current: Actual
   v4:
     diagnostics: "Diagnóstico de ejecución"
+    conclusion_failed: "La tarea falló"
+    conclusion_failed_reason: "La tarea falló: {reason}"
     pending_title: "En espera · aún sin despachar"
     pending_checking: "Comprobando el motivo…"
     pending_reason_label: "Motivo: "
@@ -422,6 +424,7 @@ task:
     pending_waiting_title: "Pendiente · en espera"
     pending_next_nodes: "Ver nodos en línea"
     pending_next_logs: "Ver los registros del intento anterior"
+    pending_next_config: "Abrir el espacio de nombres para aplicar la configuración"
     pending_waiting_hint: "Se despachará automáticamente cuando se cumpla la condición; no hace falta reintentar a mano."
     waiting_reason_label: "Motivo de espera"
     next_attempt_label: "Próximo intento"
@@ -871,6 +874,7 @@ docs:
     params: Parámetros
   back_top: Volver arriba
   toc:
+    object_model: Modelo de objetos y recorrido del evento
     agent: Conectar Agent
     api: Resumen de API
     auth: Autenticación
@@ -886,6 +890,18 @@ docs:
     sources: 'Las fuentes producen eventos y las capacidades destino reciben parámetros. El grafo de destinos de una fuente refleja referencias: no demuestra una ejecución correcta. Para saber si se recibió, mira la lista de eventos; para saber si se ejecutó, el detalle de la tarea. El deliveryId se deduplica 30 días por defecto y el mismo id solo significa «ya recibido».'
     playbooks: "playbook.yaml es el único manifiesto raíz y todos los archivos de capacidades y fuentes a los que hace referencia deben estar dentro del playbook. La página de playbooks solo guarda el playbook: instalar es un POST …/install aparte y desplegar es un POST …/deploy de la capacidad."
     nodes: 'La configuración de cada nodo se edita por separado. El API por lotes es atómico por nodo y permite éxito parcial. La retención va en segundos y 0 significa para siempre; los valores iniciales son 604800 s para registros/artefactos y 2592000 s para eventos y tareas terminales, las tareas activas y la protección de referencias siguen vigentes y el workDir del usuario nunca se elimina. La versión de configuración y la versión aplicada muestran los valores actuales del servidor; si no se pueden leer muestran desconocido y no suponen un valor por defecto.'
+  object_model:
+    title: Modelo de objetos y el recorrido de un evento
+    lede: 'Primero los objetos y después el flujo: un mapa de relaciones enlaza los objetos de un espacio de nombres y cinco definiciones muestran qué referencia a qué y cómo viaja un evento.'
+    glossary: Glosario
+    diagram_title: 'Relaciones entre objetos y recorrido del evento'
+    defs:
+      namespace: '<b class="doc-em">Namespace (espacio de nombres)</b>: el límite de aislamiento; capacidades, fuentes, playbooks, tareas y eventos le pertenecen.'
+      node: '<b class="doc-em">Node (nodo)</b>: la máquina que ejecuta tareas (anode); se conecta al hub, declara las capacidades que puede ejecutar y recibe las capacidades desplegadas para ejecutarlas.'
+      capability: '<b class="doc-em">Capability (capacidad)</b>: la definición de un script ejecutable; las tareas solo se ejecutan después de desplegarla en un nodo.'
+      source: '<b class="doc-em">Source (fuente)</b>: la entrada de eventos; despacha eventos a las capacidades descendentes según el tipo de evento.'
+      playbook: '<b class="doc-em">Playbook → Install → Deploy (playbook → instalación → despliegue)</b>: el playbook es un manifiesto instalable; la instalación escribe sus capacidades y fuentes en un espacio de nombres y el despliegue coloca las capacidades en los nodos.'
+    vars: '<b class="doc-em">Vars (tres capas)</b>: se resuelven clave por clave como <b class="doc-em">valor local &gt; valor por defecto del nodo &gt; valor por defecto del espacio de nombres</b>; lo local sobrescribe al nodo y el nodo al espacio de nombres. El valor local proviene de anode.yaml en el nodo.'
   playbooks:
     title: 'Escribir un playbook (playbook.yaml)'
     intro: 'Un playbook es un directorio: su única entrada playbook.yaml enumera los archivos de capacidades y orígenes del paquete, y al instalar se rellenan los parámetros con values. Abajo está el ejemplo mínimo que se puede guardar; todo archivo referenciado debe estar en el mismo playbook.'
@@ -1598,6 +1614,13 @@ caps:
     truncated: 'Solo se listan los últimos {n}; los anteriores no se muestran'
     unavailable: 'Esta capacidad aún no tiene historial de ejecución (aparece tras la primera ejecución)'
     window: 'Los recuentos cubren las últimas 24 horas'
+  referenced:
+    title: 'Referenciada por'
+    loading: 'Cargando referencias…'
+    error: 'No se pudieron cargar las referencias'
+    empty: 'Todavía ningún origen ni capacidad aguas arriba la referencia'
+    sources: 'Desde orígenes'
+    capabilities: 'Desde capacidades aguas arriba'
   resolved:
     empty: 'Capacidad terminal: termina al ejecutarse y no entrega a ningún destino'
     missing: 'No se resuelve'
@@ -3095,6 +3118,12 @@ source_detail:
   recent_loading: 'Cargando recibos recientes…'
   recent_empty: 'Este origen todavía no tiene eventos de recibo.'
   recent_error: 'No se pudieron cargar los recibos recientes'
+  referenced_title: 'Referenciada por'
+  referenced_hint: 'Otros orígenes o capacidades aguas arriba que referencian las capacidades destino de este origen (sin contar este origen)'
+  referenced_loading: 'Cargando referencias…'
+  referenced_error: 'No se pudieron cargar las referencias'
+  referenced_empty: 'Este origen no tiene capacidades destino que consultar'
+  referenced_none: 'No hay otras referencias'
   view_trace: 'Ver traza'
   no_name_hint: 'Abre un origen desde la lista, o pon ?namespace=<ns>&name=<name> en la dirección.'
   audit_title: 'Actividad reciente'
