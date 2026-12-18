@@ -13532,6 +13532,161 @@ test('R1 A2d capability detail observed: taskId/24h 计数/emits(ok)/pruned/50 �
   );
 });
 
+test('#1381 capability detail renders locks / join / resume / onFailure / params table with accessible field hints', async () => {
+  const run = await b2Page('capability', '?namespace=default&name=fixer', (r) => {
+    const cap = r.Mock.state.capabilities.find((c) => c.ns === 'default' && c.name === 'fixer');
+    cap.createdAt = '2026-01-02T03:04:05Z';
+    cap.spec.params = {
+      type: 'object',
+      required: ['repo'],
+      properties: {
+        repo: { type: 'string', description: '仓库地址' },
+        mode: { type: 'string', enum: ['fast', 'full'] },
+      },
+    };
+    cap.spec.concurrency = {
+      maxPerNode: 1,
+      locks: [
+        { name: 'merge-$(params.repo)', mode: 'exclusive', scope: 'namespace' },
+        { name: 'shared-lock' },
+      ],
+    };
+    cap.spec.join = { policy: 'all_settled', to: 'analyze-pr', scope: 'subtree' };
+    cap.spec.lifecycle.resume = {
+      when: ['script_failed', 'no_progress'],
+      mode: 'rerun',
+      maxRounds: 1,
+      preCheck: [{ name: 'pr-still-open', run: 'test -f /tmp/open' }],
+    };
+    cap.spec.lifecycle.onFailure = {
+      to: 'analyze-pr',
+      reasons: ['timeout', 'no_progress', 'max_attempts_exceeded'],
+      params: { findings: '现场见 artifacts/agent.log', outcome: 'interrupted' },
+    };
+    const baseFetch = r.sandbox.fetch;
+    r.sandbox.fetch = async (url, opts) => {
+      const res = await baseFetch(url, opts);
+      if (String(url) === '/v1/namespaces/default/capabilities/fixer' && (!opts || !opts.method)) {
+        const body = await res.json();
+        return jsonResponse(
+          Object.assign({}, body, {
+            warnings: ['这个能力关闭了幂等'],
+            status: Object.assign({}, body.status, { warnings: ['节点版本落后：anode-laptop'] }),
+          }),
+          res.status,
+        );
+      }
+      return res;
+    };
+  });
+  const body = run.get('cap-body');
+  const spec = b2Find(body, (n) => n.getAttribute && n.getAttribute('data-sec') === 'spec')[0];
+  assert.ok(spec, 'spec section must render');
+  const text = b2Text(spec);
+
+  assert.match(text, /并发锁（locks）/);
+  assert.match(text, /merge-\$\(params\.repo\)/);
+  assert.match(text, /exclusive/);
+  assert.match(text, /namespace/);
+  assert.match(text, /shared-lock/);
+  const lockRow = b2Find(spec, (n) => n.tagName === 'DIV' && String(n.className || '').split(' ').includes('cap-kv') && b2Text(n).includes('shared-lock'))[0];
+  assert.ok(lockRow, 'a lock without mode/scope must still render defaults');
+  assert.match(b2Text(lockRow), /exclusive/);
+  assert.match(b2Text(lockRow), /node/);
+
+  assert.match(text, /汇聚（join）/);
+  assert.match(text, /all_settled/);
+  assert.match(text, /subtree/);
+  const joinRow = b2Find(spec, (n) => n.tagName === 'DIV' && String(n.className || '').split(' ').includes('cap-kv') && b2Text(n).includes('汇聚到（to）'))[0];
+  assert.ok(joinRow, 'join.to row must render');
+  const joinLink = b2Find(joinRow, (n) => n.tagName === 'A' && n.getAttribute('href') === 'capability.html?namespace=default&name=analyze-pr')[0];
+  assert.ok(joinLink, 'join.to must link to capability detail');
+  assert.equal(joinLink.textContent, 'analyze-pr');
+
+  const lcRows = b2Find(
+    spec,
+    (n) => n.tagName === 'DIV' && String(n.className || '').split(' ').includes('cap-kv') && b2Text(n).includes('单节点并发上限（maxPerNode）') && b2Text(n).includes('幂等'),
+  );
+  assert.equal(lcRows.length, 1, 'lifecycle/concurrency row must render exactly once');
+  const lcParent = b2Find(spec, (n) => Array.isArray(n.children) && n.children.includes(lcRows[0]))[0];
+  assert.ok(lcParent, 'lc row must be attached to spec body');
+  const orderIndex = (needle) => lcParent.children.findIndex((c) => b2Text(c).includes(needle));
+  assert.ok(orderIndex('单节点并发上限（maxPerNode）') > orderIndex('下游（next）'), 'lc row must come after requires/next');
+  assert.ok(orderIndex('单节点并发上限（maxPerNode）') < orderIndex('并发锁（locks）'), 'lc row must come before locks');
+
+  assert.match(text, /自动续跑（resume）/);
+  assert.match(text, /script_failed/);
+  assert.match(text, /no_progress/);
+  assert.match(text, /rerun/);
+  assert.match(text, /maxRounds/);
+  assert.match(text, /pr-still-open/);
+  assert.match(text, /test -f \/tmp\/open/);
+
+  assert.match(text, /失败兜底（onFailure）/);
+  const failureRow = b2Find(
+    spec,
+    (n) => n.tagName === 'DIV' && String(n.className || '').split(' ').includes('cap-kv') && b2Text(n).includes('兜底到（to）'),
+  )[0];
+  assert.ok(failureRow, 'onFailure.to row must render');
+  const failureLink = b2Find(failureRow, (n) => n.tagName === 'A' && n.getAttribute('href') === 'capability.html?namespace=default&name=analyze-pr')[0];
+  assert.ok(failureLink, 'onFailure.to must link to capability detail');
+  assert.equal(failureLink.textContent, 'analyze-pr');
+  assert.match(text, /触发原因（reasons）/);
+  assert.match(text, /timeout/);
+  assert.match(text, /max_attempts_exceeded/);
+  assert.match(text, /附加参数（params）/);
+  assert.match(text, /现场见 artifacts\/agent\.log/);
+  assert.match(text, /interrupted/);
+
+  const table = b2Find(spec, (n) => n.tagName === 'TABLE' && String(n.className || '').split(' ').includes('data-table'))[0];
+  assert.ok(table, 'params contract must render a per-field table');
+  const tableText = b2Text(table);
+  assert.match(tableText, /repo/);
+  assert.match(tableText, /string/);
+  assert.match(tableText, /是/);
+  assert.match(tableText, /仓库地址/);
+  assert.match(tableText, /mode/);
+  assert.match(tableText, /否/);
+  assert.ok(String(table.className || '').split(' ').includes('data-cards'), 'params table must collapse to cards on mobile');
+  const paramCells = b2Find(table, (n) => n.tagName === 'TD');
+  assert.equal(paramCells.length, 8);
+  assert.ok(paramCells.every((td) => td.getAttribute('data-label')), 'every mobile card cell needs a data-label');
+
+  const identityText = b2Text(body);
+  assert.match(identityText, /创建时间/);
+  const createdTime = b2Find(body, (n) => n.tagName === 'TIME' && n.getAttribute('datetime') === '2026-01-02T03:04:05Z')[0];
+  assert.ok(createdTime, 'metadata.creationTimestamp must render as a time node');
+  const warnings = b2Find(body, (n) => n.getAttribute && n.getAttribute('data-sec') === 'warnings')[0];
+  assert.ok(warnings, 'API warnings must render in their own section');
+  assert.match(b2Text(warnings), /这个能力关闭了幂等/);
+  assert.match(b2Text(warnings), /节点版本落后：anode-laptop/, 'status.warnings must render in the warnings section');
+
+  const hintTrigger = b2Find(spec, (n) => n.getAttribute && n.getAttribute('data-hint') === '并发锁（locks）')[0];
+  assert.ok(hintTrigger, 'field label must carry a hint trigger');
+  assert.equal(hintTrigger.tagName, 'BUTTON', 'hint trigger must be keyboard focusable');
+  const tipId = hintTrigger.getAttribute('aria-describedby');
+  assert.ok(tipId, 'hint trigger must point to the tooltip');
+  assert.ok(hintTrigger.getAttribute('aria-label'), 'hint trigger must have an accessible name');
+  const tip = b2Find(spec, (n) => n.getAttribute && n.getAttribute('role') === 'tooltip' && n.getAttribute('id') === tipId)[0];
+  assert.ok(tip, 'tooltip bubble with role=tooltip must exist');
+  assert.match(b2Text(tip), /按名称互斥/);
+  for (const label of ['汇聚策略（policy）', '续跑方式（mode）', '触发原因（reasons）', '附加参数（params）']) {
+    assert.ok(b2Find(spec, (n) => n.getAttribute && n.getAttribute('data-hint') === label)[0], 'missing hint on ' + label);
+  }
+  const uiCss = readFileSync(path.join(ROOT, 'web/ui.css'), 'utf8');
+  assert.match(uiCss, /\.hint:hover \.hint-bubble/);
+  assert.match(uiCss, /\.hint:focus-within \.hint-bubble/);
+
+  const emptyRun = await b2Page('capability', '?namespace=default&name=sketch');
+  const emptySpec = b2Find(emptyRun.get('cap-body'), (n) => n.getAttribute && n.getAttribute('data-sec') === 'spec')[0];
+  const emptyText = b2Text(emptySpec);
+  assert.match(emptyText, /没有声明参数/);
+  assert.match(emptyText, /没有声明并发锁/);
+  assert.match(emptyText, /没有声明汇聚（join）/);
+  assert.match(emptyText, /没有声明自动续跑（resume）/);
+  assert.match(emptyText, /没有声明失败兜底/);
+});
+
 test('#1302 capability detail: observed taskId links to task page and recent tasks filter by capability', async () => {
   const run = await b2Page('capability', '?namespace=default&name=run-tests');
   const observed = b2Find(run.get('cap-body'), n => n.getAttribute && n.getAttribute('data-sec') === 'observed')[0];
