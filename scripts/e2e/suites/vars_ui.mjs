@@ -551,9 +551,14 @@ async function main() {
 			true,
 		);
 		H.eq(
-			"revisions title 写「尚未生效」，不出现「已生效 0」",
-			await page.locator("#namespace-node-status").getAttribute("title"),
-			(await page.evaluate(() => window.Anotify.t("namespace.v4.revisions_pending"))).replace("{config}", String(nodeDoc.json.status.configRevision)),
+			"版本令牌不进 title 悬停",
+			(await page.locator("#namespace-node-status").getAttribute("title")) || "",
+			"",
+		);
+		H.eq(
+			"统一配置态落在 data-config-state（尚未生效）",
+			await page.locator("#namespace-node-status").getAttribute("data-config-state"),
+			"pending",
 		);
 
 		// —— 改命名空间默认值：NS_ONLY: ns-value → ns-value-v2

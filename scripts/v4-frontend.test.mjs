@@ -2268,6 +2268,7 @@ test("#1300 配置生效状态：共享派生函数五态与统一文案", () =>
 		"res.common.applying_config": "label-applying",
 		"namespace.v4.node_status_pending": "label-pending",
 		"namespace.v4.node_status_applied": "label-applied",
+		"nodes.v4.unknown": "label-unknown",
 	};
 	const at = patch => plain(A.model.node(Object.assign({}, NODE_RES, { status: Object.assign({}, NODE_RES.status, patch) })));
 	const never = at({ configRevision: "0", appliedRevision: "0", appliedHash: "", agentVersion: "", lastSeenAt: undefined, online: false, draining: false });
@@ -2279,6 +2280,15 @@ test("#1300 配置生效状态：共享派生函数五态与统一文案", () =>
 	assert.equal(offline.configState, "offline");
 	assert.match(A.nodeConfigLabel(offline), /^label-offline-since /);
 	assert.equal(A.nodeConfigTone(offline), "badge-neutral");
+	const offlinePending = at({ configRevision: "8", appliedRevision: "7", online: false });
+	assert.equal(offlinePending.configState, "offline", "离线且配置未追平：配置态仍是离线，pending 是独立事实");
+	assert.equal(offlinePending.pending, true);
+	assert.equal(A.nodeConfigState(offlinePending), "offline");
+	const unknownConnect = at({ configRevision: "7", appliedRevision: "7", online: undefined });
+	assert.equal(unknownConnect.connectState, "unknown");
+	assert.equal(unknownConnect.configState, "unknown", "unknown 不能归入 offline");
+	assert.equal(A.nodeConfigLabel(unknownConnect), "label-unknown");
+	assert.equal(A.nodeConfigTone(unknownConnect), "badge-neutral");
 	const pending = at({ configRevision: "1", appliedRevision: "0", online: true });
 	assert.equal(pending.configState, "pending", "online + appliedRevision 0 = 尚未生效");
 	assert.equal(A.nodeConfigState(pending), "pending");
@@ -2294,6 +2304,9 @@ test("#1300 配置生效状态：共享派生函数五态与统一文案", () =>
 	assert.equal(A.nodeConfigTone(applied), "badge-success");
 	assert.equal(at({ configRevision: "0", appliedRevision: "0", online: true }).configState, "applied", "0/0 没有待应用配置");
 	assert.equal(at({ configRevision: "1", appliedRevision: "", online: true }).configState, "pending", "缺 appliedRevision 不能当已生效");
+	const missingBoth = at({ configRevision: "", appliedRevision: "", online: true });
+	assert.equal(missingBoth.configState, "unknown", "两个版本都缺失不能判成已生效");
+	assert.equal(A.nodeConfigLabel(missingBoth), "label-unknown");
 });
 
 test("model.edge：只留 v4 的 from/to/kind，v3 的 fromIsSource/position/port 一律丢掉", () => {
@@ -11822,6 +11835,9 @@ test('#1300 三页共用配置生效五态与开发者信息版本令牌，失�
     'namespace.v4.node_status_applied': '已生效',
     'namespace.v4.node_status_pending': '尚未生效',
     'namespace.v4.node_status_applying': '生效中',
+    'namespace.v4.node_draining': '排空',
+    'namespace.v4.node_online_draining': '在线（排空）',
+    'res.node.apply_offline_pending': '节点现在离线，中枢的新配置还没被应用，等它下次连上就会生效。',
     'dev.revisions_hint': '写入令牌用于并发校验；配置版本是中枢当前版本；已生效版本是节点最近回报的版本；命名空间默认值版本单独递增。',
   });
   const list = await b2Page('nodes', '?namespace=default', async ({ req, Mock, sandbox }) => {
@@ -11852,6 +11868,16 @@ test('#1300 三页共用配置生效五态与开发者信息版本令牌，失�
   assert.ok(b2Find(detailDev, n => n && n.dataset && n.dataset.key === 'appliedRevision')[0], '开发者信息保留 appliedRevision');
   assert.match(b2Text(detailDev), /写入令牌用于并发校验/, '开发者信息给出版本令牌解释');
 
+  const offlinePending = await b2Page('node', '?id=anode-offline&namespace=default', ({ Mock, sandbox }) => {
+    sandbox.AnotifyI18n = dict;
+    const row = Mock.state.nodes.find(n => n.name === 'anode-offline');
+    row.configRevision = String(Number(row.appliedRevision) + 1);
+  });
+  const offlineApply = b2Find(offlinePending.get('node-applied'), n => n && n.dataset && n.dataset.applyState)[0];
+  assert.equal(offlineApply?.dataset.applyState, 'offline');
+  assert.equal(offlineApply?.dataset.configState, 'offline');
+  assert.equal(offlineApply?.textContent, '节点现在离线，中枢的新配置还没被应用，等它下次连上就会生效。', '离线且配置未追平仍保留待应用提示');
+
   const ns = await b2Page('namespace', '?name=default&node=anode-2', ({ Mock, sandbox }) => {
     sandbox.AnotifyI18n = dict;
     Mock.state.nodes.find(n => n.name === 'anode-laptop').appliedRevision = '0';
@@ -11872,6 +11898,18 @@ test('#1300 三页共用配置生效五态与开发者信息版本令牌，失�
   const revText = Object.fromEntries(revPairs.map(cell => [cell.dataset.key, b2Text(cell)]));
   assert.match(revText.configRevision || '', /6/);
   assert.match(revText.appliedRevision || '', /0/);
+
+  const nsDrain = await b2Page('namespace', '?name=default&node=anode-1', ({ Mock, sandbox }) => {
+    sandbox.AnotifyI18n = dict;
+    Mock.state.nodes.find(n => n.name === 'anode-1').draining = true;
+  });
+  const drainStatus = nsDrain.get('namespace-node-status');
+  assert.equal(drainStatus.dataset.configState, 'applied');
+  assert.match(drainStatus.textContent, /已生效/);
+  assert.match(drainStatus.textContent, /在线（排空）/, '在线与排空是两个独立事实：选中的在线排空节点必须同时显示');
+  const drainRow = name => b2Find(nsDrain.get('namespace-nodes'), n => n && n.dataset && n.dataset.node === name)[0];
+  assert.match(b2Find(drainRow('anode-1'), n => n && n.tagName === 'TD')[1].textContent, /在线（排空）/, '逐节点表也要显示排空事实');
+  assert.equal(b2Find(drainRow('anode-2'), n => n && n.tagName === 'TD')[1].textContent, '生效中', '普通在线节点不误报排空');
 
   const flaky = await b2Page('namespace', '?name=default', (run) => {
     const real = run.A.api;

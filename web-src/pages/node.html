@@ -498,7 +498,8 @@
   /* #1300：应用态与列表/命名空间共用 A.nodeConfigState 的五态；版本号只进开发者信息。 */
   function renderApplyState() {
     const host = $('node-applied'), state = A.nodeConfigState(n);
-    const line = make('span', null, A.nodeConfigLabel(n));
+    const text = state === 'offline' && n.pending === true ? x('apply_offline_pending') : A.nodeConfigLabel(n);
+    const line = make('span', null, text);
     line.dataset.applyState = state;
     line.dataset.configState = state;
     host.replaceChildren(line);

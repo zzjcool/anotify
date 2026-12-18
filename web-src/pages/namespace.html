@@ -450,6 +450,15 @@
     const auth = row?.spec?.namespaces;
     return Array.isArray(auth) && (auth.includes('*') || auth.includes(ns));
   };
+  const nodeStatusText = model => {
+    const parts = [A.nodeConfigLabel(model)], state = A.nodeConfigState(model);
+    if (model.pending === true && (state === 'offline' || state === 'unknown')) parts.push(t('node_status_pending'));
+    if (model.draining === true) {
+      const online = model.connectState === 'online' || model.connectState === 'applying' || model.connectState === 'draining';
+      parts.push(t(online ? 'node_online_draining' : 'node_draining'));
+    }
+    return parts.join(' · ');
+  };
   /* “逐节点”表：节点 / 状态（点击行 = 选中那台节点）。这是与节点页相反的维度：
      节点页回答「这台节点能用于哪些 ns」，这里回答「这个 ns 下每台节点的状态」。 */
   function renderNodeTable() {
@@ -473,7 +482,7 @@
       const model = A.model.node(row);
       const tr = make('tr', 'nst-row'); tr.dataset.node = name;
       tr.dataset.configState = A.nodeConfigState(model);
-      tr.append(make('td', null, name), make('td', null, A.nodeConfigLabel(model)));
+      tr.append(make('td', null, name), make('td', null, nodeStatusText(model)));
       tr.onclick = () => pickNode(name);
       body.appendChild(tr);
     }
@@ -530,7 +539,7 @@
       return;
     }
     const state = A.nodeConfigState(model);
-    $('namespace-node-status').textContent = A.nodeConfigLabel(model);
+    $('namespace-node-status').textContent = nodeStatusText(model);
     $('namespace-node-status').removeAttribute('title');
     $('namespace-node-status').dataset.configState = state;
     renderNodeRevisions(model);

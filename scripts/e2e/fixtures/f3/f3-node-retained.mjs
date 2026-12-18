@@ -120,7 +120,7 @@ export async function nodeRetained(d,mode){
       await page.waitForFunction(() => document.querySelector('#node-applied [data-apply-state]')?.getAttribute('data-apply-state') === 'never', null, { timeout: 15000 });
       const box = page.locator('#node-applied [data-apply-state]');
       assert.equal(await box.getAttribute('data-apply-state'), 'never');
-      assert.equal((await box.innerText()).trim(), (await dict())['res.node.apply_never']);
+      assert.equal((await box.innerText()).trim(), (await dict())['res.common.never_connected']);
       assert.equal(await page.locator('#node-ns-never').isVisible(), true, '没连过的节点要说明「连上后才有申报」');
       assert.ok((await page.locator('#node-effective-namespaces').innerText()).includes((await dict())['res.common.after_connect']), '生效命名空间写「连上后显示」，不是「无」');
       assert.equal(await page.locator('#node-facts [data-connect-state="never"]').count(), 1, '事实条徽章仍是 never');
@@ -260,7 +260,7 @@ export async function nodeRetained(d,mode){
       await page.waitForFunction((rev) => {
         const box = document.querySelector('#node-applied [data-apply-state]');
         const shown = document.querySelector('#node-dev [data-key="configRevision"] .devf-v');
-        return !!box && box.getAttribute('data-apply-state') === 'online' && (shown?.textContent || '').trim() === rev;
+        return !!box && box.getAttribute('data-apply-state') === 'applied' && (shown?.textContent || '').trim() === rev;
       }, String(saved.configRevision), { timeout: 15000 });
     }
 

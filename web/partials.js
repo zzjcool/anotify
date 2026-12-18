@@ -7325,11 +7325,14 @@
 	function nodeConfigState(n) {
 		const connect = n && n.connectState;
 		if (connect === "never") return "never";
-		if (connect === "offline" || connect === "unknown") return "offline";
+		if (connect === "offline") return "offline";
+		if (connect !== "online" && connect !== "applying" && connect !== "draining") return "unknown";
 		const cfg = n && n.configRevision != null ? String(n.configRevision) : "";
 		const applied = n && n.appliedRevision != null ? String(n.appliedRevision) : "";
+		if (cfg === "" && applied === "") return "unknown";
 		if (cfg === applied) return "applied";
 		if (applied === "0" || applied === "") return "pending";
+		if (cfg === "") return "unknown";
 		return "applying";
 	}
 
@@ -7345,6 +7348,7 @@
 		}
 		if (state === "pending") return t("namespace.v4.node_status_pending");
 		if (state === "applying") return t("res.common.applying_config");
+		if (state === "unknown") return t("nodes.v4.unknown");
 		return t("namespace.v4.node_status_applied");
 	}
 
