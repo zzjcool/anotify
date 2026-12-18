@@ -163,6 +163,56 @@
     font-family: var(--font-mono);
     font-weight: 600;
   }
+  .tr-cap-link {
+    text-decoration: none;
+  }
+  .tr-cap-link:hover {
+    color: var(--accent-strong);
+  }
+  .tr-task .tr-head > .tr-cap-link {
+    order: -3;
+  }
+  .tr-task .tr-head > .tr-ver {
+    order: -2;
+  }
+  .tr-task .tr-head > .tr-id {
+    order: -1;
+  }
+  .tr-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .tr-reason {
+    color: var(--pill-error-fg);
+  }
+  .tr-obs-sentence {
+    margin: 0;
+    font-size: 12.5px;
+    line-height: 1.6;
+    color: var(--text);
+    overflow-wrap: anywhere;
+  }
+  .tr-obs-sentence .tr-id {
+    min-width: 0;
+  }
+  .tr-obs-note {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.55;
+    color: var(--muted);
+  }
+  .tr-obs-links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px;
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.55;
+    color: var(--muted);
+  }
 </style>
 {{end}}
 {{define "content"}}
@@ -258,6 +308,9 @@
     function taskLink(name) {
       return "task.html?namespace=" + encodeURIComponent(readScope().namespace) + "&id=" + encodeURIComponent(name);
     }
+    function capabilityLink(name) {
+      return "capability.html?namespace=" + encodeURIComponent(readScope().namespace) + "&name=" + encodeURIComponent(name);
+    }
 
     /* ---------- 空态 / 错误态（TR-4 / CP-4）----------
        图标 + 标题 + 说明 + 动作，与 task.html 同一套骨架（各自页内定义）。
@@ -341,9 +394,10 @@
       const row = el("div", { class: "tr-task", "data-task": task.name, "data-parent": task.parentTaskId || "" });
       const attemptIndex = task.attemptIndex == null ? 1 : task.attemptIndex;
       row.append(el("div", { class: "tr-head" },
-        el("span", { class: "tr-cap", text: task.capability.name }),
-        el("span", { class: "tr-ver", text: "@" + task.capability.version }),
         el("a", { class: "tr-id", href: taskLink(task.name), text: task.name }),
+        el("a", { class: "tr-cap tr-cap-link", href: capabilityLink(task.capability.name),
+          "data-capability-link": task.capability.name, text: task.capability.name }),
+        el("span", { class: "tr-ver", text: "@" + task.capability.version }),
         el("span", { class: "badge " + (PHASE_BADGE[task.phase] || "badge-neutral"), "data-phase": task.phase,
           text: A.codeLabel("phase", task.phase) || "—" }),
         attemptIndex > 1
@@ -380,8 +434,28 @@
           A.fmt.time(task.nextAttemptAt, { mode: "absolute" })));
       }
       if (extras.children.length) row.append(extras);
+      const failureCode = task.result.error && task.result.error.reason ? String(task.result.error.reason) : "";
+      if (failureCode) {
+        const reasonText = A.codeLabel("taskReason", failureCode) || failureCode;
+        const reasonAttrs = { "data-field": "taskReason", class: "tr-reason", text: reasonText };
+        if (reasonText === failureCode) reasonAttrs["data-raw-content"] = "";
+        const reasonTitle = A.codeTitle("taskReason", failureCode);
+        if (reasonTitle) reasonAttrs.title = reasonTitle;
+        row.append(el("p", { class: "tr-meta" },
+          el("span", { text: t("trace.task_failure_label", "失败原因") + ": " }),
+          el("span", reasonAttrs)));
+      }
       const note = task.result.summary || task.result.error?.message || "";
       if (note) row.append(el("p", { class: "tr-meta" }, el("span", { "data-raw-content": "", text: note })));
+      if (task.phase === "failed") {
+        row.append(el("div", { class: "tr-actions" },
+          el("a", { class: "btn btn-ghost btn-sm", href: taskLink(task.name) + "#task-logs",
+            "data-task-action": "logs", text: t("trace.task_actions.logs", "看日志") }),
+          el("a", { class: "btn btn-ghost btn-sm", href: taskLink(task.name) + "#task-rerun",
+            "data-task-action": "rerun", text: t("trace.task_actions.rerun", "重跑") }),
+          el("a", { class: "btn btn-ghost btn-sm", href: capabilityLink(task.capability.name),
+            "data-task-action": "capability", text: t("trace.task_actions.capability", "打开能力") })));
+      }
       return row;
     }
     let attemptsModal = null;
@@ -462,6 +536,144 @@
       });
       return node;
     }
+    const ROUTE_OBSERVATIONS = new Set([
+      "task_failed", "downstream_missing", "auto_resumed", "no_decision",
+      "router_failed", "outcome_dropped", "outcome_not_declared",
+      "outcome_error", "target_not_declared",
+    ]);
+    const NON_PRUNE_OBSERVATIONS = new Set(["task_failed", "downstream_missing", "auto_resumed"]);
+    const OBSERVATION_LABELS = {
+      task_failed: () => t("trace.observation.label.task_failed", ""),
+      downstream_missing: () => t("trace.observation.label.downstream_missing", ""),
+      auto_resumed: () => t("trace.observation.label.auto_resumed", ""),
+      no_decision: () => t("trace.observation.label.no_decision", ""),
+      router_failed: () => t("trace.observation.label.router_failed", ""),
+      outcome_dropped: () => t("trace.observation.label.outcome_dropped", ""),
+      outcome_not_declared: () => t("trace.observation.label.outcome_not_declared", ""),
+      outcome_error: () => t("trace.observation.label.outcome_error", ""),
+      target_not_declared: () => t("trace.observation.label.target_not_declared", ""),
+    };
+    function observationLabel(code) {
+      const label = OBSERVATION_LABELS[code];
+      return label ? label() : "";
+    }
+    function observationTemplate(code, payload) {
+      switch (code) {
+        case "task_failed":
+          return t("trace.observation.sentence.task_failed", { task: "{task}", reason: "{reason}" }, "");
+        case "downstream_missing":
+          return t("trace.observation.sentence.downstream_missing", { capability: "{capability}", task: "{task}" }, "");
+        case "auto_resumed":
+          return payload.round != null && payload.maxRounds != null
+            ? t("trace.observation.sentence.auto_resumed",
+                { task: "{task}", reason: "{reason}", rerun: "{rerun}", round: "{round}", max: "{max}" }, "")
+            : t("trace.observation.sentence.auto_resumed_plain",
+                { task: "{task}", reason: "{reason}", rerun: "{rerun}" }, "");
+        case "no_decision":
+          return t("trace.observation.sentence.no_decision", { task: "{task}" }, "");
+        case "router_failed":
+          return typeof payload.taskId === "string" && payload.taskId.trim()
+            ? t("trace.observation.sentence.router_failed", { task: "{task}", error: "{error}" }, "")
+            : t("trace.observation.sentence.router_failed_no_task", { capability: "{capability}", error: "{error}" }, "");
+        case "outcome_dropped":
+          return t("trace.observation.sentence.outcome_dropped", { task: "{task}", outcome: "{outcome}" }, "");
+        case "outcome_not_declared":
+          return t("trace.observation.sentence.outcome_not_declared", { task: "{task}", outcome: "{outcome}" }, "");
+        case "outcome_error":
+          return payload.outcome != null && String(payload.outcome).trim()
+            ? t("trace.observation.sentence.outcome_error",
+                { task: "{task}", outcome: "{outcome}", error: "{error}" }, "")
+            : t("trace.observation.sentence.outcome_error_plain", { task: "{task}", error: "{error}" }, "");
+        case "target_not_declared":
+          return t("trace.observation.sentence.target_not_declared", { capability: "{capability}", task: "{task}" }, "");
+      }
+      return "";
+    }
+    function observationString(value) {
+      return value == null ? "" : String(value).trim();
+    }
+    function observationRaw(value) {
+      const text = observationString(value);
+      return text ? el("span", { "data-raw-content": "", text }) : "";
+    }
+    function observationTaskLink(value) {
+      const id = observationString(value);
+      if (!id) return "";
+      return el("a", { class: "tr-id", href: taskLink(id), "data-task-link": id, text: id });
+    }
+    function observationReason(value) {
+      const raw = observationString(value);
+      if (!raw) return "";
+      const label = A.codeLabel("taskReason", raw) || raw;
+      const attrs = { text: label };
+      if (label === raw) attrs["data-raw-content"] = "";
+      const title = A.codeTitle("taskReason", raw);
+      if (title) attrs.title = title;
+      return el("span", attrs);
+    }
+    function fillObservationTemplate(template, tokens) {
+      const parts = [];
+      const re = /\{(\w+)\}/g;
+      let last = 0;
+      let match;
+      while ((match = re.exec(template))) {
+        if (match.index > last) parts.push(template.slice(last, match.index));
+        const token = tokens[match[1]];
+        if (Array.isArray(token)) parts.push(...token);
+        else if (token && token.nodeType) parts.push(token);
+        else if (token != null) parts.push(String(token));
+        last = re.lastIndex;
+      }
+      if (last < template.length) parts.push(template.slice(last));
+      return parts;
+    }
+    function observationBlock(event, payload) {
+      const code = event.eventType;
+      const box = el("div", { class: "tr-facts" });
+      const template = observationTemplate(code, payload);
+      if (template) {
+        const tokens = {
+          task: observationString(payload.taskId) ? observationTaskLink(payload.taskId) : observationRaw(payload.capability || payload.to || "—"),
+          rerun: observationTaskLink(payload.rerunTaskId || (Array.isArray(payload.resumeTasks) ? payload.resumeTasks[0] : "")) || observationRaw("—"),
+          capability: observationRaw(payload.capability || payload.to || "—"),
+          reason: observationReason(payload.failureReason || payload.reason) || observationRaw("—"),
+          round: observationString(payload.round) || "—",
+          max: observationString(payload.maxRounds) || "—",
+          outcome: observationRaw(payload.outcome || "—"),
+          error: observationRaw(payload.error || payload.message || "—"),
+        };
+        box.append(el("p", { class: "tr-obs-sentence" }, ...fillObservationTemplate(template, tokens)));
+      }
+      const detailText = code === "task_failed"
+        ? observationString(payload.error)
+        : code === "downstream_missing" ? observationString(payload.message || payload.detail) : "";
+      if (detailText) {
+        box.append(el("p", { class: "tr-meta" },
+          el("span", { text: t("trace.observation.detail_label", "详情") + ": " }),
+          observationRaw(detailText)));
+      }
+      const groups = [];
+      const fallback = Array.isArray(payload.fallbackTasks) ? payload.fallbackTasks.map(observationString).filter(Boolean) : [];
+      const resumed = Array.isArray(payload.resumeTasks) ? payload.resumeTasks.map(observationString).filter(Boolean) : [];
+      if (fallback.length) groups.push({ label: t("trace.observation.fallback_label", ""), ids: fallback });
+      if (resumed.length) groups.push({ label: t("trace.observation.resume_label", ""), ids: resumed });
+      if (groups.length) {
+        const line = el("p", { class: "tr-obs-links" });
+        groups.forEach((group, index) => {
+          if (index) line.append(" · ");
+          line.append(el("span", { text: group.label + ": " }));
+          group.ids.forEach((id, at) => {
+            if (at) line.append(", ");
+            line.append(observationTaskLink(id));
+          });
+        });
+        box.append(line);
+      }
+      if (NON_PRUNE_OBSERVATIONS.has(code)) {
+        box.append(el("p", { class: "tr-obs-note", text: t("trace.observation.not_prune", "") }));
+      }
+      return box;
+    }
     function render(doc, graphs, baseGraph) {
       captureOpenDetails();
       const carry = graphs.captureView(document.getElementById("trace-graph"));
@@ -537,25 +749,28 @@
       }
       for (const resource of doc.events) {
         const event = model.event(resource);
-        const row = el("div", { class: "tr-fact", "data-uid": event.uid });
+        const isObservation = ROUTE_OBSERVATIONS.has(event.eventType);
+        const payload = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload) ? event.payload : {};
+        const row = el("div", { class: "tr-fact", "data-uid": event.uid, "data-observation": isObservation ? event.eventType : null });
         /* #375：首屏 = 结构化事实（事件类型/严重度/原因 + 派发到哪些任务 + 剪枝原因），
            原始 JSON（deliveryId / pruned）收进「查看原始 JSON」——v4 没有 status.dispatched。 */
         row.append(el("div", { class: "tr-head" },
-          el("span", { class: "tr-cap", text: event.eventType || "—" }),
+          el("span", { class: "tr-cap", text: (isObservation ? observationLabel(event.eventType) : "") || event.eventType || "—",
+            title: isObservation ? event.eventType : null }),
           /* #432：链路全景对人工试跑行给可见标记（不静默隐藏：试跑是真实执行）。 */
           event.origin === "test" ? el("span", { class: "badge badge-neutral badge-sm", text: t("common.origin_test") }) : null,
           event.reason && event.reason !== "Ingested"
             ? el("span", { class: "tr-ver", text: A.codeLabel("eventReason", event.reason),
                 title: A.codeTitle("eventReason", event.reason) })
             : null));
-        const facts = el("div", { class: "tr-facts" });
+        const facts = isObservation ? observationBlock(event, payload) : el("div", { class: "tr-facts" });
         const prune = event.pruned && typeof event.pruned === "object" ? event.pruned : null;
         /* #375 rework：事件行不再重复渲染剪枝整句（B2）——原因码在这里点到为止，
            完整诊断只留在上方 #trace-pruned「剪枝留痕」卡片（同屏一份）。
            另外：真实 /v1/console/traces 从不发 status.dispatched，结构化 dispatched 块
            恒为空（应修 2），普通事件也不该挂「无剪枝原因」空态（应修 1）；
            原始事实仍可在下面的「查看原始 JSON」里看到。 */
-        if (prune) {
+        if (prune && !isObservation) {
           const line = el("p", { class: "tr-prune" }, el("b", { text: A.pruneReason(prune.reason) || "—" }));
           if (doc.pruned.length) line.append(" ", el("a", { class: "tr-id", href: "#trace-pruned", text: t("trace.v4.pruned_link") }));
           else line.append(el("span", { "data-raw-content": "", text: ": " + (prune.detail || "") }));
@@ -566,7 +781,14 @@
             el("span", { text: t("dev.raw") }),
             el("span", { class: "devf-hint", text: event.uid || "—" })),
           el("div", { class: "devf-body" },
-            codeBlock("JSON", JSON.stringify({ deliveryId: event.deliveryId, pruned: event.pruned }, null, 2)))));
+            codeBlock("JSON", JSON.stringify({
+              eventType: event.eventType,
+              reason: event.reason,
+              involvedObject: event.involvedObject,
+              deliveryId: event.deliveryId,
+              payload: event.payload,
+              pruned: event.pruned,
+            }, null, 2)))));
         events.body.append(row);
       }
       if (!doc.events.length) events.body.append(el("p", { class: "tr-meta", text: t("events.v4.empty") }));

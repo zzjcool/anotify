@@ -2437,6 +2437,39 @@ trace:
     slowest: 'Tarea más lenta'
     failed: Fallidas
 
+  task_failure_label: Motivo del fallo
+  task_actions:
+    logs: Ver registros
+    rerun: Reejecutar
+    capability: Abrir capacidad
+  observation:
+    fallback_label: Tarea de respaldo
+    resume_label: Tarea reanudada
+    detail_label: Detalles
+    not_prune: "Los fallos de tareas y las reanudaciones automáticas son hechos reales de la tarea, no podas, por lo que no aparecen en «Motivos de poda»."
+    label:
+      task_failed: Tarea fallida
+      downstream_missing: Falta la capacidad destino
+      auto_resumed: Reanudación automática
+      no_decision: No se envió decisión
+      router_failed: Falló el despacho de ruteo
+      outcome_dropped: El resultado no tiene acciones
+      outcome_not_declared: Resultado no declarado
+      outcome_error: Falló el despacho del resultado
+      target_not_declared: Destino no declarado
+    sentence:
+      task_failed: "La tarea {task} falló: {reason}"
+      downstream_missing: "La capacidad destino {capability} no existe; la tarea {task} no se despachó"
+      auto_resumed: "La tarea {task} falló ({reason}); la plataforma la reanudó como {rerun} (ronda {round}/{max})"
+      auto_resumed_plain: "La tarea {task} falló ({reason}); la plataforma la reanudó como {rerun}"
+      no_decision: "La tarea {task} no envió decisión, así que no se despachó ningún resultado"
+      router_failed: "Falló el despacho de ruteo de la tarea {task}: {error}"
+      router_failed_no_task: "Falló el despacho de ruteo de la capacidad {capability}: {error}"
+      outcome_dropped: "La tarea {task} eligió el resultado {outcome}, que no tiene acciones; no se despachó nada"
+      outcome_not_declared: "La tarea {task} eligió el resultado no declarado {outcome}"
+      outcome_error: "Falló el despacho del resultado {outcome} de la tarea {task}: {error}"
+      outcome_error_plain: "Falló el despacho del resultado de la tarea {task}: {error}"
+      target_not_declared: "La tarea {task} no declaró el destino {capability}; el envío fue rechazado"
   v4:
     graph: "Cadena real de tareas"
     tasks: "Tareas / intentos / espera"

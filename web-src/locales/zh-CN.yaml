@@ -2438,6 +2438,39 @@ trace:
     slowest: '最慢任务'
     failed: 失败
 
+  task_failure_label: 失败原因
+  task_actions:
+    logs: 看日志
+    rerun: 重跑
+    capability: 打开能力
+  observation:
+    fallback_label: 兜底任务
+    resume_label: 续跑任务
+    detail_label: 详情
+    not_prune: "任务失败与自动续跑是真实任务事实，不是剪枝，所以不计入上方的「剪枝原因」。"
+    label:
+      task_failed: 任务失败
+      downstream_missing: 下游能力不存在
+      auto_resumed: 自动续跑
+      no_decision: 没有提交判决
+      router_failed: 路由派发失败
+      outcome_dropped: 结局没有动作
+      outcome_not_declared: 结局未声明
+      outcome_error: 结局派发失败
+      target_not_declared: 目标未声明
+    sentence:
+      task_failed: "任务 {task} 执行失败，原因：{reason}"
+      downstream_missing: "下游能力 {capability} 不存在，任务 {task} 没有派发出去"
+      auto_resumed: "任务 {task} 失败（{reason}），平台已自动续跑为 {rerun}（第 {round}/{max} 轮）"
+      auto_resumed_plain: "任务 {task} 失败（{reason}），平台已自动续跑为 {rerun}"
+      no_decision: "任务 {task} 没有提交判决，结局没有派发"
+      router_failed: "任务 {task} 的路由派发失败：{error}"
+      router_failed_no_task: "能力 {capability} 的路由派发失败：{error}"
+      outcome_dropped: "任务 {task} 选择了结局 {outcome}，它没有动作，未派发下游"
+      outcome_not_declared: "任务 {task} 选择了未声明的结局 {outcome}"
+      outcome_error: "任务 {task} 的结局 {outcome} 派发失败：{error}"
+      outcome_error_plain: "任务 {task} 的结局派发失败：{error}"
+      target_not_declared: "目标 {capability} 没有在任务 {task} 里声明，提交被拒绝"
   v4:
     graph: "真实业务任务链"
     tasks: "任务 / 尝试 / 等待诊断"

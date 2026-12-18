@@ -2437,6 +2437,39 @@ trace:
     slowest: '最遅タスク'
     failed: 失敗
 
+  task_failure_label: 失敗の理由
+  task_actions:
+    logs: ログを見る
+    rerun: 再実行
+    capability: 能力を開く
+  observation:
+    fallback_label: フォールバックタスク
+    resume_label: 再開タスク
+    detail_label: 詳細
+    not_prune: "タスクの失敗と自動再開は実際のタスク事実であり、枝刈りではないため、上の「枝刈りの理由」には表示されません。"
+    label:
+      task_failed: タスク失敗
+      downstream_missing: 下流能力が存在しない
+      auto_resumed: 自動再開
+      no_decision: 判定が未提出
+      router_failed: ルーティング配信失敗
+      outcome_dropped: 結果にアクションなし
+      outcome_not_declared: 結果が未宣言
+      outcome_error: 結果の配信失敗
+      target_not_declared: ターゲットが未宣言
+    sentence:
+      task_failed: "タスク {task} が失敗しました。理由：{reason}"
+      downstream_missing: "下流能力 {capability} が存在しないため、タスク {task} は配信されませんでした"
+      auto_resumed: "タスク {task} が失敗しました（{reason}）。プラットフォームは {rerun} として自動再開しました（{round}/{max} 回目）"
+      auto_resumed_plain: "タスク {task} が失敗しました（{reason}）。プラットフォームは {rerun} として自動再開しました"
+      no_decision: "タスク {task} は判定を提出しなかったため、結果は配信されませんでした"
+      router_failed: "タスク {task} のルーティング配信に失敗しました：{error}"
+      router_failed_no_task: "能力 {capability} のルーティング配信に失敗しました：{error}"
+      outcome_dropped: "タスク {task} は結果 {outcome} を選択しましたがアクションがないため、下流は配信されませんでした"
+      outcome_not_declared: "タスク {task} は未宣言の結果 {outcome} を選択しました"
+      outcome_error: "タスク {task} の結果 {outcome} の配信に失敗しました：{error}"
+      outcome_error_plain: "タスク {task} の結果の配信に失敗しました：{error}"
+      target_not_declared: "ターゲット {capability} はタスク {task} で宣言されていないため、提出は拒否されました"
   v4:
     graph: "実際の業務タスク連鎖"
     tasks: "タスク / 試行 / 待機診断"
