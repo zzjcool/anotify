@@ -6826,6 +6826,7 @@
 			enabled: st.enabled !== false,
 			nodes: nodesOf(res),
 			deployCandidates: deployCandidatesOf(res),
+			deployExcluded: arr(st.deployExcluded),
 			resolvedNext: resolvedNext(res),
 			observed: observedOf(res),
 			installedFrom: st.installedFrom == null ? null : st.installedFrom,

@@ -1310,6 +1310,13 @@ caps:
     act_test: '実際に実行'
     reason_label: '理由：'
     version: 'バージョン v{version}'
+  candidates:
+    excluded: '候補外：{list}'
+    item: '{name}（{reason}）'
+    reason:
+      draining: '排空中'
+      namespace_unauthorized: 'このネームスペースの許可なし'
+      namespace_not_declared: 'このネームスペースを未宣言'
   cond:
     Deployed: '現行バージョン配備済み'
     DownstreamResolved: '下流解決'
@@ -1321,7 +1328,13 @@ caps:
       Deployed: '少なくとも 1 台のノードが現行バージョンを配備済みです（他のノードは古いバージョンのままの場合があります）'
       DownstreamResolved: '送出先の下流能力がすべて解決できる'
       Implemented: 'スクリプトが登録され、実行入口も定義済み'
-      NodesAvailable: '少なくとも 1 台のノードが実行できると宣言'
+      NodesAvailable: '少なくとも 1 台のノードがオンラインで、このネームスペースを許可・宣言済み、マシン設定が適用済み、現行バージョンが配備済みで、requires.commands と requires.values を満たす必要があります'
+    fix:
+      authorize: 'ノードページで許可'
+      config: 'ノードページで設定を適用'
+      deploy: 'デプロイ'
+      vars: '値を入力'
+      nodes: 'ノードを開く'
   conflict:
     body: 'サーバー側のバージョントークンは {rv} です。入力内容は保持されています。最新を読み込むとローカルの変更は破棄されます。'
     reload: '最新を読み込む（ローカル変更を破棄）'
@@ -1507,13 +1520,21 @@ caps:
     title: '次の一手'
     deploy: '新バージョンをノードにデプロイすると、スクリプトが実際にローカルで実行されます'
     edit: 'スクリプトと実行入口を先に埋めてください'
-    nodes: 'オンラインのノードにこの能力を宣言させてください'
+    nodes: 'オンライン・このネームスペースの許可と宣言・設定適用済み・現行バージョン配備済み・requires.commands 命中・requires.values 解決済みのノードが必要です'
+    vars: 'requires.values に必要な値を入力してください（ネームスペース既定 / ノード既定 / ローカル値）'
     capabilities: '受け渡す下流の能力を先に用意してください'
     test: '実際に実行して、このネームスペースで通るか確認'
     enable: '有効にすると再びタスクが作られます'
     none: '今はやることがありません（次の確認待ち）'
     nodes_btn: 'ノードを開く'
     caps_btn: '能力一覧を開く'
+  node_reason:
+    NotDeployed: 'このノードには現行バージョンが配備されていません'
+    CommandMissing: 'このノードに requires.commands のコマンドがありません'
+    ValueMissing: 'このノードに requires.values の値がありません'
+    ConfigPending: 'このノードのマシン設定がまだ適用されていません'
+    NodeOffline: 'このノードはオフラインです'
+    NamespaceUnauthorized: 'このノードはこのネームスペースの許可を受けておらず宣言もしていません'
   nodes:
     deployed: '現行バージョン配備済み'
     held_empty: 'この能力を保持するノードはまだありません（「新バージョンをデプロイ」から開始）'
@@ -1648,9 +1669,9 @@ code:
     Valid: 正常
     Invalid: 定義が不正です
     NoMatchingNode: この能力を宣言するノードがありません
-    CommandMissing: 起動コマンドが設定されていません
+    CommandMissing: ノードに requires.commands のコマンドがありません
     ValueMissing: 必須の値がありません
-    ConfigPending: 設定がまだノードに届いていません
+    ConfigPending: ノードのマシン設定がまだ適用されていません
     NodeOffline: 実行できるオンラインノードがありません
     NamespaceUnauthorized: ノードがこのネームスペースに許可されていません
     NotFound: 参照先の能力が存在しません

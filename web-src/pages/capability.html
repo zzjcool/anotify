@@ -205,6 +205,26 @@
         color: var(--muted);
         overflow-wrap: anywhere;
       }
+      .cap-cond-nodes {
+        grid-column: 2;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        min-width: 0;
+      }
+      @media (max-width: 620px) {
+        .cap-cond-nodes {
+          grid-column: 1;
+        }
+      }
+      .cap-cond-node {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        font-size: 11px;
+        color: var(--muted);
+      }
       .cap-dot {
         width: 6px;
         height: 6px;
@@ -1055,6 +1075,29 @@
         if (!roll.behind.length) return head;
         return head + t("caps.nodes.rollout_behind", { n: roll.behind.length }, "，{n} 台未部署当前版本");
       }
+      function excludedReasonLabel(reason) {
+        if (reason === "draining") return t("caps.candidates.reason.draining", "排空中");
+        if (reason === "namespace_unauthorized") return t("caps.candidates.reason.namespace_unauthorized", "未授权本命名空间");
+        if (reason === "namespace_not_declared") return t("caps.candidates.reason.namespace_not_declared", "未申报本命名空间");
+        return "";
+      }
+      function excludedCandidateNote(m) {
+        const rows = Array.isArray(m && m.deployExcluded) ? m.deployExcluded : [];
+        const items = [];
+        for (const n of rows) {
+          if (!n || n.name == null) continue;
+          const label = excludedReasonLabel(n.reason);
+          items.push(
+            label
+              ? t("caps.candidates.item", { name: String(n.name), reason: label }, "{name}（{reason}）")
+              : String(n.name),
+          );
+        }
+        if (!items.length) return null;
+        const note = txt("p", "cap-detail-empty", t("caps.candidates.excluded", { list: items.join(", ") }, "未列入候选：{list}"));
+        note.setAttribute("data-excluded", "candidates");
+        return note;
+      }
 
       // 版本历史与部署选版本的 wire 形状：CapabilityList.items，每项都是同一个
       // Capability 信封（versions 不是独立 kind）；「当前版本」= max(metadata.version)。
@@ -1106,13 +1149,14 @@
           return { tone: "is-ok", text, action: "test" };
         }
         const first = failing[0];
+        const action = first.type === "NodesAvailable" && first.reason === "ValueMissing" ? "vars" : FAILED_STEP[first.type] || "";
         return {
           tone: "is-warn",
           text: t("caps.verdict.blocked", {
             cond: t("caps.cond." + first.type, String(first.type || "")),
             reason: A.codeLabel("condReason", first.reason) || t("caps.verdict.no_reason", "服务端没给原因"),
           }, "还不能跑：{cond} 未满足（{reason}）"),
-          action: FAILED_STEP[first.type] || "",
+          action,
         };
       }
       function nextStepNode(action) {
@@ -1130,6 +1174,16 @@
         } else if (action === "enable") {
           btn = el("button", { type: "button", class: "btn btn-primary btn-sm", text: t("caps.act.enable", "启用") });
           btn.addEventListener("click", () => submitSwitch(btn));
+        } else if (action === "vars") {
+          const qs = new URLSearchParams();
+          const ns = resNs();
+          if (ns) qs.set("name", ns);
+          btn = el("a", {
+            class: "btn btn-ghost btn-sm",
+            href: "namespace.html" + (qs.toString() ? "?" + qs.toString() : "") + "#namespace-vars-card",
+            text: t("caps.cond.fix.vars", "去填值"),
+          });
+          btn.setAttribute("data-act", "fix-vars");
         } else if (action === "nodes") {
           btn = el("a", { class: "btn btn-ghost btn-sm", href: "nodes.html", text: t("caps.next.nodes_btn", "打开节点") });
         } else if (action === "capabilities") {
@@ -1168,6 +1222,93 @@
         pre.append(raw);
         return pre;
       }
+      function nodeReasonLabel(reason) {
+        switch (String(reason || "")) {
+          case "NotDeployed":
+            return t("caps.node_reason.NotDeployed", "该节点未部署当前版本");
+          case "CommandMissing":
+            return t("caps.node_reason.CommandMissing", "该节点缺少 requires.commands 里的命令");
+          case "ValueMissing":
+            return t("caps.node_reason.ValueMissing", "该节点缺 requires.values 的值");
+          case "ConfigPending":
+            return t("caps.node_reason.ConfigPending", "该节点配置还没应用");
+          case "NodeOffline":
+            return t("caps.node_reason.NodeOffline", "该节点离线");
+          case "NamespaceUnauthorized":
+            return t("caps.node_reason.NamespaceUnauthorized", "该节点未授权或未申报本命名空间");
+          default:
+            return A.codeLabel("condReason", reason) || String(reason || "");
+        }
+      }
+      function nodePageHref(nodeName, hash) {
+        const qs = new URLSearchParams();
+        if (nodeName) qs.set("id", String(nodeName));
+        const ns = resNs();
+        if (ns) qs.set("namespace", ns);
+        return "node.html" + (qs.toString() ? "?" + qs.toString() : "") + (hash || "");
+      }
+      function condNodeFix(nodeName, reason) {
+        if (reason === "NamespaceUnauthorized" || reason === "ConfigPending") {
+          const link = el("a", {
+            class: "btn btn-ghost btn-sm",
+            href: nodePageHref(nodeName, "#node-config"),
+            text: reason === "ConfigPending"
+              ? t("caps.cond.fix.config", "去节点页应用配置")
+              : t("caps.cond.fix.authorize", "去节点页授权"),
+          });
+          link.setAttribute("data-act", reason === "ConfigPending" ? "fix-config" : "fix-authorize");
+          return link;
+        }
+        if (reason === "NotDeployed" || reason === "CommandMissing") {
+          const btn = el("button", { type: "button", class: "btn btn-ghost btn-sm", text: t("caps.cond.fix.deploy", "去部署") });
+          btn.setAttribute("data-act", "fix-deploy");
+          btn.addEventListener("click", () => openDeploy([nodeName]));
+          return btn;
+        }
+        if (reason === "ValueMissing") {
+          const link = el("a", {
+            class: "btn btn-ghost btn-sm",
+            href: nodePageHref(nodeName, "#node-vars-card"),
+            text: t("caps.cond.fix.vars", "去填值"),
+          });
+          link.setAttribute("data-act", "fix-vars");
+          return link;
+        }
+        if (reason === "NodeOffline") {
+          const qs = new URLSearchParams();
+          const ns = resNs();
+          if (ns) qs.set("namespace", ns);
+          const link = el("a", {
+            class: "btn btn-ghost btn-sm",
+            href: "nodes.html" + (qs.toString() ? "?" + qs.toString() : ""),
+            text: t("caps.cond.fix.nodes", "打开节点"),
+          });
+          link.setAttribute("data-act", "fix-nodes");
+          return link;
+        }
+        return null;
+      }
+      function condNodeReasons(c) {
+        const list = Array.isArray(c && c.nodeReasons) ? c.nodeReasons : [];
+        if (!c || c.type !== "NodesAvailable" || c.status === "True" || !list.length) return null;
+        const box = el("div", { class: "cap-cond-nodes" });
+        for (const item of list) {
+          if (!item || item.name == null) continue;
+          const row = el("div", { class: "cap-cond-node" });
+          row.setAttribute("data-node", String(item.name));
+          row.setAttribute("data-reason", String(item.reason || ""));
+          row.append(
+            el("span", { class: "cap-dot " + (c.status === "True" ? "is-ok" : "is-bad") }),
+            txt("span", "cap-kv-val mono", String(item.name)),
+            txt("span", "cap-missing", nodeReasonLabel(item.reason)),
+          );
+          const fix = condNodeFix(item.name, item.reason);
+          if (fix) row.append(fix);
+          box.append(row);
+        }
+        if (!box.children.length) return null;
+        return box;
+      }
       function condRow(c) {
         const row = el("div", { class: "cap-cond" });
         /* 条件类型是协议值（Implemented / NodesAvailable …）：挂在 data-cond 上供告警与自动化断言取，界面只说人话（见 caps.cond.<Type> 词条）。 */
@@ -1183,6 +1324,8 @@
         const reasonLabel = c.reason ? A.codeLabel("condReason", c.reason) : "";
         if (reasonLabel && reasonLabel !== statusLabel) body.append(txt("span", "cap-mono", reasonLabel));
         row.append(type, body);
+        const nodeReasons = condNodeReasons(c);
+        if (nodeReasons) row.append(nodeReasons);
         /* 服务端 message 是 API 数据（v4 没有服务端 i18n，文种随服务端写死），
            不摆在首屏：收进「开发者信息」，用 data-raw-content 纯文本 span 豁免。 */
         if (c.message) {
@@ -2874,9 +3017,9 @@
       }
 
       /* ============================ 人工部署 ============================ */
-      async function openDeploy() {
+      async function openDeploy(preselect) {
         if (!META) return;
-        DEPLOY = { res: CAP, versions: [], version: META.version, selected: new Set() };
+        DEPLOY = { res: CAP, versions: [], version: META.version, selected: new Set(Array.isArray(preselect) ? preselect : []) };
         $("deploy-title").textContent = t("caps.deploy.title", { name: META.name }, "为 {name} 部署新版本");
         $("deploy-msg").classList.add("hidden");
         const sel = $("deploy-version");
@@ -2948,6 +3091,8 @@
         // 后者是「已经持有这份能力的机器」，首次部署时必然为空。
         if (!m.deployCandidates.length) {
           box.append(txt("p", "cap-detail-empty", t("caps.deploy.nodes_none", "没有可部署的节点：没有节点授权到本命名空间，或它们都在排空中。")));
+          const excluded = excludedCandidateNote(m);
+          if (excluded) box.append(excluded);
           return;
         }
         const states = new Map();
@@ -2970,6 +3115,8 @@
           );
           box.append(label);
         }
+        const excluded = excludedCandidateNote(m);
+        if (excluded) box.append(excluded);
       }
       async function submitDeploy() {
         if (BUSY || !DEPLOY) return;
@@ -3228,6 +3375,8 @@
         if (!shown) {
           box.append(txt("p", "cap-detail-empty", t("caps.test.nodes_none", "没有部署候选节点（留空 = 不限定诊断范围）。")));
         }
+        const excluded = excludedCandidateNote(m);
+        if (excluded) box.append(excluded);
       }
       const RERUN_PREFILL_KEY = "anotify:rerun-prefill";
       function takeRerunPrefill() {

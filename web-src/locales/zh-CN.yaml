@@ -1311,6 +1311,13 @@ caps:
     act_test: '真跑一次'
     reason_label: '理由：'
     version: '版本 v{version}'
+  candidates:
+    excluded: '未列入候选：{list}'
+    item: '{name}（{reason}）'
+    reason:
+      draining: '排空中'
+      namespace_unauthorized: '未授权本命名空间'
+      namespace_not_declared: '未申报本命名空间'
   cond:
     Deployed: '当前版本已部署'
     DownstreamResolved: '下游可解析'
@@ -1322,7 +1329,13 @@ caps:
       Deployed: '至少一台节点已部署当前版本（其他节点可能运行较早版本）'
       DownstreamResolved: '它派出的事件，下游能力都解析得到'
       Implemented: '脚本已上传，并写好了执行入口'
-      NodesAvailable: '至少一个节点声明能跑它'
+      NodesAvailable: '至少一台节点同时满足：在线、已授权并申报本命名空间、节点配置已应用、已部署当前版本、requires.commands 全部命中、requires.values 有值'
+    fix:
+      authorize: '去节点页授权'
+      config: '去节点页应用配置'
+      deploy: '去部署'
+      vars: '去填值'
+      nodes: '打开节点'
   conflict:
     body: '服务端当前的版本令牌是 {rv}；你本地的输入都还在。重新载入最新会丢弃本地修改。'
     reload: '重新载入最新（丢弃本地修改）'
@@ -1508,13 +1521,21 @@ caps:
     title: '下一步'
     deploy: '部署新版本到节点，脚本才会真的在本地跑起来'
     edit: '先补全脚本与执行入口'
-    nodes: '让一台在线节点声明这个能力'
+    nodes: '需要一台节点同时在线、已授权并申报本命名空间、配置已应用、已部署当前版本，且 requires.commands 命中、requires.values 有值'
+    vars: '给 requires.values 补上值（命名空间默认 / 节点默认 / 本机值都可以）'
     capabilities: '先补上它要交给的下游能力'
     test: '真跑一次，确认在你的命名空间里能跑通'
     enable: '启用后才会再为它建任务'
     none: '暂时没有可做的：等下一次检查'
     nodes_btn: '打开节点'
     caps_btn: '打开能力列表'
+  node_reason:
+    NotDeployed: '该节点未部署当前版本'
+    CommandMissing: '该节点缺少 requires.commands 里的命令'
+    ValueMissing: '该节点缺 requires.values 的值'
+    ConfigPending: '该节点的配置还没应用'
+    NodeOffline: '该节点离线'
+    NamespaceUnauthorized: '该节点未授权或未申报本命名空间'
   nodes:
     deployed: '已部署当前版本'
     held_empty: '还没有节点持有这份能力（点「部署新版本」开始）'
@@ -1649,9 +1670,9 @@ code:
     Valid: 正常
     Invalid: 定义不合法
     NoMatchingNode: 没有节点声明这个能力
-    CommandMissing: 没有配置启动命令
+    CommandMissing: 节点缺少 requires.commands 里的命令
     ValueMissing: 缺少必填值
-    ConfigPending: 配置还没部署到节点
+    ConfigPending: 节点配置还没应用
     NodeOffline: 没有在线节点能执行它
     NamespaceUnauthorized: 节点没有授权到本命名空间
     NotFound: 下游引用的能力不存在

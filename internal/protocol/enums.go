@@ -114,6 +114,12 @@ const (
 	ConditionReasonStale                 = "Stale"
 )
 
+const (
+	DeployExcludedDraining              = "draining"
+	DeployExcludedNamespaceUnauthorized = "namespace_unauthorized"
+	DeployExcludedNamespaceNotDeclared  = "namespace_not_declared"
+)
+
 // conditionReasons 是「哪个 type 允许哪些 reason」的表。
 //
 // 用表而不是散落的 if：新增 reason 必须同时改这张表（capability.md §2.4：

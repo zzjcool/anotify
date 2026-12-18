@@ -3080,6 +3080,189 @@ function byNameOrFail(items, name) {
 	return hit;
 }
 
+test("#1301 mock: NodesAvailable 带逐节点原因，deployExcluded 说明未进候选的节点", async () => {
+	const { req, A } = loadMock();
+	const archive = (await req(CAP_LIST + "/archive")).body;
+	const cond = archive.status.conditions.find((c) => c.type === "NodesAvailable");
+	assert.equal(cond.reason, "CommandMissing");
+	assert.deepEqual(cond.nodeReasons, [
+		{ name: "anode-1", reason: "CommandMissing" },
+		{ name: "anode-2", reason: "ConfigPending" },
+		{ name: "anode-3", reason: "NamespaceUnauthorized" },
+		{ name: "anode-laptop", reason: "CommandMissing" },
+		{ name: "anode-offline", reason: "NodeOffline" },
+	]);
+	const ok = (await req(CAP_LIST + "/run-tests")).body;
+	const okCond = ok.status.conditions.find((c) => c.type === "NodesAvailable");
+	assert.equal(okCond.status, "True");
+	assert.equal("nodeReasons" in okCond, false, "满足时不带逐节点原因");
+	assert.deepEqual(archive.status.deployExcluded, [
+		{ name: "anode-3", reason: "namespace_unauthorized" },
+		{ name: "anode-offline", reason: "namespace_not_declared" },
+	]);
+	const model = plain(A.model.capability(archive));
+	assert.deepEqual(plain(model.deployExcluded), archive.status.deployExcluded);
+});
+
+test("#1301 capability: NodesAvailable=False 展开逐节点原因与修复深链", async () => {
+	const zh = Object.fromEntries(
+		[...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+			.map(([k, v]) => [k, v.value]),
+	);
+	const run = await b2Page("capability", "?namespace=default&name=archive", ({ sandbox }) => {
+		sandbox.AnotifyI18n = zh;
+		const raw = sandbox.fetch;
+		sandbox.fetch = async (p, init) => {
+			const res = await raw(p, init);
+			if (String(p) === "/v1/namespaces/default/capabilities/archive" && (!init || !init.method || init.method === "GET")) {
+				const body = await res.json();
+				const cond = body.status.conditions.find((c) => c && c.type === "NodesAvailable");
+				cond.status = "False";
+				cond.reason = "CommandMissing";
+				cond.message = "服务端聚合消息";
+				cond.nodeReasons = [
+					{ name: "n-auth", reason: "NamespaceUnauthorized" },
+					{ name: "n-cmd", reason: "CommandMissing" },
+					{ name: "n-config", reason: "ConfigPending" },
+					{ name: "n-offline", reason: "NodeOffline" },
+					{ name: "n-stale", reason: "NotDeployed" },
+					{ name: "n-vars", reason: "ValueMissing" },
+				];
+				body.status.deployCandidates = [{ name: "n-cmd", online: true }, { name: "n-auth", online: false }];
+				body.status.deployExcluded = [
+					{ name: "n-config", reason: "namespace_unauthorized" },
+					{ name: "n-offline", reason: "draining" },
+				];
+				return jsonResponse(body, res.status);
+			}
+			return res;
+		};
+	});
+	const nodesBox = b2Find(run.get("cap-body"), (n) => String(n.className || "").split(/\s+/).includes("cap-cond-nodes"))[0];
+	assert.ok(nodesBox, "NodesAvailable 条件行必须展开逐节点原因");
+	const rows = b2Find(nodesBox, (n) => String(n.className || "").split(/\s+/).includes("cap-cond-node"));
+	assert.equal(rows.length, 6, "逐节点原因必须全部列出");
+	const rowOf = (name) => rows.find((r) => r.getAttribute("data-node") === name);
+	const fixOf = (name) => b2Find(rowOf(name), (n) => n.getAttribute && n.getAttribute("data-act"))[0];
+	assert.equal(fixOf("n-auth").getAttribute("href"), "node.html?id=n-auth&namespace=default#node-config");
+	assert.equal(b2Text(fixOf("n-auth")).trim(), zh["caps.cond.fix.authorize"]);
+	assert.equal(fixOf("n-config").getAttribute("href"), "node.html?id=n-config&namespace=default#node-config");
+	assert.equal(b2Text(fixOf("n-config")).trim(), zh["caps.cond.fix.config"]);
+	assert.equal(fixOf("n-vars").getAttribute("href"), "node.html?id=n-vars&namespace=default#node-vars-card");
+	assert.equal(b2Text(fixOf("n-vars")).trim(), zh["caps.cond.fix.vars"]);
+	assert.equal(fixOf("n-offline").getAttribute("href"), "nodes.html?namespace=default");
+	assert.equal(fixOf("n-cmd").tagName, "BUTTON");
+	assert.equal(b2Text(fixOf("n-cmd")).trim(), zh["caps.cond.fix.deploy"]);
+	assert.equal(fixOf("n-stale").tagName, "BUTTON");
+	assert.ok(b2Text(rowOf("n-cmd")).includes(zh["caps.node_reason.CommandMissing"]), "行内用逐节点原因文案");
+	assert.ok(b2Text(rowOf("n-vars")).includes(zh["caps.node_reason.ValueMissing"]));
+	await fixOf("n-cmd").fire("click");
+	await run.settle();
+	await run.settle();
+	const cb = b2Find(run.get("deploy-nodes"), (n) => n.tagName === "INPUT" && n.getAttribute("value") === "n-cmd")[0];
+	assert.ok(cb, "去部署必须打开部署弹层");
+	assert.equal(cb.checked, true, "部署弹层必须预选该节点");
+	const ready = await b2Page("capability", "?namespace=default&name=run-tests", ({ sandbox }) => { sandbox.AnotifyI18n = zh; });
+	assert.equal(b2Find(ready.get("cap-body"), (n) => String(n.className || "").split(/\s+/).includes("cap-cond-nodes")).length, 0, "节点可用时不渲染逐节点缺口");
+});
+
+test("#1301 capability: 部署与试跑候选列出未列入节点原因，ValueMissing 给去填值深链", async () => {
+	const zh = Object.fromEntries(
+		[...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+			.map(([k, v]) => [k, v.value]),
+	);
+	const run = await b2Page("capability", "?namespace=default&name=deploy-preview", ({ sandbox }) => {
+		sandbox.AnotifyI18n = zh;
+		const raw = sandbox.fetch;
+		sandbox.fetch = async (p, init) => {
+			const res = await raw(p, init);
+			if (String(p) === "/v1/namespaces/default/capabilities/deploy-preview" && (!init || !init.method || init.method === "GET")) {
+				const body = await res.json();
+				const cond = body.status.conditions.find((c) => c && c.type === "NodesAvailable");
+				cond.status = "False";
+				cond.reason = "ValueMissing";
+				cond.nodeReasons = [{ name: "anode-1", reason: "ValueMissing" }];
+				body.status.deployCandidates = [{ name: "anode-1", online: true }];
+				body.status.deployExcluded = [
+					{ name: "anode-3", reason: "namespace_unauthorized" },
+					{ name: "anode-offline", reason: "draining" },
+				];
+				return jsonResponse(body, res.status);
+			}
+			return res;
+		};
+	});
+	const verdict = b2Find(run.get("cap-body"), (n) => n.getAttribute && n.getAttribute("data-sec") === "verdict")[0];
+	const next = b2Find(verdict, (n) => n.getAttribute && n.getAttribute("data-act") === "fix-vars")[0];
+	assert.ok(next, "ValueMissing 的下一步必须可点去填值");
+	assert.equal(next.getAttribute("href"), "namespace.html?name=default#namespace-vars-card");
+	const openDeploy = b2Find(run.get("cap-actions"), (n) => n.dataset && n.dataset.act === "deploy")[0];
+	await openDeploy.fire("click");
+	await run.settle();
+	await run.settle();
+	const excludedText = () => {
+		const note = b2Find(run.get("deploy-nodes"), (n) => n.getAttribute && n.getAttribute("data-excluded") === "candidates")[0];
+		assert.ok(note, "部署弹层必须列出未列入候选的节点");
+		return b2Text(note);
+	};
+	const deployText = excludedText();
+	assert.ok(deployText.includes("anode-3"), deployText);
+	assert.ok(deployText.includes(zh["caps.candidates.reason.namespace_unauthorized"]), deployText);
+	assert.ok(deployText.includes(zh["caps.candidates.reason.draining"]), deployText);
+	assert.ok(deployText.includes(zh["caps.candidates.excluded"].split("{list}")[0]), deployText);
+	await run.get("deploy-close").fire("click");
+	const openTest = b2Find(run.get("cap-actions"), (n) => n.dataset && n.dataset.act === "test")[0];
+	await openTest.fire("click");
+	await run.settle();
+	await run.settle();
+	const testNote = b2Find(run.get("test-nodes"), (n) => n.getAttribute && n.getAttribute("data-excluded") === "candidates")[0];
+	assert.ok(testNote, "试跑弹层同样必须列出未列入候选的节点");
+	assert.ok(b2Text(testNote).includes("anode-3"));
+	assert.ok(b2Text(testNote).includes(zh["caps.candidates.reason.draining"]));
+});
+
+test("#1301 capability: 条件原因文案与可用性判据四语言一致", () => {
+	const langs = ["zh-CN", "en", "ja", "es"];
+	const dicts = Object.fromEntries(langs.map((lang) => [lang, Object.fromEntries(
+		[...parseLocale(readFileSync(path.join(ROOT, "web-src/locales", lang + ".yaml"), "utf8"), lang).entries]
+			.map(([k, v]) => [k, v.value]),
+	)]));
+	const zh = dicts["zh-CN"];
+	assert.match(zh["code.cond_reason.CommandMissing"], /requires\.commands/);
+	assert.equal(/启动命令/.test(zh["code.cond_reason.CommandMissing"]), false, "CommandMissing 不得再说启动命令");
+	assert.match(zh["code.cond_reason.ConfigPending"], /节点配置/);
+	assert.equal(/部署到节点|机器/.test(zh["code.cond_reason.ConfigPending"]), false, "ConfigPending 说的是节点配置尚未应用");
+	for (const lang of langs) {
+		for (const key of [
+			"code.cond_reason.CommandMissing",
+			"code.cond_reason.ConfigPending",
+			"caps.cond.hint.NodesAvailable",
+			"caps.next.nodes",
+			"caps.next.vars",
+			"caps.cond.fix.authorize",
+			"caps.cond.fix.config",
+			"caps.cond.fix.deploy",
+			"caps.cond.fix.vars",
+			"caps.cond.fix.nodes",
+			"caps.node_reason.NotDeployed",
+			"caps.node_reason.CommandMissing",
+			"caps.node_reason.ValueMissing",
+			"caps.node_reason.ConfigPending",
+			"caps.node_reason.NodeOffline",
+			"caps.node_reason.NamespaceUnauthorized",
+			"caps.candidates.excluded",
+			"caps.candidates.item",
+			"caps.candidates.reason.draining",
+			"caps.candidates.reason.namespace_unauthorized",
+			"caps.candidates.reason.namespace_not_declared",
+		]) assert.ok(String(dicts[lang][key] || "").trim(), lang + " 缺少 " + key);
+	}
+	for (const term of ["在线", "授权", "申报", "配置", "部署", "requires.commands", "requires.values"]) {
+		assert.ok(zh["caps.cond.hint.NodesAvailable"].includes(term), "判据提示缺 " + term);
+		assert.ok(zh["caps.next.nodes"].includes(term), "下一步提示缺 " + term);
+	}
+});
+
 test("mock: capability POST 内容寻址（同内容复用同一版本行）；PATCH 只接 displayName/next，改内容 400 immutable_field；DELETE 204", async () => {
 	const { req } = loadMock();
 	const list = await req(CAP_LIST);
