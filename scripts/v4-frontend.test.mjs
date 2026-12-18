@@ -19042,6 +19042,117 @@ test('#1295 playbook: 整行卸载与详情页一致，有安装记录给撤销�
   assert.equal(rapidButton.disabled, false, '卸载完成后按钮状态恢复');
 });
 
+test("#1298 capability: 试跑改名真跑一次并改写诊断节点与后果说明（四语言一致）", async () => {
+  const read = (lang) => Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales", lang + ".yaml"), "utf8"), lang).entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const locale = Object.fromEntries(LANGS.map((lang) => [lang, read(lang)]));
+  const zh = locale["zh-CN"];
+  assert.equal(zh["caps.act.test"], "真跑一次");
+  assert.equal(zh["caps.test.title"], "真跑一次");
+  assert.equal(zh["caps.test.submit"], "真跑一次");
+  assert.equal(zh["caps.audit.act_test"], "真跑一次");
+  assert.equal(zh["caps.test.title_named"], "真跑一次：{name}");
+  assert.match(zh["caps.test.hint"], /写入并派发/);
+  assert.match(zh["caps.test.hint"], /不是预览/);
+  assert.match(zh["caps.test.hint"], /真的建任务/);
+  assert.match(zh["caps.test.hint"], /审计/);
+  assert.equal(zh["caps.test.nodes"], "诊断节点（只影响提醒，不影响派发）");
+  assert.match(zh["caps.test.nodes_hint"], /不限定诊断范围/);
+  assert.match(zh["caps.test.nodes_hint"], /提醒/);
+  assert.match(zh["caps.test.nodes_hint"], /不受这里影响/);
+  assert.equal(zh["caps.test.nodes_hint"].includes("所有持有该版本的在线节点"), false, "节点选择不再声称限定派发目标");
+  assert.match(zh["caps.test.nodes_none"], /不限定诊断范围/);
+  assert.match(zh["caps.act.disable_body"], /真跑一次照旧可用/);
+  assert.match(zh["caps.audit.empty"], /真跑一次/);
+  assert.match(zh["caps.next.test"], /真跑一次/);
+  assert.match(zh["caps.toast.test_sent"], /真跑一次/);
+  assert.match(zh["caps.test.failed"], /真跑一次/);
+
+  const terms = {
+    en: {
+      term: "Run for real",
+      nodes: /Diagnostic nodes \(warnings only, not dispatch\)/,
+      hint: /writes and dispatches/,
+      nodesHint: /not changed by this/,
+      toast: /Run for real/,
+      next: /Run it for real/,
+    },
+    es: {
+      term: "Ejecutar de verdad",
+      nodes: /Nodos de diagnóstico \(solo avisos, no despacho\)/,
+      hint: /escribe y despacha/,
+      nodesHint: /no la cambia/,
+      toast: /de verdad/,
+      next: /Ejecútalo de verdad/,
+    },
+    ja: {
+      term: "実際に実行",
+      nodes: /診断ノード（警告のみ、配信先に影響しません）/,
+      hint: /書き込みと配信/,
+      nodesHint: /変わりません/,
+      toast: /実際に実行/,
+      next: /実際に実行/,
+    },
+  };
+  for (const [lang, rule] of Object.entries(terms)) {
+    const dict = locale[lang];
+    for (const key of ["caps.act.test", "caps.test.title", "caps.test.submit", "caps.audit.act_test"]) {
+      assert.equal(dict[key], rule.term, lang + " " + key);
+    }
+    assert.ok(dict["caps.test.title_named"].includes(rule.term), lang + " 弹层标题");
+    assert.match(dict["caps.test.hint"], rule.hint, lang + " 后果说明");
+    assert.match(dict["caps.test.nodes"], rule.nodes, lang + " 诊断节点");
+    assert.match(dict["caps.test.nodes_hint"], rule.nodesHint, lang + " 节点 hint");
+    assert.match(dict["caps.toast.test_sent"], rule.toast, lang + " toast");
+    assert.match(dict["caps.next.test"], rule.next, lang + " 下一步");
+  }
+  const markup = readFileSync(path.join(ROOT, "web-src/pages/capability.html"), "utf8");
+  for (const key of ["caps.test.title", "caps.test.hint", "caps.test.nodes", "caps.test.nodes_hint", "caps.test.submit"]) {
+    assert.ok(markup.includes('{{t "' + key + '"}}'), "模板绑定 " + key);
+  }
+
+  const toasts = [];
+  const run = await b2Page("capability", "?namespace=default&name=analyze-pr", ({ sandbox, A }) => {
+    sandbox.AnotifyI18n = zh;
+    A.toast = (text) => toasts.push(String(text));
+  });
+  const auditSection = () => b2Find(run.get("cap-body"), (n) => n.getAttribute && n.getAttribute("data-sec") === "audit")[0];
+  assert.match(b2Text(auditSection()), /启用 \/ 停用 \/ 真跑一次/, "最近操作为空时列出真跑一次");
+  const testBtn = b2Find(run.get("cap-actions"), (n) => n.dataset && n.dataset.act === "test")[0];
+  assert.ok(testBtn, "动作条有真跑一次入口");
+  assert.equal(b2Text(testBtn).trim(), "真跑一次");
+  await testBtn.fire("click");
+  await run.settle();
+  assert.equal(b2Text(run.get("test-title")).trim(), "真跑一次：analyze-pr");
+  const cb = b2Find(run.get("test-nodes"), (n) => n.tagName === "INPUT" && n.getAttribute("value") === "anode-1")[0];
+  assert.ok(cb, "诊断节点来自部署候选");
+  cb.checked = true;
+  await cb.fire("change");
+  run.get("test-version").value = "0";
+  await run.get("test-submit").fire("click");
+  await run.settle();
+  assert.match(b2Text(run.get("test-result")), /真跑一次失败/, "客户端校验失败标题用新称谓");
+  assert.equal(
+    run.calls.filter((c) => c.opts && c.opts.method === "POST" && /\/capabilities\/analyze-pr\/test$/.test(c.url)).length,
+    0,
+    "版本非法不提交",
+  );
+  run.get("test-version").value = "2";
+  await run.get("test-submit").fire("click");
+  await run.settle();
+  await run.settle();
+  const testCall = run.calls
+    .filter((c) => c.opts && c.opts.method === "POST" && /\/capabilities\/analyze-pr\/test$/.test(c.url))
+    .at(-1);
+  assert.ok(testCall, "真跑一次必须 POST …/test");
+  assert.deepEqual(JSON.parse(testCall.opts.body).nodes, ["anode-1"], "所选诊断节点随请求提交（只影响回执提醒）");
+  assert.equal(toasts.at(-1), "真跑一次已提交");
+  assert.match(b2Text(run.get("test-result")), /任务/, "回执面板照常渲染");
+  assert.match(b2Text(auditSection()), /真跑一次/, "审计行动作名用新称谓");
+});
+
 test('#1300 docs 资源端点清单标明 /config 仅是读投影、写面走 YAML', () => {
   const docs = readFileSync(path.join(ROOT, 'web-src/pages/docs.html'), 'utf8');
   const node = /<section id="node"[\s\S]*?<\/section>/.exec(docs);
@@ -19079,4 +19190,3 @@ test('#1300 docs 资源端点清单标明 /config 仅是读投影、写面走 YA
     assert.ok((entries.get('docs.v4.yaml_write_tag')?.value || '').trim(), `${lang} 缺 docs.v4.yaml_write_tag`);
   }
 });
-

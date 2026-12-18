@@ -1083,7 +1083,7 @@
           btn = el("button", { type: "button", class: "btn btn-primary btn-sm", text: t("caps.detail.edit", "编辑") });
           btn.addEventListener("click", () => openEditor());
         } else if (action === "test") {
-          btn = el("button", { type: "button", class: "btn btn-primary btn-sm", text: t("caps.act.test", "试跑") });
+          btn = el("button", { type: "button", class: "btn btn-primary btn-sm", text: t("caps.act.test", "真跑一次") });
           btn.addEventListener("click", () => openTest());
         } else if (action === "enable") {
           btn = el("button", { type: "button", class: "btn btn-primary btn-sm", text: t("caps.act.enable", "启用") });
@@ -1521,7 +1521,7 @@
         switchBtn.setAttribute("data-act", m.enabled ? "disable" : "enable");
         switchBtn.addEventListener("click", () => submitSwitch(switchBtn));
         SWITCH_BTN = switchBtn;
-        const testBtn = el("button", { type: "button", class: "btn btn-ghost btn-sm", text: t("caps.act.test", "试跑") });
+        const testBtn = el("button", { type: "button", class: "btn btn-ghost btn-sm", text: t("caps.act.test", "真跑一次") });
         testBtn.setAttribute("data-act", "test");
         testBtn.addEventListener("click", () => openTest());
         actions.append(
@@ -3037,7 +3037,7 @@
           if (before) {
             const ok = await A.confirmDanger({
               title: t("caps.act.disable_title", { name: name }, "停用能力 {name}"),
-              body: t("caps.act.disable_body", { name: name }, "停用「{name}」后，源事件与上游能力的产出都不再为它建任务（只留一条「目标能力已停用」的剪枝记录）。已排队与进行中的任务不受影响；部署、建版本与试跑照旧可用。",),
+              body: t("caps.act.disable_body", { name: name }, "停用「{name}」后，源事件与上游能力的产出都不再为它建任务（只留一条「目标能力已停用」的剪枝记录）。已排队与进行中的任务不受影响；部署新版本、建版本与真跑一次照旧可用。",),
               confirmLabel: t("caps.act.disable", "停用"),
               danger: true,
               undo: true,
@@ -3117,7 +3117,7 @@
           shown += 1;
         }
         if (!shown) {
-          box.append(txt("p", "cap-detail-empty", t("caps.test.nodes_none", "没有部署候选节点（留空 = 服务端按 digest 选）。")));
+          box.append(txt("p", "cap-detail-empty", t("caps.test.nodes_none", "没有部署候选节点（留空 = 不限定诊断范围）。")));
         }
       }
       const RERUN_PREFILL_KEY = "anotify:rerun-prefill";
@@ -3145,7 +3145,7 @@
         const schema = isObj(m.spec) && isObj(m.spec.params) ? m.spec.params : {};
         const initial = prefill && isObj(prefill.params) ? prefill.params : {};
         TEST = { schema: schema, form: null, selected: new Set() };
-        $("test-title").textContent = t("caps.test.title_named", { name: m.name }, "试跑能力 {name}");
+        $("test-title").textContent = t("caps.test.title_named", { name: m.name }, "真跑一次：{name}");
         $("test-result").replaceChildren();
         clearTestParamErrors();
         $("test-params-json").value = "";
@@ -3276,7 +3276,7 @@
         if (rawVersion) {
           const version = Number(rawVersion);
           if (!Number.isInteger(version) || version < 1) {
-            paintTestFailure(t("caps.test.failed", "试跑失败"), t("caps.test.err_version", "版本必须是 ≥1 的整数"), []);
+            paintTestFailure(t("caps.test.failed", "真跑一次失败"), t("caps.test.err_version", "版本必须是 ≥1 的整数"), []);
             return;
           }
           body.version = version;
@@ -3289,18 +3289,18 @@
           try {
             params = parseJSON(rawJSON, t("caps.test.params", "参数"));
           } catch (e) {
-            paintTestFailure(t("caps.test.failed", "试跑失败"), e.message, []);
+            paintTestFailure(t("caps.test.failed", "真跑一次失败"), e.message, []);
             return;
           }
           if (!isObj(params)) {
-            paintTestFailure(t("caps.test.failed", "试跑失败"), t("caps.test.params_invalid", "params 必须是 JSON 对象"), []);
+            paintTestFailure(t("caps.test.failed", "真跑一次失败"), t("caps.test.params_invalid", "params 必须是 JSON 对象"), []);
             return;
           }
         } else if (TEST.form && TEST.form.supported) {
           try {
             params = TEST.form.values();
           } catch (e) {
-            paintTestFailure(t("caps.test.failed", "试跑失败"), e.message, []);
+            paintTestFailure(t("caps.test.failed", "真跑一次失败"), e.message, []);
             return;
           }
         }
@@ -3316,12 +3316,12 @@
           await ready();
           const out = await api(nsPath("capabilities", META.name) + "/test", writeOpts("POST", body));
           paintTestReceipt(out);
-          toast(t("caps.toast.test_sent", "已提交试跑"));
+          toast(t("caps.toast.test_sent", "真跑一次已提交"));
           AUDIT.status = "idle"; // 试跑会写一条审计：回来重读一次（只刷这一块）
           void loadAudit(true);
         } catch (e) {
           const causes = e && e.details && Array.isArray(e.details.causes) ? e.details.causes : [];
-          paintTestFailure(t("caps.test.failed", "试跑失败"), statusLine(e), causes);
+          paintTestFailure(t("caps.test.failed", "真跑一次失败"), statusLine(e), causes);
         } finally {
           BUSY = false;
           btn.disabled = false;
@@ -3338,7 +3338,7 @@
       function auditActionLabel(action) {
         if (action === "enable") return t("caps.audit.act_enable", "启用");
         if (action === "disable") return t("caps.audit.act_disable", "停用");
-        if (action === "test") return t("caps.audit.act_test", "试跑");
+        if (action === "test") return t("caps.audit.act_test", "真跑一次");
         return action == null ? "—" : String(action);
       }
       function paintAudit() {
@@ -3357,7 +3357,7 @@
           return;
         }
         if (!AUDIT.items.length) {
-          box.append(txt("p", "cap-detail-empty", t("caps.audit.empty", "还没有人工操作记录：启用 / 停用 / 试跑会记在这里。")));
+          box.append(txt("p", "cap-detail-empty", t("caps.audit.empty", "还没有人工操作记录：启用 / 停用 / 真跑一次会记在这里。")));
           return;
         }
         for (const item of AUDIT.items) {
