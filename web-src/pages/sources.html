@@ -291,7 +291,7 @@ function receipt(box, res){
   box.replaceChildren(el("h4","card-title",t("receipt")));
   const a=el("a","btn btn-ghost",res.traceId);
   a.href=link("trace.html",{
-    traceUID:res.traceId
+    traceId:res.traceId
   });
   box.append(el("p","source-wrap",t("event_id")+": "+res.eventId),a,el("p","card-sub",t(res.duplicate ? "duplicate" : "accepted")),el("pre","source-json mono",JSON.stringify({
     tasks:res.tasks,pruned:res.pruned

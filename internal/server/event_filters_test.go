@@ -12,6 +12,8 @@ import (
 func TestTaskResourceEventFiltersFailedCountAndCursorBinding(t *testing.T) {
 	env := newTaskResEnv(t)
 	base := store.Now() - 200
+	now := base + 400
+	env.deps.Now = func() int64 { return now * 1000 }
 	failedTrace := "trace_filter_failed"
 	failedID := env.seedEvent(env.ns, failedTrace, "github", "push", `{}`, "", base)
 	routeID := env.seedEvent(env.ns, failedTrace, store.EventPruneSource, "param_missing",
@@ -48,6 +50,22 @@ func TestTaskResourceEventFiltersFailedCountAndCursorBinding(t *testing.T) {
 	all := queryList(eventPath + "?category=all")
 	if got := uids(all); len(got) != 5 || !got[routeID] || !got[testID] || !got[failedID] || !got[okID] || !got[oldID] {
 		t.Fatalf("category=all = %v, want all 5 rows", got)
+	}
+	if pruned := trObject(t, findEventRow(t, def, failedID), "status")["pruned"]; pruned == nil {
+		t.Fatal("default stream sees no route row, representative pruned must be present")
+	}
+	if pruned := trObject(t, findEventRow(t, all, failedID), "status")["pruned"]; pruned != nil {
+		t.Fatalf("category=all response contains the route row, representative pruned must be nil: %v", pruned)
+	}
+	if pruned := trObject(t, findEventRow(t, all, routeID), "status")["pruned"]; pruned == nil {
+		t.Fatal("route observation row must carry its own pruned reason")
+	}
+	originSource := queryList(eventPath + "?origin=source")
+	if pruned := trObject(t, findEventRow(t, originSource, failedID), "status")["pruned"]; pruned != nil {
+		t.Fatalf("origin=source response contains route rows, representative pruned must be nil: %v", pruned)
+	}
+	if findEventRow(t, originSource, routeID) == nil {
+		t.Fatal("origin=source must include origin=source route observation rows")
 	}
 	if got := uids(queryList(eventPath + "?category=route")); len(got) != 1 || !got[routeID] {
 		t.Fatalf("category=route = %v, want route row", got)
@@ -136,5 +154,39 @@ func TestTaskResourceEventFiltersFailedCountAndCursorBinding(t *testing.T) {
 	if got := uids(consoleFailed); len(got) != 2 || !got[failedID] || !got[routeID] {
 		t.Fatalf("console status=failed&category=all = %v, want failed rows", got)
 	}
+	if pruned := trObject(t, findEventRow(t, consoleFailed, failedID), "status")["pruned"]; pruned != nil {
+		t.Fatalf("console category=all sees route rows, representative pruned must be nil: %v", pruned)
+	}
+	consoleRange := queryList(console + "&category=all&range=1h&limit=1")
+	rangeCursor := trString(t, consoleRange, "metadata", "continue")
+	if rangeCursor == "" {
+		t.Fatal("console events range=1h limit=1 should return continue")
+	}
+	if got := uids(queryList(console + "&category=all&range=1h&limit=1&continue=" + url.QueryEscape(rangeCursor))); len(got) != 1 {
+		t.Fatalf("console range page 2 = %v, want 1 row", got)
+	}
+	trReason(t, env.do(http.MethodGet,
+		console+"&category=all&range=24h&limit=1&continue="+url.QueryEscape(rangeCursor), nil),
+		http.StatusBadRequest, reasonBadRequest)
+	now += 3600
+	if got := uids(queryList(console + "&category=all&range=1h&limit=1&continue=" + url.QueryEscape(rangeCursor))); len(got) != 1 {
+		t.Fatalf("range cursor must keep the first-page absolute window after clock advance, got %v", got)
+	}
+	sinceRaw := strconv.FormatInt(base, 10)
+	untilRaw := strconv.FormatInt(base+2, 10)
+	windowPath := console + "&category=all&since=" + sinceRaw + "&until=" + untilRaw + "&limit=1"
+	windowCursor := trString(t, queryList(windowPath), "metadata", "continue")
+	if windowCursor == "" {
+		t.Fatal("console events since/until limit=1 should return continue")
+	}
+	if got := uids(queryList(windowPath + "&continue=" + url.QueryEscape(windowCursor))); len(got) != 1 {
+		t.Fatalf("console window page 2 = %v, want 1 row", got)
+	}
+	trReason(t, env.do(http.MethodGet,
+		console+"&category=all&since="+strconv.FormatInt(base+1, 10)+"&until="+untilRaw+"&limit=1&continue="+url.QueryEscape(windowCursor), nil),
+		http.StatusBadRequest, reasonBadRequest)
+	trReason(t, env.do(http.MethodGet,
+		console+"&category=all&since="+sinceRaw+"&until="+strconv.FormatInt(base+3, 10)+"&limit=1&continue="+url.QueryEscape(windowCursor), nil),
+		http.StatusBadRequest, reasonBadRequest)
 	trReason(t, env.do(http.MethodGet, console+"&category=bogus", nil), http.StatusBadRequest, reasonValueInvalid)
 }

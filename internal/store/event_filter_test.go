@@ -77,6 +77,7 @@ func TestListEventsFilteredCategoriesTimeAndFailed(t *testing.T) {
 	check("trace all", EventFilter{Category: EventCategoryAll, TraceID: "trace_a"}, 4, map[string]bool{"evt_seed_00": true, "evt_seed_06": true})
 	check("trace route", EventFilter{Category: EventCategoryRoute, TraceID: "trace_a"}, 1, map[string]bool{"evt_prune_00": true})
 	check("origin test", EventFilter{Origin: EventOriginTest}, 1, map[string]bool{"evt_filter_test_origin": true})
+	check("origin source keeps route", EventFilter{Origin: EventOriginSource}, 10, map[string]bool{"evt_prune_00": true, "evt_seed_00": true})
 
 	multi, err := db.ListEventsFilteredInNamespaces(ctx, []string{nsID}, EventFilter{Category: EventCategoryAll}, 50)
 	if err != nil || len(multi) != 11 {
@@ -91,5 +92,82 @@ func TestListEventsFilteredCategoriesTimeAndFailed(t *testing.T) {
 	}
 	if _, err := db.ListEventsFiltered(ctx, nsID, EventFilter{Origin: "bogus"}, 10); err == nil {
 		t.Fatal("invalid origin should reject")
+	}
+}
+
+func TestListEventsFilteredInNamespacesAcrossNamespaces(t *testing.T) {
+	ctx := context.Background()
+	db := newTestDB(t)
+	nsA, _ := newTestNS(t, db)
+	nsB := newTestExtraNS(t, db, "filter-ns-b")
+	capA := v4Cap(t, db, nsA, "filter-cap-a", 1)
+	capB := v4Cap(t, db, nsB, "filter-cap-b", 1)
+	insert := func(e *Event) {
+		t.Helper()
+		if _, err := db.InsertEvent(ctx, e, e.CreatedAt, 0); err != nil {
+			t.Fatalf("insert %s: %v", e.ID, err)
+		}
+	}
+	insert(&Event{ID: "evt_a", NamespaceID: nsA, TraceID: "tr_a", Source: "github", Type: "push", CreatedAt: 100})
+	insert(&Event{ID: "evt_b", NamespaceID: nsB, TraceID: "tr_b", Source: "github", Type: "push", CreatedAt: 102})
+	insert(&Event{ID: "evt_b_test", NamespaceID: nsB, TraceID: "tr_b", Source: EventTestSource,
+		Origin: EventOriginTest, Type: "manual.test", CreatedAt: 103})
+	if err := db.InsertPruneEvent(ctx, &Event{ID: "evt_a_route", NamespaceID: nsA, TraceID: "tr_a",
+		Type: "no_target", Payload: []byte(prunePayloadNoEdge), CreatedAt: 101}); err != nil {
+		t.Fatalf("insert prune: %v", err)
+	}
+	seedEventFilterTask(t, db, nsA, capA.ID, "tr_a", TaskFailed)
+	seedEventFilterTask(t, db, nsB, capB.ID, "tr_b", TaskSucceeded)
+
+	cases := []struct {
+		name   string
+		filter EventFilter
+		want   []string
+	}{
+		{"source", EventFilter{Category: EventCategorySource}, []string{"evt_a", "evt_b"}},
+		{"route", EventFilter{Category: EventCategoryRoute}, []string{"evt_a_route"}},
+		{"test", EventFilter{Category: EventCategoryTest}, []string{"evt_b_test"}},
+		{"all", EventFilter{Category: EventCategoryAll}, []string{"evt_a", "evt_a_route", "evt_b", "evt_b_test"}},
+		{"origin source", EventFilter{Origin: EventOriginSource}, []string{"evt_a", "evt_a_route", "evt_b"}},
+		{"failed", EventFilter{Category: EventCategoryAll, FailedOnly: true}, []string{"evt_a", "evt_a_route"}},
+		{"window", EventFilter{Category: EventCategoryAll, Since: 101, Until: 102}, []string{"evt_a_route", "evt_b"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := db.ListEventsFilteredInNamespaces(ctx, []string{nsA, nsB}, tc.filter, 50)
+			if err != nil {
+				t.Fatalf("list: %v", err)
+			}
+			gotIDs := make([]string, 0, len(got))
+			for _, e := range got {
+				gotIDs = append(gotIDs, e.ID)
+			}
+			if len(gotIDs) != len(tc.want) {
+				t.Fatalf("ids = %v, want %v", gotIDs, tc.want)
+			}
+			for _, id := range tc.want {
+				found := false
+				for _, gid := range gotIDs {
+					if gid == id {
+						found = true
+					}
+				}
+				if !found {
+					t.Fatalf("ids = %v, missing %s (want %v)", gotIDs, id, tc.want)
+				}
+			}
+			page, err := db.ListEventsBeforeFilteredInNamespaces(ctx, []string{nsA, nsB}, tc.filter, math.MaxInt64, "", 50)
+			if err != nil {
+				t.Fatalf("page: %v", err)
+			}
+			if len(page) != len(got) {
+				t.Fatalf("page len = %d, want %d", len(page), len(got))
+			}
+			for i := range got {
+				if page[i].ID != got[i].ID {
+					t.Fatalf("page[%d] = %s, list[%d] = %s", i, page[i].ID, i, got[i].ID)
+				}
+			}
+		})
 	}
 }

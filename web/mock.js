@@ -2167,6 +2167,7 @@
 				 * 把「真实数据里这个 chip 是空的」这个 bug 一路藏到现在。 */
 				involvedObject: clone(ev.involvedObject || {}),
 				traceUID: ev.traceUID || null,
+				origin: ev.origin || "source",
 				eventType: ev.eventType || null,
 				deliveryId: ev.deliveryId || null,
 				payload: clone(ev.payload || {}),
@@ -4516,7 +4517,7 @@
 		const target =
 			version === row.version ? row : pbVersions(row).find((v) => v.version === version);
 		if (!target) return notFound("能力版本 ");
-		const traceId = "evt_mock_" + (state.tasks.length + capAudits.length + 1);
+		const traceId = "trc_mock_" + (state.tasks.length + capAudits.length + 1);
 		const taskId = "tsk_mock_" + (state.tasks.length + capAudits.length + 1);
 		appendCapAudit(ns, row.name, "test", { traceId: traceId, version: target.version });
 		// 有没有机器能跑：与 status.nodes 同一份派生事实（持有所需 digest 的在线节点）。
@@ -5379,7 +5380,7 @@
 			if (trace && e.traceUID !== trace) return false;
 			if (source && eSource !== source) return false;
 			if (!category) {
-				if (!trace && !source) {
+				if (!trace && !source && !origin) {
 					if (eSource === "route" || eOrigin === "test") return false;
 				}
 			} else if (category === "route") {

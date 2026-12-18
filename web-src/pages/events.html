@@ -67,6 +67,7 @@
     color: var(--pill-warn-fg);
   }
   .ev-chip-link {
+    color: inherit;
     text-decoration: none;
     cursor: pointer;
   }
@@ -225,14 +226,6 @@
     }
   }
 
-  .ev-chip-link {
-    color: inherit;
-    text-decoration: none;
-  }
-  .ev-chip-link:hover {
-    border-color: var(--line-strong);
-    color: var(--text);
-  }
   .ev-filter-note {
     grid-column: 1 / -1;
     display: flex;
@@ -464,6 +457,9 @@
         limit: "ev-limit",
       },
     });
+    if (String(state.get("source")).trim() === "route" && state.get("category") === "source") {
+      state.set("source", "").set("category", "route");
+    }
     let filters = readFilters();
     const paging = A.pagedList({
       fetch: async (cursor) => {
@@ -558,7 +554,7 @@
     function sourceValue(event) {
       const name = event.involvedObject?.name;
       if (!name) return null;
-      if (name === "route") return name;
+      if (name === "route" || name === "hub" || name === "capability") return name;
       return el("a", {
         class: "ev-fact-link",
         "data-ev-source": name,

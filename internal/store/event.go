@@ -590,7 +590,7 @@ func (d *DB) mergeEventChunks(ctx context.Context, namespaceIDs []string, limit 
 	return out, nil
 }
 
-// eventFilterClause 追加 trace / source / origin 三个过滤谓词（列表与游标分页共用唯一一份）。
+// eventFilterApply 追加事件筛选谓词（列表与游标分页共用唯一一份）。
 //
 // 抽出来是为了让两个 SELECT 的过滤规则不可能分叉：改剪枝或 origin 口径只改这里。
 func eventFilterApply(q string, args []any, filter EventFilter) (string, []any) {
@@ -602,7 +602,7 @@ func eventFilterApply(q string, args []any, filter EventFilter) (string, []any) 
 		if filter.Source != "" {
 			q += ` AND source = ?`
 			args = append(args, filter.Source)
-		} else if filter.TraceID == "" {
+		} else if filter.TraceID == "" && filter.Origin == "" {
 			q += ` AND source <> ?`
 			args = append(args, EventPruneSource)
 		}

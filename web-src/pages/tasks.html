@@ -251,7 +251,7 @@
       const item = make("span", "tasks-meta-item");
       item.append(make("span", "tasks-meta-label", t("trace_label", null, "链路 ID")));
       const link = make(ns ? "a" : "span", "tasks-link mono", task.traceUID);
-      if (ns) link.href = "trace.html?namespace=" + encodeURIComponent(ns) + "&traceUID=" + encodeURIComponent(task.traceUID);
+      if (ns) link.href = "trace.html?namespace=" + encodeURIComponent(ns) + "&traceId=" + encodeURIComponent(task.traceUID);
       item.append(link);
       meta.append(item);
     }

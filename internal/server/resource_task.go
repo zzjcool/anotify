@@ -1094,7 +1094,7 @@ func (a *taskAPI) events(w http.ResponseWriter, r *http.Request) {
 		// metadata.namespace 是**对象自身**的命名空间（§3.2）：逐条解析，不拿路径/查询的
 		// ns 去覆盖它（`*` 汇总时那是唯一能归属每条事件的信息）。
 		items = append(items, eventEnvelope(e, a.d.namespaceDisplay(r.Context(), e.NamespaceID),
-			sums[e.TraceID], eventWantsRepresentativePrune(ef.Filter.TraceID, ef.Filter.Source)))
+			sums[e.TraceID], eventWantsRepresentativePrune(ef.Filter)))
 	}
 	writeList(w, http.StatusOK, "EventList", listMeta{}, items)
 }
@@ -1267,7 +1267,7 @@ func (a *taskAPI) consoleEvents(w http.ResponseWriter, r *http.Request) {
 	// 拿另一组筛选的游标来翻页会直接跳过一半行且无从发现）。
 	binding := eventCursorBinding(ns, ef.Filter.Source, ef.Filter.TraceID)
 	binding = appendEventCursorBinding(binding, ef)
-	beforeID, beforeAt, err := decodeCursor(q.Get("continue"), binding)
+	binding, beforeID, beforeAt, err := decodeEventCursor(q.Get("continue"), binding, &ef)
 	if err != nil {
 		writeAPIError(w, err)
 		return
@@ -1326,19 +1326,33 @@ func (a *taskAPI) consoleEvents(w http.ResponseWriter, r *http.Request) {
 		}
 		items = append(items, eventEnvelope(e, display,
 			sums[eventTraceKey{namespaceID: e.NamespaceID, traceID: e.TraceID}],
-			eventWantsRepresentativePrune(ef.Filter.TraceID, ef.Filter.Source)))
+			eventWantsRepresentativePrune(ef.Filter)))
 	}
 	writeList(w, http.StatusOK, "EventList", meta, items)
 }
 
 // eventWantsRepresentativePrune：只在响应里看不到观察行时才给投递行「代表剪枝」。
 // 代表值是列表端点为「一条都没派发」的行补的原因（事件流会过滤掉 source=route）；
-// 按 trace 查时观察行就在同一份响应里，再给代表 = 同一份事实投影两遍（按行计数会翻倍）。
-func eventWantsRepresentativePrune(traceID, source string) bool {
-	if traceID == "" {
+// 按 trace / category=all / category=route 查时观察行就在同一份响应里，再给代表 =
+// 同一份事实投影两遍（按行计数会翻倍）。
+func eventWantsRepresentativePrune(filter store.EventFilter) bool {
+	if filter.Source != "" && filter.Source != store.EventPruneSource {
 		return true
 	}
-	return source != "" && source != store.EventPruneSource
+	if filter.Origin == store.EventOriginTest {
+		return true
+	}
+	if filter.Source == store.EventPruneSource {
+		return filter.Category != "" && filter.Category != store.EventCategoryAll && filter.Category != store.EventCategoryRoute
+	}
+	switch filter.Category {
+	case store.EventCategoryAll, store.EventCategoryRoute:
+		return false
+	case store.EventCategorySource, store.EventCategoryTest:
+		return true
+	default:
+		return filter.TraceID == "" && filter.Origin == ""
+	}
 }
 
 type eventTraceKey struct {
@@ -1931,11 +1945,8 @@ func taskQueryInt(r *http.Request, name string, def int) (int, error) {
 	return n, nil
 }
 
-// eventOriginQuery 解析 `?origin=`（事件的来源类别：`source` 外部投递 / `test` 人工试跑）。
-//
-// 空 = 不表态，交给 store 的自动口径（事件流不含试跑；按 trace / source 查时保留）。
-// 非法值 → 400：静默忽视为「看全部」会把一个写错的筛选变成「少了一半行」，与
-// `?source=` 的 400 口径保持一致。
+// eventQueryFilter 是事件查询筛选的解析结果（含游标绑定需要的原始参数）。
+// 空 origin 交给 store 的自动口径；非法值 → 400，不静默降级成「看全部」。
 type eventQueryFilter struct {
 	Filter          store.EventFilter
 	RangeRaw        string
@@ -2134,6 +2145,43 @@ func appendEventCursorBinding(binding string, ef eventQueryFilter) string {
 		binding += "|status=" + ef.Status
 	}
 	return binding
+}
+
+func eventCursorAbsBinding(binding string, ef eventQueryFilter) string {
+	return binding + "|sinceAbs=" + strconv.FormatInt(ef.Filter.Since, 10) +
+		"|untilAbs=" + strconv.FormatInt(ef.Filter.Until, 10)
+}
+
+func decodeEventCursor(raw, stable string, ef *eventQueryFilter) (string, string, int64, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return eventCursorAbsBinding(stable, *ef), "", 0, nil
+	}
+	env, err := decodeCursorRaw(raw)
+	if err != nil {
+		return "", "", 0, err
+	}
+	prefix := stable + "|sinceAbs="
+	if !strings.HasPrefix(env.B, prefix) {
+		return "", "", 0, errStatus(http.StatusBadRequest, reasonBadRequest, "continue token does not belong to this query")
+	}
+	rest := env.B[len(prefix):]
+	const sep = "|untilAbs="
+	idx := strings.Index(rest, sep)
+	if idx < 0 {
+		return "", "", 0, errStatus(http.StatusBadRequest, reasonBadRequest, "continue token is malformed")
+	}
+	since, serr := strconv.ParseInt(rest[:idx], 10, 64)
+	until, uerr := strconv.ParseInt(rest[idx+len(sep):], 10, 64)
+	if serr != nil || uerr != nil || since < 0 || until < 0 || (since > 0 && until > 0 && until < since) {
+		return "", "", 0, errStatus(http.StatusBadRequest, reasonBadRequest, "continue token is malformed")
+	}
+	if env.I == "" || env.T <= 0 {
+		return "", "", 0, errStatus(http.StatusBadRequest, reasonBadRequest, "continue token is malformed")
+	}
+	ef.Filter.Since = since
+	ef.Filter.Until = until
+	return env.B, env.I, env.T, nil
 }
 
 func taskQueryBool(r *http.Request, name string) bool {

@@ -20,7 +20,7 @@ let server, browser;
 const REAUTH_PASSWORD = "test-only" + "-not-secret";
 const NEXT_DEEP_LINKS = [
 	{ page: "admin.html", search: "?section=users", via: "password" },
-	{ page: "trace.html", search: "?traceUID=evt_probe&from=events", via: "password" },
+	{ page: "trace.html", search: "?traceId=trc_probe&from=events", via: "password" },
 	{ page: "sources.html", search: "?namespace=default&q=probe", via: "password" },
 	{ page: "source-detail.html", search: "?namespace=default&name=src_probe", via: "password" },
 	{ page: "capability.html", search: "?namespace=default&name=cap_probe", via: "password" },

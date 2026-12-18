@@ -5532,6 +5532,89 @@ test("#1303 events filters: default exclusion is explicit, category/range/status
   assert.equal(run.get('ev-status').value, 'failed', '查看全部只改类别，不清除其它筛选');
   const legacyRoute = await b2Page('events', '?namespace=default&source=route');
   assert.match(eventUrl(legacyRoute), /[?&]category=route(&|$)/, '旧 source=route 深链仍直接看到剪枝行');
+  assert.equal(legacyRoute.get('ev-category').value, 'route', '旧 source=route 进场归一为 category=route');
+  assert.equal(legacyRoute.get('ev-source').value, '', '旧 source=route 不留在来源输入框');
+  await legacyRoute.get('ev-show-all').fire('click'); await legacyRoute.settle();
+  assert.match(eventUrl(legacyRoute), /[?&]category=all(&|$)/);
+  assert.doesNotMatch(eventUrl(legacyRoute), /[?&]source=route(&|$)/, '查看全部后不残留 source=route');
+});
+
+test("#1303 mock event filters mirror store origin/category/range/status semantics", async () => {
+  const { req, Mock } = loadMock();
+  const sample = Mock.state.events[0];
+  const base = Date.now();
+  const at = sec => new Date(base + sec * 1000).toISOString();
+  const add = (name, source, opts = {}) => {
+    const row = {
+      ...sample,
+      name,
+      ns: 'default',
+      reason: opts.reason || 'Ingested',
+      involvedObject: { kind: 'Source', name: source, uid: 'src_mock_' + source },
+      traceUID: opts.traceUID === undefined ? null : opts.traceUID,
+      eventType: opts.eventType || 'probe',
+      deliveryId: null,
+      payload: {},
+      signature: null,
+      prunedCount: 0,
+      createdAt: opts.createdAt || at(0),
+    };
+    delete row.origin;
+    if (opts.origin) row.origin = opts.origin;
+    Mock.state.events.push(row);
+  };
+  add('evt_filter_route', 'route', { traceUID: 'trc_filter_route', reason: 'Pruned', eventType: 'param_missing', createdAt: at(-30) });
+  add('evt_filter_test', 'capability', { traceUID: 'trc_filter_test', origin: 'test', createdAt: at(-20) });
+  add('evt_filter_recent', 'filter-src', { traceUID: 'trc_filter_failed', createdAt: at(-10) });
+  add('evt_filter_old', 'filter-src', { traceUID: 'trc_filter_old', createdAt: at(-90000) });
+  const failedSample = Mock.state.tasks.find(t => t.phase === 'failed');
+  Mock.state.tasks.push({ ...failedSample, name: 'tsk_filter_failed', traceUID: 'trc_filter_failed', ns: 'default' });
+  const ids = async query => {
+    const res = await req('/v1/console/events?namespace=default&' + query);
+    assert.equal(res.status, 200, query);
+    return res.body.items.map(i => i.metadata.name).filter(id => id.startsWith('evt_filter_')).sort();
+  };
+  assert.deepEqual(await ids('category=route'), ['evt_filter_route']);
+  assert.deepEqual(await ids('category=test'), ['evt_filter_test']);
+  assert.deepEqual(await ids('origin=test'), ['evt_filter_test'], '显式 origin=test 不得被默认排除分支清零');
+  assert.deepEqual(await ids('origin=source'), ['evt_filter_old', 'evt_filter_recent', 'evt_filter_route'], '显式 origin=source 保留 origin=source 的 route 行');
+  assert.deepEqual(await ids('category=all&range=1h'), ['evt_filter_recent', 'evt_filter_route', 'evt_filter_test']);
+  assert.deepEqual(await ids('category=all&status=failed'), ['evt_filter_recent']);
+  const tested = await req('/v1/namespaces/default/capabilities/run-tests/test', jsonInit('POST', {}));
+  assert.equal(tested.status, 200);
+  assert.match(tested.body.traceId, /^trc_/, '试跑回执 traceId 使用真实 trc_ 前缀');
+});
+
+test("#1303 events reserved sources do not link to source-detail", async () => {
+  const run = await b2Page('events', '?namespace=default&category=all', ({ Mock }) => {
+    const sample = Mock.state.events[0];
+    for (const source of ['route', 'hub', 'capability', 'deploy-hook']) {
+      Mock.state.events.push({
+        ...sample,
+        name: 'evt_res_' + source.replace('-', '_'),
+        ns: 'default',
+        reason: 'Ingested',
+        involvedObject: { kind: 'Source', name: source, uid: 'src_mock_' + source },
+        traceUID: null,
+        eventType: 'probe',
+        deliveryId: null,
+        payload: {},
+        signature: null,
+        prunedCount: 0,
+        createdAt: new Date().toISOString(),
+      });
+    }
+  });
+  const rowOf = uid => b2Find(run.get('ev-list'), n => n.getAttribute && n.getAttribute('data-uid') === uid)[0];
+  for (const source of ['route', 'hub', 'capability']) {
+    const row = rowOf('evt_mock_uid_evt_res_' + source);
+    assert.ok(row, source + ' 行必须渲染');
+    assert.equal(b2Find(row, n => n.getAttribute && n.getAttribute('data-ev-source') != null).length, 0, source + ' 是保留来源，不得生成 source-detail 链接');
+    assert.ok(b2Text(row).includes(source), source + ' 名称仍可见');
+  }
+  const real = rowOf('evt_mock_uid_evt_res_deploy_hook');
+  assert.ok(real, '真实源行必须渲染');
+  assert.equal(b2Find(real, n => n.getAttribute && n.getAttribute('data-ev-source') === 'deploy-hook').length, 1, '真实源仍链到 source-detail');
 });
 
 test("#1303 events rows: trace ID copy, failed chip links to failed tasks, source links to source detail", async () => {
@@ -8228,7 +8311,7 @@ test('#1302 tasks 列表：status=failed 深链直接列出失败任务并链接
   assert.equal(hrefOf(textLink('tsk_mock_4')), 'task.html?namespace=default&id=tsk_mock_4');
   assert.equal(hrefOf(textLink('run-tests@3')), 'capability.html?namespace=default&name=run-tests');
   assert.equal(hrefOf(textLink('anode-1')), 'node.html?namespace=default&id=anode-1');
-  assert.equal(hrefOf(textLink('trace_mock_t1')), 'trace.html?namespace=default&traceUID=trace_mock_t1');
+  assert.equal(hrefOf(textLink('trace_mock_t1')), 'trace.html?namespace=default&traceId=trace_mock_t1');
   assert.equal(run.get('tasks-clear').hidden, false, 'active filter exposes clear');
   assert.equal(run.get('tasks-prev').disabled, true);
   assert.equal(run.get('tasks-next').disabled, true);
@@ -13543,7 +13626,7 @@ test('R1b sources LIST real fire receipt opens Trace exact returned ID in same n
   assert.ok(emitted, 'receipt links the exact Trace emitted by the actual fire request');
   const link = b2Find(list.get('fire-result'), n => n.tagName === 'A')[0]; assert.ok(link);
   const query = new URL(link.href, 'http://localhost').searchParams;
-  assert.equal(query.get('namespace'), 'prod'); assert.equal(query.get('traceUID'), traceID);
+  assert.equal(query.get('namespace'), 'prod'); assert.equal(query.get('traceId'), traceID);
   const target = await b2Page('trace', '?' + link.href.split('?')[1], ({ Mock }) => {
     Mock.state.events.push(...plain(list.Mock.state.events.filter(e => e.traceUID === traceID)));
     Mock.state.tasks.push(...plain(list.Mock.state.tasks.filter(t => t.traceUID === traceID)));
@@ -14726,7 +14809,7 @@ test('#1267 登录回跳白名单只来自 window.AnotifyPages：partials 与登
   const user = { id: 'usr_mock_demo', username: 'demo', displayName: 'demo', role: 'admin', disabled: false, createdAt: 123 };
   const deepLinks = [
     ['admin.html', '?section=users'],
-    ['trace.html', '?traceUID=evt_probe&from=events'],
+    ['trace.html', '?traceId=trc_probe&from=events'],
     ['sources.html', '?namespace=default&q=probe'],
     ['source-detail.html', '?namespace=default&name=src_probe'],
     ['capability.html', '?namespace=default&name=cap_probe'],
