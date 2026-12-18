@@ -20826,6 +20826,129 @@ test('#1292 deep link scope: sidebar load keeps page-local scope, unknown URL na
   } finally { for (const id of deploy.timers) clearInterval(id); }
 });
 
+async function recoveryIndexPage(opts = {}) {
+  const run = await b2Page("index", "?namespace=default", (run) => {
+    run.sandbox.MockApi = null;
+    const preset = {
+      "recovery-lost": { class: "rec-lost hidden" },
+      "recovery-lost-ack": { class: "btn btn-primary btn-sm" },
+      "recovery-lost-status": {
+        class: "btn btn-ghost btn-sm",
+        href: "security.html#recovery",
+      },
+      "recovery-lost-regen": {
+        class: "btn btn-danger btn-sm",
+        href: "security.html#recovery-regen-btn",
+      },
+      "recovery-lost-action": {
+        class: "btn btn-primary btn-sm hidden",
+        href: "security.html#recovery-regen-btn",
+      },
+    };
+    for (const [id, attrs] of Object.entries(preset)) {
+      const node = run.sandbox.document.getElementById(id);
+      for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+    }
+    const realApi = run.A.api;
+    run.recoveryCalls = [];
+    run.A.recoveryPayload = opts.recovery || { unusedCount: 0, hasCodes: false };
+    run.A.recoveryFail = false;
+    run.A.api = async (url, apiOpts) => {
+      if (String(url) === "/v1/auth/recovery/status") {
+        run.recoveryCalls.push(String(url));
+        if (run.A.recoveryFail) throw Object.assign(new Error("boom"), { status: 500 });
+        return run.A.recoveryPayload;
+      }
+      return realApi(url, apiOpts);
+    };
+  }, { storage: opts.storage || {} });
+  for (let i = 0; i < 200 && run.recoveryCalls.length === 0; i++) await new Promise(setImmediate);
+  for (let i = 0; i < 30; i++) await new Promise(setImmediate);
+  return run;
+}
+
+test("#1306 首页恢复码提示：服务端有码且本机未确认时是温和提示，主 CTA 为本机确认", async () => {
+  const run = await recoveryIndexPage({
+    recovery: { unusedCount: 5, hasCodes: true },
+  });
+  assert.deepEqual(run.recoveryCalls, ["/v1/auth/recovery/status"]);
+  const source = readFileSync(path.join(ROOT, "web-src/pages/index.html"), "utf8");
+  assert.match(source, /\bid="recovery-lost-ack"\s+class="btn btn-primary btn-sm"/);
+  assert.match(source, /\bid="recovery-lost-status"\s+class="btn btn-ghost btn-sm"\s+href="security\.html#recovery"/);
+  assert.match(source, /\bid="recovery-lost-regen"\s+class="btn btn-danger btn-sm"\s+href="security\.html#recovery-regen-btn"/);
+  assert.match(source, /\bid="recovery-lost-action"\s+class="btn btn-primary btn-sm hidden"\s+href="security\.html#recovery-regen-btn"/);
+  const box = run.get("recovery-lost");
+  assert.equal(box.classList.contains("hidden"), false);
+  assert.equal(box.classList.contains("is-gentle"), true);
+  assert.equal(box.getAttribute("data-kind"), "gentle");
+  assert.match(run.get("recovery-lost-title").textContent, /这台设备还没有确认保存过恢复码/);
+  assert.doesNotMatch(run.get("recovery-lost-title").textContent, /你还没有保存恢复码/);
+  assert.match(run.get("recovery-lost-body").textContent, /5 个可用恢复码/);
+  assert.match(run.get("recovery-lost-body").textContent, /旧码失效/);
+  const ack = run.get("recovery-lost-ack");
+  assert.equal(ack.classList.contains("hidden"), false);
+  assert.match(ack.className, /btn-primary/);
+  assert.match(ack.textContent, /我已保存（本机确认）/);
+  const status = run.get("recovery-lost-status");
+  assert.equal(status.classList.contains("hidden"), false);
+  assert.equal(status.getAttribute("href"), "security.html#recovery");
+  assert.match(status.textContent, /查看恢复码状态/);
+  const regen = run.get("recovery-lost-regen");
+  assert.equal(regen.classList.contains("hidden"), false);
+  assert.match(regen.className, /btn-danger/);
+  assert.match(regen.textContent, /会作废旧码/);
+  assert.equal(regen.getAttribute("href"), "security.html#recovery-regen-btn");
+  assert.equal(run.get("recovery-lost-action").classList.contains("hidden"), true);
+  await ack.fire("click");
+  assert.equal(run.sandbox.localStorage.getItem("anotify.recovery-ack"), "demo");
+  assert.equal(box.classList.contains("hidden"), true);
+  const acked = await recoveryIndexPage({
+    recovery: { unusedCount: 5, hasCodes: true },
+    storage: { "anotify.recovery-ack": "demo" },
+  });
+  assert.equal(acked.get("recovery-lost").classList.contains("hidden"), true);
+});
+
+test("#1306 首页恢复码提示：服务端无可用码时告警，本机确认过也提示，主入口去安全页生成", async () => {
+  const run = await recoveryIndexPage({
+    recovery: { unusedCount: 0, hasCodes: false },
+    storage: { "anotify.recovery-ack": "demo" },
+  });
+  const box = run.get("recovery-lost");
+  assert.equal(box.classList.contains("hidden"), false);
+  assert.equal(box.classList.contains("is-gentle"), false);
+  assert.equal(box.getAttribute("data-kind"), "missing");
+  assert.match(run.get("recovery-lost-title").textContent, /你的账号还没有可用恢复码/);
+  assert.match(run.get("recovery-lost-body").textContent, /生成并保存/);
+  const action = run.get("recovery-lost-action");
+  assert.equal(action.classList.contains("hidden"), false);
+  assert.equal(action.getAttribute("href"), "security.html#recovery-regen-btn");
+  assert.match(action.textContent, /去安全页生成恢复码/);
+  assert.deepEqual(
+    ["recovery-lost-ack", "recovery-lost-status", "recovery-lost-regen"].map(
+      (id) => run.get(id).classList.contains("hidden"),
+    ),
+    [true, true, true],
+  );
+});
+
+test("#1306 首页恢复码提示：状态接口失败时不沿用上一轮提醒，刷新按钮恢复可用", async () => {
+  const run = await recoveryIndexPage({
+    recovery: { unusedCount: 0, hasCodes: false },
+  });
+  assert.equal(run.get("recovery-lost").classList.contains("hidden"), false);
+  run.A.recoveryFail = true;
+  await run.get("ev-refresh").fire("click");
+  for (let i = 0; i < 200 && run.recoveryCalls.length < 2; i++) await new Promise(setImmediate);
+  for (let i = 0; i < 30; i++) await new Promise(setImmediate);
+  assert.equal(run.recoveryCalls.length >= 2, true);
+  const box = run.get("recovery-lost");
+  assert.equal(box.classList.contains("hidden"), true);
+  assert.equal(box.classList.contains("is-gentle"), false);
+  assert.equal(box.getAttribute("data-kind"), null);
+  assert.equal(run.get("ev-refresh").disabled, false);
+});
+
 test('#1295 四语言预案页文案：去掉 release/values/组安装参数/快照，修正升级与次数文案', () => {
   const read = lang => parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
   const val = (entries, key) => entries.get(key)?.value ?? '';
