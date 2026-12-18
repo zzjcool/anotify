@@ -800,6 +800,9 @@
           <span class="doc-toc-title">{{t "docs.toc_heading"}}</span>
         </summary>
         <div class="doc-toc-chips">
+          <a class="doc-chip" href="#object-model" data-toc="#object-model"
+            >{{t "docs.toc.object_model"}}</a
+          >
           <a class="doc-chip" href="#agent" data-toc="#agent"
             >{{t "docs.toc.agent"}}</a
           >
@@ -828,8 +831,46 @@
       </details>
 
       <div class="docs-main" id="docs-content">
+        <section id="object-model" class="doc-anchor reveal visible">
+          <h2 class="doc-h2">{{t "docs.object_model.title"}}</h2>
+          <p class="doc-lede">
+            {{t "docs.object_model.lede"}}
+            <a
+              class="doc-link"
+              href="https://github.com/zzjcool/anotify/blob/main/docs/glossary.md"
+              target="_blank"
+              rel="noopener"
+              >{{t "docs.object_model.glossary"}}</a
+            >
+          </p>
+          <div class="code-block mt-4">
+            <div class="code-head">
+              <span>{{t "docs.object_model.diagram_title"}}</span
+              ><button class="copy-btn" onclick="copyBlock(this)">
+                {{t "docs.copy"}}
+              </button>
+            </div>
+            <pre class="code-body doc-journey">
+Namespace
+ ├─ Capability ◀── Deploy ── Node (anode) runs tasks
+ ├─ Source ── event ──▶ Capability
+ └─ Playbook ── Install ──▶ Capability + Source
+
+Event: Source ──▶ Event ──▶ Task ──▶ Capability on Node ──▶ Trace
+Vars:  local (anode.yaml) &gt; node default &gt; namespace default</pre>
+          </div>
+          <ul class="doc-list" id="object-model-defs">
+            <li>{{tHTML "docs.object_model.defs.namespace"}}</li>
+            <li>{{tHTML "docs.object_model.defs.node"}}</li>
+            <li>{{tHTML "docs.object_model.defs.capability"}}</li>
+            <li>{{tHTML "docs.object_model.defs.source"}}</li>
+            <li>{{tHTML "docs.object_model.defs.playbook"}}</li>
+          </ul>
+          <div class="doc-note">{{tHTML "docs.object_model.vars"}}</div>
+        </section>
+
         <!-- ===== Connect Agent ===== -->
-        <section id="agent" class="doc-anchor reveal visible">
+        <section id="agent" class="doc-anchor doc-sec reveal visible">
           <h2 class="doc-h2">{{t "docs.agent.title"}}</h2>
           <p class="doc-lede">{{tHTML "docs.agent.intro"}}</p>
 
@@ -1283,6 +1324,9 @@ spec:
       <nav id="docs-toc" class="doc-toc" aria-label="{{t "docs.toc_heading"}}">
         <div class="doc-toc-title">{{t "docs.toc_heading"}}</div>
         <div class="doc-toc-list">
+          <a class="toc-link" href="#object-model" data-toc="#object-model"
+            >{{t "docs.toc.object_model"}}</a
+          >
           <a class="toc-link" href="#agent" data-toc="#agent"
             >{{t "docs.toc.agent"}}</a
           >
