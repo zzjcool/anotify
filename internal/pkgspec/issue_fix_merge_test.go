@@ -444,6 +444,177 @@ func TestIssueFixMergeRedFixEmitFailureEscalates(t *testing.T) {
 	})
 }
 
+func mergeCloseExtras(body string) map[string]string {
+	return map[string]string{
+		"GH_PR_STATE":     "OPEN",
+		"GH_MERGE_STATE":  "CLEAN",
+		"GH_PR_CHECKS":    `[{"name":"pr-ready","state":"SUCCESS"}]`,
+		"GH_HEAD":         "feature-branch",
+		"WATCH_POLL_SEC":  "0",
+		"WATCH_MAX_POLLS": "1",
+		"GH_PR_BODY":      body,
+	}
+}
+
+func TestIssueFixMergeClosesLinkedIssueWhenAllRefsPRsMerged(t *testing.T) {
+	f := newRecordWatchFlow(t, "feature-branch")
+	extras := mergeCloseExtras("改动说明\n\nFixes #0\nRefs #1228")
+	extras["GH_PR_LIST_1228"] = `[{"number":1231,"state":"MERGED","body":"Refs #1228"},{"number":1232,"state":"MERGED","body":"Refs #1228"}]`
+	run := f.run("anotify-merge", mergeParams("1"), extras)
+	if run.exit != 0 {
+		t.Fatalf("合并成功并补关 issue 应退出 0，实际 %d\n%s", run.exit, run.output)
+	}
+	raw, _ := os.ReadFile(f.ghLog)
+	calls := string(raw)
+	for _, want := range []string{
+		"pr merge 1231 --repo acme/repo --squash --delete-branch",
+		"pr view 1231 --repo acme/repo --json body",
+		"issue view 1228 --repo acme/repo --json state",
+		"pr list --repo acme/repo --state all --search Refs #1228 in:body --json number,state,body --limit 200",
+		"issue comment 1228 --repo acme/repo",
+		"issue close 1228 --repo acme/repo",
+	} {
+		if !strings.Contains(calls, want) {
+			t.Fatalf("合并收尾缺 %q：\n%s", want, calls)
+		}
+	}
+	if !strings.Contains(run.output, "issue #1228 的所有引用 PR 已合并，已评论并关闭") {
+		t.Fatalf("日志没有说明已补关 issue：\n%s", run.output)
+	}
+}
+
+func TestIssueFixMergeKeepsLinkedIssueOpenWhileAnyRefsPRUnmerged(t *testing.T) {
+	for _, state := range []string{"OPEN", "CLOSED"} {
+		t.Run(state, func(t *testing.T) {
+			f := newRecordWatchFlow(t, "feature-branch")
+			extras := mergeCloseExtras("Refs #1228")
+			extras["GH_PR_LIST_1228"] = `[{"number":1231,"state":"MERGED","body":"Refs #1228"},{"number":1232,"state":"` + state + `","body":"Refs #1228"}]`
+			run := f.run("anotify-merge", mergeParams("1"), extras)
+			if run.exit != 0 {
+				t.Fatalf("合并不受其他 PR 状态影响应退出 0，实际 %d\n%s", run.exit, run.output)
+			}
+			raw, _ := os.ReadFile(f.ghLog)
+			calls := string(raw)
+			if strings.Contains(calls, "issue close 1228") || strings.Contains(calls, "issue comment 1228") {
+				t.Fatalf("仍有引用 PR 状态为 %s 时不该评论或关闭 issue：\n%s", state, calls)
+			}
+			if !strings.Contains(run.output, "issue #1228 仍有未合并的引用 PR") || !strings.Contains(run.output, "#1232") {
+				t.Fatalf("日志没说明为什么暂不关单：\n%s", run.output)
+			}
+		})
+	}
+}
+
+func TestIssueFixMergeIgnoresPRWithOnlyFixesKeyword(t *testing.T) {
+	f := newRecordWatchFlow(t, "feature-branch")
+	extras := mergeCloseExtras("Fixes #1228")
+	run := f.run("anotify-merge", mergeParams("1"), extras)
+	if run.exit != 0 {
+		t.Fatalf("单 PR 用 Fixes 合并应退出 0，实际 %d\n%s", run.exit, run.output)
+	}
+	raw, _ := os.ReadFile(f.ghLog)
+	calls := string(raw)
+	if !strings.Contains(calls, "pr merge 1231 --repo acme/repo --squash --delete-branch") {
+		t.Fatalf("没有真的合并 PR：\n%s", calls)
+	}
+	for _, bad := range []string{"issue view 1228", "issue comment 1228", "issue close 1228", "pr list"} {
+		if strings.Contains(calls, bad) {
+			t.Fatalf("只有 Fixes 的单 PR 不该按 Refs 补关（命中 %q）：\n%s", bad, calls)
+		}
+	}
+}
+
+func TestIssueFixMergeSkipsLinkedIssueAlreadyClosed(t *testing.T) {
+	f := newRecordWatchFlow(t, "feature-branch")
+	extras := mergeCloseExtras("Refs #1228")
+	extras["GH_ISSUE_STATE_1228"] = "CLOSED"
+	extras["GH_PR_LIST_1228"] = `[{"number":1231,"state":"MERGED","body":"Refs #1228"},{"number":1232,"state":"MERGED","body":"Refs #1228"}]`
+	run := f.run("anotify-merge", mergeParams("1"), extras)
+	if run.exit != 0 {
+		t.Fatalf("issue 已关闭时合并收尾应退出 0，实际 %d\n%s", run.exit, run.output)
+	}
+	raw, _ := os.ReadFile(f.ghLog)
+	calls := string(raw)
+	if strings.Contains(calls, "issue close 1228") || strings.Contains(calls, "issue comment 1228") {
+		t.Fatalf("issue 已关闭不该重复评论/关单：\n%s", calls)
+	}
+	if strings.Contains(calls, "pr list") {
+		t.Fatalf("issue 已关闭不必再查引用 PR：\n%s", calls)
+	}
+}
+
+func TestIssueFixMergeFailsClosedWhenRefsPRSearchUnavailable(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		extras map[string]string
+	}{
+		{"malformed", map[string]string{"GH_PR_LIST_1228": "not-json"}},
+		{"empty", map[string]string{"GH_PR_LIST_1228": `[]`}},
+		{"query-failed", map[string]string{"GH_PR_LIST_EXIT": "1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRecordWatchFlow(t, "feature-branch")
+			extras := mergeCloseExtras("Refs #1228")
+			for k, v := range tc.extras {
+				extras[k] = v
+			}
+			run := f.run("anotify-merge", mergeParams("1"), extras)
+			if run.exit != 0 {
+				t.Fatalf("查不到引用 PR 不应让已成功的合并失败，实际 %d\n%s", run.exit, run.output)
+			}
+			raw, _ := os.ReadFile(f.ghLog)
+			calls := string(raw)
+			if strings.Contains(calls, "issue close 1228") || strings.Contains(calls, "issue comment 1228") {
+				t.Fatalf("确认不了全部引用 PR 已合并时不许关单：\n%s", calls)
+			}
+			if !strings.Contains(run.output, "保留不关") {
+				t.Fatalf("日志没说明保留不关：\n%s", run.output)
+			}
+		})
+	}
+}
+
+func TestIssueFixMergeClosesEachLinkedIssueIndependently(t *testing.T) {
+	f := newRecordWatchFlow(t, "feature-branch")
+	extras := mergeCloseExtras("Refs #1228\nRefs #1229")
+	extras["GH_PR_LIST_1228"] = `[{"number":1231,"state":"MERGED","body":"Refs #1228"},{"number":1232,"state":"MERGED","body":"Refs #1228"}]`
+	extras["GH_PR_LIST_1229"] = `[{"number":1231,"state":"MERGED","body":"Refs #1229"},{"number":1233,"state":"OPEN","body":"Refs #1229"}]`
+	run := f.run("anotify-merge", mergeParams("1"), extras)
+	if run.exit != 0 {
+		t.Fatalf("合并成功应退出 0，实际 %d\n%s", run.exit, run.output)
+	}
+	raw, _ := os.ReadFile(f.ghLog)
+	calls := string(raw)
+	if !strings.Contains(calls, "issue close 1228") || !strings.Contains(calls, "issue comment 1228") {
+		t.Fatalf("全部 PR 已合并的 issue #1228 应评论并关闭：\n%s", calls)
+	}
+	if strings.Contains(calls, "issue close 1229") || strings.Contains(calls, "issue comment 1229") {
+		t.Fatalf("仍有 PR OPEN 的 issue #1229 不该关闭：\n%s", calls)
+	}
+	if !strings.Contains(run.output, "issue #1229 仍有未合并的引用 PR") {
+		t.Fatalf("日志没说明 #1229 仍未合并：\n%s", run.output)
+	}
+}
+
+func TestIssueFixMergeAlreadyMergedPRStillClosesLinkedIssue(t *testing.T) {
+	f := newRecordWatchFlow(t, "feature-branch")
+	extras := mergeCloseExtras("Refs #1228")
+	extras["GH_PR_STATE"] = "MERGED"
+	extras["GH_PR_LIST_1228"] = `[{"number":1231,"state":"MERGED","body":"Refs #1228"},{"number":1232,"state":"MERGED","body":"Refs #1228"}]`
+	run := f.run("anotify-merge", mergeParams("1"), extras)
+	if run.exit != 0 {
+		t.Fatalf("已合并 PR 的幂等重跑应退出 0，实际 %d\n%s", run.exit, run.output)
+	}
+	raw, _ := os.ReadFile(f.ghLog)
+	calls := string(raw)
+	if strings.Contains(calls, "pr merge 1231") {
+		t.Fatalf("已合并 PR 不该再合并：\n%s", calls)
+	}
+	if !strings.Contains(calls, "issue close 1228") || !strings.Contains(calls, "issue comment 1228") {
+		t.Fatalf("已合并 PR 的幂等重跑应补评论并关闭 issue：\n%s", calls)
+	}
+}
+
 func TestIssueFixRecordMergeEscalateKeepsApprovedMarker(t *testing.T) {
 	exit, output, ghCalls := runIssueFixRecordScript(t, map[string]string{
 		"repo": "acme/repo", "issue": "1224", "round": "2", "outcome": "merge_escalate",
