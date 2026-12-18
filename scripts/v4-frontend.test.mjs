@@ -15149,6 +15149,123 @@ test('#934 纵向 silk 舞台能真的挂载并路由回边（EDGE_GAP 回归）
 	api.destroy();
 });
 
+function silkGradient(host, from, to) {
+	const edge = silkEdge(host, from, to);
+	assert.ok(edge, `边 ${from}→${to} 必须有 DOM`);
+	const m = /^url\(#([^)]+)\)$/.exec(edge.core.style.stroke || "");
+	assert.ok(m, `边 ${from}→${to} 的 stroke 必须引用渐变`);
+	const grad = silkWalk(host).find((n) => n.tagName === "LINEARGRADIENT" && n.getAttribute("id") === m[1]);
+	assert.ok(grad, `渐变 ${m[1]} 必须存在`);
+	const stops = grad.children.filter((c) => c.tagName === "STOP");
+	return { edge, grad, stops };
+}
+
+function silkEdgeDistanceToBox(host, id, x, y) {
+	const card = silkCard(host, id);
+	assert.ok(card, `节点 ${id} 必须有卡片`);
+	const left = parseFloat(card.style.left);
+	const top = parseFloat(card.style.top);
+	const width = parseFloat(card.style.width);
+	const height = parseFloat(card.style.height);
+	const dx = x < left ? left - x : x > left + width ? x - left - width : 0;
+	const dy = y < top ? top - y : y > top + height ? y - top - height : 0;
+	return Math.hypot(dx, dy);
+}
+
+function assertSilkEdgeGradient(host, from, to) {
+	const { edge, grad, stops } = silkGradient(host, from, to);
+	assert.ok(stops.length >= 2, `边 ${from}→${to} 至少要有两个 stop`);
+	assert.equal(stops[0].getAttribute("offset"), "0");
+	assert.equal(stops.at(-1).getAttribute("offset"), "1");
+	const startColor = stops[0].getAttribute("stop-color");
+	const endColor = stops.at(-1).getAttribute("stop-color");
+	assert.notEqual(startColor, endColor, `边 ${from}→${to} 两端颜色必须不同：${startColor} vs ${endColor}`);
+	const d = String(edge.core.getAttribute("d"));
+	const nums = d.match(/-?\d+(?:\.\d+)?/g).map(Number);
+	const sx = nums[0], sy = nums[1], ex = nums.at(-2), ey = nums.at(-1);
+	assert.equal(Number(grad.getAttribute("x1")), sx);
+	assert.equal(Number(grad.getAttribute("y1")), sy);
+	assert.equal(Number(grad.getAttribute("x2")), ex);
+	assert.equal(Number(grad.getAttribute("y2")), ey);
+	assert.ok(silkEdgeDistanceToBox(host, from, sx, sy) <= 8, `边 ${from}→${to} 渐变起点必须朝向 from 节点`);
+	assert.ok(silkEdgeDistanceToBox(host, to, ex, ey) <= 8, `边 ${from}→${to} 渐变终点必须朝向 to 节点`);
+	return { startColor, endColor, edge };
+}
+
+test('#1380 preview 每条边渐变沿 from→to 双色，pipe→pipe 两端也不同', () => {
+	const sandbox = loadFlowGraph();
+	const host = sandbox.document.createElement("div");
+	const api = sandbox.FlowGraph.mount(host, {
+		nodes: [
+			{ id: "__trigger__", label: "source", kind: "trigger", root: true },
+			{ id: "p1", label: "pipe-one", kind: "pipe", role: "pipe" },
+			{ id: "p2", label: "pipe-two", kind: "pipe", role: "pipe" },
+			{ id: "done", label: "done", kind: "end", role: "end" },
+		],
+		edges: [
+			{ from: "__trigger__", to: "p1" },
+			{ from: "p1", to: "p2" },
+			{ from: "p2", to: "done" },
+			{ from: "p2", to: "p1", loopback: true },
+		],
+		root: "__trigger__",
+		preview: true,
+		t: stubT,
+	});
+	const edges = [
+		["__trigger__", "p1"],
+		["p1", "p2"],
+		["p2", "done"],
+		["p2", "p1"],
+	];
+	for (const [from, to] of edges) assertSilkEdgeGradient(host, from, to);
+	const pipe = assertSilkEdgeGradient(host, "p1", "p2");
+	assert.equal(pipe.startColor, "var(--accent)");
+	assert.equal(pipe.endColor, "var(--st-acked)");
+	const terminal = assertSilkEdgeGradient(host, "p2", "done");
+	assert.equal(terminal.endColor, "var(--success)");
+	api.destroy();
+});
+
+test('#1380 trace 边渐变保留红绿语义，同色边与环边/剪枝边两端也不同', () => {
+	const sandbox = loadFlowGraph();
+	const host = sandbox.document.createElement("div");
+	const api = sandbox.FlowGraph.mount(host, {
+		nodes: [
+			{ id: "__trigger__", label: "source", kind: "trigger", root: true },
+			{ id: "a", label: "a", kind: "succeeded", role: "pipe" },
+			{ id: "b", label: "b", kind: "failed", role: "pipe" },
+			{ id: "c", label: "c", kind: "succeeded", role: "end" },
+		],
+		edges: [
+			{ from: "__trigger__", to: "a", times: 1 },
+			{ from: "a", to: "b", times: 1 },
+			{ from: "b", to: "c", times: 1 },
+			{ from: "c", to: "a", times: 1, loopback: true },
+			{ from: "a", to: "c", times: 0, muted: true },
+		],
+		root: "__trigger__",
+		t: stubT,
+	});
+	const edges = [
+		["__trigger__", "a"],
+		["a", "b"],
+		["b", "c"],
+		["c", "a"],
+		["a", "c"],
+	];
+	for (const [from, to] of edges) assertSilkEdgeGradient(host, from, to);
+	assert.equal(assertSilkEdgeGradient(host, "__trigger__", "a").endColor, "var(--success)");
+	assert.equal(assertSilkEdgeGradient(host, "a", "b").endColor, "var(--error)");
+	assert.equal(assertSilkEdgeGradient(host, "c", "a").endColor, "var(--st-acked)");
+	assert.equal(assertSilkEdgeGradient(host, "c", "a").startColor, "var(--success)");
+	const same = assertSilkEdgeGradient(host, "a", "c");
+	assert.equal(same.endColor, "var(--success)");
+	assert.equal(same.startColor, "var(--accent)");
+	assert.equal(same.edge.core.classList.contains("is-muted"), true);
+	api.destroy();
+});
+
 test('#1104 carryZoom 把缩放与平移一起带回重建后的图，carryZoomState 给出可回传的视图状态', async () => {
 	const sandbox = loadFlowGraph();
 	const host = sandbox.document.createElement('div');
