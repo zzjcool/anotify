@@ -180,7 +180,7 @@ export async function observability(d, mode) {
       await shot('statistics-graph');
       await archiveCalls();
       await page.locator('#flow-open').click();
-      await page.waitForURL('**/trace.html?namespace=default&traceUID=trace_mock_t1');
+      await page.waitForURL((u) => u.pathname.endsWith('/trace.html') && u.searchParams.get('namespace') === 'default' && u.searchParams.get('traceUID') === 'trace_mock_t1' && u.searchParams.get('from') === 'index');
       await page.locator('#trace-tasks [data-task]').first().waitFor();
       check('Genuine namespace statistics/heatmap/events/graph, retained zero-device KPI, actual trace click');
       await clean('index-to-trace'); await shot('statistics-trace-link');
@@ -258,7 +258,7 @@ export async function observability(d, mode) {
     await shot('statistics-graph');
     await archiveCalls();
     await page.locator('#flow-open').click();
-    await page.waitForURL('**/trace.html?namespace=default&traceUID=' + latestWithTrace.spec.traceUID);
+    await page.waitForURL((u) => u.pathname.endsWith('/trace.html') && u.searchParams.get('namespace') === 'default' && u.searchParams.get('traceUID') === latestWithTrace.spec.traceUID && u.searchParams.get('from') === 'index');
     await page.locator('#trace-tasks [data-task]').first().waitFor();
     assert.equal(await count('#trace-tasks [data-task]'), flowTrace.body.tasks.length);
     check('Genuine namespace statistics/heatmap/events/graph, retained zero-device KPI, actual trace click');
@@ -295,7 +295,7 @@ export async function observability(d, mode) {
       await shot('nonempty-graph-pruned');
       await archiveCalls();
       await page.locator('#trace-tasks [data-task="tsk_mock_5"] .tr-head > a.tr-id').click();
-      await page.waitForURL('**/task.html?namespace=default&id=tsk_mock_5');
+      await page.waitForURL((u) => u.pathname.endsWith('/task.html') && u.searchParams.get('namespace') === 'default' && u.searchParams.get('id') === 'tsk_mock_5' && u.searchParams.get('from') === 'trace' && u.searchParams.get('name') === 'trace_mock_t1');
       await page.locator('#task-phase').waitFor();
       const taskFactsDict = await page.evaluate(() => Object.assign({}, window.AnotifyI18n || {}));
       const waitingText = await page.locator('#task-facts [data-field="waitingReason"]').innerText();
@@ -343,7 +343,7 @@ export async function observability(d, mode) {
     await shot('nonempty-graph-pruned');
     await archiveCalls();
     await page.locator('#trace-tasks [data-task="' + firstTask.metadata.name + '"] .tr-head > a.tr-id').click();
-    await page.waitForURL('**/task.html?namespace=default&id=' + firstTask.metadata.name);
+    await page.waitForURL((u) => u.pathname.endsWith('/task.html') && u.searchParams.get('namespace') === 'default' && u.searchParams.get('id') === firstTask.metadata.name && u.searchParams.get('from') === 'trace' && u.searchParams.get('name') === traceId);
     await page.locator('#task-phase').waitFor();
     assert.equal(await page.locator('#task-phase').getAttribute('data-phase'), firstTask.status.phase);
     const factsText = await page.locator('#task-facts').innerText();

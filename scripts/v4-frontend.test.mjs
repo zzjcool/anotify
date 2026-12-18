@@ -2914,6 +2914,139 @@ test("#1058 trace 页的返回目标按来源解析：events 带回行锚点，s
 	assert.equal(plain.get('trace-back').href, 'events.html?namespace=default', '深链（没有来源）仍回事件流并保留当前范围');
 });
 
+test('#1305 详情页最小面包屑：crumbBar 结构、task/trace 按 from 分发、列表 › 名称', async () => {
+	const { A } = loadAnotify();
+	const host = fakeNode('nav');
+	A.crumbBar(host, { href: 'capability.html?namespace=default&name=run-tests', back: '能力', current: 'run-tests' });
+	assert.equal(host.getAttribute('aria-label'), '面包屑', '默认 aria-label 来自 common.crumb_label');
+	const link = host.children.find(n => n.tagName === 'A');
+	assert.equal(link.getAttribute('href'), 'capability.html?namespace=default&name=run-tests');
+	assert.equal(link.textContent, '能力');
+	assert.equal(host.children.find(n => n.getAttribute('aria-hidden') === 'true').textContent, '›');
+	const here = host.children.at(-1);
+	assert.equal(here.className, 'page-crumb-current');
+	assert.equal(here.textContent, 'run-tests');
+	assert.equal(A.crumbBar(null, { href: 'x' }), null, '没宿主时返回 null');
+
+	const taskCrumbs = [
+		['?namespace=default&id=tsk_mock_5&from=capability&name=run-tests', 'capability.html?namespace=default&name=run-tests', '能力'],
+		['?namespace=default&id=tsk_mock_5&from=node&name=anode-1', 'node.html?namespace=default&id=anode-1', '节点'],
+		['?namespace=default&id=tsk_mock_5&from=source&name=deploy-hook', 'source-detail.html?namespace=default&name=deploy-hook', '源'],
+		['?namespace=default&id=tsk_mock_5&from=trace&name=trace_mock_t1', 'trace.html?namespace=default&traceUID=trace_mock_t1', '链路'],
+		['?namespace=default&id=tsk_mock_5&from=events', 'events.html?namespace=default', '事件流'],
+		['?namespace=default&id=tsk_mock_5&from=orphans', 'orphans.html?namespace=default', '阻塞任务'],
+		['?namespace=default&id=tsk_mock_5&from=index', 'index.html?namespace=default', '总览'],
+	];
+	for (const [search, href, crumb] of taskCrumbs) {
+		const page = await b2Page('task', search);
+		const panel = page.get('msg-crumb');
+		const a = b2Find(panel, n => n.tagName === 'A')[0];
+		assert.equal(a.getAttribute('href'), href, search + ' 的返回目标');
+		assert.equal(a.textContent, crumb, search + ' 的面包屑首段');
+		const cur = b2Find(panel, n => String(n.className || '').split(/\s+/).includes('page-crumb-current'))[0];
+		assert.equal(cur.textContent, 'tsk_mock_5', search + ' 的面包屑当前项是任务 id');
+	}
+
+	const taskTraceMissing = await b2Page('task', '?namespace=default&id=tsk_missing&from=trace&name=trace_mock_t1');
+	const missingBack = b2Find(taskTraceMissing.get('msg-error'), n => n.getAttribute && n.getAttribute('data-notfound-action') === 'back')[0];
+	assert.equal(missingBack.getAttribute('href'), 'trace.html?namespace=default&traceUID=trace_mock_t1');
+	assert.equal(missingBack.textContent, '返回链路', '错误态返回按钮与面包屑同源');
+
+	const traceCrumbs = [
+		['from=capability&name=run-tests', 'capability.html?namespace=default&name=run-tests', '能力', '返回能力详情'],
+		['from=node&name=anode-1', 'node.html?namespace=default&id=anode-1', '节点', '返回节点详情'],
+		['from=source&name=deploy-hook', 'source-detail.html?namespace=default&name=deploy-hook', '源', '返回源详情'],
+		['from=trace&name=trace_mock_t9', 'trace.html?namespace=default&traceUID=trace_mock_t9', '链路', '返回上一条链路'],
+		['from=index', 'index.html?namespace=default', '总览', '返回总览'],
+	];
+	for (const [q, href, crumb, label] of traceCrumbs) {
+		const page = await b2Page('trace', '?namespace=default&traceUID=trace_mock_t1&' + q);
+		assert.equal(page.get('trace-back').href, href, q + ' 的返回目标');
+		assert.equal(page.get('trace-back').textContent, label, q + ' 的返回按钮文案');
+		const panel = page.get('trace-crumb');
+		const a = b2Find(panel, n => n.tagName === 'A')[0];
+		assert.equal(a.getAttribute('href'), href, q + ' 的面包屑链接');
+		assert.equal(a.textContent, crumb, q + ' 的面包屑首段');
+		const cur = b2Find(panel, n => String(n.className || '').split(/\s+/).includes('page-crumb-current'))[0];
+		assert.equal(cur.textContent, 'trace_mock_t1', q + ' 的面包屑当前项是 traceUID');
+	}
+
+	const capPage = await b2Page('capability', '?namespace=default&name=run-tests');
+	const capLink = b2Find(capPage.get('cap-crumb'), n => n.tagName === 'A')[0];
+	assert.equal(capLink.getAttribute('href'), 'capabilities.html?namespace=default');
+	assert.equal(capLink.textContent, '能力');
+	assert.equal(b2Find(capPage.get('cap-crumb'), n => String(n.className || '').split(/\s+/).includes('page-crumb-current'))[0].textContent, 'run-tests');
+
+	const nodePage = await b2Page('node', '?id=anode-1&namespace=default');
+	const nodeCrumbLink = b2Find(nodePage.get('node-crumb'), n => n.tagName === 'A')[0];
+	assert.equal(nodeCrumbLink.getAttribute('href'), 'nodes.html');
+	assert.equal(nodeCrumbLink.textContent, '节点');
+	assert.equal(b2Find(nodePage.get('node-crumb'), n => String(n.className || '').split(/\s+/).includes('page-crumb-current'))[0].textContent, 'anode-1');
+});
+
+test('#1305 全站链接生成处透传 from：trace→task/相关链路、capability→task/trace、node→task、index→trace/task', async () => {
+	const trace = await b2Page('trace', '?namespace=default&traceUID=trace_mock_t1');
+	const traceTaskHrefs = b2Find(trace.get('trace-tasks'), n => n.tagName === 'A').map(a => String(a.getAttribute('href')));
+	assert.ok(traceTaskHrefs.length >= 7, 'trace 任务行链接必须存在');
+	assert.ok(
+		traceTaskHrefs.every(h => /^task\.html\?namespace=default&id=tsk_mock_\d+&from=trace&name=trace_mock_t1$/.test(h)),
+		'trace→task 每个链接都带 from=trace&name=<traceUID>: ' + traceTaskHrefs.join(', '),
+	);
+
+	const related = await b2Page('trace', '?namespace=default&traceUID=trace_mock_t1', ({ Mock }) => {
+		const row = Mock.state.tasks.find(t => t.name === 'tsk_mock_6');
+		row.traceUID = 'trace_mock_t9';
+		row.rerunOf = 'tsk_mock_5';
+	});
+	const relLinks = b2Find(related.get('trace-related'), n => n.tagName === 'A').map(a => String(a.getAttribute('href')));
+	assert.deepEqual(relLinks, ['trace.html?namespace=default&traceUID=trace_mock_t9&from=trace&name=trace_mock_t1'], '相关链路链接带 from=trace');
+
+	const cap = await b2Page('capability', '?namespace=default&name=run-tests');
+	const observed = b2Find(cap.get('cap-body'), n => n.getAttribute && n.getAttribute('data-sec') === 'observed')[0];
+	const observedHrefs = b2Find(observed, n => n.tagName === 'A').map(a => String(a.getAttribute('href')));
+	assert.ok(observedHrefs.length > 0, '能力最近任务链接非空');
+	assert.ok(
+		observedHrefs.every(h => /^task\.html\?namespace=default&id=tsk_mock_\d+&from=capability&name=run-tests$/.test(h)),
+		'capability→task 带 from=capability&name: ' + observedHrefs.join(', '),
+	);
+
+	const capTrace = await b2Page('capability', '?namespace=default&name=analyze-pr');
+	const testBtn = b2Find(capTrace.get('cap-actions'), n => n.dataset && n.dataset.act === 'test')[0];
+	assert.ok(testBtn, '动作条有真跑一次入口');
+	await testBtn.fire('click');
+	await capTrace.settle();
+	const cb = b2Find(capTrace.get('test-nodes'), n => n.tagName === 'INPUT' && n.getAttribute('value') === 'anode-1')[0];
+	assert.ok(cb, '诊断节点来自部署候选');
+	cb.checked = true;
+	await cb.fire('change');
+	capTrace.get('test-version').value = '2';
+	await capTrace.get('test-submit').fire('click');
+	await capTrace.settle();
+	await capTrace.settle();
+	const receiptHrefs = b2Find(capTrace.get('test-result'), n => n.tagName === 'A').map(a => String(a.getAttribute('href')));
+	assert.ok(
+		receiptHrefs.some(h => /^trace\.html\?namespace=default&traceUID=evt_mock_\d+&from=capability&name=analyze-pr$/.test(h)),
+		'capability→trace 回执链接带 from=capability&name: ' + receiptHrefs.join(', '),
+	);
+
+	const node = await b2Page('node', '?id=anode-1&namespace=default');
+	const nodeTaskHrefs = b2Find(node.get('node-tasks'), n => n.tagName === 'A').map(a => String(a.href || a.getAttribute('href')));
+	assert.ok(nodeTaskHrefs.length >= 2, '节点最近任务行非空');
+	assert.ok(
+		nodeTaskHrefs.every(h => /^task\.html\?namespace=default&id=tsk_mock_\d+&from=node&name=anode-1$/.test(h)),
+		'node→task 带 from=node&name: ' + nodeTaskHrefs.join(', '),
+	);
+
+	const index = await b2Page('index', '?namespace=default');
+	assert.equal(index.get('flow-open').href, 'trace.html?namespace=default&traceUID=trace_mock_t1&from=index', '首页链路入口带 from=index');
+	const feedHrefs = b2Find(index.get('index-events'), n => n.tagName === 'A').map(a => String(a.href || a.getAttribute('href')));
+	assert.ok(feedHrefs.length > 0, '首页事件行链接非空');
+	assert.ok(
+		feedHrefs.every(h => /^trace\.html\?namespace=default&traceUID=[\w-]+&from=index$/.test(h)),
+		'首页事件行链路带 from=index: ' + feedHrefs.join(', '),
+	);
+});
+
 test("#969：页面不自带剪贴板 / toast 副本（剪贴板只有 A.copyText，提示只有 A.toast）", () => {
 	const dir = path.join(ROOT, "web-src/pages");
 	const pages = readdirSync(dir).filter((n) => n.endsWith(".html"));
@@ -5500,6 +5633,379 @@ test("F2b2 events controller: 带筛选深链进场时首屏就画「N 个生效
   assert.equal(bare.get('ev-filters-active').getAttribute('hidden'), '', '无筛选时药丸保持隐藏');
 });
 
+test("stateProjection: shared state→conclusion/severity/action covers task/pending/prune/route", () => {
+  const { A, sandbox } = loadAnotify();
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  sandbox.AnotifyI18n = zh;
+  const failed = A.stateProjection("task", {
+    phase: "failed", namespace: "prod", name: "tsk_1", result: { error: { reason: "script_failed" } },
+  });
+  assert.equal(failed.severity, "error");
+  assert.ok(failed.conclusion.includes(zh["code.task_reason.script_failed"]));
+  assert.equal(failed.action.id, "logs");
+  assert.equal(failed.action.href, "task.html?namespace=prod&id=tsk_1#task-logs");
+  assert.ok(failed.actions.some((a) => a.id === "rerun"));
+  const pendingLogs = A.stateProjection("task", {
+    phase: "pending", waitingReason: "retry_backoff", namespace: "prod", name: "tsk_2",
+  }, { taskPage: true });
+  assert.equal(pendingLogs.action.id, "logs");
+  assert.equal(pendingLogs.action.href, "#task-logs");
+  assert.equal(A.stateProjection("task", { phase: "pending", waitingReason: "waiting_for_slot" }).action.href, "nodes.html");
+  assert.equal(A.stateProjection("task", {
+    phase: "pending", waitingReason: "waiting_for_config", namespace: "prod",
+  }).action.href, "namespace.html?name=prod");
+  assert.equal(A.stateProjection("task", {
+    phase: "pending", waitingReason: "waiting_for_predecessor", namespace: "prod", traceUID: "tr-1",
+  }).action.href, "trace.html?namespace=prod&traceUID=tr-1");
+  assert.equal(A.stateProjection("task", {
+    phase: "pending", waitingReason: "not_deployed", namespace: "prod", capability: { name: "review" },
+  }).action.href, "capability.html?namespace=prod&name=review");
+  const pruned = A.stateProjection("prune", {
+    reason: "no_target", namespace: "prod", source: "hook", eventId: "ev_1", replayable: true,
+  });
+  assert.equal(pruned.severity, "warn");
+  assert.equal(pruned.action.id, "source");
+  assert.equal(pruned.action.href, "source-detail.html?namespace=prod&name=hook");
+  assert.ok(pruned.actions.some((a) => a.id === "replay" && a.replay === true && a.eventId === "ev_1"));
+  const param = A.stateProjection("prune", { reason: "param_missing", namespace: "prod", capability: "run-tests" });
+  assert.equal(param.action.id, "capability");
+  assert.equal(param.action.href, "capability.html?namespace=prod&name=run-tests");
+  const failedRoute = A.stateProjection("route", {
+    reason: "task_failed", namespace: "prod", payload: { taskId: "tsk_9", failureReason: "timeout", fallbackTasks: ["tsk_10"] },
+  });
+  assert.equal(failedRoute.severity, "error");
+  assert.ok(failedRoute.conclusion.includes(zh["code.task_reason.timeout"]));
+  assert.equal(failedRoute.action.href, "task.html?namespace=prod&id=tsk_9");
+  assert.deepEqual(plain(failedRoute.linkedTasks.map((t) => [t.id, t.role])), [["tsk_9", "failed"], ["tsk_10", "fallback"]]);
+  const resumed = A.stateProjection("route", {
+    reason: "auto_resumed", namespace: "prod",
+    payload: { taskId: "tsk_9", rerunTaskId: "tsk_11", resumeTasks: ["tsk_11"], round: 1, maxRounds: 3 },
+  });
+  assert.equal(resumed.severity, "info");
+  assert.equal(resumed.action.href, "task.html?namespace=prod&id=tsk_11");
+  const missing = A.stateProjection("route", {
+    reason: "downstream_missing", namespace: "prod", payload: { taskId: "tsk_12", capability: "ghost" },
+  });
+  assert.equal(missing.action.id, "task");
+  assert.equal(A.codeLabel("routeReason", "task_failed"), zh["code.route_reason.task_failed"]);
+  for (const code of ["router_failed", "outcome_dropped", "outcome_error", "outcome_not_declared", "no_decision"]) {
+    assert.equal(A.pruneReason(code), zh["code.route_reason." + code]);
+    assert.equal(A.codeLabel("prune", code), zh["code.route_reason." + code]);
+  }
+  assert.equal(A.pruneReason("param_missing"), zh["prune.param_missing"]);
+  const routerPrune = A.stateProjection("prune", {
+    reason: "router_failed", namespace: "prod", traceUID: "tr-9", payload: { taskId: "tsk_13", error: "boom" },
+  });
+  assert.equal(routerPrune.conclusion, "已剪枝：" + zh["code.route_reason.router_failed"]);
+  assert.equal(routerPrune.action.id, "task");
+  assert.equal(routerPrune.action.href, "task.html?namespace=prod&id=tsk_13");
+  const tracePrune = A.stateProjection("prune", {
+    reason: "outcome_error", namespace: "prod", traceUID: "tr-9", payload: { error: "boom" },
+  });
+  assert.equal(tracePrune.conclusion, "已剪枝：" + zh["code.route_reason.outcome_error"]);
+  assert.equal(tracePrune.action.id, "trace");
+  assert.equal(tracePrune.action.href, "trace.html?namespace=prod&traceUID=tr-9");
+  const routeSourcePrune = A.stateProjection("prune", { reason: "no_target", namespace: "prod", source: "route" });
+  assert.equal(routeSourcePrune.action.id, "sources");
+  assert.equal(routeSourcePrune.action.href, "sources.html?namespace=prod");
+  const dropped = A.stateProjection("route", {
+    reason: "outcome_dropped", namespace: "prod", payload: { taskId: "tsk_14", outcome: "notify" },
+  });
+  assert.equal(dropped.conclusion, "结局未派发：notify");
+  assert.equal(dropped.action.href, "task.html?namespace=prod&id=tsk_14");
+  const outcomeErr = A.stateProjection("route", {
+    reason: "outcome_error", namespace: "prod", payload: { taskId: "tsk_15", error: "dispatch boom" },
+  });
+  assert.equal(outcomeErr.severity, "error");
+  assert.equal(outcomeErr.conclusion, "结局派发失败：dispatch boom");
+  assert.equal(outcomeErr.action.id, "task");
+  const noDeclared = A.stateProjection("route", {
+    reason: "outcome_not_declared", namespace: "prod", payload: { taskId: "tsk_16" },
+  });
+  assert.equal(noDeclared.severity, "error");
+  assert.equal(noDeclared.conclusion, zh["code.route_reason.outcome_not_declared"]);
+  const noDecision = A.stateProjection("route", {
+    reason: "no_decision", namespace: "prod", payload: { taskId: "tsk_17" },
+  });
+  assert.equal(noDecision.conclusion, "任务成功但没有判决结局");
+  const routerFailed = A.stateProjection("route", {
+    reason: "router_failed", namespace: "prod", payload: { taskId: "tsk_18" },
+  });
+  assert.equal(routerFailed.conclusion, "任务未成功，结局未执行");
+  assert.equal(routerFailed.action.href, "task.html?namespace=prod&id=tsk_18");
+  const eventPrune = A.stateProjection("event", {
+    name: "evt_route_nt", namespace: "prod", traceUID: "tr-e", reason: "Pruned", eventType: "no_target",
+    involvedObject: { kind: "Source", name: "route" }, payload: {},
+    pruned: { reason: "no_target", detail: "none" },
+  });
+  assert.equal(eventPrune.action.id, "sources");
+  assert.equal(eventPrune.action.href, "sources.html?namespace=prod");
+  assert.equal(eventPrune.conclusion, "已剪枝：" + zh["prune.no_target"]);
+  const eventParam = A.stateProjection("event", {
+    name: "evt_route_param", namespace: "prod", traceUID: "tr-e", reason: "Pruned", eventType: "param_missing",
+    involvedObject: { kind: "Source", name: "route" }, payload: { capability: "run-tests" },
+    pruned: { reason: "param_missing", detail: "missing" },
+  });
+  assert.equal(eventParam.action.id, "capability");
+  assert.equal(eventParam.action.href, "capability.html?namespace=prod&name=run-tests");
+  const eventRouter = A.stateProjection("event", {
+    name: "evt_route_rf", namespace: "prod", traceUID: "tr-e", reason: "Pruned", eventType: "router_failed",
+    involvedObject: { kind: "Source", name: "route" }, payload: { taskId: "tsk_19" },
+    pruned: { reason: "router_failed", detail: "route failed" },
+  });
+  assert.equal(eventRouter.conclusion, "已剪枝：" + zh["code.route_reason.router_failed"]);
+  assert.equal(eventRouter.action.id, "task");
+  assert.equal(eventRouter.action.href, "task.html?namespace=prod&id=tsk_19");
+  const eventNormal = A.stateProjection("event", {
+    name: "evt_normal", namespace: "prod", reason: "Ingested", eventType: "deploy", payload: {},
+  });
+  assert.equal(eventNormal.kind, "event");
+  assert.equal(eventNormal.action, null);
+});
+
+test("events prune chip: next-step actions and replay dry-run/replay endpoints", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const run = await b2Page("events", "?namespace=default", ({ sandbox }) => {
+    sandbox.AnotifyI18n = zh;
+  });
+  const rows = () => b2Find(run.get("ev-list"), (n) => n.tagName === "ARTICLE" && n.getAttribute("data-uid"));
+  const rowOf = (uid) => rows().find((n) => n.getAttribute("data-uid") === uid);
+  const pruneRow = rowOf("evt_mock_uid_evt_mock_3");
+  assert.ok(pruneRow, "prune observation row rendered");
+  const next = b2Find(pruneRow, (n) => n.getAttribute && n.getAttribute("data-ev-prune-next") != null)[0];
+  assert.ok(next, "prune chip carries a next-step action");
+  assert.equal(next.getAttribute("href"), "capability.html?namespace=default&name=run-tests");
+  assert.equal(b2Text(next), zh["state.action_edit_capability"]);
+  const sourcePrune = await b2Page("events", "?namespace=prod&traceId=trace_mock_src", ({ sandbox, Mock }) => {
+    sandbox.AnotifyI18n = zh;
+    Mock.state.prunes.push({
+      ns: "prod", traceUID: "trace_mock_src", task: null, event: "evt_mock_src_prune",
+      to: null, reason: "no_target", detail: "no targets",
+    });
+    Mock.state.events.push({
+      ns: "prod", name: "evt_mock_src_prune", reason: "Pruned", eventType: "no_target",
+      traceUID: "trace_mock_src", involvedObject: { kind: "Source", name: "route" },
+      payload: {}, prunedCount: 1, createdAt: new Date().toISOString(), deliveredAt: new Date().toISOString(),
+    });
+  });
+  const srcRow = b2Find(sourcePrune.get("ev-list"), (n) => n.getAttribute && n.getAttribute("data-uid") === "evt_mock_uid_evt_mock_src_prune")[0];
+  assert.ok(srcRow, "source prune row rendered");
+  const srcNext = b2Find(srcRow, (n) => n.getAttribute && n.getAttribute("data-ev-prune-next") != null)[0];
+  assert.equal(srcNext.getAttribute("data-ev-prune-next"), "sources");
+  assert.equal(srcNext.getAttribute("href"), "sources.html?namespace=prod");
+  assert.equal(b2Text(srcNext), zh["state.action_source"]);
+  assert.notEqual(srcNext.getAttribute("href"), "source-detail.html?namespace=prod&name=route");
+
+  const delivery = rowOf("evt_mock_uid_evt_mock_1");
+  assert.ok(delivery, "delivery row with representative prune rendered");
+  const dry = b2Find(delivery, (n) => n.getAttribute && n.getAttribute("data-ev-replay") === "dry")[0];
+  const real = b2Find(delivery, (n) => n.getAttribute && n.getAttribute("data-ev-replay") === "run")[0];
+  assert.ok(dry && real, "delivery row offers dry-run and replay");
+  await dry.fire("click");
+  await run.settle();
+  const replayCalls = () => run.calls.filter((c) => /\/events\/.+\/replay$/.test(String(c.url)));
+  assert.equal(replayCalls().length, 1);
+  assert.equal(replayCalls()[0].url, "/v1/namespaces/default/events/evt_mock_1/replay");
+  assert.equal(JSON.parse(replayCalls()[0].opts.body).dryRun, true);
+  const status = b2Find(delivery, (n) => n.getAttribute && n.getAttribute("data-ev-replay-status") != null)[0];
+  assert.ok(status, "replay status node exists");
+  assert.equal(status.getAttribute("hidden"), null, "dry-run result visible");
+  assert.match(b2Text(status), /试运行/);
+  assert.equal(run.confirmCalls.length, 0, "dry run does not confirm");
+  const eventCallsBefore = run.calls.filter((c) => String(c.url).includes("/console/events")).length;
+  await real.fire("click");
+  await run.settle();
+  assert.equal(run.confirmCalls.length, 1, "real replay asks confirmation");
+  assert.equal(replayCalls().length, 2);
+  assert.equal(JSON.parse(replayCalls()[1].opts.body).dryRun, false);
+  const refreshed = rowOf("evt_mock_uid_evt_mock_1");
+  const refreshedStatus = b2Find(refreshed, (n) => n.getAttribute && n.getAttribute("data-ev-replay-status") != null)[0];
+  assert.ok(refreshedStatus && b2Text(refreshedStatus).includes("已重放"), "replay result survives refresh");
+  assert.ok(run.calls.filter((c) => String(c.url).includes("/console/events")).length > eventCallsBefore, "real replay refreshes list");
+});
+
+test("events route observation rows: human reason labels, trace/task next steps, no reserved route source link", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const run = await b2Page("events", "?namespace=prod&traceId=trace_mock_route_rows", ({ sandbox, Mock }) => {
+    sandbox.AnotifyI18n = zh;
+    const at = new Date().toISOString();
+    Mock.state.prunes.push(
+      { ns: "prod", traceUID: "trace_mock_route_rows", task: null, event: "evt_mock_route_rf", to: null, reason: "router_failed", detail: "router failed" },
+      { ns: "prod", traceUID: "trace_mock_route_rows", task: null, event: "evt_mock_route_pm", to: "run-tests", reason: "param_missing", detail: "missing suite" },
+    );
+    Mock.state.events.push(
+      {
+        ns: "prod", name: "evt_mock_route_rf", reason: "Pruned", eventType: "router_failed",
+        traceUID: "trace_mock_route_rows", involvedObject: { kind: "Source", name: "route" },
+        payload: { taskId: "tsk_mock_route", capability: "ghost", error: "boom" },
+        prunedCount: 1, createdAt: at, deliveredAt: at,
+      },
+      {
+        ns: "prod", name: "evt_mock_route_pm", reason: "Pruned", eventType: "param_missing",
+        traceUID: "trace_mock_route_rows", involvedObject: { kind: "Source", name: "route" },
+        payload: { capability: "run-tests", reason: "param_missing", detail: "missing suite" },
+        prunedCount: 1, createdAt: at, deliveredAt: at,
+      },
+    );
+  });
+  const rowOf = (uid) => b2Find(run.get("ev-list"), (n) => n.getAttribute && n.getAttribute("data-uid") === uid)[0];
+  const rfRow = rowOf("evt_mock_uid_evt_mock_route_rf");
+  assert.ok(rfRow, "router_failed route row rendered");
+  const rfChip = b2Find(rfRow, (n) => n.className === "ev-chip ev-warn")[0];
+  assert.ok(rfChip, "route prune chip rendered");
+  assert.ok(b2Text(rfChip).startsWith("已剪枝：" + zh["code.route_reason.router_failed"]));
+  assert.equal(b2Text(rfChip).includes("router_failed"), false, "route observation chip must not show raw wire code");
+  const rfNext = b2Find(rfRow, (n) => n.getAttribute && n.getAttribute("data-ev-prune-next") != null)[0];
+  assert.equal(rfNext.getAttribute("data-ev-prune-next"), "task");
+  assert.equal(rfNext.getAttribute("href"), "task.html?namespace=prod&id=tsk_mock_route");
+  const pmRow = rowOf("evt_mock_uid_evt_mock_route_pm");
+  assert.ok(pmRow, "param_missing route row rendered");
+  const pmNext = b2Find(pmRow, (n) => n.getAttribute && n.getAttribute("data-ev-prune-next") != null)[0];
+  assert.equal(pmNext.getAttribute("data-ev-prune-next"), "capability");
+  assert.equal(pmNext.getAttribute("href"), "capability.html?namespace=prod&name=run-tests");
+});
+
+test("events replay cancel: no replay request and controls stay enabled", async () => {
+  const run = await b2Page("events", "?namespace=default");
+  run.A.confirmDanger = async (opts) => {
+    run.confirmCalls.push(opts || {});
+    return false;
+  };
+  const row = b2Find(run.get("ev-list"), (n) => n.getAttribute && n.getAttribute("data-uid") === "evt_mock_uid_evt_mock_1")[0];
+  const real = b2Find(row, (n) => n.getAttribute && n.getAttribute("data-ev-replay") === "run")[0];
+  await real.fire("click");
+  await run.settle();
+  assert.equal(run.confirmCalls.length, 1, "real replay asks confirmation");
+  assert.equal(run.calls.filter((c) => /\/events\/.+\/replay$/.test(String(c.url))).length, 0, "cancelled confirmation sends no replay request");
+  assert.equal(real.disabled, false, "run button re-enabled after cancel");
+  const dry = b2Find(row, (n) => n.getAttribute && n.getAttribute("data-ev-replay") === "dry")[0];
+  assert.equal(dry.disabled, false, "dry button re-enabled after cancel");
+});
+
+test("events replay invalid response shapes: inline error and busy flags clear", async () => {
+  const run = await b2Page("events", "?namespace=default", ({ sandbox }) => {
+    const inner = sandbox.fetch;
+    sandbox.fetch = (url, init) => {
+      if (/\/events\/.+\/replay$/.test(String(url))) {
+        const body = JSON.parse(String(init && init.body || "{}"));
+        return Promise.resolve(jsonResponse(body.dryRun
+          ? { dryRun: true, targets: "nope", pruned: [] }
+          : { dryRun: false, eventId: "", tasks: [] }));
+      }
+      return inner(url, init);
+    };
+  });
+  const row = b2Find(run.get("ev-list"), (n) => n.getAttribute && n.getAttribute("data-uid") === "evt_mock_uid_evt_mock_1")[0];
+  const dry = b2Find(row, (n) => n.getAttribute && n.getAttribute("data-ev-replay") === "dry")[0];
+  const real = b2Find(row, (n) => n.getAttribute && n.getAttribute("data-ev-replay") === "run")[0];
+  await dry.fire("click");
+  await run.settle();
+  const status = b2Find(row, (n) => n.getAttribute && n.getAttribute("data-ev-replay-status") != null)[0];
+  assert.equal(status.getAttribute("data-state"), "error");
+  assert.match(b2Text(status), /重放响应形状不正确/);
+  assert.equal(dry.disabled, false, "dry button re-enabled after invalid dry-run shape");
+  await real.fire("click");
+  await run.settle();
+  const refreshed = b2Find(run.get("ev-list"), (n) => n.getAttribute && n.getAttribute("data-uid") === "evt_mock_uid_evt_mock_1")[0];
+  const refreshedStatus = b2Find(refreshed, (n) => n.getAttribute && n.getAttribute("data-ev-replay-status") != null)[0];
+  assert.equal(refreshedStatus.getAttribute("data-state"), "error");
+  assert.match(b2Text(refreshedStatus), /重放响应形状不正确/);
+  const refreshedReal = b2Find(refreshed, (n) => n.getAttribute && n.getAttribute("data-ev-replay") === "run")[0];
+  assert.equal(refreshedReal.disabled, false, "run button re-enabled after invalid replay shape");
+});
+
+test("mock replay preserves origin and projects replayedFromEventId on the event wire", async () => {
+  const { req, Mock } = loadMock();
+  const orig = Mock.state.events.find((e) => e.name === "evt_mock_1");
+  orig.origin = "test";
+  const res = await req("/v1/namespaces/default/events/evt_mock_1/replay", jsonInit("POST", { dryRun: false }));
+  assert.equal(res.status, 200);
+  const created = Mock.state.events.find((e) => e.name === res.body.eventId);
+  assert.equal(created.origin, "test");
+  assert.equal(created.replayedFromEventId, "evt_mock_1");
+  const list = (await req("/v1/namespaces/default/events?trace=" + res.body.traceId)).body;
+  const row = list.items.find((e) => e.metadata.name === res.body.eventId);
+  assert.equal(row.spec.origin, "test");
+  assert.equal(row.spec.replayedFromEventId, "evt_mock_1");
+});
+
+test("events replay failure: inline error and busy flags clear on failure", async () => {
+  const run = await b2Page("events", "?namespace=default", ({ sandbox }) => {
+    const inner = sandbox.fetch;
+    sandbox.fetch = (url, init) => {
+      if (/\/events\/.+\/replay$/.test(String(url))) {
+        return Promise.resolve(jsonResponse({
+          apiVersion: "anotify/v1", kind: "Status", status: "Failure", code: 409,
+          reason: "event_not_replayable", message: "event is not replayable",
+        }, 409));
+      }
+      return inner(url, init);
+    };
+  });
+  const row = b2Find(run.get("ev-list"), (n) => n.getAttribute && n.getAttribute("data-uid") === "evt_mock_uid_evt_mock_1")[0];
+  assert.ok(row, "delivery row rendered");
+  const dry = b2Find(row, (n) => n.getAttribute && n.getAttribute("data-ev-replay") === "dry")[0];
+  const real = b2Find(row, (n) => n.getAttribute && n.getAttribute("data-ev-replay") === "run")[0];
+  await dry.fire("click");
+  await run.settle();
+  const status = b2Find(row, (n) => n.getAttribute && n.getAttribute("data-ev-replay-status") != null)[0];
+  assert.equal(status.getAttribute("data-state"), "error");
+  assert.match(b2Text(status), /重放失败/);
+  assert.equal(dry.disabled, false, "dry button re-enabled after failure");
+  assert.equal(real.disabled, false, "run button re-enabled after failure");
+});
+
+test("state projection locale keys exist in all four languages", () => {
+  const keys = [
+    "state.unknown", "state.failed", "state.failed_no_reason", "state.pending", "state.pending_waiting",
+    "state.pruned", "state.action_logs", "state.action_nodes", "state.action_config", "state.action_deploy",
+    "state.action_capability", "state.action_source", "state.action_edit_source", "state.action_edit_capability",
+    "state.action_trace", "state.action_open_task", "state.action_open_resume_task", "state.action_rerun",
+    "state.route_task_failed", "state.route_downstream_missing", "state.route_auto_resumed",
+    "state.route_outcome_dropped", "state.route_outcome_error", "state.route_no_decision",
+    "state.route_router_failed", "state.route_observation",
+    "events.v4.replay", "events.v4.replay_dry", "events.v4.replay_dry_hint", "events.v4.replay_confirm_title",
+    "events.v4.replay_confirm_body", "events.v4.replay_dry_result", "events.v4.replay_done",
+    "events.v4.replay_failed", "events.v4.replay_bad_response", "events.v4.prune_next",
+    "code.route_reason.task_failed", "code.route_reason.downstream_missing", "code.route_reason.auto_resumed",
+    "code.route_reason.outcome_not_declared", "code.route_reason.decision_already_taken",
+    "code.route_reason.no_decision", "code.route_reason.router_failed", "code.route_reason.outcome_dropped",
+    "code.route_reason.outcome_error",
+    "prune.concurrency_active", "prune.downstream_missing", "prune.target_not_declared",
+  ];
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), "utf8"), lang).entries;
+    for (const key of keys) {
+      assert.ok(entries.get(key)?.value?.trim(), `${lang} missing ${key}`);
+    }
+    const dict = Object.fromEntries([...entries].map(([k, v]) => [k, v.value]));
+    const { A, sandbox } = loadAnotify();
+    sandbox.AnotifyI18n = dict;
+    const prune = A.stateProjection("prune", {
+      reason: "router_failed", namespace: "prod", traceUID: "tr-lang", payload: { taskId: "tsk_lang" },
+    });
+    assert.equal(prune.conclusion, dict["state.pruned"].replace("{reason}", dict["code.route_reason.router_failed"]));
+    assert.equal(prune.action.id, "task");
+    const error = A.stateProjection("route", {
+      reason: "outcome_error", namespace: "prod", payload: { taskId: "tsk_lang", error: "boom" },
+    });
+    assert.equal(error.conclusion, dict["state.route_outcome_error"].replace("{reason}", "boom"));
+    const undeclared = A.stateProjection("route", {
+      reason: "outcome_not_declared", namespace: "prod", payload: { taskId: "tsk_lang" },
+    });
+    assert.equal(undeclared.conclusion, dict["code.route_reason.outcome_not_declared"]);
+  }
+});
+
 test("#931 keys controller: 翻页失败落在 #keys-more-error 内联卡，刷新重试后消失", async () => {
   const keysUrls = [];
   let failContinue = true;
@@ -6244,7 +6750,7 @@ test('#1282 task/trace: protocol labels and codes render in human language with 
   assert.equal(b2Text(row).includes('nextAttemptAt:'), false);
   const rowParent = fieldNode(row, 'parentTaskId')[0];
   assert.ok(rowParent && b2Text(rowParent).includes(dict['task.v4.parent_task_label']));
-  assert.equal(b2Find(rowParent, n => n.tagName === 'A')[0].getAttribute('href'), 'task.html?namespace=default&id=tsk_mock_2');
+  assert.equal(b2Find(rowParent, n => n.tagName === 'A')[0].getAttribute('href'), 'task.html?namespace=default&id=tsk_mock_2&from=trace&name=trace_mock_t1');
   const rowNext = fieldNode(row, 'nextAttemptAt')[0];
   assert.ok(rowNext && b2Find(rowNext, n => n.tagName === 'TIME').length === 1);
   assert.equal(b2Text(rowNext).includes('T'), false);
@@ -6992,7 +7498,7 @@ test("TRACE-STARTUP barrier: first render waits for the deferred graph library i
   assertBaseGraph(spec, 'the real graphs.js taskChain spec is mounted');
   assert.equal(b2Text(run.get('trace-error')), '', 'no error after the dependency arrived');
   spec.onNodeClick({ id: spec.nodes.map(n => n.id).find(id => id !== '__trigger__') });
-  assert.match(String(run.sandbox.location.href), /^task\.html\?namespace=default&id=tsk_mock_\d+$/, 'canonical task node link still navigates');
+  assert.match(String(run.sandbox.location.href), /^task\.html\?namespace=default&id=tsk_mock_\d+&from=trace&name=trace_mock_t1$/, 'canonical task node link still navigates');
 });
 
 test("TRACE-STARTUP failure: missing graph library is a visible real error with no fake rows, and the original retry recovers once the script is available", async () => {
@@ -11982,18 +12488,18 @@ test("R1 graph clicks: baseGraph 页面的节点 id 是能力名，点击落到�
   assert.equal(typeof traceSpec.onNodeClick, 'function');
   assertBaseGraph(traceSpec, 'trace page');
   const taskIds = b2Find(trace.get('trace-tasks'), n => n.tagName === 'A')
-    .map(a => String(a.getAttribute('href')).split('id=')[1]);
+    .map(a => String(a.getAttribute('href')).split('id=')[1].split('&')[0]);
   assert.ok(taskIds.length >= 7, 'trace 页仍列出全部逻辑任务');
   const capId = traceSpec.nodes.map(n => String(n.id)).find(id => id !== '__trigger__');
   traceSpec.onNodeClick({ id: capId });
   const href = String(trace.sandbox.location.href);
-  assert.match(href, /^task\.html\?namespace=default&id=tsk_mock_\d+$/, '底图节点点击必须落到规范化任务：' + href);
-  assert.ok(taskIds.includes(href.split('id=')[1]), '点到的任务必须真实存在于这条 trace：' + href);
+  assert.match(href, /^task\.html\?namespace=default&id=tsk_mock_\d+&from=trace&name=trace_mock_t1$/, '底图节点点击必须落到规范化任务：' + href);
+  assert.ok(taskIds.includes(href.split('id=')[1].split('&')[0]), '点到的任务必须真实存在于这条 trace：' + href);
 
   const index = await b2Page('index', '?namespace=default');
   const indexIds = assertBaseGraph(index.get('flow-host')._mountSpec, 'index flow');
   index.get('flow-host')._mountSpec.onNodeClick({ id: indexIds.find(id => id !== '__trigger__') });
-  assert.match(String(index.sandbox.location.href), /^task\.html\?namespace=default&id=tsk_mock_/, '首页底图节点同样落到任务详情');
+  assert.match(String(index.sandbox.location.href), /^task\.html\?namespace=default&id=tsk_mock_\d+&from=index$/, '首页底图节点同样落到任务详情');
 
   // 有底图：节点 id 是能力名；回调必须交出规范化 Task（name），不是不存在的 id
   const { sandbox, req } = loadMock({ graphs: true });
@@ -12720,7 +13226,7 @@ test('#1302 capability detail: observed taskId links to task page and recent tas
   const run = await b2Page('capability', '?namespace=default&name=run-tests');
   const observed = b2Find(run.get('cap-body'), n => n.getAttribute && n.getAttribute('data-sec') === 'observed')[0];
   assert.ok(observed, 'observed section must render');
-  const observedLink = b2Find(observed, n => n.tagName === 'A' && n.getAttribute('href') === 'task.html?namespace=default&id=tsk_mock_5')[0];
+  const observedLink = b2Find(observed, n => n.tagName === 'A' && n.getAttribute('href') === 'task.html?namespace=default&id=tsk_mock_5&from=capability&name=run-tests')[0];
   assert.ok(observedLink, 'observed taskId must link to task detail with namespace');
   const taskCall = run.calls.find(c => /\/v1\/namespaces\/default\/tasks\?/.test(String(c.url)));
   assert.ok(taskCall, 'recent tasks must load from /tasks');
@@ -12732,7 +13238,7 @@ test('#1302 capability detail: observed taskId links to task page and recent tas
   assert.match(b2Text(recent), /最近任务（最多 10 条）/);
   assert.deepEqual(
     b2Find(recent, n => n.tagName === 'A').map(a => a.getAttribute('href')).sort(),
-    ['task.html?namespace=default&id=tsk_mock_4', 'task.html?namespace=default&id=tsk_mock_5'],
+    ['task.html?namespace=default&id=tsk_mock_4&from=capability&name=run-tests', 'task.html?namespace=default&id=tsk_mock_5&from=capability&name=run-tests'],
   );
   const failedRow = b2Find(recent, n => n.getAttribute && n.getAttribute('data-task') === 'tsk_mock_4')[0];
   assert.ok(failedRow, 'failed task row must appear in recent tasks');
@@ -12761,7 +13267,7 @@ test('#1302 capability detail: recent tasks failure clears on retry', async () =
   await run.settle();
   assert.equal(attempts, 2);
   assert.match(b2Text(recent), /最近任务（最多 10 条）/);
-  assert.ok(b2Find(recent, n => n.tagName === 'A').some(a => a.getAttribute('href') === 'task.html?namespace=default&id=tsk_mock_1'));
+  assert.ok(b2Find(recent, n => n.tagName === 'A').some(a => a.getAttribute('href') === 'task.html?namespace=default&id=tsk_mock_1&from=capability&name=fixer'));
   assert.equal(b2Text(recent).includes('最近任务加载失败'), false);
 });
 
@@ -21018,4 +21524,159 @@ test('#1300 docs 资源端点清单标明 /config 仅是读投影、写面走 YA
     assert.ok((entries.get('docs.v4.config_read_only_tag')?.value || '').trim(), `${lang} 缺 docs.v4.config_read_only_tag`);
     assert.ok((entries.get('docs.v4.yaml_write_tag')?.value || '').trim(), `${lang} 缺 docs.v4.yaml_write_tag`);
   }
+});
+
+test('#1305 capability detail referenced-by: lists source targets and upstream capability next links', async () => {
+  const run = await b2Page('capability', '?namespace=default&name=analyze-pr');
+  const sec = b2Find(run.get('cap-body'), n => n.getAttribute && n.getAttribute('data-sec') === 'referenced-by')[0];
+  assert.ok(sec, 'referenced-by section renders');
+  assert.match(b2Text(sec), /被谁引用/);
+  assert.deepEqual(
+    b2Find(sec, n => n.tagName === 'A').map(a => a.getAttribute('href')).sort(),
+    ['capability.html?namespace=default&name=fixer', 'source-detail.html?namespace=default&name=manual-smoke'],
+  );
+  assert.equal(b2Find(sec, n => n.getAttribute && n.getAttribute('data-ref-kind') === 'source').length, 1);
+  assert.equal(b2Find(sec, n => n.getAttribute && n.getAttribute('data-ref-kind') === 'capability').length, 1);
+  const urls = run.calls.map(c => String(c.url));
+  assert.ok(urls.includes('/v1/namespaces/default/edges'), 'must fetch the edge projection');
+  assert.ok(urls.includes('/v1/namespaces/default/sources?limit=500'), 'must fetch sources independently');
+});
+
+test('#1305 capability detail referenced-by: pinned name@version references resolve to the base capability and dedupe', async () => {
+  const run = await b2Page('capability', '?namespace=default&name=lint-fix');
+  const sec = b2Find(run.get('cap-body'), n => n.getAttribute && n.getAttribute('data-sec') === 'referenced-by')[0];
+  const refs = b2Find(sec, n => n.getAttribute && n.getAttribute('data-ref-kind') === 'capability');
+  assert.deepEqual(refs.map(n => n.getAttribute('data-ref')), ['analyze-pr', 'fixer']);
+  assert.deepEqual(
+    refs.flatMap(n => b2Find(n, a => a.tagName === 'A').map(a => a.getAttribute('href'))),
+    ['capability.html?namespace=default&name=analyze-pr', 'capability.html?namespace=default&name=fixer'],
+  );
+});
+
+test('#1305 capability detail referenced-by: empty state and optional source enrichment failure', async () => {
+  const empty = await b2Page('capability', '?namespace=default&name=archive');
+  const emptySec = b2Find(empty.get('cap-body'), n => n.getAttribute && n.getAttribute('data-sec') === 'referenced-by')[0];
+  assert.match(b2Text(emptySec), /还没有源或上游能力引用它/);
+  assert.equal(b2Find(emptySec, n => n.tagName === 'A').length, 0);
+  const degraded = await b2Page('capability', '?namespace=default&name=analyze-pr', ({ sandbox }) => {
+    const inner = sandbox.fetch;
+    sandbox.fetch = (url, init) => {
+      if (String(url).includes('/sources?')) {
+        return Promise.resolve(jsonResponse({ reason: 'internal', message: 'boom' }, 500));
+      }
+      return inner(url, init);
+    };
+  });
+  const degradedSec = b2Find(degraded.get('cap-body'), n => n.getAttribute && n.getAttribute('data-sec') === 'referenced-by')[0];
+  assert.deepEqual(
+    b2Find(degradedSec, n => n.tagName === 'A').map(a => a.getAttribute('href')).sort(),
+    ['capability.html?namespace=default&name=fixer', 'source-detail.html?namespace=default&name=manual-smoke'],
+  );
+});
+
+test('#1305 capability detail referenced-by: failure clears loading, keeps the page and retries', async () => {
+  let fail = true;
+  const run = await b2Page('capability', '?namespace=default&name=analyze-pr', ({ sandbox }) => {
+    const inner = sandbox.fetch;
+    sandbox.fetch = (url, init) => {
+      if (String(url) === '/v1/namespaces/default/edges' && fail) {
+        fail = false;
+        return Promise.resolve(jsonResponse({ reason: 'internal', message: 'boom' }, 500));
+      }
+      return inner(url, init);
+    };
+  });
+  const body = run.get('cap-body');
+  const sec = b2Find(body, n => n.getAttribute && n.getAttribute('data-sec') === 'referenced-by')[0];
+  assert.match(b2Text(sec), /引用方加载失败/);
+  assert.equal(b2Text(sec).includes('正在加载引用方'), false);
+  assert.ok(b2Find(body, n => n.getAttribute && n.getAttribute('data-sec') === 'resolved').length, 'main capability sections still render when referrers fail');
+  const retry = b2Find(sec, n => n.tagName === 'BUTTON')[0];
+  assert.ok(retry, 'failure state offers retry');
+  await retry.fire('click');
+  await run.settle();
+  assert.equal(b2Text(sec).includes('引用方加载失败'), false);
+  assert.deepEqual(
+    b2Find(sec, n => n.tagName === 'A').map(a => a.getAttribute('href')).sort(),
+    ['capability.html?namespace=default&name=fixer', 'source-detail.html?namespace=default&name=manual-smoke'],
+  );
+});
+
+test('#1305 source-detail referenced-by: lists other referrers of its target capabilities and excludes itself', async () => {
+  const run = await b2Page('source-detail', '?namespace=default&name=nightly');
+  const sec = b2Find(run.get('src-detail-body'), n => n.getAttribute && n.getAttribute('data-sec') === 'referenced-by')[0];
+  assert.ok(sec, 'referenced-by section renders on source detail');
+  assert.match(b2Text(sec), /被谁引用/);
+  const rows = b2Find(sec, n => n.getAttribute && n.getAttribute('data-ref-target'));
+  assert.deepEqual(rows.map(n => n.getAttribute('data-ref-target')), ['run-tests']);
+  assert.deepEqual(
+    b2Find(rows[0], n => n.tagName === 'A').map(a => a.getAttribute('href')).sort(),
+    [
+      'capability.html?namespace=default&name=analyze-pr',
+      'capability.html?namespace=default&name=lint-fix',
+      'capability.html?namespace=default&name=run-tests',
+    ],
+  );
+  assert.equal(b2Text(rows[0]).includes('nightly'), false, 'the source itself is not a referrer');
+  const urls = run.calls.map(c => String(c.url));
+  assert.ok(urls.includes('/v1/namespaces/default/edges'));
+  assert.ok(urls.includes('/v1/namespaces/default/sources?limit=500'));
+});
+
+test('#1305 source-detail referenced-by: other source referrers link to source detail', async () => {
+  const run = await b2Page('source-detail', '?namespace=default&name=manual-smoke', ({ sandbox }) => {
+    const inner = sandbox.fetch;
+    sandbox.fetch = async (url, init) => {
+      if (String(url) === '/v1/namespaces/default/edges') {
+        return jsonResponse({ items: [
+          { from: 'fixer', to: 'analyze-pr', kind: 'capability' },
+          { from: 'manual-smoke', to: 'analyze-pr', kind: 'source' },
+          { from: 'other-source', to: 'analyze-pr@2', kind: 'source' },
+        ] });
+      }
+      return inner(url, init);
+    };
+  });
+  const sec = b2Find(run.get('src-detail-body'), n => n.getAttribute && n.getAttribute('data-sec') === 'referenced-by')[0];
+  assert.deepEqual(
+    b2Find(sec, n => n.tagName === 'A').map(a => a.getAttribute('href')).sort(),
+    [
+      'capability.html?namespace=default&name=analyze-pr',
+      'capability.html?namespace=default&name=fixer',
+      'source-detail.html?namespace=default&name=other-source',
+    ],
+  );
+  assert.equal(b2Find(sec, n => n.tagName === 'A').some(a => String(a.getAttribute('href')).includes('manual-smoke')), false);
+});
+
+test('#1305 source-detail referenced-by: empty states for self-only target and no targets, plus retry after failure', async () => {
+  const hook = await b2Page('source-detail', '?namespace=default&name=deploy-hook');
+  const hookSec = b2Find(hook.get('src-detail-body'), n => n.getAttribute && n.getAttribute('data-sec') === 'referenced-by')[0];
+  assert.match(b2Text(hookSec), /没有其他引用方/);
+  assert.equal(b2Find(hookSec, n => n.tagName === 'A').length, 1, 'only the target capability link remains');
+  const noop = await b2Page('source-detail', '?namespace=prod&name=prod-noop');
+  const noopSec = b2Find(noop.get('src-detail-body'), n => n.getAttribute && n.getAttribute('data-sec') === 'referenced-by')[0];
+  assert.match(b2Text(noopSec), /这个源没有目标能力/);
+  assert.equal(b2Find(noopSec, n => n.tagName === 'A').length, 0);
+  let fail = true;
+  const retryRun = await b2Page('source-detail', '?namespace=default&name=nightly', ({ sandbox }) => {
+    const inner = sandbox.fetch;
+    sandbox.fetch = (url, init) => {
+      if (String(url) === '/v1/namespaces/default/edges' && fail) {
+        fail = false;
+        return Promise.resolve(jsonResponse({ reason: 'internal', message: 'boom' }, 500));
+      }
+      return inner(url, init);
+    };
+  });
+  const retrySec = b2Find(retryRun.get('src-detail-body'), n => n.getAttribute && n.getAttribute('data-sec') === 'referenced-by')[0];
+  assert.match(b2Text(retrySec), /引用方加载失败/);
+  assert.equal(b2Text(retrySec).includes('正在加载引用方'), false);
+  assert.ok(b2Find(retryRun.get('src-detail-body'), n => n.getAttribute && n.getAttribute('data-sec') === 'basic').length, 'basic section still renders');
+  const retry = b2Find(retrySec, n => n.tagName === 'BUTTON')[0];
+  assert.ok(retry, 'failure state offers retry');
+  await retry.fire('click');
+  await retryRun.settle();
+  assert.equal(b2Text(retrySec).includes('引用方加载失败'), false);
+  assert.match(b2Text(retrySec), /analyze-pr/);
 });

@@ -2633,6 +2633,37 @@ a.side-link svg {
 	align-items: center;
 	gap: 8px;
 }
+.page-crumb {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	max-width: 100%;
+	margin-bottom: 4px;
+	font-size: 12px;
+	line-height: 1.5;
+	color: var(--muted);
+}
+.page-crumb-link {
+	min-width: 0;
+	color: var(--accent-strong);
+	text-decoration: none;
+	overflow-wrap: anywhere;
+}
+.page-crumb-link:hover {
+	text-decoration: underline;
+}
+.page-crumb-sep {
+	flex: none;
+	color: var(--faint);
+}
+.page-crumb-current {
+	min-width: 0;
+	font-weight: 600;
+	color: var(--text);
+	overflow-wrap: anywhere;
+}
 
 /* ---------- 卡片 ----------
  * #370 容器层次：层级由**填充差 + 1px 边框 + 0 1px 2px 阴影**三者共同表达。

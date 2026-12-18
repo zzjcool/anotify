@@ -1,6 +1,7 @@
 common:
   skip_to_content: Ir al contenido
   close: Cerrar
+  crumb_label: Ruta de navegación
   omitted: 'Vacío (usar el valor por defecto)'
   origin_test: 'Ejecución manual'
   action:
@@ -403,6 +404,11 @@ task:
   chain_title: Traza
   back_events: 'Volver a eventos'
   back_orphans: 'Volver a tareas bloqueadas'
+  back_capability: 'Volver a la capacidad'
+  back_node: 'Volver al nodo'
+  back_source: 'Volver al origen'
+  back_trace: 'Volver a la traza'
+  back_overview: 'Volver al resumen'
   missing_id_hint: Los enlaces directos deben incluir el id de la tarea, por ejemplo task.html?id=tsk_xxx.
   not_found_hint: Esta tarea no existe; puede que se haya eliminado o que pertenezca a otro espacio de nombres.
   node:
@@ -874,6 +880,7 @@ docs:
     params: Parámetros
   back_top: Volver arriba
   toc:
+    object_model: Modelo de objetos y recorrido del evento
     agent: Conectar Agent
     api: Resumen de API
     auth: Autenticación
@@ -889,6 +896,18 @@ docs:
     sources: 'Las fuentes producen eventos y las capacidades destino reciben parámetros. El grafo de destinos de una fuente refleja referencias: no demuestra una ejecución correcta. Para saber si se recibió, mira la lista de eventos; para saber si se ejecutó, el detalle de la tarea. El deliveryId se deduplica 30 días por defecto y el mismo id solo significa «ya recibido».'
     playbooks: "playbook.yaml es el único manifiesto raíz y todos los archivos de capacidades y fuentes a los que hace referencia deben estar dentro del playbook. La página de playbooks solo guarda el playbook: instalar es un POST …/install aparte y desplegar es un POST …/deploy de la capacidad."
     nodes: 'La configuración de cada nodo se edita por separado. El API por lotes es atómico por nodo y permite éxito parcial. La retención va en segundos y 0 significa para siempre; los valores iniciales son 604800 s para registros/artefactos y 2592000 s para eventos y tareas terminales, las tareas activas y la protección de referencias siguen vigentes y el workDir del usuario nunca se elimina. La versión de configuración y la versión aplicada muestran los valores actuales del servidor; si no se pueden leer muestran desconocido y no suponen un valor por defecto.'
+  object_model:
+    title: Modelo de objetos y el recorrido de un evento
+    lede: 'Primero los objetos y después el flujo: un mapa de relaciones enlaza los objetos de un espacio de nombres y cinco definiciones muestran qué referencia a qué y cómo viaja un evento.'
+    glossary: Glosario
+    diagram_title: 'Relaciones entre objetos y recorrido del evento'
+    defs:
+      namespace: '<b class="doc-em">Namespace (espacio de nombres)</b>: el límite de aislamiento; capacidades, fuentes, playbooks, tareas y eventos le pertenecen.'
+      node: '<b class="doc-em">Node (nodo)</b>: la máquina que ejecuta tareas (anode); se conecta al hub, declara las capacidades que puede ejecutar y recibe las capacidades desplegadas para ejecutarlas.'
+      capability: '<b class="doc-em">Capability (capacidad)</b>: la definición de un script ejecutable; las tareas solo se ejecutan después de desplegarla en un nodo.'
+      source: '<b class="doc-em">Source (fuente)</b>: la entrada de eventos; despacha eventos a las capacidades descendentes según el tipo de evento.'
+      playbook: '<b class="doc-em">Playbook → Install → Deploy (playbook → instalación → despliegue)</b>: el playbook es un manifiesto instalable; la instalación escribe sus capacidades y fuentes en un espacio de nombres y el despliegue coloca las capacidades en los nodos.'
+    vars: '<b class="doc-em">Vars (tres capas)</b>: se resuelven clave por clave como <b class="doc-em">valor local &gt; valor por defecto del nodo &gt; valor por defecto del espacio de nombres</b>; lo local sobrescribe al nodo y el nodo al espacio de nombres. El valor local proviene de anode.yaml en el nodo.'
   playbooks:
     title: 'Escribir un playbook (playbook.yaml)'
     intro: 'Un playbook es un directorio: su única entrada playbook.yaml enumera los archivos de capacidades y orígenes del paquete, y al instalar se rellenan los parámetros con values. Abajo está el ejemplo mínimo que se puede guardar; todo archivo referenciado debe estar en el mismo playbook.'
@@ -1299,6 +1318,16 @@ events:
     outcome_failed: '{n} fallidas'
     outcome_failed_hint: 'Ver las tareas fallidas de este rastro'
     outcome_pruned: 'Podado'
+    replay: "Reproducir"
+    replay_dry: "Simulación"
+    replay_dry_hint: "Previsualiza las coincidencias y podas sin escribir nada"
+    replay_confirm_title: "¿Reproducir este evento?"
+    replay_confirm_body: "Vuelve a aceptar el evento original con la configuración actual del origen y puede crear tareas nuevas; el evento original no cambia."
+    replay_dry_result: "Simulación: {targets} destino(s) coinciden, {pruned} podados"
+    replay_done: "Reproducido: evento nuevo {event}, {tasks} tarea(s) nueva(s)"
+    replay_failed: "Error al reproducir: {msg}"
+    replay_bad_response: "La respuesta de reproducción tiene una forma inesperada"
+    prune_next: "Siguiente paso"
     status_unsupported_title: "Esta página no está filtrada por fallo"
     status_unsupported: "El flujo de eventos lista eventos, no estados de tarea, así que el parámetro status de este enlace no se aplica; las tareas fallidas se marcan en rojo dentro de cada traza."
     details: "Detalles de envío / poda / carga"
@@ -1591,6 +1620,13 @@ caps:
     truncated: 'Solo se listan los últimos {n}; los anteriores no se muestran'
     unavailable: 'Esta capacidad aún no tiene historial de ejecución (aparece tras la primera ejecución)'
     window: 'Los recuentos cubren las últimas 24 horas'
+  referenced:
+    title: 'Referenciada por'
+    loading: 'Cargando referencias…'
+    error: 'No se pudieron cargar las referencias'
+    empty: 'Todavía ningún origen ni capacidad aguas arriba la referencia'
+    sources: 'Desde orígenes'
+    capabilities: 'Desde capacidades aguas arriba'
   resolved:
     empty: 'Capacidad terminal: termina al ejecutarse y no entrega a ningún destino'
     missing: 'No se resuelve'
@@ -1749,6 +1785,16 @@ code:
     dispatch_unreachable: No se pudo despachar a un nodo
     resume_precheck_failed: Falló la comprobación previa de reanudación
     artifact_upload_failed: Falló la subida del artefacto
+  route_reason:
+    task_failed: La tarea falló
+    downstream_missing: La capacidad de destino no existe
+    auto_resumed: Se reanudó automáticamente
+    outcome_not_declared: El desenlace no está declarado
+    decision_already_taken: Ya se registró una decisión
+    no_decision: No se decidió ningún desenlace
+    router_failed: Falló el enrutamiento
+    outcome_dropped: El desenlace no tiene acción posterior
+    outcome_error: Falló el despacho del desenlace
 prune:
   no_target: 'La fuente no tiene destinos'
   event_schema: 'El payload del evento no cumple el contrato que declara el origen'
@@ -1757,8 +1803,38 @@ prune:
   param_missing: falta un parámetro obligatorio
   capability_disabled: la capacidad destino está desactivada
   no_match: el tipo de evento no está en match.types del destino
+  concurrency_active: ya hay una tarea en ejecución con la misma clave de concurrencia
+  downstream_missing: la capacidad de destino no existe
   max_hops: presupuesto de saltos agotado (cadena demasiado profunda)
   budget: este trace superó su presupuesto de tareas
+  target_not_declared: el destino no está declarado en next de la capacidad padre
+state:
+  unknown: Estado desconocido
+  failed: 'La ejecución falló: {reason}'
+  failed_no_reason: La ejecución falló
+  pending: 'Pendiente · aún no despachada'
+  pending_waiting: 'Pendiente: {reason}'
+  pruned: 'Podado: {reason}'
+  action_logs: Ver los registros de esta ejecución
+  action_nodes: Ver nodos en línea
+  action_config: Aplicar configuración
+  action_deploy: Abrir la capacidad para desplegar
+  action_capability: Ver capacidad
+  action_source: Ver origen
+  action_edit_source: Editar la configuración del origen
+  action_edit_capability: Editar los parámetros de la capacidad
+  action_trace: Ver traza
+  action_open_task: Abrir la tarea afectada
+  action_open_resume_task: Abrir la tarea reanudada
+  action_rerun: Volver a ejecutar
+  route_task_failed: 'La tarea falló: {reason}'
+  route_downstream_missing: 'La capacidad de destino no existe: {capability}'
+  route_auto_resumed: 'Se reanudó automáticamente (ronda {round}/{maxRounds})'
+  route_outcome_dropped: 'Desenlace no despachado: {outcome}'
+  route_outcome_error: 'Falló el despacho del desenlace: {reason}'
+  route_no_decision: La tarea tuvo éxito pero no decidió un desenlace
+  route_router_failed: La tarea no tuvo éxito; el desenlace no se ejecutó
+  route_observation: 'Observación de ruta: {reason}'
 nodes:
   title: Nodos
   refresh: Actualizar
@@ -2424,6 +2500,10 @@ trace:
   subtitle: 'Una traza completa — qué la activó, qué ruta siguió y cuánto tardó cada tarea'
   back: Volver a eventos
   back_source: Volver al origen
+  back_capability: Volver a la capacidad
+  back_node: Volver al nodo
+  back_trace: Volver a la traza anterior
+  back_overview: Volver al resumen
   refresh: Actualizar
   loading: Cargando traza…
   no_id: 'Ábrela desde «Abrir traza» en el flujo de eventos, o añade ?traceUID=evt_… (el Trace UID que aparece en cada evento).'
@@ -3081,6 +3161,12 @@ source_detail:
   recent_loading: 'Cargando recibos recientes…'
   recent_empty: 'Este origen todavía no tiene eventos de recibo.'
   recent_error: 'No se pudieron cargar los recibos recientes'
+  referenced_title: 'Referenciada por'
+  referenced_hint: 'Otros orígenes o capacidades aguas arriba que referencian las capacidades destino de este origen (sin contar este origen)'
+  referenced_loading: 'Cargando referencias…'
+  referenced_error: 'No se pudieron cargar las referencias'
+  referenced_empty: 'Este origen no tiene capacidades destino que consultar'
+  referenced_none: 'No hay otras referencias'
   view_trace: 'Ver traza'
   no_name_hint: 'Abre un origen desde la lista, o pon ?namespace=<ns>&name=<name> en la dirección.'
   audit_title: 'Actividad reciente'

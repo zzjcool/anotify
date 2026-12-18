@@ -211,6 +211,7 @@
   <div class="page">
     <div class="page-head">
       <div>
+        <nav id="trace-crumb" class="page-crumb" aria-label="{{t "common.crumb_label"}}"></nav>
         <h2 class="page-title font-display">{{t "trace.title"}}</h2>
         <p id="trace-sub" class="mono field-hint b2-wrap"></p>
       </div>
@@ -262,27 +263,37 @@
     }
     const NO_ID = "从事件流点「查看链路」打开，或在地址后加上 ?traceUID=evt_…（事件流每行的 Trace UID）。"; // 与 locale 的 trace.no_id 同一句；参数名与前缀按页面真读的写（#582）
     const from = query.get("from") || "";
-    const fromSource = from === "source" ? (query.get("name") || "").trim() : "";
+    const originName = (query.get("name") || "").trim();
     function rowHash() {
       const ev = from === "events" ? (query.get("ev") || "").trim() : "";
       return ev ? "#ev-" + encodeURIComponent(ev) : "";
     }
-    function backToList() {
-      const hash = rowHash();
+    function originHref(page, key) {
       const backNs = readScope().namespace || "";
-      if (!fromSource) {
-        const query = backNs ? "?namespace=" + encodeURIComponent(backNs) : "";
-        const fallback = "events.html" + query;
-        const href = String(A.listBackHref("events.html", { fallback, namespace: backNs }) || "");
-        return hash ? href.split("#")[0] + hash : href;
-      }
-      const params = new URLSearchParams();
-      if (backNs) params.set("namespace", backNs);
-      params.set("name", fromSource);
-      const fallback = "source-detail.html?" + params.toString();
-      return A.listBackHref("source-detail.html", { fallback, namespace: backNs });
+      const parts = [];
+      if (backNs) parts.push("namespace=" + encodeURIComponent(backNs));
+      if (key) parts.push(key + "=" + encodeURIComponent(originName));
+      return page + (parts.length ? "?" + parts.join("&") : "");
     }
-    const backLabel = () => (fromSource ? t("trace.back_source", "返回源详情") : t("trace.back", "返回事件流"));
+    function backTarget() {
+      const backNs = readScope().namespace || "";
+      if (originName && from === "capability")
+        return { href: originHref("capability.html", "name"), label: t("trace.back_capability", "返回能力详情"), crumb: t("common.nav.capabilities", "能力") };
+      if (originName && from === "node")
+        return { href: originHref("node.html", "id"), label: t("trace.back_node", "返回节点详情"), crumb: t("common.nav.nodes", "节点") };
+      if (originName && from === "source")
+        return { href: A.listBackHref("source-detail.html", { fallback: originHref("source-detail.html", "name"), namespace: backNs }), label: t("trace.back_source", "返回源详情"), crumb: t("common.nav.sources", "源") };
+      if (originName && from === "trace")
+        return { href: originHref("trace.html", "traceUID"), label: t("trace.back_trace", "返回上一条链路"), crumb: t("trace.title", "链路") };
+      if (from === "index")
+        return { href: originHref("index.html"), label: t("trace.back_overview", "返回总览"), crumb: t("common.nav.overview", "总览") };
+      const hash = rowHash();
+      const fallback = "events.html" + (backNs ? "?namespace=" + encodeURIComponent(backNs) : "");
+      const href = String(A.listBackHref("events.html", { fallback, namespace: backNs }) || "");
+      return { href: hash ? href.split("#")[0] + hash : href, label: t("trace.back", "返回事件流"), crumb: t("common.nav.events", "事件流") };
+    }
+    const backToList = () => backTarget().href;
+    const backLabel = () => backTarget().label;
     adoptUrlNamespace();
     A.mountLayout({ active: "events", title: t("trace.title") });
     const backLink = document.getElementById("trace-back");
@@ -290,14 +301,18 @@
       backLink.href = backToList();
       backLink.textContent = backLabel();
     }
+    const crumb = backTarget();
+    A.crumbBar(document.getElementById("trace-crumb"), { href: crumb.href, back: crumb.crumb, current: uid });
     const content = document.getElementById("trace-content");
     const errorBox = document.getElementById("trace-error");
     let graph = null;
-    function traceLink(uid) {
-      return "trace.html?namespace=" + encodeURIComponent(readScope().namespace) + "&traceUID=" + encodeURIComponent(uid);
+    function traceLink(id) {
+      return "trace.html?namespace=" + encodeURIComponent(readScope().namespace) + "&traceUID=" + encodeURIComponent(id) +
+        (uid ? "&from=trace&name=" + encodeURIComponent(uid) : "");
     }
     function taskLink(name) {
-      return "task.html?namespace=" + encodeURIComponent(readScope().namespace) + "&id=" + encodeURIComponent(name);
+      return "task.html?namespace=" + encodeURIComponent(readScope().namespace) + "&id=" + encodeURIComponent(name) +
+        (uid ? "&from=trace&name=" + encodeURIComponent(uid) : "");
     }
     function capabilityLink(name) {
       return "capability.html?namespace=" + encodeURIComponent(readScope().namespace) + "&name=" + encodeURIComponent(name);

@@ -2,6 +2,7 @@
 common:
   skip_to_content: 跳到主内容
   close: 关闭
+  crumb_label: 面包屑
   omitted: '留空（用默认值）'
   origin_test: '手动试跑'
   action:
@@ -404,6 +405,11 @@ task:
   chain_title: 链路
   back_events: '返回事件流'
   back_orphans: '返回阻塞任务'
+  back_capability: '返回能力详情'
+  back_node: '返回节点详情'
+  back_source: '返回源详情'
+  back_trace: '返回链路'
+  back_overview: '返回总览'
   missing_id_hint: 深链需要带上任务 id，例如 task.html?id=tsk_xxx。
   not_found_hint: 任务不存在——可能已被清理，或不属于当前命名空间。
   node:
@@ -875,6 +881,7 @@ docs:
     params: 参数说明
   back_top: 返回顶部
   toc:
+    object_model: 对象模型与事件旅程
     agent: 接入 Agent
     api: API 概览
     auth: 认证方式
@@ -890,6 +897,18 @@ docs:
     sources: '源产生事件，目标能力接收参数。源详情页的下游配置图只反映引用关系，不是执行成功的证明：事件有没有被接收要看事件流，任务有没有跑成功要看任务详情。deliveryId 默认去重 30 天，同一个 id 只表示「已接收」。'
     playbooks: "playbook.yaml 是唯一根清单，它引用的能力/源文件必须都在预案内。预案页只保存这份预案，不安装、不部署——安装是单独的 POST …/install，部署是能力的 POST …/deploy。"
     nodes: '节点配置可以逐台编辑；批量配置 API 逐节点原子，允许部分成功。保留期单位为秒，0 表示永久；默认值为日志/产物 604800 秒、事件与终态任务 2592000 秒，活动任务与引用保护仍然生效，用户的 workDir 不会被清理。配置版本与已应用版本显示的是服务端当前值，读不到时显示「未知」，不会填默认值。'
+  object_model:
+    title: 对象模型与一条事件的旅程
+    lede: '先认对象再看流程：下面用一张关系图串起命名空间里的对象，再用五行定义说明谁引用谁、一条事件怎样走完。'
+    glossary: 术语表
+    diagram_title: '对象关系与一条事件的路径'
+    defs:
+      namespace: '<b class="doc-em">Namespace（命名空间）</b>：隔离边界；能力、源、预案、任务和事件都归属于它。'
+      node: '<b class="doc-em">Node（节点）</b>：跑任务的本机（anode）；连上中枢并声明可运行的能力，由中枢把已部署的能力交给它执行。'
+      capability: '<b class="doc-em">Capability（能力）</b>：可执行脚本的定义；先部署到节点，任务才会执行。'
+      source: '<b class="doc-em">Source（源）</b>：事件入口；按事件类型把事件派发给下游能力。'
+      playbook: '<b class="doc-em">Playbook → Install → Deploy（预案 → 安装 → 部署）</b>：预案是可安装的清单；安装把能力与源写进命名空间，部署再把能力放到节点上。'
+    vars: '<b class="doc-em">Vars（三层变量）</b>：按 <b class="doc-em">本机值 &gt; 节点默认 &gt; 命名空间默认</b> 的顺序逐键解析，本机覆盖节点、节点覆盖命名空间；本机值来自节点上的 anode.yaml。'
   playbooks:
     title: 编写预案（playbook.yaml）
     intro: '一份预案就是一个目录：唯一的入口 playbook.yaml 列出包内引用的能力与源文件，安装时按 values 填参并渲染。下面是最小可保存的示例；凡是被引用的文件，都必须放在同一份预案里。'
@@ -1300,6 +1319,16 @@ events:
     outcome_failed: '含失败 {n}'
     outcome_failed_hint: '查看这条链路里失败的任务'
     outcome_pruned: '已剪枝'
+    replay: "重放"
+    replay_dry: "试运行"
+    replay_dry_hint: "只预览命中与剪枝，不写入"
+    replay_confirm_title: "重放这条事件？"
+    replay_confirm_body: "会按当前源配置再接收一次原事件并可能新建任务；原事件保持不变。"
+    replay_dry_result: "试运行：命中 {targets} 个目标，剪枝 {pruned} 个"
+    replay_done: "已重放：新事件 {event}，新建 {tasks} 个任务"
+    replay_failed: "重放失败：{msg}"
+    replay_bad_response: "重放响应形状不正确"
+    prune_next: "下一步"
     status_unsupported_title: "这里没有按失败筛选"
     status_unsupported: "事件流按事件列出，不按任务状态筛选 —— 这次打开带的 status 参数不生效；失败的任务在各条链路的详情里标红。"
     details: "派发 / 剪枝 / 载荷明细"
@@ -1592,6 +1621,13 @@ caps:
     truncated: '只显示最近 {n} 条，更早的没有列出'
     unavailable: '这个能力还没有运行记录（跑过一次就会出现）'
     window: '计数是近 24 小时的窗口'
+  referenced:
+    title: '被谁引用'
+    loading: '正在加载引用方…'
+    error: '引用方加载失败'
+    empty: '还没有源或上游能力引用它'
+    sources: '来自源'
+    capabilities: '来自上游能力'
   resolved:
     empty: '终端能力：跑完就结束，不再交给下游'
     missing: '解析不到'
@@ -1750,6 +1786,16 @@ code:
     dispatch_unreachable: 无法派发到节点
     resume_precheck_failed: 续跑前置检查未通过
     artifact_upload_failed: 产物上传失败
+  route_reason:
+    task_failed: 任务失败
+    downstream_missing: 下游能力不存在
+    auto_resumed: 已自动续跑
+    outcome_not_declared: 结局不在声明表
+    decision_already_taken: 已判决过
+    no_decision: 未判决结局
+    router_failed: 路由失败
+    outcome_dropped: 结局为空，没有下游动作
+    outcome_error: 结局派发失败
 prune:
   no_target: 源没有目标
   event_schema: 事件载荷不符合源声明的载荷契约
@@ -1758,8 +1804,38 @@ prune:
   param_missing: 缺必填参数
   capability_disabled: 目标能力已停用
   no_match: 事件类型不在目标的 match.types 里
+  concurrency_active: 同业务并发键已有任务在跑
+  downstream_missing: 下游能力不存在
   max_hops: 超出 hop 预算（链路太深）
   budget: 本次 trace 任务数超出预算
+  target_not_declared: 目标未在父能力的 next 中声明
+state:
+  unknown: 状态未知
+  failed: '执行失败：{reason}'
+  failed_no_reason: 执行失败
+  pending: 待执行 · 还没有派发出去
+  pending_waiting: '待执行：{reason}'
+  pruned: '已剪枝：{reason}'
+  action_logs: 看这次日志
+  action_nodes: 查看在线节点
+  action_config: 去应用配置
+  action_deploy: 去能力详情查看并部署
+  action_capability: 查看能力
+  action_source: 查看源
+  action_edit_source: 去源详情改配置
+  action_edit_capability: 去能力改参数
+  action_trace: 查看链路
+  action_open_task: 打开受影响任务
+  action_open_resume_task: 打开续跑任务
+  action_rerun: 重跑
+  route_task_failed: '任务失败：{reason}'
+  route_downstream_missing: '下游能力不存在：{capability}'
+  route_auto_resumed: '已自动续跑（第 {round}/{maxRounds} 轮）'
+  route_outcome_dropped: '结局未派发：{outcome}'
+  route_outcome_error: '结局派发失败：{reason}'
+  route_no_decision: 任务成功但没有判决结局
+  route_router_failed: 任务未成功，结局未执行
+  route_observation: '路由观察：{reason}'
 nodes:
   title: 节点
   refresh: 刷新
@@ -2425,6 +2501,10 @@ trace:
   subtitle: '一条 trace 的全貌：谁触发的、走了哪条路、每个任务多久'
   back: 返回事件流
   back_source: 返回源详情
+  back_capability: 返回能力详情
+  back_node: 返回节点详情
+  back_trace: 返回上一条链路
+  back_overview: 返回总览
   refresh: 刷新
   loading: 正在加载链路…
   no_id: 从事件流点「查看链路」打开，或在地址后加上 ?traceUID=evt_…（事件流每行的 Trace UID）。
@@ -3082,6 +3162,12 @@ source_detail:
   recent_loading: '正在加载近期回执…'
   recent_empty: '这个源还没有回执事件。'
   recent_error: '近期回执加载失败'
+  referenced_title: '被谁引用'
+  referenced_hint: '本源的目标能力还被哪些其他源或上游能力引用（不含本源自己）'
+  referenced_loading: '正在加载引用方…'
+  referenced_error: '引用方加载失败'
+  referenced_empty: '这个源没有目标能力，没有可反查的引用'
+  referenced_none: '没有其他引用方'
   view_trace: '查看链路'
   no_name_hint: '从源列表点一个源的名称进来，或在地址里带上 ?namespace=<ns>&name=<name>。'
   audit_title: '最近操作'
