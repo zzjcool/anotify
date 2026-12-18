@@ -312,6 +312,60 @@ spec:
           merge_local
         }
 
+        close_linked_issues() {
+          _pr_num="$1"
+          _body=$(gh pr view "$_pr_num" --repo "$repo" --json body -q .body 2>/dev/null) || _body=""
+          if [ -z "$_body" ]; then
+            echo "merge: PR $_pr_num 正文为空或读取失败，没有 Refs 关联 issue 可补关"
+            return 0
+          fi
+          _issues=$(printf '%s' "$_body" | jq -Rrs '[scan("Refs #([0-9]+)") | if type == "array" then .[0] else . end] | unique | .[]' 2>/dev/null) || _issues=""
+          if [ -z "$_issues" ]; then
+            echo "merge: PR $_pr_num 正文没有 Refs #N（单 PR 走 Fixes 自动关闭），不补关 issue"
+            return 0
+          fi
+          for _issue in $_issues; do
+            case "$_issue" in ''|*[!0-9]*) continue ;; esac
+            _issue_state=$(gh issue view "$_issue" --repo "$repo" --json state -q .state 2>/dev/null) || _issue_state=""
+            if [ -z "$_issue_state" ]; then
+              echo "merge: 读不到 issue #$_issue 状态，保留不关" >&2
+              continue
+            fi
+            if [ "$_issue_state" != "OPEN" ]; then
+              echo "merge: issue #$_issue 已是 $_issue_state，不重复处理"
+              continue
+            fi
+            _prs_json=$(gh pr list --repo "$repo" --state all --search "Refs #$_issue in:body" --json number,state,body --limit 200 2>/dev/null) || _prs_json=""
+            _prs_kind=$(printf '%s' "$_prs_json" | jq -r 'type' 2>/dev/null) || _prs_kind=""
+            if [ "$_prs_kind" != "array" ]; then
+              echo "merge: 查不到引用 issue #$_issue 的 PR 列表（gh pr list 失败或返回非数组），保留不关" >&2
+              continue
+            fi
+            _matched=$(printf '%s' "$_prs_json" | jq -r --argjson issue "$_issue" \
+              '[ .[] | select(((.body // "") | test("Refs #" + ($issue | tostring) + "([^0-9]|$)"))) ] | length' 2>/dev/null) || _matched=""
+            case "$_matched" in
+              ''|*[!0-9]*|0)
+                echo "merge: 按 Refs #$_issue 搜不到引用 PR（搜索结果为空/无法解析），保留不关" >&2
+                continue ;;
+            esac
+            _bad=$(printf '%s' "$_prs_json" | jq -r --argjson issue "$_issue" --argjson cur "$_pr_num" \
+              '[ .[] | select(((.body // "") | test("Refs #" + ($issue | tostring) + "([^0-9]|$)"))) | select(.number != $cur) | select(.state != "MERGED") | "#\(.number)（\(.state)）" ] | join("；")' 2>/dev/null) || _bad="__ERR__"
+            if [ -n "$_bad" ]; then
+              echo "merge: issue #$_issue 仍有未合并的引用 PR（$_bad），暂不关单"
+              continue
+            fi
+            _line="issue #$_issue 的各 PR 已全部合并：此前聚合 record 结算时还有 PR 未合并，现由 merge 收尾补评论并统一关闭 issue（各支 PR 只写 Refs #$_issue）。"
+            if ! gh issue comment "$_issue" --repo "$repo" --body "$_line"; then
+              echo "merge: 写回 issue #$_issue 失败（不影响合并结论）" >&2
+            fi
+            if ! gh issue close "$_issue" --repo "$repo" >/dev/null 2>&1; then
+              echo "merge: 关闭 issue #$_issue 失败（可能已关闭或权限不足）：不吞，记在任务日志里" >&2
+            fi
+            echo "merge: issue #$_issue 的所有引用 PR 已合并，已评论并关闭"
+          done
+          return 0
+        }
+
         state=""
         _probe=0
         while [ "$_probe" -lt 3 ]; do
@@ -327,6 +381,7 @@ spec:
         fi
         case "$state" in
           MERGED|CLOSED)
+            if [ "$state" = "MERGED" ]; then close_linked_issues "$pr_num"; fi
             echo "merge: PR $pr 已是 $state，幂等收尾"
             exit 0 ;;
           OPEN) ;;
@@ -406,6 +461,7 @@ spec:
             last_gate="PR 状态读不到（gh pr view 失败）"
           elif [ "$state" = "MERGED" ]; then
             echo "merge: PR $pr 已合并"
+            close_linked_issues "$pr_num"
             exit 0
           elif [ "$state" = "CLOSED" ]; then
             echo "merge: PR $pr 已关闭，幂等收尾"
@@ -495,6 +551,7 @@ spec:
             if [ "$gate_note" = "门禁已绿" ] && [ "$merge_state" = "CLEAN" ]; then
               if gh pr merge "$pr_num" --repo "$repo" --squash --delete-branch > "$art_dir/merge.log" 2>&1; then
                 echo "merge: 门禁已绿，已合并 PR $pr"
+                close_linked_issues "$pr_num"
                 exit 0
               fi
               merge_err=$(tail -n 3 "$art_dir/merge.log" 2>/dev/null | tr '\n' ' ')
