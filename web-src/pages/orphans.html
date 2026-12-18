@@ -64,6 +64,13 @@
       return false;
     }
   })();
+  const TRACE_ID = (() => {
+    try {
+      return (new URLSearchParams(location.search).get("traceId") || "").trim();
+    } catch (e) {
+      return "";
+    }
+  })();
   A.mountLayout({ active: "orphans", title: t("title"), scopeAll: ALL_NS, scopeAllActive: ALL_NS });
   const make = (tag, cls, text) => {
     const n = document.createElement(tag);
@@ -231,9 +238,11 @@
 
   async function failedTasks(scope) {
     const listTasks = async ns => {
-      const doc = await A.api("/v1/namespaces/" + encodeURIComponent(ns) + "/tasks?status=failed&limit=" + FAILED_LIMIT);
+      const params = new URLSearchParams({ status: "failed", limit: String(FAILED_LIMIT) });
+      if (TRACE_ID) params.set("traceId", TRACE_ID);
+      const doc = await A.api("/v1/namespaces/" + encodeURIComponent(ns) + "/tasks?" + params.toString());
       if (!doc || doc.kind !== "TaskList" || !Array.isArray(doc.items)) throw new Error("malformed TaskList");
-      return doc.items;
+      return TRACE_ID ? doc.items.filter(item => String((item && item.spec && item.spec.traceUID) || "") === TRACE_ID) : doc.items;
     };
     if (scope !== "*") {
       const items = await listTasks(scope);

@@ -413,7 +413,7 @@
         for (const event of doc.items) {
           if (!event.metadata?.uid || (namespace !== "*" && event.metadata.namespace !== namespace)) throw new Error("invalid Event identity/scope");
         }
-        await ensureFailedSnapshots(doc.items);
+        scheduleFailedSnapshots(doc.items);
         return { items: doc.items, cursor: doc.metadata.continue || "" };
       },
       keyOf: (event) => event.metadata.uid,
@@ -492,11 +492,13 @@
 
     const FAILED_TASK_LIMIT = 500;
     const failedSnapshots = new Map();
+    const failedPending = new Map();
     let failedGeneration = 0;
 
     function clearFailedSnapshots() {
       failedGeneration += 1;
       failedSnapshots.clear();
+      failedPending.clear();
     }
 
     async function fetchFailedSnapshot(ns) {
@@ -520,15 +522,26 @@
       }).length;
     }
 
-    async function ensureFailedSnapshots(events) {
-      const gen = failedGeneration;
+    function loadFailedSnapshot(ns, gen) {
+      if (failedSnapshots.has(ns)) return Promise.resolve(false);
+      if (!failedPending.has(ns)) {
+        const pending = fetchFailedSnapshot(ns).then((snap) => {
+          if (gen !== failedGeneration) return false;
+          failedSnapshots.set(ns, snap);
+          return true;
+        }, () => false).finally(() => {
+          if (failedPending.get(ns) === pending) failedPending.delete(ns);
+        });
+        failedPending.set(ns, pending);
+      }
+      return failedPending.get(ns);
+    }
+
+    async function enrichFailedSnapshots(events, gen) {
       const namespaces = [...new Set(events.map((item) => item?.metadata?.namespace).filter(Boolean))];
-      await Promise.allSettled(namespaces.filter((ns) => !failedSnapshots.has(ns)).map(async (ns) => {
-        const snap = await fetchFailedSnapshot(ns);
-        if (gen !== failedGeneration) return;
-        failedSnapshots.set(ns, snap);
-      }));
-      if (gen !== failedGeneration) return;
+      const loaded = await Promise.all(namespaces.map((ns) => loadFailedSnapshot(ns, gen)));
+      if (gen !== failedGeneration) return false;
+      let changed = loaded.some(Boolean);
       const probes = [];
       for (const ns of namespaces) {
         const snap = failedSnapshots.get(ns);
@@ -539,11 +552,23 @@
           if (!trace || snap.byTrace.has(trace) || snap.queried.has(trace)) continue;
           snap.queried.add(trace);
           probes.push(fetchFailedCount(ns, trace).then((n) => {
-            if (gen === failedGeneration) snap.byTrace.set(trace, n);
-          }, () => {}));
+            if (gen !== failedGeneration) return;
+            snap.byTrace.set(trace, n);
+            changed = true;
+          }, () => {
+            if (gen === failedGeneration) snap.queried.delete(trace);
+          }));
         }
       }
       if (probes.length) await Promise.allSettled(probes);
+      return changed && gen === failedGeneration;
+    }
+
+    function scheduleFailedSnapshots(events) {
+      const gen = failedGeneration;
+      enrichFailedSnapshots(events, gen).then((changed) => {
+        if (changed && gen === failedGeneration) render();
+      }).catch(() => {});
     }
 
     function failedCountOf(event) {
@@ -557,12 +582,12 @@
       const n = failedCountOf(event);
       if (n <= 0) return null;
       const params = new URLSearchParams();
+      params.set("view", "failed");
       params.set("namespace", event.namespace);
-      params.set("status", "failed");
       params.set("traceId", event.traceUID);
       return el("a", {
         class: "ev-chip ev-warn ev-chip-link",
-        href: "tasks.html?" + params.toString(),
+        href: "orphans.html?" + params.toString(),
         "data-ev-failed": String(n),
         title: t("events.v4.outcome_failed_hint", "查看这条链路里失败的任务"),
         text: t("events.v4.outcome_failed", { n: n }, "含失败 {n}"),
