@@ -282,11 +282,12 @@
   /* ---------- #374：开发者信息折叠 ---------- */
   const dev = (key, vars, fallback) => A.t('dev.' + key, vars, fallback);
   let devFacts = [], devConfig = [], devSlots = [], devDeploy = [];
-  function devFields(id, rows) {
+  function devFields(id, rows, hint) {
     const box = make('details', 'devf'); if (id) box.id = id;
     const sum = make('summary');
     sum.append(make('span', null, dev('summary')));
     const body = make('div', 'devf-body'), dl = make('dl', 'devf-kv');
+    if (hint) body.append(make('p', 'c2-note', hint));
     for (const [key, value] of rows) {
       const cell = make('div', 'devf-pair');
       cell.dataset.key = key;
@@ -304,7 +305,7 @@
   }
   function renderDev() {
     const host = $('node-dev-host'); if (!host) return;
-    host.replaceChildren(devFields('node-dev', devFacts.concat(devDeploy, devSlots, devConfig)));
+    host.replaceChildren(devFields('node-dev', devFacts.concat(devDeploy, devSlots, devConfig), devConfig.length ? dev('revisions_hint') : ''));
   }
   function showRevisions(value) {
     devConfig = [['resourceVersion', value.metadata.resourceVersion], ['configRevision', value.configRevision], ['appliedRevision', value.appliedRevision]];
@@ -428,8 +429,9 @@
     node.drainedAt ? t('drained_at', { time: A.timeAgo(node.drainedAt) }) : '',
   ].filter(Boolean).join(' · ');
   function statusBadge() {
-    const badge = make('span', 'badge ' + A.nodeConnectTone(n), A.nodeConnectLabel(n));
+    const badge = make('span', 'badge ' + A.nodeConfigTone(n), A.nodeConfigLabel(n));
     badge.dataset.connectState = n.connectState || 'unknown';
+    badge.dataset.configState = A.nodeConfigState(n);
     return badge;
   }
   function chip(label, value, title) {
@@ -493,17 +495,12 @@
     advice.hidden = up.status !== 'stuck';
     if (up.status === 'stuck') advice.replaceChildren(make('span', 'nd-drift-ico', '!'), make('span', null, t('upgrade_stuck_hint')));
   }
-  /* #614：「应用状态」不再由「两个版本字符串相等」冒充，只报连接态真正知道的事；版本号在开发者信息里。 */
+  /* #1300：应用态与列表/命名空间共用 A.nodeConfigState 的五态；版本号只进开发者信息。 */
   function renderApplyState() {
-    const host = $('node-applied'), state = n.connectState || 'unknown';
-    let text = x('apply_unknown');
-    if (state === 'never') text = x('apply_never');
-    else if (state === 'offline') text = n.pending === true ? x('apply_offline_pending') : x('apply_offline');
-    else if (state === 'applying') text = x('apply_applying');
-    else if (state === 'draining') text = x('apply_draining');
-    else if (state === 'online') text = x('apply_online');
-    const line = make('span', null, text);
+    const host = $('node-applied'), state = A.nodeConfigState(n);
+    const line = make('span', null, A.nodeConfigLabel(n));
     line.dataset.applyState = state;
+    line.dataset.configState = state;
     host.replaceChildren(line);
     if (n.overrideStale === true) host.append(make('div', 'vars-paused', x('override_stale')));
   }
@@ -530,7 +527,7 @@
     renderActions();
     const facts = $('node-facts'); facts.replaceChildren();
     facts.append(statusBadge());
-    if (A.nodeDrainActive(n)) {
+    if (n.draining === true) {
       const draining = make('span', 'badge badge-warn', xc('draining'));
       draining.dataset.draining = 'true';
       facts.append(draining);

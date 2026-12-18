@@ -78,7 +78,7 @@
           <div id="namespace-state" class="c2-state" role="status"></div>
           <details class="devf">
             <summary>{{t "dev.summary"}}</summary>
-            <div class="devf-body"><div id="namespace-revisions" class="c2-note"></div></div>
+            <div class="devf-body"><p id="namespace-revisions-hint" class="c2-note"></p><div id="namespace-revisions" class="c2-note"></div><dl id="namespace-node-revisions" class="devf-kv" hidden></dl></div>
           </details>
         </div>
         <div class="c2-stack">
@@ -125,6 +125,7 @@
   const msg = (id, text, error = false) => { $(id).textContent = text; $(id).classList.toggle('is-error', error); };
   const write = (path, body) => A.api(path, { method: 'PUT', body: JSON.stringify(body) });
   const unk = () => A.t('common.unknown');
+  $('namespace-revisions-hint').textContent = A.t('dev.revisions_hint');
 
   // 布局必须挂：页头/侧栏/语言切换器都在 mountLayout 里生成（漏了它页面只有裸内容，i18n 矩阵的「四个真实语言链接」会 0 !== 4）。
   // scopeParam: 'name' —— 本页范围由 `?name=` 表达；顶栏切 ns 必须跳 `namespace.html?name=<新ns>`，否则顶栏显示 B、表单还在写 A（#455）。
@@ -314,6 +315,7 @@
     } catch (e) {
       if (seq !== nsLoadSeq || scope !== selectedNamespace || editEpoch !== nsEditEpoch) return { ok: false, stale: true };
       nsConfig = null; nsLoaded = '';
+      $('namespace-revisions').textContent = '';
       msg('namespace-state', A.errorLine(e), true);
       return { ok: false, error: e };
     } finally {
@@ -448,13 +450,6 @@
     const auth = row?.spec?.namespaces;
     return Array.isArray(auth) && (auth.includes('*') || auth.includes(ns));
   };
-  /* 节点状态：online（派生：这一刻有无已认证会话）/ draining（落库：nodes.draining）是两个**独立**的
-     boolean（api/resource.yaml·NodeStatus，#868）；缺一个就把「排空中的在线节点」错报成离线。 */
-  const nodeStatusText = row => {
-    const st = row?.status || {};
-    if (st.online === true) return st.draining === true ? t('node_online_draining') : t('node_online');
-    return st.draining === true ? t('node_draining') : t('node_offline');
-  };
   /* “逐节点”表：节点 / 状态（点击行 = 选中那台节点）。这是与节点页相反的维度：
      节点页回答「这台节点能用于哪些 ns」，这里回答「这个 ns 下每台节点的状态」。 */
   function renderNodeTable() {
@@ -475,8 +470,10 @@
     const body = make('tbody');
     for (const row of nodes) {
       const name = row.metadata?.name || '';
+      const model = A.model.node(row);
       const tr = make('tr', 'nst-row'); tr.dataset.node = name;
-      tr.append(make('td', null, name), make('td', null, nodeStatusText(row)));
+      tr.dataset.configState = A.nodeConfigState(model);
+      tr.append(make('td', null, name), make('td', null, A.nodeConfigLabel(model)));
       tr.onclick = () => pickNode(name);
       body.appendChild(tr);
     }
@@ -502,21 +499,41 @@
     setRowTabIndex(rows, next);
     try { rows[next].focus({ preventScroll: true }); } catch (e) { rows[next].focus(); }
   });
+  function renderNodeRevisions(n) {
+    const box = $('namespace-node-revisions'); if (!box) return;
+    const rows = n ? [['configRevision', n.configRevision], ['appliedRevision', n.appliedRevision]] : [];
+    box.replaceChildren(...rows.map(([key, value]) => {
+      const cell = make('div', 'devf-pair'); cell.dataset.key = key;
+      cell.append(make('dt', 'devf-k', key), make('dd', 'devf-v', value == null || value === '' ? unk() : String(value)));
+      return cell;
+    }));
+    box.hidden = rows.length === 0;
+  }
+  const clearNodeStatus = () => {
+    $('namespace-node-status').textContent = '';
+    $('namespace-node-status').removeAttribute('title');
+    delete $('namespace-node-status').dataset.configState;
+    renderNodeRevisions(null);
+  };
   const syncSelectedRow = () => {
     const current = $('namespace-node').value;
     const rows = Array.from($('namespace-nodes').querySelectorAll('[data-node]'));
     for (const tr of rows) tr.setAttribute('aria-selected', String(tr.dataset.node === current));
     const at = rows.findIndex(tr => tr.dataset.node === current);
     setRowTabIndex(rows, at < 0 ? 0 : at);
-    const row = nodeOf(current), st = row?.status || {};
-    if (!row) { $('namespace-node-status').textContent = t('pick_node'); $('namespace-node-status').removeAttribute('title'); return; }
-    /* appliedRevision 为 "0" = 这份配置从没被应用过（服务端两个版本恒为数字串），不能折进「生效中…」（#631 review）。 */
-    const cfgRev = st.configRevision == null ? '' : String(st.configRevision);
-    const appliedRev = st.appliedRevision == null ? '' : String(st.appliedRevision);
-    const pending = cfgRev !== '' && appliedRev === '0';
-    const state = !cfgRev || !appliedRev ? '' : pending ? t('node_status_pending') : appliedRev === cfgRev ? t('node_status_applied') : t('node_status_applying');
-    $('namespace-node-status').textContent = nodeStatusText(row) + (state ? ' · ' + state : '');
-    $('namespace-node-status').title = !cfgRev ? '' : pending ? t('revisions_pending', { config: cfgRev }) : appliedRev ? t('revisions', { config: cfgRev, effect: appliedRev }) : '';
+    const row = nodeOf(current), model = row ? A.model.node(row) : null;
+    if (!row) {
+      $('namespace-node-status').textContent = t('pick_node');
+      $('namespace-node-status').removeAttribute('title');
+      delete $('namespace-node-status').dataset.configState;
+      renderNodeRevisions(null);
+      return;
+    }
+    const state = A.nodeConfigState(model);
+    $('namespace-node-status').textContent = A.nodeConfigLabel(model);
+    $('namespace-node-status').removeAttribute('title');
+    $('namespace-node-status').dataset.configState = state;
+    renderNodeRevisions(model);
   };
   let effectiveNode = '';
   const urlNode = () => { try { return new URLSearchParams(location.search).get('node') || ''; } catch (e) { return ''; } };
@@ -602,7 +619,7 @@
       if (!nodes.length) {
         if (urlNode()) writeNodeParam('');
         effectiveNode = '';
-        $('namespace-node').value = ''; $('namespace-node').disabled = true; $('namespace-node-status').textContent = ''; $('namespace-node-status').removeAttribute('title');
+        $('namespace-node').value = ''; $('namespace-node').disabled = true; clearNodeStatus();
         $('namespace-context-revision').replaceChildren();
         renderNodeTable();
         await refreshNamespaceVars({ force });
@@ -619,7 +636,7 @@
     } catch (e) {
       nodes = []; fetchedNodes = 0; effectiveNode = '';
       $('namespace-node').replaceChildren(); $('namespace-node').value = ''; $('namespace-node').disabled = true;
-      $('namespace-node-status').textContent = ''; $('namespace-node-status').removeAttribute('title');
+      clearNodeStatus();
       $('namespace-context-revision').replaceChildren(); $('namespace-nodes').replaceChildren();
       A.paintTruncated('namespace-node-truncated', false, NODES_LIMIT);
       $('namespace-effective-vars').replaceChildren(A.loadErrorNode(e, () => loadNodes()));
@@ -699,6 +716,8 @@
     nsConfig = null; nsLoaded = ''; nsResource = null; RENAME = null; paintDisplayName(); $('ns-rename').hidden = true; paintHead();
     // nsOriginal 一起清空：否则空框相对上一个 ns 的原始值会被判成脏，新 ns 首次加载会卡在自己的守卫上。
     $('namespace-vars').value = ''; $('namespace-vars').disabled = true; nsOriginal = '';
+    $('namespace-revisions').textContent = '';
+    clearNodeStatus();
     varsRows = []; varsEditing = null; varsDirty = false;
     await loadAll(true);
   };
