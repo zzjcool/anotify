@@ -19,6 +19,9 @@
   .nst-row[aria-selected="true"] { background: var(--surface-2); }
   .yd-block { margin-top: 12px; }
   .yd-pre { max-height: 340px; overflow: auto; margin: 0; }
+  .yd-errors { margin: 10px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+  .yd-error { display: grid; gap: 2px; padding: 2px 0 2px 10px; border-left: 2px solid var(--error); font-size: 12px; line-height: 1.5; color: var(--pill-error-fg); overflow-wrap: anywhere; }
+  .yd-error-field { font-family: var(--font-mono); color: var(--text); }
   .ns-overview { display: grid; gap: 12px; }
   .ns-counts { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; min-width: 0; }
   .ns-count { display: inline-flex; align-items: baseline; gap: 6px; color: var(--muted); font-size: 12px; text-decoration: none; }
@@ -72,21 +75,23 @@
       <summary>{{t "namespace.v4.advanced"}}</summary>
       <div class="ns-adv-body">
         <div class="c2-stack">
-          <div class="card-title">{{t "namespace.v4.vars_raw_title"}}</div>
-          <div class="field"><label for="namespace-vars" class="field-label">{{t "nodes.v4.vars"}}</label><textarea id="namespace-vars" class="input c2-json" spellcheck="false" disabled></textarea></div>
-          <div class="c2-actions"><button id="namespace-save" class="btn" type="button" disabled>{{t "nodes.v4.save"}}</button><button id="namespace-reload" class="btn btn-ghost" type="button" data-palette-skip="只重载 vars 面板且有草稿确认，不当整页刷新">{{t "nodes.v4.reload"}}</button></div>
+          <div class="card-title">{{t "namespace.v4.yaml_title"}}</div>
+          <div class="yd-block">
+            <div class="code-block"><div class="code-head"><span>{{t "namespace.v4.yaml_view"}}</span><button id="namespace-yaml-copy" class="copy-btn" type="button">{{t "nodes.v4.copy"}}</button></div><pre class="code-body yd-pre"><code id="namespace-yaml-text"></code></pre></div>
+          </div>
+          <div id="namespace-yaml-state" class="c2-state" role="status"></div>
+          <div class="field"><label for="namespace-yaml-editor" class="field-label">{{t "nodes.v4.yaml_input"}}</label><textarea id="namespace-yaml-editor" class="input c2-json" spellcheck="false" disabled></textarea></div>
+          <div class="c2-actions"><button id="namespace-save" class="btn btn-primary" type="button" disabled>{{t "nodes.v4.yaml_save"}}</button><button id="namespace-reload" class="btn btn-ghost" type="button" data-palette-skip="只重载当前命名空间配置且有草稿确认，不当整页刷新">{{t "nodes.v4.reload"}}</button></div>
           <div id="namespace-state" class="c2-state" role="status"></div>
+          <ul id="namespace-yaml-errors" class="yd-errors" hidden></ul>
           <details class="devf">
             <summary>{{t "dev.summary"}}</summary>
             <div class="devf-body"><div id="namespace-revisions" class="c2-note"></div></div>
           </details>
         </div>
         <div class="c2-stack">
-          <div class="card-title">{{t "namespace.v4.yaml_title"}}</div>
-          <div class="yd-block">
-            <div class="code-block"><div class="code-head"><span>{{t "namespace.v4.yaml_view"}}</span><button id="namespace-yaml-copy" class="copy-btn" type="button">{{t "nodes.v4.copy"}}</button></div><pre class="code-body yd-pre"><code id="namespace-yaml-text"></code></pre></div>
-          </div>
-          <div id="namespace-yaml-state" class="c2-state" role="status"></div>
+          <div class="card-title">{{t "namespace.v4.vars_raw_title"}}</div>
+          <div class="field"><label for="namespace-vars" class="field-label">{{t "nodes.v4.vars"}}</label><textarea id="namespace-vars" class="input c2-json" spellcheck="false" readonly aria-readonly="true"></textarea></div>
         </div>
       </div>
     </details>
@@ -130,10 +135,10 @@
   // scopeParam: 'name' —— 本页范围由 `?name=` 表达；顶栏切 ns 必须跳 `namespace.html?name=<新ns>`，否则顶栏显示 B、表单还在写 A（#455）。
   A.mountLayout({ active: 'namespaces', title: t('title'), scopeParam: 'name' });
   let selectedNamespace = new URLSearchParams(location.search).get('name') || '';
-  let nsConfig = null, nsOriginal = '', nsLoaded = '', nsResource = null, RENAME = null, RENAME_SEQ = 0, RENAME_SESSION = 0;
+  let nsConfig = null, nsLoaded = '', nsResource = null, RENAME = null, RENAME_SEQ = 0, RENAME_SESSION = 0;
   // 命名空间配置的「当前编辑器身份」：请求代号 + 真正加载进来的范围（与节点页同一套
   // ABA 判据：并发切 ns 不能让「最后返回的响应」决定显示，也不能拿当前选择拼保存路径）。
-  let nsLoadSeq = 0, nsEditEpoch = 0;
+  let nsLoadSeq = 0, nsEditEpoch = 0, nsYamlSeq = 0;
   // `/config` 只是**读投影**（GET，拿 CAS 令牌与当前 vars）；编辑的唯一写入口是 `PUT …/yaml`（#476：YAML 是唯一编辑面）。
   const nsPath = ns => '/v1/namespaces/' + encodeURIComponent(ns) + '/config';
   const YD = window.AnotifyYamlDoc;
@@ -142,7 +147,19 @@
   /* 两个编辑器改的是**同一份 Namespace 文档**：`nsDocText` 是 `GET …/yaml` 原文，`YD.edit` 只替换
    * `spec.vars` 与 CAS 令牌，所以表单不认识的字段不会被保存丢掉。原文读不懂/没拿到 → 保存前拒绝
    * 或先读一次；不允许「从 vars 重建一份最小文档」（#454 丢字段的形状）。 */
-  let nsDocText = '', nsDocScope = '';
+  let nsDocText = '', nsDocScope = '', nsYamlOriginal = '';
+  const nsYamlEditor = () => $('namespace-yaml-editor');
+  const nsYamlDraft = () => nsYamlEditor().value !== nsYamlOriginal;
+  function clearNamespaceYAMLErrors() { const box = $('namespace-yaml-errors'); box.replaceChildren(); box.hidden = true; }
+  function showNamespaceYAMLErrors(causes) {
+    const box = $('namespace-yaml-errors'); box.replaceChildren();
+    for (const cause of causes) {
+      const li = make('li', 'yd-error');
+      li.append(make('span', 'yd-error-field', cause.field || '(document)'), make('span', null, cause.message || cause.reason || ''));
+      box.append(li);
+    }
+    box.hidden = causes.length === 0;
+  }
   function adoptNamespaceYAML(scope, text) {
     if (scope !== selectedNamespace) return;
     nsDocText = text;
@@ -166,7 +183,11 @@
     if (text === null) throw new Error(n('yaml_unparsable'));
     const value = await write(YD.path('Namespace', scope), { yaml: text });
     if (typeof value?.yaml !== 'string') throw new Error('Invalid ResourceYAML');
-    if (scope === selectedNamespace) { nsDocText = ''; nsDocScope = ''; adoptNamespaceYAML(scope, value.yaml); }
+    if (scope === selectedNamespace) {
+      nsDocText = value.yaml; nsDocScope = scope; nsYamlOriginal = value.yaml;
+      $('namespace-yaml-text').textContent = value.yaml;
+      nsYamlEditor().value = value.yaml;
+    }
     return value;
   }
 
@@ -179,8 +200,11 @@
     if (nsDocScope === scope && nsDocText) {
       const res = YD.edit('Namespace', nsDocText, { metadata: { resourceVersion: resourceVersion } });
       if (!res.problems.length) {
+        const hadDraft = nsYamlDraft();
         nsDocText = res.text;
         $('namespace-yaml-text').textContent = res.text;
+        nsYamlOriginal = res.text;
+        if (!hadDraft) nsYamlEditor().value = res.text;
       }
     }
   }
@@ -286,30 +310,28 @@
   }
 
   /* ---------- vars（CAS + ABA，逐字沿用节点页上的那份逻辑） ---------- */
-  $('namespace-vars').addEventListener('input', () => {
+  nsYamlEditor().addEventListener('input', () => {
     nsEditEpoch++;
-    if (nsConfig && nsLoaded === selectedNamespace) $('namespace-save').disabled = false;
+    msg('namespace-state', n('yaml_dirty'));
+    $('namespace-save').disabled = false;
   });
-  /* #639：编辑框与 `nsOriginal` 不同、或右侧表格有未保存的行（`varsTableDraft`）都算草稿。
-   * 页头刷新会重画两者 → 先确认（文案与「重新加载」同一份）；`loadNamespace` 自己也守一道（#546 就这么漏的）。*/
-  const varsTextDraft = () => $('namespace-vars').value !== nsOriginal;
   const varsTableDraft = () => varsDirty || !!varsEditing;
-  const confirmDiscardDrafts = async () => (!varsTextDraft() && !varsTableDraft()) || A.confirmDanger({ body: n('reload_confirm') });
+  const confirmDiscardDrafts = async () => (!nsYamlDraft() && !varsTableDraft()) || A.confirmDanger({ body: n('reload_confirm') });
   const confirmTableDraft = async () => !varsTableDraft() || A.confirmDanger({ body: n('reload_confirm') });
-  A.guardUnload(() => varsTextDraft() || varsTableDraft());
+  A.guardUnload(() => nsYamlDraft() || varsTableDraft());
   async function loadNamespace(scope = selectedNamespace, { force = false } = {}) {
-    // 最后一道闸：没被问过的调用（今后新加的入口）自己问，已问过的入口与保存后回读传 force。
-    if (!force && scope === selectedNamespace && varsTextDraft() && !(await A.confirmDanger({ body: n('reload_confirm') }))) return { ok: false, guarded: true };
+    if (!force && scope === selectedNamespace && nsYamlDraft() && !(await A.confirmDanger({ body: n('reload_confirm') }))) return { ok: false, guarded: true };
     const seq = ++nsLoadSeq, editEpoch = nsEditEpoch;
     $('namespace-save').disabled = true; $('namespace-save').setAttribute('aria-busy', 'true'); msg('namespace-state', n('loading'));
     try {
       const value = await A.api(nsPath(scope));
       if (seq !== nsLoadSeq || scope !== selectedNamespace || editEpoch !== nsEditEpoch) return { ok: false, stale: true };
       if (!value.metadata?.resourceVersion || !value.vars || value.namespaceVarsRevision == null) throw new Error('Invalid namespace config wrapper');
-      nsConfig = value; nsLoaded = scope; nsOriginal = JSON.stringify(value.vars, null, 2); $('namespace-vars').value = nsOriginal; $('namespace-vars').disabled = false;
+      nsConfig = value; nsLoaded = scope; $('namespace-vars').value = JSON.stringify(value.vars, null, 2);
       if (nsResource && nsResource.metadata && nsResource.metadata.name === scope) nsResource.metadata.resourceVersion = value.metadata.resourceVersion;
       $('namespace-revisions').textContent = 'resourceVersion=' + value.metadata.resourceVersion + ' · namespaceVarsRevision=' + value.namespaceVarsRevision;
-      msg('namespace-state', n('loaded')); $('namespace-save').disabled = false;
+      msg('namespace-state', n('loaded'));
+      if (nsDocScope === scope && nsDocText) $('namespace-save').disabled = false;
       return { ok: true };
     } catch (e) {
       if (seq !== nsLoadSeq || scope !== selectedNamespace || editEpoch !== nsEditEpoch) return { ok: false, stale: true };
@@ -320,32 +342,51 @@
       if (seq === nsLoadSeq) $('namespace-save').removeAttribute('aria-busy');
     }
   }
-  $('namespace-reload').onclick = async () => { if (varsTextDraft() && !(await A.confirmDanger({ body: n('reload_confirm') }))) return; loadNamespace(selectedNamespace, { force: true }); };
+  $('namespace-reload').onclick = async () => {
+    if (nsYamlDraft() && !(await A.confirmDanger({ body: n('reload_confirm') }))) return;
+    const reloaded = await loadNamespace(selectedNamespace, { force: true });
+    if (reloaded && (reloaded.stale || reloaded.guarded)) return;
+    await loadNamespaceYAML(selectedNamespace);
+  };
   $('namespace-save').onclick = async () => {
-    // 只写编辑器里真正加载出来的那个范围；切换中/过期的配置一律不保存。
-    if (!nsConfig || !nsLoaded || nsLoaded !== selectedNamespace) return;
-    const saveScope = nsLoaded, saveEpoch = nsEditEpoch, saveRV = nsConfig.metadata.resourceVersion;
-    const saveDraft = $('namespace-vars').value;
+    if (!selectedNamespace) return;
+    const saveScope = selectedNamespace, saveEpoch = nsEditEpoch;
+    const saveDraft = nsYamlEditor().value;
     let saveSeq = nsLoadSeq;
     const current = () => saveScope === selectedNamespace && saveSeq === nsLoadSeq && saveEpoch === nsEditEpoch;
-    $('namespace-save').disabled = true;
-    $('namespace-save').setAttribute('aria-busy', 'true');
+    const btn = $('namespace-save');
+    btn.disabled = true;
+    btn.setAttribute('aria-busy', 'true');
+    clearNamespaceYAMLErrors();
+    msg('namespace-state', n('loading'));
     try {
-      const vars = JSON.parse(saveDraft);
-      const bad = Object.keys(vars).find(key => VT.checkVarName(key));
-      if (bad) throw Object.assign(new Error('invalid var name: ' + bad), { reason: 'value_invalid' });
-      await saveNamespaceVars(saveScope, vars, saveRV);
-      // 同名 namespace 的新加载（ABA）或新草稿不是这次提交的编辑器。
-      if (!current() || $('namespace-vars').value !== saveDraft) return;
-      // 刚写成功的草稿与旧 `nsOriginal` 必然不同：这次回读是「读自己刚写的」，不是覆盖输入。
+      const value = await write(YD.path('Namespace', saveScope), { yaml: saveDraft });
+      if (typeof value?.yaml !== 'string') throw new Error('Invalid ResourceYAML');
+      if (!current() || nsYamlEditor().value !== saveDraft) return;
+      nsDocText = value.yaml; nsDocScope = saveScope; nsYamlOriginal = value.yaml;
+      $('namespace-yaml-text').textContent = value.yaml;
+      nsYamlEditor().value = value.yaml;
       const refresh = loadNamespace(saveScope, { force: true }); saveSeq = nsLoadSeq;
       const refreshed = await refresh;
       if (!current()) return;
-      if (refreshed.ok) { msg('namespace-state', n('saved')); await loadNamespaceYAML(saveScope); await loadEffective({ force: true }); }
-      else if (!refreshed.stale) msg('namespace-state', n('saved') + ' · ' + A.errorLine(refreshed.error), true);
+      if (refreshed.ok) {
+        await loadEffective({ force: true });
+        if (!current()) return;
+        msg('namespace-state', t('saved'));
+      } else if (!refreshed.stale) {
+        msg('namespace-state', t('saved') + ' · ' + A.errorLine(refreshed.error), true);
+      }
+    } catch (e) {
+      if (!current()) return;
+      const causes = Array.isArray(e.details?.causes) ? e.details.causes : [];
+      if (causes.length) showNamespaceYAMLErrors(causes);
+      const stale = e.status === 409 && e.reason === 'resource_version_conflict';
+      msg('namespace-state', causes.length ? n('yaml_invalid') : A.errorLine(e), true);
+      if (stale) await loadNamespaceYAML(saveScope, { keepDraft: true });
+    } finally {
+      btn.removeAttribute('aria-busy');
+      if (current()) btn.disabled = false;
     }
-    catch (e) { if (current()) msg('namespace-state', A.errorLine(e), true); }
-    finally { $('namespace-save').removeAttribute('aria-busy'); if (current()) $('namespace-save').disabled = false; }
   };
 
   /* ---------- #476：命名空间 vars 表格（值 / 来源 / 谁要 / 缺） ----------
@@ -393,6 +434,7 @@
     const vars = VT.rowsToVars(varsRows, baseVars);
     const diff = VT.diffVars(nsConfig.vars || {}, vars);
     if (!diff.added.length && !diff.removed.length && !diff.changed.length) return varsSetState(n('vars_no_changes'));
+    if (nsYamlDraft() && !(await A.confirmDanger({ body: n('vars_save_yaml_confirm') }))) return;
     const saveScope = nsLoaded, saveRV = nsConfig.metadata.resourceVersion, saveEpoch = nsEditEpoch;
     $('namespace-vars-save').disabled = true; $('namespace-vars-save').setAttribute('aria-busy', 'true'); varsSetState(n('loading'));
     try {
@@ -401,7 +443,7 @@
       await loadNamespace(saveScope, { force: true });
       await loadNamespaceYAML(saveScope);
       await loadEffective({ force: true });
-      varsSetState(n('vars_saved'));
+      varsSetState(t('vars_saved'));
     } catch (e) { varsSetState(A.errorLine(e), true); }
     finally { $('namespace-vars-save').removeAttribute('aria-busy'); $('namespace-vars-save').disabled = !varsDirty; }
   };
@@ -625,18 +667,23 @@
       $('namespace-effective-vars').replaceChildren(A.loadErrorNode(e, () => loadNodes()));
     }
   }
-  /* 只读 Namespace YAML：服务端重建的规范化文档（GET /v1/namespaces/{name}/yaml）。
-     文本同时是本页的**文档模型来源**（`adoptNamespaceYAML`）：两个编辑器都从它出发。 */
-  async function loadNamespaceYAML(scope = selectedNamespace) {
+  async function loadNamespaceYAML(scope = selectedNamespace, { keepDraft = false } = {}) {
+    const seq = ++nsYamlSeq, editEpoch = nsEditEpoch;
     msg('namespace-yaml-state', n('loading'));
     try {
       const value = await A.api(YD.path('Namespace', scope));
-      if (scope !== selectedNamespace) return;
+      if (seq !== nsYamlSeq || scope !== selectedNamespace) return;
       if (typeof value?.yaml !== 'string') throw new Error('Invalid ResourceYAML');
+      const preserve = keepDraft || editEpoch !== nsEditEpoch;
+      nsDocText = value.yaml; nsDocScope = scope; nsYamlOriginal = value.yaml;
       $('namespace-yaml-text').textContent = value.yaml;
-      adoptNamespaceYAML(scope, value.yaml);
+      if (!preserve) nsYamlEditor().value = value.yaml;
+      nsYamlEditor().disabled = false;
+      $('namespace-save').disabled = false;
       msg('namespace-yaml-state', n('loaded'));
-    } catch (e) { if (scope === selectedNamespace) msg('namespace-yaml-state', A.errorLine(e), true); }
+    } catch (e) {
+      if (seq === nsYamlSeq && scope === selectedNamespace) msg('namespace-yaml-state', A.errorLine(e), true);
+    }
   }
   $('namespace-yaml-copy').onclick = () => A.copyText($('namespace-yaml-copy'), () => $('namespace-yaml-text').textContent);
   async function loadAll(force = false) {
@@ -697,8 +744,12 @@
     // 顶栏（面包屑 + 切换器勾选）跟着走：同一页不允许「显示 A、实际改 B」（#455）。
     A.setScope(selectedNamespace);
     nsConfig = null; nsLoaded = ''; nsResource = null; RENAME = null; paintDisplayName(); $('ns-rename').hidden = true; paintHead();
-    // nsOriginal 一起清空：否则空框相对上一个 ns 的原始值会被判成脏，新 ns 首次加载会卡在自己的守卫上。
-    $('namespace-vars').value = ''; $('namespace-vars').disabled = true; nsOriginal = '';
+    $('namespace-vars').value = '';
+    nsDocText = ''; nsDocScope = ''; nsYamlOriginal = '';
+    nsYamlEditor().value = ''; nsYamlEditor().disabled = true;
+    $('namespace-yaml-text').textContent = '';
+    $('namespace-save').disabled = true; $('namespace-save').removeAttribute('aria-busy');
+    clearNamespaceYAMLErrors(); msg('namespace-state', ''); msg('namespace-yaml-state', '');
     varsRows = []; varsEditing = null; varsDirty = false;
     await loadAll(true);
   };

@@ -404,6 +404,17 @@ test('静态守卫：两页只调用共享渲染，行构建器不许长回页�
 	}
 });
 
+test('静态守卫：命名空间页高级编辑区以可编辑 YAML 为主、原始 JSON 只读', () => {
+  const page = readFileSync(path.join(ROOT, 'web-src/pages/namespace.html'), 'utf8');
+  const raw = page.match(/<textarea[^>]*id="namespace-vars"[^>]*>/);
+  assert.ok(raw, '命名空间页保留原始 JSON 预览');
+  assert.match(raw[0], /\breadonly\b/, '原始 JSON 不得再可编辑');
+  const yaml = page.match(/<textarea[^>]*id="namespace-yaml-editor"[^>]*>/);
+  assert.ok(yaml, '命名空间页必须提供可编辑 YAML');
+  assert.doesNotMatch(yaml[0], /\breadonly\b/, 'YAML 编辑框不能只读');
+  assert.doesNotMatch(page, /JSON\.parse\(saveDraft\)/, '保存不再解析原始 JSON 草稿');
+});
+
 test('truncatedBasis：能力列表到取数上限时判真，别处一律不谎报不全', () => {
 	const VT = load();
 	const caps = (n) => Array.from({ length: n }, (_, i) => ({ metadata: { name: 'cap-' + i }, spec: { requires: { values: ['vars.N'] } } }));
