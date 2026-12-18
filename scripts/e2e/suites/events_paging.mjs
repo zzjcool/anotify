@@ -165,7 +165,7 @@ function streamRows(dbPath, namespaceId) {
 // #ev-list    卡片列表（每张卡带 data-uid = 事件 metadata.name，稳定且每行唯一）
 // #ev-count   「已显示 {n} 条唯一事件」——它本身就是**去重**口径的呈现
 // #ev-more    「加载更多」按钮（没有 continuation 时 disabled）
-// #ev-limit   每页数量 select（2/10/20/50）
+// #ev-limit   每页数量 select（10/20/50/100）
 //
 // 所以「翻页真的换了窗口」这件事现在等价于「点一次加载更多，列表长度 + 页大小、
 // 且不出现重复 uid」——比原来按首行 trace 猜测更硬。
@@ -654,7 +654,7 @@ async function main() {
 	// v4 的 trace 页地址是 `?namespace=&traceUID=`（traceUID 就是事件回执里的 traceId），
 	// 读的端点是 `GET …/namespaces/{ns}/traces/{traceId}`。
 	await page.goto(
-		base + "/trace.html?namespace=" + encodeURIComponent(NS) + "&traceUID=" + encodeURIComponent(traceId),
+		base + "/trace.html?namespace=" + encodeURIComponent(NS) + "&traceId=" + encodeURIComponent(traceId),
 		{ waitUntil: "load", timeout: 20000 },
 	);
 	await H.waitForAppReady(page, "workspace");

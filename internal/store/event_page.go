@@ -27,14 +27,21 @@ func (d *DB) ListEventsBeforeWithOrigin(ctx context.Context, namespaceID, traceI
 
 func (d *DB) ListEventsBeforeInNamespaces(ctx context.Context, namespaceIDs []string, traceID, source, origin string,
 	beforeCreatedAt int64, beforeID string, limit int) ([]*Event, error) {
+	return d.ListEventsBeforeFilteredInNamespaces(ctx, namespaceIDs,
+		EventFilter{TraceID: traceID, Source: source, Origin: origin}, beforeCreatedAt, beforeID, limit)
+}
+
+func (d *DB) ListEventsBeforeFilteredInNamespaces(ctx context.Context, namespaceIDs []string, filter EventFilter,
+	beforeCreatedAt int64, beforeID string, limit int) ([]*Event, error) {
 	if err := requireNamespaces(namespaceIDs); err != nil {
 		return nil, err
 	}
-	if origin != "" && !IsEventOrigin(origin) {
-		return nil, fmt.Errorf("list events before: origin %q 不在封闭集合内（source/test）", origin)
+	if filter.Origin != "" && !IsEventOrigin(filter.Origin) {
+		return nil, fmt.Errorf("list events before: origin %q 不在封闭集合内（source/test）", filter.Origin)
 	}
-	// limit 夹取必须与 ListEvents 同一实现：两个函数的差别只允许是游标谓词，
-	// 否则游标分页的第 1 页与后续页会取到不同窗口。
+	if filter.Category != "" && !IsEventCategory(filter.Category) {
+		return nil, fmt.Errorf("list events before: category %q 不在封闭集合内（all/source/test/route）", filter.Category)
+	}
 	if limit <= 0 || limit > 500 {
 		limit = 50
 	}
@@ -42,7 +49,7 @@ func (d *DB) ListEventsBeforeInNamespaces(ctx context.Context, namespaceIDs []st
 		return []*Event{}, nil
 	}
 	out, err := d.mergeEventChunks(ctx, namespaceIDs, limit, func(chunk []string) (string, []any) {
-		return eventPageQuery(chunk, traceID, source, origin, beforeCreatedAt, beforeID, limit)
+		return eventPageQueryFiltered(chunk, filter, beforeCreatedAt, beforeID, limit)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list events before: %w", err)
@@ -56,7 +63,13 @@ func (d *DB) ListEventsBeforeInNamespaces(ctx context.Context, namespaceIDs []st
 // 测试里写着更省事，但那是在断言测试自己的副本——真实查询换了谓词测试照样绿。
 func eventPageQuery(namespaceIDs []string, traceID, source, origin string,
 	beforeCreatedAt int64, beforeID string, limit int) (string, []any) {
-	return eventMergeQuery(namespaceIDs, traceID, source, origin,
+	return eventPageQueryFiltered(namespaceIDs, EventFilter{TraceID: traceID, Source: source, Origin: origin},
+		beforeCreatedAt, beforeID, limit)
+}
+
+func eventPageQueryFiltered(namespaceIDs []string, filter EventFilter,
+	beforeCreatedAt int64, beforeID string, limit int) (string, []any) {
+	return eventMergeQueryFiltered(namespaceIDs, filter,
 		` AND (created_at < ? OR (created_at = ? AND id < ?))`,
 		[]any{beforeCreatedAt, beforeCreatedAt, beforeID}, limit)
 }

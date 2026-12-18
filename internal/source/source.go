@@ -112,7 +112,7 @@ func (s *Service) ingest(ctx context.Context, in Input, cfg sourcespec.Config) (
 	if perr != nil {
 		return nil, perr
 	}
-	traceID := store.NewEventID()
+	traceID := store.NewTraceID()
 	eventType := strings.TrimSpace(in.Type)
 	if eventType == "" {
 		eventType = src.Name

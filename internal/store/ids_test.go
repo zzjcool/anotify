@@ -59,6 +59,7 @@ func TestNewIDPrefixAndUniqueness(t *testing.T) {
 		{"usr_", NewUserID},
 		{"sess_", NewSessionID},
 		{"evt_", NewEventID},
+		{"trc_", NewTraceID},
 		{"cas_", NewCliAuthID},
 		{"rc_", NewRecoveryCodeID},
 		{"ns_", NewNamespaceID},

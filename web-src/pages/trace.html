@@ -212,14 +212,17 @@
        而 Trace GET 可能比 defer 库更快返回（真实现场：响应 132ms、DCL 152ms）。 */
     A.expectGraphics();
     const query = new URLSearchParams(location.search);
-    const uid = query.get("traceUID") || query.get("traceId") || ""; // #582：API 文档 / CLI 回执叫它 traceId，两个名字都认
-    if (uid && !query.get("traceUID")) { // 命中别名就把地址规范成 traceUID：复制出去的链接只长一种样子，刷新也不来回跳
-      query.delete("traceId");
-      query.set("traceUID", uid);
+    const uid = query.get("traceId") || query.get("traceUID") || "";
+    if (uid && !query.get("traceId")) {
+      query.delete("traceUID");
+      query.set("traceId", uid);
       const canonical = query.toString();
-      history.replaceState(null, "", location.pathname + (canonical ? "?" + canonical : "") + location.hash);
+      if (typeof history !== "undefined" && history.replaceState) {
+        history.replaceState(null, "", location.pathname + (canonical ? "?" + canonical : "") + location.hash);
+      }
     }
-    const NO_ID = "从事件流点「查看链路」打开，或在地址后加上 ?traceUID=evt_…（事件流每行的 Trace UID）。"; // 与 locale 的 trace.no_id 同一句；参数名与前缀按页面真读的写（#582）
+    const taskStatus = String(query.get("taskStatus") || query.get("status") || "").toLowerCase();
+    const NO_ID = "从事件流点「查看链路」打开，或在地址后加上 ?traceId=trc_…（事件流每行的链路 ID）。";
     const from = query.get("from") || "";
     const fromSource = from === "source" ? (query.get("name") || "").trim() : "";
     function rowHash() {
@@ -253,7 +256,7 @@
     const errorBox = document.getElementById("trace-error");
     let graph = null;
     function traceLink(uid) {
-      return "trace.html?namespace=" + encodeURIComponent(readScope().namespace) + "&traceUID=" + encodeURIComponent(uid);
+      return "trace.html?namespace=" + encodeURIComponent(readScope().namespace) + "&traceId=" + encodeURIComponent(uid);
     }
     function taskLink(name) {
       return "task.html?namespace=" + encodeURIComponent(readScope().namespace) + "&id=" + encodeURIComponent(name);
@@ -518,7 +521,8 @@
           },
         });
         graph = result?.graph;
-        tasks.body.append(...doc.tasks.map(taskRow));
+        const shownTasks = taskStatus === "failed" ? doc.tasks.filter(resource => model.task(resource).phase === "failed") : doc.tasks;
+        tasks.body.append(...shownTasks.map(taskRow));
         autoWanted = doc.tasks.some(resource => ACTIVE_PHASES.has(model.task(resource).phase));
       } else {
         flow.append(stateNode({
@@ -628,8 +632,7 @@
         stopAutoRefresh();
         captureOpenDetails();
         content.replaceChildren();
-        /* 缺参用 #582 那句指向 `?traceUID=evt_…` 的说明（四语文案与用例都钉住了）；
-           404 走 #576 的共享「找不到」组件。 */
+        /* 404 走 #576 的共享「找不到」组件。 */
         errorBox.replaceChildren(
           error && error.traceMissingId
             ? stateNode({

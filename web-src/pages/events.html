@@ -218,6 +218,33 @@
     }
   }
 
+  .ev-chip-link {
+    color: inherit;
+    text-decoration: none;
+  }
+  .ev-chip-link:hover {
+    border-color: var(--line-strong);
+    color: var(--text);
+  }
+  .ev-filter-note {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+  }
+  .ev-filter-hint {
+    grid-column: 1 / -1;
+    margin: 0;
+  }
+  .ev-fact-link {
+    color: var(--accent-strong);
+    text-decoration: none;
+  }
+  .ev-fact-link:hover {
+    color: var(--text);
+  }
   .ev-skel-row {
     --skel-cols: 7rem minmax(0, 1fr) minmax(0, 1fr);
     --skel-lead: 20px;
@@ -290,8 +317,8 @@
           </svg>
         </span>
         <div class="min-w-0">
-          <p class="ev-notice-title">{{t "events.v4.status_unsupported_title"}}</p>
-          <p class="ev-notice-text">{{t "events.v4.status_unsupported"}}</p>
+          <p class="ev-notice-title">{{t "events.v4.status_filtered_title"}}</p>
+          <p class="ev-notice-text">{{t "events.v4.status_filtered"}}</p>
         </div>
       </div>
     </div>
@@ -328,6 +355,32 @@
       </button>
       <div id="ev-filters-fields" class="ev-filters-fields">
         <div class="field">
+          <label class="field-label" for="ev-category">{{t "events.v4.category"}}</label>
+          <select id="ev-category" class="select">
+            <option value="source" selected>{{t "events.v4.category_source"}}</option>
+            <option value="all">{{t "events.v4.category_all"}}</option>
+            <option value="test">{{t "events.v4.category_test"}}</option>
+            <option value="route">{{t "events.v4.category_route"}}</option>
+          </select>
+        </div>
+        <div class="field">
+          <label class="field-label" for="ev-range">{{t "events.v4.range"}}</label>
+          <select id="ev-range" class="select" title="{{t "events.v4.filter_hint"}}">
+            <option value="all" selected>{{t "events.v4.range_all"}}</option>
+            <option value="1h">{{t "events.v4.range_1h"}}</option>
+            <option value="24h">{{t "events.v4.range_24h"}}</option>
+            <option value="7d">{{t "events.v4.range_7d"}}</option>
+            <option value="30d">{{t "events.v4.range_30d"}}</option>
+          </select>
+        </div>
+        <div class="field">
+          <label class="field-label" for="ev-status">{{t "events.v4.status"}}</label>
+          <select id="ev-status" class="select">
+            <option value="all" selected>{{t "events.v4.status_all"}}</option>
+            <option value="failed">{{t "events.v4.status_failed"}}</option>
+          </select>
+        </div>
+        <div class="field">
           <label class="field-label" for="ev-source">{{t "events.v4.source"}}</label>
           <input id="ev-source" class="input" autocomplete="off" data-palette-search />
         </div>
@@ -337,14 +390,19 @@
         </div>
         <div class="field">
           <label class="field-label" for="ev-limit">{{t "events.v4.limit"}}</label>
-          <select id="ev-limit" class="select">
-            <option value="2">2</option>
+          <select id="ev-limit" class="select" title="{{t "events.v4.filter_hint"}}">
             <option value="10">10</option>
             <option value="20" selected>20</option>
             <option value="50">50</option>
+            <option value="100">100</option>
           </select>
         </div>
+        <p class="field-hint ev-filter-hint">{{t "events.v4.filter_hint"}}</p>
       </div>
+      <p class="field-hint ev-filter-note">
+        <span>{{t "events.v4.default_note"}}</span>
+        <button id="ev-show-all" class="btn btn-ghost btn-sm" type="button">{{t "events.v4.show_all"}}</button>
+      </p>
     </form>
     <div id="ev-error" role="status"></div>
     <div id="ev-list" class="card ev-list" aria-live="polite" aria-busy="true">
@@ -374,33 +432,36 @@
     "use strict";
     const A = window.Anotify;
     const { el, api, ready, readScope, model, t, copyText, loadErrorNode, pruneReason } = A;
-    const ALL_NS = (() => {
+    const NS_PARAM = (() => {
       try {
-        return (new URLSearchParams(location.search).get("namespace") || "").trim() === "*";
+        return (new URLSearchParams(location.search).get("namespace") || "").trim();
       } catch (e) {
-        return false;
+        return "";
       }
     })();
-    A.mountLayout({ active: "events", title: t("events.title"), scopeAll: ALL_NS, scopeAllActive: ALL_NS });
+    const ALL_NS = !NS_PARAM || NS_PARAM === "*";
+    A.mountLayout({ active: "events", title: t("events.title"), scopeAll: true, scopeAllActive: ALL_NS });
     const node = id => document.getElementById(id);
     const list = node("ev-list");
     const EMPTY_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l2.5 6 5-14 2.5 8h4"/></svg>';
-    if (new URLSearchParams(location.search).get("status")) {
-      node("ev-status-notice").hidden = false;
-    }
     const state = A.listState({
       page: "events.html",
-      keys: ["source", "traceId", "limit", "pages"],
-      defaults: { limit: "20", pages: "1" },
-      bind: { source: "ev-source", traceId: "ev-trace", limit: "ev-limit" },
+      keys: ["source", "category", "traceId", "range", "status", "limit", "pages"],
+      defaults: { category: "source", range: "all", status: "all", limit: "20", pages: "1" },
+      bind: {
+        source: "ev-source",
+        category: "ev-category",
+        traceId: "ev-trace",
+        range: "ev-range",
+        status: "ev-status",
+        limit: "ev-limit",
+      },
     });
     let filters = readFilters();
     const paging = A.pagedList({
       fetch: async (cursor) => {
         const namespace = scopeNow();
         const doc = await api(requestPath(cursor));
-        // `metadata.continue` 是**可选**的（api/events.yaml：只在还有更旧一页时出现，
-        // 末页直接省略）。缺省 = 没有下一页，不是畸形响应。
         if (doc.kind !== "EventList" || !Array.isArray(doc.items) || !doc.metadata) throw new Error("malformed EventList");
         if (doc.metadata.continue != null && typeof doc.metadata.continue !== "string") throw new Error("malformed EventList continue");
         for (const event of doc.items) {
@@ -423,55 +484,80 @@
     });
 
     function readFilters() {
-      return { source: state.get("source"), traceId: state.get("traceId"), limit: state.get("limit") };
+      return {
+        source: state.get("source"),
+        category: state.get("category") || "source",
+        traceId: state.get("traceId"),
+        range: state.get("range") || "all",
+        status: state.get("status") || "all",
+        limit: state.get("limit"),
+      };
     }
     function syncFilters() {
       state.set("source", node("ev-source").value.trim());
+      state.set("category", node("ev-category").value || "source");
       state.set("traceId", node("ev-trace").value.trim());
+      state.set("range", node("ev-range").value || "all");
+      state.set("status", node("ev-status").value || "all");
       state.set("limit", node("ev-limit").value);
       filters = readFilters();
+      paintStatusNotice();
     }
     function clearFilters() {
-      state.set("source", "").set("traceId", "");
+      state.set("source", "").set("category", "source").set("traceId", "").set("range", "all").set("status", "all");
       node("ev-source").value = "";
       node("ev-trace").value = "";
       syncFilters();
       reset();
     }
     function filtering() {
-      return state.activeCount(["source", "traceId"]) > 0;
+      return state.activeCount(["source", "category", "traceId", "range", "status"]) > 0;
     }
-
     function scopeNow() {
-      return ALL_NS ? "*" : (readScope().namespace || "");
+      return ALL_NS ? "*" : (NS_PARAM || readScope().namespace || "");
     }
-
     function requestPath(token) {
-      const params = new URLSearchParams({ namespace: scopeNow(), limit: filters.limit });
+      let category = filters.category;
+      if (category === "source" && filters.source === "route") category = "route";
+      const params = new URLSearchParams({ namespace: scopeNow(), limit: filters.limit, category });
       if (filters.source) params.set("source", filters.source);
       if (filters.traceId) params.set("traceId", filters.traceId);
+      if (filters.range && filters.range !== "all") params.set("range", filters.range);
+      if (filters.status && filters.status !== "all") params.set("status", filters.status);
       if (token) params.set("continue", token);
       return "/v1/console/events?" + params;
     }
-
-
-    /* 一个字段 = label + value，两者同一种盒模型；所有字段（含「已派发任务数」）
-     * 走同一个函数，权重天然一致。 */
+    function traceHref(event, extra) {
+      let href = "trace.html?namespace=" + encodeURIComponent(event.namespace) +
+        "&traceId=" + encodeURIComponent(event.traceUID) +
+        "&from=events&ev=" + encodeURIComponent(event.uid);
+      if (extra) href += extra;
+      return href;
+    }
     function fact(label, value, opts) {
       const box = el("div", { class: "ev-fact" });
       const dd = el("dd", { class: "ev-fact-val mono" });
-      if (value && value.nodeType) dd.append(value); // 时间字段传的是 <time> 节点：要生效只有 append
+      if (value && value.nodeType) dd.append(value);
       else dd.textContent = value == null ? "—" : String(value);
-      /* #374 验收 ②：内部标识也能一键取走（与 trace / message 的原始 JSON 复制按钮同一语言）。 */
       if (opts && opts.copyable) {
-        const copy = el("button", { type: "button", class: "copy-btn", text: t("dev.copy") });
+        const copy = el("button", { type: "button", class: "copy-btn", text: t("dev.copy", "复制") });
         copy.addEventListener("click", () => copyText(copy, () => (value == null ? "" : String(value))));
         dd.append(" ", copy);
       }
       box.append(el("dt", { class: "ev-fact-key", text: label }), dd);
       return box;
     }
-
+    function sourceValue(event) {
+      const name = event.involvedObject?.name;
+      if (!name) return null;
+      if (name === "route") return name;
+      return el("a", {
+        class: "ev-fact-link",
+        "data-ev-source": name,
+        href: "source-detail.html?namespace=" + encodeURIComponent(event.namespace) + "&name=" + encodeURIComponent(name),
+        text: name,
+      });
+    }
     function skeletonRows(count) {
       const frag = document.createDocumentFragment();
       for (let i = 0; i < count; i++) {
@@ -481,7 +567,6 @@
       }
       return frag;
     }
-
     function outcomeChip(event) {
       if (event.prunedCount > 0 && event.pruned) {
         const more = event.prunedCount > 1 ? " +" + (event.prunedCount - 1) : "";
@@ -494,18 +579,25 @@
       }
       return null;
     }
-
+    function failedChip(event) {
+      if (!event.traceUID || !(event.failedCount > 0)) return null;
+      return el("a", {
+        class: "ev-chip ev-chip-link ev-warn",
+        "data-ev-failed": String(event.failedCount),
+        href: "orphans.html?view=failed&namespace=" + encodeURIComponent(event.namespace) +
+          "&traceId=" + encodeURIComponent(event.traceUID),
+        title: t("events.v4.outcome_failed_hint", "查看这条链路里失败的任务"),
+        text: t("events.v4.outcome_failed", { n: event.failedCount }, "含失败 {n}"),
+      });
+    }
     function eventRow(resource) {
       const event = model.event(resource);
       const row = el("article", { class: "card ev-row", "data-uid": event.uid, id: "ev-" + event.uid });
       const chips = el("div", { class: "ev-chips" },
         el("span", { class: "ev-chip ev-mono", text: event.eventType || "—" }),
-        /* #432：人工试跑的行**不隐藏**（「我明明跑过」比"纯净"更重要），但必须看得出
-           它不是外部投递 —— 标记由 spec.origin 驱动，不看 source 字面量。 */
         event.origin === "test" ? el("span", { class: "badge badge-neutral badge-sm", text: t("common.origin_test") }) : null,
         outcomeChip(event),
-        /* 正常投递的 reason 恒为 Ingested（信息量为零），不占药丸位；
-           异常态（剪枝等）才出，并且显示人话而不是 wire 码。 */
+        failedChip(event),
         event.reason && event.reason !== "Ingested"
           ? el("span", { class: "ev-reason", text: A.codeLabel("eventReason", event.reason),
               title: A.codeTitle("eventReason", event.reason) })
@@ -514,33 +606,43 @@
       const head = el("div", { class: "ev-row-head" }, chips);
       if (event.traceUID) {
         const actions = el("div", { class: "ev-row-actions" });
-        actions.append(el("a", { class: "btn btn-ghost btn-sm",
-          href: "trace.html?namespace=" + encodeURIComponent(event.namespace) + "&traceUID=" + encodeURIComponent(event.traceUID) +
-            "&from=events&ev=" + encodeURIComponent(event.uid),
+        const copyTrace = el("button", {
+          type: "button",
+          class: "copy-btn",
+          "data-ev-copy": "trace",
+          text: t("events.v4.copy_trace", "复制链路 ID"),
+        });
+        copyTrace.addEventListener("click", () => copyText(copyTrace, () => event.traceUID));
+        actions.append(copyTrace, el("a", { class: "btn btn-ghost btn-sm",
+          href: traceHref(event),
           text: t("events.v4.trace") }));
         head.append(actions);
       }
-      /* #374：首屏只留一个对外「事件 ID」（= metadata.uid，页面与链路/任务的链接锚点）；
-         deliveryId 是投递层内部标识，进「明细」折叠（与 signature/payload 同一处）。 */
       const facts = el("dl", { class: "ev-facts" },
-        fact(t("dev.event_id"), event.uid),
-        fact("Trace UID", event.traceUID), fact(t("events.v4.source"), event.involvedObject?.name),
+        fact(t("events.v4.trace_id", "链路 ID"), event.traceUID),
+        fact(t("events.v4.source"), sourceValue(event)),
         fact(t("events.v4.received"), A.fmt.time(event.creationTimestamp, { mode: "absolute" })));
       const details = el("details", { class: "ev-details" },
         el("summary", null, t("events.v4.details")));
       const dispatched = el("div", { class: "ev-details-body" },
-        el("dl", { class: "ev-facts" }, fact("deliveryId", event.deliveryId, { copyable: true })),
+        el("dl", { class: "ev-facts" },
+          fact(t("dev.event_id"), event.uid, { copyable: true }),
+          fact("deliveryId", event.deliveryId, { copyable: true })),
         el("p", { class: "field-hint", text: t("events.v4.dedup") }));
       details.append(dispatched, el("div", { class: "code-block" },
         el("div", { class: "code-head" }, el("span", { text: "JSON" })),
         el("pre", { class: "code-body mono ev-raw" }, el("span", {
           "data-raw-content": "",
-          text: JSON.stringify({ dispatched: event.dispatched, prunedCount: event.prunedCount, pruned: event.pruned, payload: event.payload }, null, 2),
+          text: JSON.stringify({ dispatched: event.dispatched, failedCount: event.failedCount, prunedCount: event.prunedCount, pruned: event.pruned, payload: event.payload }, null, 2),
         }))));
       row.append(head, facts, details);
       return row;
     }
-
+    function paintStatusNotice() {
+      const notice = node("ev-status-notice");
+      if (!notice) return;
+      notice.hidden = (filters.status || "all") !== "failed";
+    }
     function render() {
       const ordered = [...paging.items].sort((a, b) => String(b.metadata.creationTimestamp).localeCompare(String(a.metadata.creationTimestamp)));
       list.replaceChildren(...ordered.map(eventRow));
@@ -553,13 +655,11 @@
         }));
       }
       node("ev-count").textContent = t("events.v4.count", { n: ordered.length });
-      /* 没有下一页就把「加载更多」整块藏起来（不是只置灰：一个点不动的按钮
-         只会让用户以为还能翻）。 */
       const more = node("ev-more");
       more.hidden = !paging.more;
       more.disabled = paging.busy || !paging.more;
+      paintStatusNotice();
     }
-
     let hashRowDone = false;
     function rowHashUid() {
       const hash = String(location.hash || "");
@@ -588,7 +688,6 @@
         }
       });
     }
-
     async function refresh() {
       try {
         await paging.load({ keep: true });
@@ -597,12 +696,9 @@
         if (!paging.items.length) list.replaceChildren();
       }
     }
-
     async function reset() {
       filters = readFilters();
-      // 收起态的「N 个生效」药丸与 filters 同源，随每次 reset 重画（含首屏与切换命名空间）。
       paintFilterCount();
-      // 加载中 = 骨架（不是 .empty：那是「真的一条都没有」的语义，ST-8）
       list.replaceChildren(skeletonRows(4));
       try {
         await paging.reset();
@@ -611,12 +707,6 @@
         node("ev-error").replaceChildren(loadErrorNode(error, reset));
       }
     }
-    /* ---------- #385：手机档筛选栏收起成一行 ----------
-     * 390×844 实测：展开的 5 行筛选占 360px，第一张事件卡被挤到 643px（首屏只剩
-     * 一条 chip）；收起成一行后第一行事件上提到 ~330px。
-     * 默认值：桌面（>=900）展开、手机收起 —— 桌面本来就只有一行，收起只会多一次点击。
-     * 用户的手动选择记在 localStorage：点开过一次，下次进页面不再重新收起。
-     * 注意：这里只改 DOM 属性，不碰请求参数 —— 查询一律由各控件的 change 触发。 */
     const FILTERS_OPEN_KEY = "anotify.ev-filters.open";
     function filtersNarrow() {
       try { return !!matchMedia("(max-width: 899px)").matches; } catch { return false; }
@@ -626,37 +716,31 @@
       try { saved = localStorage.getItem(FILTERS_OPEN_KEY); } catch { /* 隐私模式/存储关 */ }
       if (saved === "1") return true;
       if (saved === "0") return false;
-      return !filtersNarrow(); // 没存过 = 按视口默认
+      return !filtersNarrow();
     }
     function applyFiltersCollapse(open, persist) {
       const form = node("ev-filters");
       const toggle = node("ev-filters-toggle");
       if (!form) return;
       form.setAttribute("data-collapsed", open ? "0" : "1");
-      /* 收起时按钮是「展开」动作、展开时是「收起」；aria-expanded 表达的是
-         「面板当前是否可见」，与视觉状态同一份事实。 */
       if (toggle) toggle.setAttribute("aria-expanded", open ? "true" : "false");
       if (persist) {
         try { localStorage.setItem(FILTERS_OPEN_KEY, open ? "1" : "0"); } catch { /* 存储关：只在本次生效 */ }
       }
     }
-    /* 生效中的筛选项（收起时用一枚药丸告诉用户「现在是筛过的」）：
-       命名空间是 scope、数量上限是分页，都不算筛选 —— 只数 source / traceId。 */
     function paintFilterCount() {
       const badge = node("ev-filters-active");
       if (!badge) return;
-      const n = (filters.source ? 1 : 0) + (filters.traceId ? 1 : 0);
+      const n = state.activeCount(["source", "category", "traceId", "range", "status"]);
       if (!n) {
         badge.setAttribute("hidden", "");
         badge.textContent = "";
-        return;
+      } else {
+        badge.removeAttribute("hidden");
+        badge.textContent = t("events.v4.filters_active", { n: n }, "{n} 个生效");
       }
-      badge.removeAttribute("hidden");
-      badge.textContent = t("events.v4.filters_active", { n: n }, "{n} 个生效");
+      paintStatusNotice();
     }
-
-    /* 筛选区只有一个生效方式：控件一改就查（不再有「应用筛选」按钮）。
-       保留 form 的 submit 只为了支持在输入框里按回车；它走的也是同一个 reset()。 */
     node("ev-filters").addEventListener("submit", event => {
       event.preventDefault();
       syncFilters();
@@ -667,10 +751,14 @@
       applyFiltersCollapse(!open, true);
     });
     applyFiltersCollapse(readFiltersOpen(), false);
-    /* 其余三个控件：change 即生效（select 选完就查，输入框是回车/失焦后查）。 */
-    for (const id of ["ev-source", "ev-trace", "ev-limit"]) {
+    for (const id of ["ev-source", "ev-category", "ev-trace", "ev-range", "ev-status", "ev-limit"]) {
       node(id).addEventListener("change", () => { syncFilters(); reset(); });
     }
+    node("ev-show-all").addEventListener("click", () => {
+      state.set("category", "all");
+      syncFilters();
+      reset();
+    });
     node("ev-more").addEventListener("click", () => { paging.loadMore(); });
     node("ev-refresh").addEventListener("click", () => { refresh(); });
     A.mountPullRefresh(() => refresh());

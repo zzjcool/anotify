@@ -38,9 +38,12 @@ export async function observability(d, mode) {
   if (mode === 'events') {
     await goto('events', 'namespace=default&status=failed');
     await settledList();
-    assert.equal(await page.locator('#ev-status-notice').isVisible(), true, '#601：带 status 进来必须看到「不按任务状态筛选」提示条');
-    assert.ok((await page.locator('#ev-status-notice').innerText()).trim().length > 0, '#601：提示条不能是空的');
-    assert.ok((await count('#ev-list article')) > 0, '#601：提示条不该改变事件列表本身');
+    assert.equal(await page.locator('#ev-status').inputValue(), 'failed', '#1303：status=failed 同步到筛选控件');
+    assert.equal(await page.locator('#ev-status-notice').isVisible(), true, '#1303：带 status=failed 进来显示生效说明');
+    assert.ok((await page.locator('#ev-status-notice').innerText()).trim().length > 0, '#1303：说明条不能是空的');
+    const failedReq = (await calls()).findLast(call => call.url.includes('/console/events') && call.response);
+    assert.ok(failedReq.url.includes('status=failed'), '#1303：status=failed 必须进真实查询');
+    assert.ok((await count('#ev-list article')) > 0, '#1303：失败筛选不应清空含失败任务的事件');
     await goto('events', 'namespace=default');
     assert.equal(await page.locator('#ev-status-notice').isVisible(), false, '#601：没有 status 参数时不占位（不制造新的空行）');
     /* B-3：筛选栏**全即时** —— 每个控件 change 即查询，不再有「应用筛选」按钮。
@@ -48,15 +51,11 @@ export async function observability(d, mode) {
      * （浏览器在失焦时补的就是这个事件）—— 断的就是「change 即查询」这条接线本身。 */
     assert.equal(await page.locator('#ev-filter').count(), 0, 'events 页不得再有「应用筛选」按钮');
     const fireChange = (sel) => page.locator(sel).dispatchEvent('change');
-    await page.locator('#ev-limit').selectOption('2');
-    await page.waitForFunction(() => document.querySelectorAll('#ev-list article').length === 2);
-    const first = (await calls()).findLast(call => call.url.includes('/console/events')).response;
-    assert.equal(first.kind, 'EventList'); assert.ok(first.metadata.continue);
-    // D-2 的反面：还有下一页时它必须真的看得见，否则下面的 click 就是点空气。
-    assert.equal(await page.locator('#ev-more').isVisible(), true, '还有下一页时「加载更多」必须可见');
-    await page.locator('#ev-more').click();
+    await page.locator('#ev-limit').selectOption('10');
     await page.waitForFunction(() => document.querySelectorAll('#ev-list article').length === 4);
-    // D-2：这一页已经到底（所有事件都在）⇒「加载更多」整块 hidden，而不是只置灰占位。
+    const first = (await calls()).findLast(call => call.url.includes('/console/events')).response;
+    assert.equal(first.kind, 'EventList');
+    assert.equal(first.metadata.continue || '', '');
     await page.waitForFunction(() => document.getElementById('ev-more').hidden === true);
     assert.equal(await page.locator('#ev-more').isVisible(), false, '到底后「加载更多」必须整块 hidden');
     await page.locator('#ev-refresh').click();
@@ -180,7 +179,7 @@ export async function observability(d, mode) {
       await shot('statistics-graph');
       await archiveCalls();
       await page.locator('#flow-open').click();
-      await page.waitForURL('**/trace.html?namespace=default&traceUID=trace_mock_t1');
+      await page.waitForURL('**/trace.html?namespace=default&traceId=trace_mock_t1');
       await page.locator('#trace-tasks [data-task]').first().waitFor();
       check('Genuine namespace statistics/heatmap/events/graph, retained zero-device KPI, actual trace click');
       await clean('index-to-trace'); await shot('statistics-trace-link');
@@ -258,7 +257,7 @@ export async function observability(d, mode) {
     await shot('statistics-graph');
     await archiveCalls();
     await page.locator('#flow-open').click();
-    await page.waitForURL('**/trace.html?namespace=default&traceUID=' + latestWithTrace.spec.traceUID);
+    await page.waitForURL('**/trace.html?namespace=default&traceId=' + latestWithTrace.spec.traceUID);
     await page.locator('#trace-tasks [data-task]').first().waitFor();
     assert.equal(await count('#trace-tasks [data-task]'), flowTrace.body.tasks.length);
     check('Genuine namespace statistics/heatmap/events/graph, retained zero-device KPI, actual trace click');

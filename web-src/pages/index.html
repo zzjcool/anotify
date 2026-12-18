@@ -1655,7 +1655,7 @@
      * metadata.namespace），不是当前范围 —— 全部模式下读当前范围会拼出 `*`。 */
     function traceLink(ns, uid) {
       return "trace.html?namespace=" + encodeURIComponent(ns) +
-        "&traceUID=" + encodeURIComponent(uid);
+        "&traceId=" + encodeURIComponent(uid);
     }
 
     async function loadEvents() {

@@ -69,7 +69,7 @@ func (s *Service) Replay(ctx context.Context, namespaceID, eventID string, dryRu
 		return out, nil
 	}
 
-	traceID := store.NewEventID()
+	traceID := store.NewTraceID()
 	var (
 		tasks    []*store.Task
 		failures []store.DispatchFailureInputs

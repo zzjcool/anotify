@@ -662,7 +662,7 @@
         : (waiting === "waiting_for_slot" || waiting === "no_eligible_node")
           ? { href: "nodes.html", text: t("task.v4.pending_next_nodes", "查看在线节点") }
           : (waiting === "waiting_for_predecessor" && task.traceUID)
-            ? { href: "trace.html?namespace=" + encodeURIComponent(task.namespace) + "&traceUID=" + encodeURIComponent(task.traceUID), text: t("events.v4.trace", "查看链路") }
+            ? { href: "trace.html?namespace=" + encodeURIComponent(task.namespace) + "&traceId=" + encodeURIComponent(task.traceUID), text: t("events.v4.trace", "查看链路") }
             : { href: capabilityHref, text: t("task.v4.pending_next", "到能力详情查看并部署") };
       const link = el("a", { class: "btn btn-ghost btn-sm", href: next.href, text: next.text });
       const delayed = !!waiting || task.attempt > 0;
@@ -720,7 +720,7 @@
       node("msg-sub").textContent = task.namespace + " · " + task.name;
       const trace = node("msg-trace");
       trace.hidden = !task.traceUID;
-      if (task.traceUID) trace.href = "trace.html?namespace=" + encodeURIComponent(task.namespace) + "&traceUID=" + encodeURIComponent(task.traceUID);
+      if (task.traceUID) trace.href = "trace.html?namespace=" + encodeURIComponent(task.namespace) + "&traceId=" + encodeURIComponent(task.traceUID);
       const facts = section(t("task.v4.diagnostics"), "task-facts");
       paintFacts(facts);
       const params = section(t("task.v4.params"), "task-params");

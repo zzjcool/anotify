@@ -56,6 +56,28 @@ func IsEventOrigin(origin string) bool {
 	return origin == EventOriginSource || origin == EventOriginTest
 }
 
+const (
+	EventCategoryAll    = "all"
+	EventCategorySource = "source"
+	EventCategoryTest   = "test"
+	EventCategoryRoute  = "route"
+)
+
+func IsEventCategory(category string) bool {
+	return category == EventCategoryAll || category == EventCategorySource ||
+		category == EventCategoryTest || category == EventCategoryRoute
+}
+
+type EventFilter struct {
+	TraceID    string
+	Source     string
+	Origin     string
+	Category   string
+	Since      int64
+	Until      int64
+	FailedOnly bool
+}
+
 // normalizeEventOrigin 把空 origin 归一到默认值，并拒绝闭集外的取值。
 //
 // 空串 = 调用方没表态 → 'source'（外部投递）；试跑路径必须显式写 'test'，
@@ -497,11 +519,22 @@ func (d *DB) ListEventsWithOrigin(ctx context.Context, namespaceID, traceID, sou
 }
 
 func (d *DB) ListEventsInNamespaces(ctx context.Context, namespaceIDs []string, traceID, source, origin string, limit int) ([]*Event, error) {
+	return d.ListEventsFilteredInNamespaces(ctx, namespaceIDs, EventFilter{TraceID: traceID, Source: source, Origin: origin}, limit)
+}
+
+func (d *DB) ListEventsFiltered(ctx context.Context, namespaceID string, filter EventFilter, limit int) ([]*Event, error) {
+	return d.ListEventsFilteredInNamespaces(ctx, []string{namespaceID}, filter, limit)
+}
+
+func (d *DB) ListEventsFilteredInNamespaces(ctx context.Context, namespaceIDs []string, filter EventFilter, limit int) ([]*Event, error) {
 	if err := requireNamespaces(namespaceIDs); err != nil {
 		return nil, err
 	}
-	if origin != "" && !IsEventOrigin(origin) {
-		return nil, fmt.Errorf("list events: origin %q 不在封闭集合内（source/test）", origin)
+	if filter.Origin != "" && !IsEventOrigin(filter.Origin) {
+		return nil, fmt.Errorf("list events: origin %q 不在封闭集合内（source/test）", filter.Origin)
+	}
+	if filter.Category != "" && !IsEventCategory(filter.Category) {
+		return nil, fmt.Errorf("list events: category %q 不在封闭集合内（all/source/test/route）", filter.Category)
 	}
 	if limit <= 0 || limit > 500 {
 		limit = 50
@@ -510,7 +543,7 @@ func (d *DB) ListEventsInNamespaces(ctx context.Context, namespaceIDs []string, 
 		return []*Event{}, nil
 	}
 	out, err := d.mergeEventChunks(ctx, namespaceIDs, limit, func(chunk []string) (string, []any) {
-		return eventListQuery(chunk, traceID, source, origin, limit)
+		return eventListQueryFiltered(chunk, filter, limit)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list events: %w", err)
@@ -560,34 +593,73 @@ func (d *DB) mergeEventChunks(ctx context.Context, namespaceIDs []string, limit 
 // eventFilterClause 追加 trace / source / origin 三个过滤谓词（列表与游标分页共用唯一一份）。
 //
 // 抽出来是为了让两个 SELECT 的过滤规则不可能分叉：改剪枝或 origin 口径只改这里。
-func eventFilterClause(q string, args []any, traceID, source, origin string) (string, []any) {
-	if traceID != "" {
+func eventFilterApply(q string, args []any, filter EventFilter) (string, []any) {
+	if filter.TraceID != "" {
 		q += ` AND trace_id = ?`
-		args = append(args, traceID)
+		args = append(args, filter.TraceID)
 	}
-	if source != "" {
-		q += ` AND source = ?`
-		args = append(args, source)
-	} else if traceID == "" {
-		q += ` AND source <> ?`
-		args = append(args, EventPruneSource)
-	}
-	switch origin {
-	case EventOriginSource, EventOriginTest:
-		q += ` AND origin = ?`
-		args = append(args, origin)
-	default:
-		if traceID == "" && source == "" {
+	if filter.Category == "" {
+		if filter.Source != "" {
+			q += ` AND source = ?`
+			args = append(args, filter.Source)
+		} else if filter.TraceID == "" {
+			q += ` AND source <> ?`
+			args = append(args, EventPruneSource)
+		}
+		switch filter.Origin {
+		case EventOriginSource, EventOriginTest:
+			q += ` AND origin = ?`
+			args = append(args, filter.Origin)
+		default:
+			if filter.TraceID == "" && filter.Source == "" {
+				q += ` AND origin <> ?`
+				args = append(args, EventOriginTest)
+			}
+		}
+	} else {
+		if filter.Source != "" {
+			q += ` AND source = ?`
+			args = append(args, filter.Source)
+		}
+		if filter.Origin != "" {
+			q += ` AND origin = ?`
+			args = append(args, filter.Origin)
+		}
+		switch filter.Category {
+		case EventCategorySource:
+			q += ` AND source <> ?`
+			args = append(args, EventPruneSource)
 			q += ` AND origin <> ?`
 			args = append(args, EventOriginTest)
+		case EventCategoryTest:
+			q += ` AND origin = ?`
+			args = append(args, EventOriginTest)
+		case EventCategoryRoute:
+			q += ` AND source = ?`
+			args = append(args, EventPruneSource)
 		}
+	}
+	if filter.FailedOnly {
+		q += ` AND EXISTS (SELECT 1 FROM tasks t WHERE t.namespace_id = events.namespace_id AND t.trace_id = events.trace_id AND t.phase = 'failed')`
+	}
+	if filter.Since > 0 {
+		q += ` AND created_at >= ?`
+		args = append(args, filter.Since)
+	}
+	if filter.Until > 0 {
+		q += ` AND created_at <= ?`
+		args = append(args, filter.Until)
 	}
 	return q, args
 }
 
 // eventListQuery 拼事件列表的 SQL（与 event_page.go 的游标版只差游标谓词）。
 func eventListQuery(namespaceIDs []string, traceID, source, origin string, limit int) (string, []any) {
-	return eventMergeQuery(namespaceIDs, traceID, source, origin, "", nil, limit)
+	return eventListQueryFiltered(namespaceIDs, EventFilter{TraceID: traceID, Source: source, Origin: origin}, limit)
+}
+
+func eventListQueryFiltered(namespaceIDs []string, filter EventFilter, limit int) (string, []any) {
+	return eventMergeQueryFiltered(namespaceIDs, filter, "", nil, limit)
 }
 
 // eventMergeArmsCap 限制单条 UNION ALL 的段数：复合 SELECT 项数有上限，段数上百后规划代价陡增
@@ -597,24 +669,24 @@ const eventMergeArmsCap = 64
 // eventMergeQuery 让每个 ns 各出一条**有界**子查询（走 idx_events_retention，凑够 limit 行即停），
 // 外层不再排序：把 `namespace_id IN (…)` 的全部匹配行收进排序器是 #963 review 的退化点，
 // 而跨 ns 的归并只需要把每段的 limit 行按同一序合一次（mergeEventChunks）。
-func eventMergeQuery(namespaceIDs []string, traceID, source, origin, cursor string, cursorArgs []any, limit int) (string, []any) {
+func eventMergeQueryFiltered(namespaceIDs []string, filter EventFilter, cursor string, cursorArgs []any, limit int) (string, []any) {
 	if len(namespaceIDs) == 1 {
-		return eventSegmentQuery(namespaceIDs[0], traceID, source, origin, cursor, cursorArgs, limit)
+		return eventSegmentQueryFiltered(namespaceIDs[0], filter, cursor, cursorArgs, limit)
 	}
 	arms := make([]string, 0, len(namespaceIDs))
 	args := make([]any, 0, len(namespaceIDs)*(4+len(cursorArgs)))
 	for _, nsID := range namespaceIDs {
-		q, a := eventSegmentQuery(nsID, traceID, source, origin, cursor, cursorArgs, limit)
+		q, a := eventSegmentQueryFiltered(nsID, filter, cursor, cursorArgs, limit)
 		arms = append(arms, `SELECT * FROM (`+q+`)`)
 		args = append(args, a...)
 	}
 	return strings.Join(arms, ` UNION ALL `), args
 }
 
-func eventSegmentQuery(namespaceID, traceID, source, origin, cursor string, cursorArgs []any, limit int) (string, []any) {
+func eventSegmentQueryFiltered(namespaceID string, filter EventFilter, cursor string, cursorArgs []any, limit int) (string, []any) {
 	q := `SELECT ` + eventColumns + ` FROM events WHERE namespace_id = ?`
 	args := []any{namespaceID}
-	q, args = eventFilterClause(q, args, traceID, source, origin)
+	q, args = eventFilterApply(q, args, filter)
 	q += cursor
 	args = append(args, cursorArgs...)
 	q += ` ORDER BY created_at DESC, id DESC LIMIT ?`

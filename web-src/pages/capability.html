@@ -938,7 +938,7 @@
         const qs = new URLSearchParams();
         const ns = resNs();
         if (ns) qs.set("namespace", ns);
-        qs.set("traceUID", uid == null ? "" : String(uid));
+        qs.set("traceId", uid == null ? "" : String(uid));
         return "trace.html?" + qs.toString();
       }
 
@@ -3212,7 +3212,7 @@
           if (ctrl && ctrl.parentElement) ctrl.parentElement.append(txt("p", "field-error", text));
         }
       }
-      /* 回执（WIRE §1.3）：traceId 可点（trace.html?traceUID=…），tasks[] 逐条 taskId+能力@版本，
+      /* 回执（WIRE §1.3）：traceId 可点（trace.html?traceId=…），tasks[] 逐条 taskId+能力@版本，
          pruned[] / warnings[] 用 badge-warn。列表空 = 服务端控 `[]`，这里也按「没有」显示。 */
       function paintTestReceipt(rec) {
         const res = isObj(rec) ? rec : {};

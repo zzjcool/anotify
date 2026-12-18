@@ -1267,8 +1267,29 @@ events:
     dispatched: "Tareas enviadas"
     outcome_dispatched: '{n} enviadas'
     outcome_pruned: 'Podado'
-    status_unsupported_title: "Esta página no está filtrada por fallo"
-    status_unsupported: "El flujo de eventos lista eventos, no estados de tarea, así que el parámetro status de este enlace no se aplica; las tareas fallidas se marcan en rojo dentro de cada traza."
+    outcome_failed: "{n} fallidas"
+    outcome_failed_hint: "Ver tareas fallidas de esta traza"
+    category: "Categoría de origen"
+    category_all: "Todos los eventos"
+    category_source: "Entrega externa"
+    category_test: "Ejecución de prueba"
+    category_route: "Poda / observación"
+    range: "Rango de tiempo"
+    range_all: "Todo el tiempo"
+    range_1h: "Última hora"
+    range_24h: "Últimas 24 horas"
+    range_7d: "Últimos 7 días"
+    range_30d: "Últimos 30 días"
+    status: "Estado de fallo"
+    status_all: "Todos los eventos"
+    status_failed: "Con tareas fallidas"
+    trace_id: "ID de traza"
+    copy_trace: "Copiar ID de traza"
+    filter_hint: "El tiempo se filtra por hora de recepción; el tamaño de página es 10–100 y el límite de la API es 500 por solicitud."
+    default_note: "Por defecto solo se muestran eventos de entrega externa; las ejecuciones de prueba y las filas de poda/observación se ocultan."
+    show_all: "Ver todo"
+    status_filtered_title: "Mostrando eventos con tareas fallidas"
+    status_filtered: "Solo se muestran eventos cuya traza tiene al menos una tarea fallida; cambia el estado de fallo para ver todos los eventos."
     details: "Detalles de envío / poda / carga"
     empty: "No hay eventos en este espacio con estos filtros."
     empty_title: No hay eventos en este ámbito
@@ -2369,7 +2390,7 @@ trace:
   back_source: Volver al origen
   refresh: Actualizar
   loading: Cargando traza…
-  no_id: 'Ábrela desde «Abrir traza» en el flujo de eventos, o añade ?traceUID=evt_… (el Trace UID que aparece en cada evento).'
+  no_id: "Ábrela desde «Abrir traza» en el flujo de eventos, o añade ?traceId=trc_… (el ID de traza que aparece en cada evento)."
   no_id_title: Falta el ID de la traza en el enlace
   copy: Copiar
   copied: Copiado
@@ -2419,7 +2440,7 @@ trace:
     empty: "Esta traza no envió tareas."
     no_pruned: "No hay registros de poda retenidos."
     autorefresh: "Actualización automática (cada {n} s)"
-    missing: "Falta el ID de traza en la URL (?traceId=trace_xxx)."
+    missing: "Falta el ID de traza en la URL (?traceId=trc_…)."
 
 srcpage:
   vars: "Variables"

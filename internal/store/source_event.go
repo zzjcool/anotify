@@ -315,7 +315,7 @@ func (d *DB) AcceptSourceEvent(ctx context.Context, in SourceEventInputs) (json.
 		// ③ 事件行事实（ID 由 store 生成，receipt 必须含它）。
 		traceID := strings.TrimSpace(in.TraceID)
 		if traceID == "" {
-			traceID = NewEventID()
+			traceID = NewTraceID()
 		}
 		eventType := strings.TrimSpace(in.Type)
 		if eventType == "" {

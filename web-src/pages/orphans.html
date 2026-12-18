@@ -57,6 +57,13 @@
 (() => {
   const A = Anotify, $ = id => document.getElementById(id);
   const t = (key, vars, fallback) => A.t("orphans." + key, vars, fallback);
+  const TRACE_ID = (() => {
+    try {
+      return (new URLSearchParams(location.search).get("traceId") || "").trim();
+    } catch (e) {
+      return "";
+    }
+  })();
   const ALL_NS = (() => {
     try {
       return (new URLSearchParams(location.search).get("namespace") || "").trim() === "*";
@@ -231,9 +238,12 @@
 
   async function failedTasks(scope) {
     const listTasks = async ns => {
-      const doc = await A.api("/v1/namespaces/" + encodeURIComponent(ns) + "/tasks?status=failed&limit=" + FAILED_LIMIT);
+      let path = "/v1/namespaces/" + encodeURIComponent(ns) + "/tasks?status=failed";
+      if (TRACE_ID) path += "&traceId=" + encodeURIComponent(TRACE_ID);
+      path += "&limit=" + FAILED_LIMIT;
+      const doc = await A.api(path);
       if (!doc || doc.kind !== "TaskList" || !Array.isArray(doc.items)) throw new Error("malformed TaskList");
-      return doc.items;
+      return TRACE_ID ? doc.items.filter(item => String((item && item.spec && item.spec.traceUID) || "") === TRACE_ID) : doc.items;
     };
     if (scope !== "*") {
       const items = await listTasks(scope);
@@ -277,7 +287,7 @@
       if (view === "failed") {
         const result = await failedTasks(scope);
         if (current !== generation) return;
-        summary.textContent = t("failed_count", { n: String(result.items.length) }, "失败任务 {n} 条") + (result.truncated ? " · " + t("failed_truncated", { n: String(FAILED_LIMIT) }, "仅显示前 {n} 条失败任务") : "");
+        summary.textContent = t("failed_count", { n: String(result.items.length) }, "失败任务 {n} 条") + (result.truncated ? " · " + t("failed_truncated", { n: String(FAILED_LIMIT) }, "仅显示前 {n} 条失败任务") : "") + (TRACE_ID ? " · " + A.t("events.v4.trace_id", null, "链路 ID") + " " + TRACE_ID : "");
         list.replaceChildren();
         if (!result.items.length) {
           list.append(A.emptyNode({
