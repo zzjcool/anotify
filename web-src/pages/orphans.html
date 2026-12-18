@@ -57,11 +57,11 @@
 (() => {
   const A = Anotify, $ = id => document.getElementById(id);
   const t = (key, vars, fallback) => A.t("orphans." + key, vars, fallback);
-  const ALL_NS = (() => {
+  const NS_PARAM = (() => {
     try {
-      return (new URLSearchParams(location.search).get("namespace") || "").trim() === "*";
+      return (new URLSearchParams(location.search).get("namespace") || "").trim();
     } catch (e) {
-      return false;
+      return "";
     }
   })();
   const TRACE_ID = (() => {
@@ -71,7 +71,8 @@
       return "";
     }
   })();
-  A.mountLayout({ active: "orphans", title: t("title"), scopeAll: ALL_NS, scopeAllActive: ALL_NS });
+  const ALL_NS = !NS_PARAM || NS_PARAM === "*";
+  A.mountLayout({ active: "orphans", title: t("title"), scopeAll: true, scopeAllActive: ALL_NS });
   const make = (tag, cls, text) => {
     const n = document.createElement(tag);
     if (cls) n.className = cls;
@@ -277,7 +278,7 @@
       }
       return;
     }
-    const scope = ALL_NS ? "*" : A.readScope().namespace;
+    const scope = ALL_NS ? "*" : (NS_PARAM || A.readScope().namespace);
     const age = state.get("age");
     refresh.disabled = true;
     refresh.setAttribute("aria-busy", "true");
