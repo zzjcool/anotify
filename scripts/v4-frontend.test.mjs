@@ -6916,6 +6916,10 @@ test('#1299 三层变量界面名统一：四语言共用本机值 / 节点默�
     for (const key of ['nodes.v4.vars_locked_local', 'nodes.v4.vars_local_note']) {
       assert.ok(val(key).includes('anode.yaml'), `${lang} ${key} 必须说明本机值来自节点 anode.yaml`);
     }
+    const nsWord = { 'zh-CN': '命名空间', en: 'namespace', ja: '名前空間', es: 'espacio' }[lang];
+    for (const key of ['nodes.v4.vars_table_title', 'nodes.v4.vars_ns']) {
+      assert.ok(val(key).toLowerCase().includes(nsWord.toLowerCase()), `${lang} ${key} 必须保留命名空间口径`);
+    }
     for (const key of ['nodes.v4.vars_source_local', 'nodes.v4.vars_source_node', 'nodes.v4.vars_source_namespace', 'nodes.v4.vars_locked_local', 'nodes.v4.vars_shadowed', 'nodes.v4.vars_other_layer', 'nodes.v4.vars_overridden_namespace', 'nodes.v4.vars_overridden_node', 'nodes.v4.vars_table_title', 'nodes.v4.vars_ns', 'nodes.v4.machine_vars', 'nodes.v4.effective_vars', 'namespace.v4.vars_table_title', 'namespace.v4.effective', 'namespace.v4.effective_hint', 'namespace.v4.pick_node']) {
       assert.doesNotMatch(String(val(key)), stale[lang], `${lang} ${key} 残留旧称`);
     }

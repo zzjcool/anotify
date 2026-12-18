@@ -1901,8 +1901,8 @@ nodes:
     context: 'Namespace context of the effective values'
     effective_vars: 'Effective values (local value overrides node default, source per key)'
     machine_vars: 'Local value and node default (in effect on this node; namespace default excluded)'
-    vars_table_title: "Node default and effective values (value / source / who needs it)"
-    vars_ns: "{ns}: node default and effective values (value / source / who needs it)"
+    vars_table_title: "Node default and namespace default effective values (value / source / who needs it)"
+    vars_ns: "{ns}: node default and namespace default effective values (value / source / who needs it)"
     vars_truncated_basis: "Required/optional is judged on the first {n} capabilities only; any beyond that are not counted"
     vars_col_name: "Name"
     vars_col_value: "Value"

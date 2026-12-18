@@ -1902,8 +1902,8 @@ nodes:
     context: '有效值的命名空间上下文'
     effective_vars: '有效值（本机值覆盖节点默认，每键标明来源）'
     machine_vars: '本机值与节点默认（节点实际生效，不含命名空间默认）'
-    vars_table_title: "节点默认与有效值（值 / 来源 / 谁需要）"
-    vars_ns: "{ns}：节点默认与有效值（值 / 来源 / 谁需要）"
+    vars_table_title: "节点默认与命名空间默认的有效值（值 / 来源 / 谁需要）"
+    vars_ns: "{ns}：节点默认与命名空间默认的有效值（值 / 来源 / 谁需要）"
     vars_truncated_basis: "必填判定只基于前 {n} 个能力，超出的没有计入"
     vars_col_name: "名字"
     vars_col_value: "值"

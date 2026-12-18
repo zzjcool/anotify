@@ -1901,8 +1901,8 @@ nodes:
     context: 'Contexto de espacio de nombres de los valores efectivos'
     effective_vars: 'Valores efectivos (el valor local cubre el valor predeterminado del nodo; origen por clave)'
     machine_vars: 'Valor local y valor predeterminado del nodo (vigentes en este nodo; sin el espacio de nombres)'
-    vars_table_title: "Valor del nodo y valores efectivos (valor / origen / quién lo necesita)"
-    vars_ns: "{ns}: valor del nodo y valores efectivos (valor / origen / quién lo necesita)"
+    vars_table_title: "Valor por defecto del nodo y del espacio de nombres: valores efectivos (valor / origen / quién lo necesita)"
+    vars_ns: "{ns}: valor por defecto del nodo y del espacio de nombres: valores efectivos (valor / origen / quién lo necesita)"
     vars_truncated_basis: "La marca de obligatorio se basa solo en las primeras {n} capacidades; el resto no se cuenta"
     vars_col_name: "Nombre"
     vars_col_value: "Valor"
