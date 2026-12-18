@@ -15,7 +15,7 @@ common:
   truncated: Solo se muestran las primeras {n}; el total es mayor
   aux_failed: 'No se pudo cargar ({reason})'
   save_failed_fields: 'No se pudo guardar: hay que corregir {n} campos'
-  preview_failed_fields: 'La prueba falló: hay que corregir {n} campos'
+  preview_failed_fields: 'La simulación falló: hay que corregir {n} campos'
   save_failed_raw: 'JSON original'
   save_failed_copy: 'Copiar'
   unknown: 'Desconocido'
@@ -993,6 +993,9 @@ docs:
     node_note: "Registre Node y emita identidad duradera. Se intersectan namespaces declarados y autorizados; install nunca registra."
     resource: 'Recursos por espacio de nombres (protección de conflictos al guardar)'
     resource_note: 'Lee la lista de recursos; crea con apiVersion, kind, metadata y los campos de definición. Al editar se envían solo los campos escribibles y el token de versión: sin token devuelve 400, caducado devuelve 409 y conserva el borrador; DELETE usa el token de versión en la query.'
+    config_read_only: 'En la lista de endpoints, los endpoints <code class="doc-code">/config</code> son solo proyecciones de lectura de la configuración vigente; las escrituras de configuración de nodos y espacios de nombres van siempre por el endpoint <code class="doc-code">/yaml</code> correspondiente, con un documento YAML completo. <code class="doc-code">GET /v1/system/config</code> lee la retención del sistema; la superficie de escritura del administrador es <code class="doc-code">PUT /v1/system/config</code> y el YAML del sistema es de solo lectura.'
+    config_read_only_tag: '← solo proyección de lectura'
+    yaml_write_tag: '← superficie de escritura (YAML)'
 
 cliauth:
   title: Autorización de dispositivo CLI
@@ -1360,6 +1363,12 @@ caps:
     warn_text: '{nodes} ejecuta v{old}. Las fuentes y capacidades anteriores que la referencian por nombre simple siempre despachan la última versión: sus tareas nuevas esperan a que se despliegue.'
     warn_no_online: 'Ahora no hay ningún candidato de despliegue en línea: tras guardar, las tareas que la referencian también esperarán.'
     deploy_failed_title: 'El despliegue falló: {reason}'
+  vars_missing:
+    title: 'Guardado, pero aún faltan valores de variables'
+    body: 'Estos valores no están en ninguna de las tres capas: {values}. Los valores locales, los valores predeterminados del nodo y los del espacio de nombres se guardan en el hub; las tareas avisarán de valor faltante hasta que alguna capa lo aporte.'
+    namespace_link: 'Definir valor del espacio de nombres'
+    node_link: 'Definir valor del nodo'
+    local_link: 'Acerca de los valores locales'
   detail:
     back: 'Volver a capacidades'
     btn: 'Detalles'
@@ -1412,7 +1421,7 @@ caps:
     env_add: 'Añadir fila'
     env_del: 'Eliminar'
     env_empty: 'Sin variables de entorno'
-    env_hint: 'vars.* también debe declararse en requires.values; los valores solo están en el nodo, el hub no los guarda.'
+    env_hint: 'Los campos tomados de vars.* se añaden automáticamente a requires.values; los valores se resuelven por valor local -> valor del nodo -> valor del espacio de nombres (las tres capas se guardan en el hub).'
     env_key: 'Nombre'
     env_literal: 'Literal'
     env_value: 'Valor (cadena vacía es cadena vacía)'
@@ -1458,8 +1467,10 @@ caps:
     params_hint: 'Objeto JSON Schema; entra en la huella de contenido y cambiarlo crea una versión nueva.'
     requires_commands: 'Comandos del nodo (uno por línea)'
     requires_hint: 'Los nodos deben tener estos comandos instalados (se comprueba con LookPath).'
-    requires_values: 'Valores del nodo (vars.NAME por línea)'
-    requires_values_hint: 'Los nodos deben resolver estos valores (local -> nodo -> espacio de nombres).'
+    requires_values: 'Requisitos adicionales (vars.NAME por línea)'
+    requires_values_hint: 'Los nodos deben resolver estos valores (valor local -> valor del nodo -> valor del espacio de nombres; las tres capas se guardan en el hub). Las referencias vars.* en run.env / workDir / concurrency.locks se derivan automáticamente; aquí solo añade requisitos adicionales.'
+    derived_values: 'Derivado automáticamente: {values}'
+    derived_values_none: 'Derivado automáticamente: ninguno'
     result_ttl: 'Retención del resultado (s)'
     result_ttl_hint: '0 = no se limpia nunca.'
     save: 'Guardar'
@@ -2064,22 +2075,23 @@ sources:
     override: "Sobrescribir carga (objeto JSON, opcional)"
     omitted: "Vacío omite payload. Cron/manual usan la carga configurada con sobrescritura superficial. Webhook usa {}; sample solo orienta."
     suggestions: "Campos sugeridos (clic para copiar referencia)"
-    suggest_dry: "De la carga de vista previa"
+    suggest_dry: "De la entrada de esta simulación"
     suggest_event: "Del evento real más reciente"
     suggest_sample: 'Tomado del payload de ejemplo (solo sugerencia)'
     suggest_schema: 'Tomado de los campos del contrato'
     suggest_payload: 'Tomado del payload estático'
-    preview: "Resultado de vista previa (sin persistencia)"
-    receipt: "Recibo de aceptación"
+    preview: "Resultado de la simulación (sin escrituras)"
+    receipt: "Recibo de aceptación (evento escrito)"
     accepted: "Evento aceptado; no significa que las tareas hayan tenido éxito."
     duplicate: 'Clave de deduplicación repetida: se devuelven el evento y el trace originales, no se redistribuye y no se garantiza el éxito de la tarea.'
     dedup: 'La clave de deduplicación se conserva 30 días por defecto: la misma clave del mismo origen solo significa aceptado, no que el trabajo posterior haya ido bien. Si cambias el contenido o quieres reejecutar, usa una clave nueva. Pasado el plazo la misma clave se acepta otra vez; no se puede reproducir.'
     no_target: "Sin destinos es válido: evento/trace y poda no_target, sin tareas."
     event_id: "ID del evento"
     fire: "Ejecutar ahora"
-    saved_dry: "Vista previa de fuente guardada"
+    fire_submit: "Ejecutar ahora (escribe evento y despacha)"
+    saved_dry: "Simular (sin escrituras)"
     more: "Más acciones"
-    saved_dry_hint: "Solo vista previa, sin evento; «Ejecutar ahora» crea el evento y despacha"
+    saved_dry_hint: "«Simular» solo resuelve destinos y parámetros: no escribe eventos ni despacha tareas; «Ejecutar ahora» escribe un evento y despacha tareas."
     yaml: "YAML original"
     yaml_hint: 'Solo lectura: reconstruido desde la definición guardada; las credenciales son de solo escritura; incluye el config saneado'
     yaml_loading: "Generando YAML…"
@@ -2118,7 +2130,8 @@ sources:
     poll_secret_set: 'Solo escritura: si lo dejas vacío se mantiene el valor guardado y un campo vacío nunca lo sobrescribe'
     poll_cred_pair: 'Rellena el nombre de la credencial y la cabecera, o deja ambos vacíos'
     poll_env_whole: 'Usar el elemento completo como carga útil'
-    draft_dry: "Vista previa de borrador (sin guardar)"
+    draft_dry: "Simular borrador (sin escrituras)"
+    draft_label: "Borrador (sin guardar)"
     sender: "Remitente"
     sender_hint: "Cómo envía el sistema externo y cómo lo lee este lado"
     sender_github: "Webhook de GitHub"
@@ -2586,8 +2599,7 @@ pb:
     values_json: "Entrada completa de parámetros JSON"
     values_json_hint: "Envía el mismo objeto de parámetros que el formulario; solo se usa después de Aplicar."
     use_json: "Aplicar valores JSON"
-    render: "Renderizar (vista pura)"
-    dry_run: "Simular (comprobar conflictos, cero escrituras)"
+    dry_run: "Simulación (sin escritura, con comprobación de conflictos)"
     install: "Instalar (solo añadir)"
     install_new: "Instalar (solo añadir)"
     install_upgrade: "Actualizar instalación a v{n}"
@@ -2595,7 +2607,7 @@ pb:
     install_reinstall: "Reinstalar"
     install_reinstall_hint: "Este nombre de instalación se usó antes y ahora está desinstalado: al instalar de nuevo se recrea con esta versión."
     release_installed_version: "Versión instalada v{n}"
-    actions_hint: "El renderizado no lee conflictos. La simulación no guarda recibo. Cada instalación normal crea uno nuevo. Ninguna despliega automáticamente."
+    actions_hint: "La simulación lee el estado de conflictos actual y comprueba los conflictos de todo el playbook sin escribir recursos ni guardar recibo; Instalar escribe y crea un recibo nuevo. Ninguna de las dos despliega automáticamente."
     open_install: "Instalar / actualizar instalación"
     drawer_title: "Instalar este playbook"
     version_pick: "Versión a instalar"
@@ -2628,7 +2640,7 @@ pb:
     actual: "Valor actual almacenado"
     omitted: 'Omitido (valor predeterminado)'
     schema_loaded: 'Definición de valores cargada del manifiesto raíz original.'
-    dry_receipt: "Recibo de simulación (no guardado)"
+    dry_receipt: "Resultado de la simulación (conflictos comprobados, no guardado)"
     receipt: "Recibo de una instalación"
     created: "Creado"
     skipped: "Reutilizado"
@@ -2655,13 +2667,11 @@ pb:
     next_test: "Probar"
     next_source: "Crear origen de disparo"
     next_trace: "Ver trazas"
-    rendered: "Playbook renderizado (no simulación)"
-    rendered_hint: "Solo lee el playbook y los parámetros; sin comprobación de conflictos, escrituras ni recibo."
-    dry_hint: "Simulación completada: no se escribió ningún estado ni se guardó un registro de instalación."
-    dry_conclusion: "Simulación: {a} objetos nuevos, {r} reutilizados, sin escrituras"
+    dry_hint: "Simulación completada: conflictos comprobados; no se escribió ningún estado ni se guardó un registro de instalación."
+    dry_conclusion: "Simulación (conflictos comprobados): {a} objetos nuevos, {r} reutilizados, sin escrituras"
     installed_hint: "Recursos añadidos/reutilizados y nuevo recibo guardado; sin despliegue automático. Revise diferencias y pendientes."
-    atomic_conflict: "Conflicto atómico: cero escrituras de recursos o recibos."
-    release_conflict: "Conflicto de nombre de instalación: los nombres a reutilizar pertenecen a otra instalación. Sin ninguna escritura."
+    atomic_conflict: "Comprobación de conflictos fallida: conflicto atómico del playbook; cero escrituras de recursos o recibos."
+    release_conflict: "Comprobación de conflictos fallida: conflicto de nombre de instalación; los nombres a reutilizar pertenecen a otra instalación. Sin ninguna escritura."
     release_conflict_owner: "Pertenece a {release} (recibo de instalación {id})"
     dependency_missing: "Dependencias no satisfechas: instala primero estas capacidades en este espacio de nombres."
     invalid_installs: "El servidor no devolvió una vista agrupada válida."
@@ -2877,11 +2887,9 @@ work:
   checkup_title: Comprobación
   note: Detalles
   copy: Copiar
-  render_short: Previsualizar
-  dry_run_short: Simulación
+  dry_run_short: Simulación (sin escritura)
   install_short: Instalar
   code_json: JSON original
-  code_rendered: Resultado renderizado
   code_receipt: Recibo de instalación
 
 shell:

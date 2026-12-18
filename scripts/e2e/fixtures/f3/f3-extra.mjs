@@ -177,14 +177,13 @@ export async function historyMask(d) {
 
     await openDrawer(page);
     await page.fill('#pb-values-json',JSON.stringify(values));await page.click('#pb-use-json');
-    await page.click('#btn-render');await page.waitForFunction(()=>!document.getElementById('btn-render').disabled);
-    const render=(await calls()).findLast(c=>c.url.endsWith('/render')).result;
-    // /render 的响应是**平铺**的 RenderResult（{values,valuesDigest,files,capabilities,sources}），
-    // 没有 mock 私有的一层 `documents` 包装。
-    assert.equal(render.sources[0].spec.targets[0].params.pin,values.pin);
+    await page.click('#btn-dry-run');await page.waitForFunction(()=>!document.getElementById('btn-dry-run').disabled);
+    const dry=(await calls()).findLast(c=>c.url.endsWith('/install')).result;
+    assert.equal(dry.install.dryRun,true);
+    for(const k of ['pin','flag','blob','list'])assert.equal(dry.values[k],'***','dry-run receipt masks writeOnly '+k);
     await openDrawer(page);await page.click('#btn-install');await page.waitForFunction(()=>!document.getElementById('btn-install').disabled);
     const r=(await calls()).findLast(c=>c.url.endsWith('/install')).result;
-    assert.equal(r.valuesDigest,render.valuesDigest);receipts.push(r);
+    assert.equal(r.valuesDigest,dry.valuesDigest);receipts.push(r);
     if(i){const u=r.unapplied.find(u=>u.field==='targets');assert.ok(u);for(const side of ['declared','actual']){for(const k of ['blob','list','pin','flag','mixed'])assert.equal(u[side][0].params[k],'***');assert.equal(u[side][0].params.fixedNumber,77);assert.equal(u[side][0].params.fixedBoolean,true);}}
   }
   const history=[];for(const r of receipts)history.push(await req('/v1/namespaces/prod/playbooks/'+name+'/installs/'+r.install.id));
@@ -193,5 +192,5 @@ export async function historyMask(d) {
   for(const secret of ['F3_PRIVATE_OLD_OBJECT','F3_PRIVATE_NEW_OBJECT','F3_PRIVATE_OLD_LIST','F3_PRIVATE_NEW_LIST'])assert.ok(!JSON.stringify([receipts,history,groups,publicText]).includes(secret));
   assert.equal((await req('/v1/namespaces/prod/sources/'+name+'-source')).spec.targets[0].params.pin,77);
   const links=await page.locator('#pb-items a').evaluateAll(as=>as.map(a=>a.href));assert.ok(links.some(u=>u.includes('namespace=prod')&&u.includes('name='+name+'-source')));
-  check('F3-PB-HISTORY two actual render/install clicks, old actual/new declared typed/mixed recursive mask; digest/raw/real routing and manualfix links preserved');
+  check('F3-PB-HISTORY two actual dry-run/install clicks, old actual/new declared typed/mixed recursive mask; digest/raw/real routing and manualfix links preserved');
 }

@@ -994,6 +994,9 @@ docs:
     node_note: "先登记 Node，再签发长期身份令牌。本机申报与授权取交集；install 不自动注册。"
     resource: '命名空间资源（含保存冲突保护）'
     resource_note: '读取资源列表；创建时提交 apiVersion、kind、metadata 与定义字段。编辑只提交可写字段与版本令牌：缺令牌返回 400，过期返回 409 并保留草稿；删除用 query 里的版本令牌。'
+    config_read_only: '端点清单里的 <code class="doc-code">/config</code> 端点只提供读投影（当前生效的配置值）；节点与命名空间的配置写入统一走对应的 <code class="doc-code">/yaml</code> 端点，提交整份 YAML 文档。<code class="doc-code">GET /v1/system/config</code> 读取系统保留期，管理员写面是 <code class="doc-code">PUT /v1/system/config</code>，系统 YAML 只读。'
+    config_read_only_tag: '← 仅读投影'
+    yaml_write_tag: '← 写面（YAML）'
 
 cliauth:
   title: CLI 设备授权
@@ -1361,6 +1364,12 @@ caps:
     warn_text: '{nodes} 上跑的是 v{old}。引用它的源与上游能力总是派发最新版本：它们的新任务会等新版本部署后才执行。'
     warn_no_online: '当前没有在线的部署候选节点：保存后引用方的新任务也会一直等待。'
     deploy_failed_title: '部署没有成功：{reason}'
+  vars_missing:
+    title: '已保存，但还有变量值没有着落'
+    body: '这些值在当前三层里都没有：{values}。本机值、节点默认、命名空间默认都存在中枢，缺少的值在派发到节点时会报缺值。'
+    namespace_link: '填命名空间默认值'
+    node_link: '填节点默认'
+    local_link: '本机值说明'
   detail:
     back: '返回能力列表'
     btn: '详情'
@@ -1413,7 +1422,7 @@ caps:
     env_add: '加一行'
     env_del: '删除'
     env_empty: '没有环境变量'
-    env_hint: 'vars.* 必须同时写进 requires.values；值只在本机，中枢不保存。'
+    env_hint: '从 vars.* 取的字段会自动写进 requires.values；值按本机值 → 节点默认 → 命名空间默认解析（三层都存在中枢）。'
     env_key: '名字'
     env_literal: '字面量'
     env_value: '值（空串就是空串）'
@@ -1459,8 +1468,10 @@ caps:
     params_hint: 'JSON Schema 对象；它参与内容指纹，改它会产生新版本。'
     requires_commands: '节点命令（每行一个）'
     requires_hint: '节点必须装好这些命令（LookPath 探测）。'
-    requires_values: '节点值（每行一个 vars.NAME）'
-    requires_values_hint: '节点要能解析出这些值（本机 → 节点默认 → 命名空间默认）。'
+    requires_values: '额外要求（每行一个 vars.NAME）'
+    requires_values_hint: '节点要能解析出这些值（本机值 → 节点默认 → 命名空间默认，三层都存在中枢）。run.env / workDir / concurrency.locks 里的 vars.* 引用会自动派生，这里只需补额外要求。'
+    derived_values: '自动派生：{values}'
+    derived_values_none: '自动派生：暂无'
     result_ttl: '结果保留（秒）'
     result_ttl_hint: '0 = 永不清理。'
     save: '保存'
@@ -2070,17 +2081,18 @@ sources:
     suggest_sample: '取自示例载荷（仅提示）'
     suggest_schema: '取自载荷契约里的字段'
     suggest_payload: '取自静态载荷'
-    preview: "试运行结果（零持久写入）"
-    receipt: "接收回执"
+    preview: "试运行结果（不写入）"
+    receipt: "接收回执（已写入事件）"
     accepted: "事件已接收，不代表任务执行成功。"
     duplicate: '去重键重复：返回原来的事件与链路，不重新派发，也不保证任务成功。'
     dedup: '去重键默认保留 30 天：同一来源的同一个键只表示「已接收」，不保证下游执行成功；改了内容或要重新执行，请换一个新键。窗口过后同一个键可以再次接收；不支持重放。'
     no_target: "无目标合法：事件/trace 保留，no_target 剪枝，不派发任务。"
     event_id: "事件 ID"
     fire: "立即运行"
-    saved_dry: "已保存源试运行"
+    fire_submit: "立即运行（写事件并派发）"
+    saved_dry: "试运行（不写入）"
     more: "更多动作"
-    saved_dry_hint: "只预演目标解析，不写事件；立即运行会写事件并派发"
+    saved_dry_hint: "「试运行」只解析目标与参数，不写事件、不派发任务；「立即运行」会写事件并派发任务。"
     yaml: "原始 YAML"
     yaml_hint: '只读：由存储的定义重建；凭据只写不读；含脱敏后的 config'
     yaml_loading: "正在生成 YAML…"
@@ -2119,7 +2131,8 @@ sources:
     poll_secret_set: '凭据值只写不读：留空表示不改动，已设置的不会被空框覆盖'
     poll_cred_pair: '凭据名称与请求头要么都填、要么都留空'
     poll_env_whole: '整个条目作为载荷'
-    draft_dry: "草稿试运行（无需保存）"
+    draft_dry: "试运行草稿（不写入）"
+    draft_label: "草稿（未保存）"
     sender: "发送方"
     sender_hint: "决定外部系统怎么发、本系统怎么读"
     sender_github: "GitHub webhook"
@@ -2587,8 +2600,7 @@ pb:
     values_json: "完整安装参数 JSON 输入"
     values_json_hint: "与表单发送同一份安装参数；仅在点击采用后使用。"
     use_json: "采用 JSON 参数"
-    render: "渲染（纯预览）"
-    dry_run: "试装（冲突检查，零写入）"
+    dry_run: "试运行（不写入，含冲突检查）"
     install: "安装（只新增）"
     install_new: "安装（只新增）"
     install_upgrade: "升级安装到 v{n}"
@@ -2596,7 +2608,7 @@ pb:
     install_reinstall: "重新安装"
     install_reinstall_hint: "这个安装名此前装过、当前已卸载：装完会按这一版重新安装。"
     release_installed_version: "安装时版本 v{n}"
-    actions_hint: "渲染不读冲突库；试装不保存回执；每次普通安装都产生新回执。以上操作均不会自动部署。"
+    actions_hint: "试运行会读取当前冲突库，执行整份预案的冲突检查，不写入任何资源或安装记录；安装会写入并产生新回执。两者均不会自动部署。"
     open_install: "安装 / 升级安装"
     drawer_title: "安装这份预案"
     version_pick: "装哪个版本"
@@ -2629,7 +2641,7 @@ pb:
     actual: "库中实际值"
     omitted: '省略（使用默认值）'
     schema_loaded: '已从原始预案读取取值定义。'
-    dry_receipt: "试装回执（未保存）"
+    dry_receipt: "试运行结果（已做冲突检查，未保存）"
     receipt: "单次安装回执"
     created: "新建"
     skipped: "复用"
@@ -2656,13 +2668,11 @@ pb:
     next_test: "试跑"
     next_source: "创建触发源"
     next_trace: "查看链路"
-    rendered: "渲染结果（不是试装）"
-    rendered_hint: "只读取预案与安装参数；没有冲突判定、资源写入或回执。"
-    dry_hint: "试装完成：没有写入任何状态，也没有保存安装记录。"
-    dry_conclusion: "试装结论：新增 {a} 个对象 · 复用 {r} 个，没有任何写入"
+    dry_hint: "试运行完成：已做冲突检查，没有写入任何状态，也没有保存安装记录。"
+    dry_conclusion: "试运行结论（已做冲突检查）：新增 {a} 个对象 · 复用 {r} 个，没有任何写入"
     installed_hint: "已新增 / 复用资源并保存新回执；尚未自动部署。请查看未生效与未解析的引用。"
-    atomic_conflict: "整份预案冲突：所有资源与回执零写入。"
-    release_conflict: "安装名冲突：要复用的名字属于另一个安装，本次零写入。"
+    atomic_conflict: "冲突检查未通过：整份预案冲突，所有资源与回执零写入。"
+    release_conflict: "冲突检查未通过：安装名冲突，要复用的名字属于另一个安装，本次零写入。"
     release_conflict_owner: "占用方：{release}（安装记录 {id}）"
     dependency_missing: "依赖未满足：先在本命名空间装好这些能力"
     invalid_installs: "服务端未返回有效的 installs 折叠视图。"
@@ -2878,11 +2888,9 @@ work:
   checkup_title: 体检
   note: 说明
   copy: 复制
-  render_short: 渲染预览
-  dry_run_short: 试装检查
+  dry_run_short: 试运行（不写入）
   install_short: 安装
   code_json: JSON 原文
-  code_rendered: 渲染结果
   code_receipt: 安装回执
 
 shell:
