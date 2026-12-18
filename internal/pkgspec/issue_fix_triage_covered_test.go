@@ -28,13 +28,24 @@ case "$1 $2" in
     case "$*" in
       *"--json mergeable,mergeStateStatus"*)
         if [ "${GH_PR_MERGE_EXIT:-0}" -ne 0 ]; then exit "${GH_PR_MERGE_EXIT}"; fi
-        if [ -n "${GH_PR_MERGE_JSON:-}" ]; then
+        if [ -n "${GH_PR_MERGE_SEQ:-}" ]; then
+          seq_file="${GH_LOG}.merge-seq"
+          seq_n=0
+          if [ -f "$seq_file" ]; then seq_n=$(cat "$seq_file"); fi
+          seq_n=$((seq_n + 1))
+          printf '%s\n' "$seq_n" > "$seq_file"
+          seq_line=$(printf '%s\n' "$GH_PR_MERGE_SEQ" | sed -n "${seq_n}p")
+          if [ -n "$seq_line" ]; then printf '%s\n' "$seq_line"; fi
+        elif [ -n "${GH_PR_MERGE_JSON:-}" ]; then
           printf '%s\n' "$GH_PR_MERGE_JSON"
         else
           printf '%s\n' '{"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN"}'
         fi
         ;;
-      *"--json headRefName"*) printf '%s\n' "${GH_PR_HEAD:-issue-1213-r1}" ;;
+      *"--json headRefName"*)
+        if [ "${GH_PR_HEAD_EXIT:-0}" -ne 0 ]; then exit "${GH_PR_HEAD_EXIT}"; fi
+        printf '%s\n' "${GH_PR_HEAD-issue-1213-r1}"
+        ;;
       *"--json state"*)
         if [ "${GH_PR_STATE_EXIT:-0}" -ne 0 ]; then exit "${GH_PR_STATE_EXIT}"; fi
         printf '%s\n' "${GH_PR_STATE:-OPEN}"
@@ -209,6 +220,16 @@ func triageRunViews(run triageRun) []string {
 		}
 	}
 	return out
+}
+
+func triageMergeStateQueries(run triageRun) int {
+	n := 0
+	for _, call := range run.ghCalls {
+		if strings.Contains(call, "--json mergeable,mergeStateStatus") {
+			n++
+		}
+	}
+	return n
 }
 
 const triageCoveredVerdict = `{"valid": true, "covered": true, "pr": "https://github.com/acme/repo/pull/1208", "reason": "已有 PR 在修"}`
@@ -539,6 +560,15 @@ func TestIssueFixTriageCoveredConflictingReentersFix(t *testing.T) {
 			if got, _ := emit.data["area"].(string); got != "playbook" {
 				t.Fatalf("冲突重入 fix 的 area=%q，期望 playbook", got)
 			}
+			if got, _ := emit.data["areas"].(string); got != "playbook" {
+				t.Fatalf("冲突重入 fix 的 areas=%q，期望 playbook", got)
+			}
+			if got, _ := emit.data["scope"].(string); got != "single" {
+				t.Fatalf("冲突重入 fix 的 scope=%q，期望 single", got)
+			}
+			if got, _ := emit.data["touchesShared"].(bool); got {
+				t.Fatalf("冲突重入 fix 的 touchesShared=%v，期望 false", got)
+			}
 			findings, _ := emit.data["findings"].(string)
 			for _, want := range []string{"origin/develop", "合并冲突", "解冲突", "mergeable="} {
 				if !strings.Contains(findings, want) {
@@ -608,5 +638,193 @@ func TestIssueFixTriageCoveredCleanOpenQueriesMergeState(t *testing.T) {
 	}
 	if len(run.emits) != 1 || run.emits[0].id != "triage-covered" {
 		t.Fatalf("干净 open PR 合并后应照旧 emit record(covered)，实际 %+v\n%s", run.emits, run.output)
+	}
+}
+
+func TestIssueFixTriageCoveredConflictNormalizesRoute(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		verdict    string
+		wantArea   string
+		wantAreas  string
+		wantScope  string
+		wantShared bool
+	}{
+		{
+			name:      "multi-area",
+			verdict:   `{"valid": true, "covered": true, "pr": "https://github.com/acme/repo/pull/1208", "reason": "已有 PR 在修", "area": "playbook", "areas": "playbook,web", "scope": "single", "touchesShared": false}`,
+			wantArea:  "cross",
+			wantAreas: "playbook,web",
+			wantScope: "single",
+		},
+		{
+			name:       "touches-shared",
+			verdict:    `{"valid": true, "covered": true, "pr": "https://github.com/acme/repo/pull/1208", "reason": "已有 PR 在修", "area": "server", "areas": "server", "scope": "single", "touchesShared": true}`,
+			wantArea:   "cross",
+			wantAreas:  "server",
+			wantScope:  "single",
+			wantShared: true,
+		},
+		{
+			name:      "areas-fallback",
+			verdict:   `{"valid": true, "covered": true, "pr": "https://github.com/acme/repo/pull/1208", "reason": "已有 PR 在修", "area": "web"}`,
+			wantArea:  "web",
+			wantAreas: "web",
+			wantScope: "single",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := runIssueFixTriage(t, map[string]string{
+				"TRIAGE_VERDICT":   tc.verdict,
+				"GH_PR_CHECKS":     `[{"name":"pr-ready","state":"PENDING"}]`,
+				"GH_CHECKS_EXIT":   "8",
+				"GH_PR_STATE":      "OPEN",
+				"GH_PR_MERGE_JSON": `{"mergeable":"CONFLICTING","mergeStateStatus":"DIRTY"}`,
+				"GH_PR_HEAD":       "issue-1213-r1",
+			})
+			if run.exit != 0 {
+				t.Fatalf("冲突覆盖 PR 重入 fix：triage 退出 %d，期望 0\n%s", run.exit, run.output)
+			}
+			if len(run.emits) != 1 || run.emits[0].target != "anotify-fix" || run.emits[0].id != "triage-conflict-fix" {
+				t.Fatalf("冲突覆盖应只 emit fix（id=triage-conflict-fix），实际：%+v\n%s", run.emits, run.output)
+			}
+			emit := run.emits[0]
+			if got, _ := emit.data["area"].(string); got != tc.wantArea {
+				t.Fatalf("冲突重入 fix 的 area=%q，期望 %q\n%s", got, tc.wantArea, run.output)
+			}
+			if got, _ := emit.data["areas"].(string); got != tc.wantAreas {
+				t.Fatalf("冲突重入 fix 的 areas=%q，期望 %q\n%s", got, tc.wantAreas, run.output)
+			}
+			if got, _ := emit.data["scope"].(string); got != tc.wantScope {
+				t.Fatalf("冲突重入 fix 的 scope=%q，期望 %q\n%s", got, tc.wantScope, run.output)
+			}
+			if got, _ := emit.data["touchesShared"].(bool); got != tc.wantShared {
+				t.Fatalf("冲突重入 fix 的 touchesShared=%v，期望 %v\n%s", got, tc.wantShared, run.output)
+			}
+		})
+	}
+}
+
+func TestIssueFixTriageCoveredConflictInvalidRouteIsRed(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		verdict string
+		want    string
+	}{
+		{
+			name:    "missing-area",
+			verdict: `{"valid": true, "covered": true, "pr": "https://github.com/acme/repo/pull/1208", "reason": "已有 PR 在修"}`,
+			want:    "area",
+		},
+		{
+			name:    "unknown-area",
+			verdict: `{"valid": true, "covered": true, "pr": "https://github.com/acme/repo/pull/1208", "reason": "已有 PR 在修", "area": "frontend", "areas": "frontend"}`,
+			want:    "frontend",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := runIssueFixTriage(t, map[string]string{
+				"TRIAGE_VERDICT":   tc.verdict,
+				"GH_PR_CHECKS":     `[{"name":"pr-ready","state":"PENDING"}]`,
+				"GH_CHECKS_EXIT":   "8",
+				"GH_PR_STATE":      "OPEN",
+				"GH_PR_MERGE_JSON": `{"mergeable":"CONFLICTING","mergeStateStatus":"DIRTY"}`,
+				"GH_PR_HEAD":       "issue-1213-r1",
+			})
+			if run.exit != 1 {
+				t.Fatalf("冲突覆盖但路由不可用时 triage 退出 %d，期望 1\n%s", run.exit, run.output)
+			}
+			if len(run.emits) != 1 || run.emits[0].target != "anotify-record" || run.emits[0].id != "triage-failed" {
+				t.Fatalf("路由不可用时应当只 emit record(triage-failed)，实际：%+v\n%s", run.emits, run.output)
+			}
+			findings, _ := run.emits[0].data["findings"].(string)
+			if !strings.Contains(findings, tc.want) {
+				t.Fatalf("findings=%q 缺 %q\n%s", findings, tc.want, run.output)
+			}
+		})
+	}
+}
+
+func TestIssueFixTriageCoveredMergeStateRetrySucceeds(t *testing.T) {
+	t.Run("clean", func(t *testing.T) {
+		run := runIssueFixTriage(t, map[string]string{
+			"TRIAGE_VERDICT":  triageCoveredVerdict,
+			"GH_PR_CHECKS":    `[{"name":"pr-ready","state":"SUCCESS"}]`,
+			"GH_PR_STATE":     "OPEN",
+			"GH_PR_MERGE_SEQ": "{\"mergeable\":\"UNKNOWN\",\"mergeStateStatus\":\"UNKNOWN\"}\n{\"mergeable\":\"MERGEABLE\",\"mergeStateStatus\":\"CLEAN\"}",
+		})
+		if run.exit != 0 {
+			t.Fatalf("重试后拿到 CLEAN：triage 退出 %d，期望 0\n%s", run.exit, run.output)
+		}
+		if n := triageMergeStateQueries(run); n != 2 {
+			t.Fatalf("首次 UNKNOWN 后应重试一次再成功，实际查询 %d 次\n%s", n, run.output)
+		}
+		if len(triageMerges(run)) != 1 {
+			t.Fatalf("重试拿到 CLEAN 后应 squash 合并：%v\n%s", run.ghCalls, run.output)
+		}
+		if len(run.emits) != 1 || run.emits[0].id != "triage-covered" {
+			t.Fatalf("合并后应照旧 emit record(covered)，实际：%+v\n%s", run.emits, run.output)
+		}
+	})
+	t.Run("conflicting", func(t *testing.T) {
+		const conflictVerdict = `{"valid": true, "covered": true, "pr": "https://github.com/acme/repo/pull/1208", "reason": "已有 PR 在修", "area": "playbook", "areas": "playbook", "scope": "single", "touchesShared": false}`
+		run := runIssueFixTriage(t, map[string]string{
+			"TRIAGE_VERDICT":  conflictVerdict,
+			"GH_PR_CHECKS":    `[{"name":"pr-ready","state":"PENDING"}]`,
+			"GH_CHECKS_EXIT":  "8",
+			"GH_PR_STATE":     "OPEN",
+			"GH_PR_MERGE_SEQ": "{\"mergeable\":\"UNKNOWN\",\"mergeStateStatus\":\"UNKNOWN\"}\n{\"mergeable\":\"CONFLICTING\",\"mergeStateStatus\":\"DIRTY\"}",
+			"GH_PR_HEAD":      "issue-1213-r1",
+		})
+		if run.exit != 0 {
+			t.Fatalf("重试后拿到 CONFLICTING：triage 退出 %d，期望 0\n%s", run.exit, run.output)
+		}
+		if n := triageMergeStateQueries(run); n != 2 {
+			t.Fatalf("首次 UNKNOWN 后应重试一次再判冲突，实际查询 %d 次\n%s", n, run.output)
+		}
+		if len(triageMerges(run)) != 0 {
+			t.Fatalf("冲突 PR 不能调 gh pr merge：%v\n%s", run.ghCalls, run.output)
+		}
+		if len(run.emits) != 1 || run.emits[0].target != "anotify-fix" || run.emits[0].id != "triage-conflict-fix" {
+			t.Fatalf("重试后判冲突应重入 fix，实际：%+v\n%s", run.emits, run.output)
+		}
+	})
+}
+
+func TestIssueFixTriageCoveredConflictUnknownHeadIsRed(t *testing.T) {
+	const conflictVerdict = `{"valid": true, "covered": true, "pr": "https://github.com/acme/repo/pull/1208", "reason": "已有 PR 在修", "area": "playbook", "areas": "playbook", "scope": "single", "touchesShared": false}`
+	for _, tc := range []struct {
+		name   string
+		extras map[string]string
+	}{
+		{"empty", map[string]string{"GH_PR_HEAD": ""}},
+		{"gh-failed", map[string]string{"GH_PR_HEAD_EXIT": "1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			extras := map[string]string{
+				"TRIAGE_VERDICT":   conflictVerdict,
+				"GH_PR_CHECKS":     `[{"name":"pr-ready","state":"PENDING"}]`,
+				"GH_CHECKS_EXIT":   "8",
+				"GH_PR_STATE":      "OPEN",
+				"GH_PR_MERGE_JSON": `{"mergeable":"CONFLICTING","mergeStateStatus":"DIRTY"}`,
+			}
+			for k, v := range tc.extras {
+				extras[k] = v
+			}
+			run := runIssueFixTriage(t, extras)
+			if run.exit != 1 {
+				t.Fatalf("冲突分支读不到 headRefName 时 triage 退出 %d，期望 1\n%s", run.exit, run.output)
+			}
+			if len(triageMerges(run)) != 0 {
+				t.Fatalf("读不到 headRefName 时不能调 gh pr merge：%v\n%s", run.ghCalls, run.output)
+			}
+			if len(run.emits) != 1 || run.emits[0].target != "anotify-record" || run.emits[0].id != "triage-failed" {
+				t.Fatalf("读不到 headRefName 时应当只 emit record(triage-failed)，实际：%+v\n%s", run.emits, run.output)
+			}
+			findings, _ := run.emits[0].data["findings"].(string)
+			if !strings.Contains(findings, "head 分支") {
+				t.Fatalf("findings=%q 没说明读不到 head 分支\n%s", findings, run.output)
+			}
+		})
 	}
 }
