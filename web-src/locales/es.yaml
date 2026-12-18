@@ -2811,7 +2811,7 @@ res:
     offline_since: 'Sin conexión · visto por última vez {ago}'
     online: 'En línea'
     offline: 'Sin conexión'
-    applying_config: 'En línea · aplicando configuración…'
+    applying_config: 'Aplicando'
     draining_online: 'En línea · vaciando (manual)'
     draining: 'Vaciando (manual)'
     pending_apply: 'Hay configuración nueva sin aplicar'
@@ -2909,6 +2909,7 @@ shell:
 
 dev:
   summary: 'Información para desarrolladores'
+  revisions_hint: 'El token de escritura protege las ediciones concurrentes; la versión de configuración es la actual del hub; la versión vigente es la última que informó el nodo; la versión de los valores por defecto del namespace avanza por separado.'
   instance: 'Ranura {n}'
   copy: 'Copiar'
   raw: 'Ver JSON original'
@@ -3079,17 +3080,19 @@ namespace:
     node_offline: "Sin conexión"
     node_draining: "Drenando"
     node_online_draining: "En línea (drenando)"
-    node_status_applied: "configuración aplicada"
-    node_status_applying: "aplicando configuración…"
-    node_status_pending: "aún no está en vigor"
+    node_status_applied: "Aplicada"
+    node_status_applying: "Aplicando"
+    node_status_pending: "Aún no aplicada"
     revisions: "Revisión de configuración {config} · en vigor {effect}"
     revisions_pending: "Revisión de configuración {config} · aún no está en vigor"
     advanced: "Avanzado: editar como documento"
     vars_table_title: "Valores por defecto del espacio de nombres"
     vars_table_scope: "El bloque plegable muestra los valores efectivos resueltos para el nodo elegido; guardar la tabla escribe la capa de valores por defecto del espacio de nombres."
-    vars_raw_title: "JSON sin procesar"
-    yaml_title: "YAML del espacio de nombres (solo lectura)"
+    vars_raw_title: "JSON sin procesar (solo lectura)"
+    yaml_title: "YAML del espacio de nombres"
     yaml_view: "Documento actual"
+    saved: "Guardado: las tareas nuevas usarán este valor predeterminado del espacio de nombres de inmediato; las tareas ya aceptadas no se verán afectadas."
+    vars_saved: "Guardado: los cambios de variables se escribieron en este documento YAML; las tareas nuevas los usan de inmediato y las ya aceptadas no se ven afectadas."
     context_namespace: "Contexto del espacio"
     pick_node: "Elige un nodo para ver sus valores efectivos en este espacio de nombres."
     no_nodes: "Todavía no hay nodos."

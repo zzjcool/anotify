@@ -28,7 +28,7 @@ const waitWired = async (page) => {
   await page.waitForFunction(
     () => !!window.Anotify && !document.querySelector('[aria-busy="true"]'),
   );
-  await page.locator('#namespace-vars:not([disabled])').waitFor({ state: 'attached' });
+  await page.locator('#namespace-yaml-editor:not([disabled])').waitFor({ state: 'attached' });
 };
 const acceptReloadIfOpen = async (page) => {
   if (await page.locator('#anotify-dialog:not(.hidden)').count())
@@ -77,8 +77,12 @@ export async function nsScopeTopbar(d) {
   const prodBefore = (await api('/v1/namespaces/prod/config')).body.vars || {};
   const defaultBefore = (await api('/v1/namespaces/default/config')).body.vars || {};
   assert.equal(prodBefore.F3_TOP455, undefined, '前置：prod 还没有这个键');
-  const draft = JSON.stringify({ ...prodBefore, F3_TOP455: 'written-through-topbar' }, null, 2);
-  await page.locator('#namespace-vars').fill(draft);
+  const draft = await page.evaluate(vars => {
+    const res = window.AnotifyYamlDoc.edit('Namespace', document.getElementById('namespace-yaml-editor').value, { spec: { vars } });
+    if (res.problems.length) throw new Error('namespace YAML draft must parse');
+    return res.text;
+  }, { ...prodBefore, F3_TOP455: 'written-through-topbar' });
+  await page.locator('#namespace-yaml-editor').fill(draft);
   await page.locator('#namespace-save:not([disabled])').click();
   await page.waitForFunction(() => document.getElementById('namespace-state')?.textContent?.includes('Saved'));
 

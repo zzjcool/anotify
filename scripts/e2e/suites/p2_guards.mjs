@@ -783,7 +783,7 @@ async function main() {
 			`navAuto=${head.navAuto}`,
 		);
 
-		await page.click('#page-main a[href="events.html"]');
+		await page.locator('#page-main a[href^="events.html"]').first().click();
 		const landed = await H.waitForUrl(page, /events\.html/, 15000);
 		H.check(
 			"点击页面内链接后落在 events.html",

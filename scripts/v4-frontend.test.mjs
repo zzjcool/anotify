@@ -1246,7 +1246,7 @@ test("#1123 配置页、后台页与源编辑器不再把机器原文直接上�
 		"node.html 的配置摘要读取失败走 reasonText",
 	);
 	const ns = scriptOf("namespace.html");
-	assert.match(ns, /msg\('namespace-state', n\('saved'\) \+ ' · ' \+ A\.errorLine\(refreshed\.error\), true\)/, "命名空间页刷新失败接共享 errorLine");
+	assert.match(ns, /msg\('namespace-state', t\('saved'\) \+ ' · ' \+ A\.errorLine\(refreshed\.error\), true\)/, "命名空间页刷新失败接共享 errorLine");
 	assert.match(scriptOf("nodes.html"), /message\('reg-error', A\.errorLine\(e\), true\)/, "节点页登记失败接共享 errorLine");
 	assert.match(scriptOf("admin.html"), /msg\('system-state', A\.errorLine\(e\), true\)/, "后台系统配置页接共享 errorLine");
 	const sources = scriptOf("sources.html");
@@ -2257,6 +2257,56 @@ test("#614 model.node.connectState：五态 + 「连上过」= 有会话或节�
 	const liveInSync = at({ configRevision: "3", appliedRevision: "3", appliedHash: "", agentVersion: "", online: true, lastSeenAt: "2024-01-02T00:00:00Z" });
 	assert.equal(liveInSync.connectState, "online", "online 本身就是「连过」的证据（不靠自报版本）");
 	assert.equal(liveInSync.pending, false);
+});
+
+test("#1300 配置生效状态：共享派生函数五态与统一文案", () => {
+	const { A, sandbox } = loadAnotify();
+	sandbox.AnotifyI18n = {
+		"res.common.never_connected": "label-never",
+		"res.common.offline": "label-offline",
+		"res.common.offline_since": "label-offline-since {ago}",
+		"res.common.applying_config": "label-applying",
+		"namespace.v4.node_status_pending": "label-pending",
+		"namespace.v4.node_status_applied": "label-applied",
+		"nodes.v4.unknown": "label-unknown",
+	};
+	const at = patch => plain(A.model.node(Object.assign({}, NODE_RES, { status: Object.assign({}, NODE_RES.status, patch) })));
+	const never = at({ configRevision: "0", appliedRevision: "0", appliedHash: "", agentVersion: "", lastSeenAt: undefined, online: false, draining: false });
+	assert.equal(never.configState, "never");
+	assert.equal(A.nodeConfigState(never), "never");
+	assert.equal(A.nodeConfigLabel(never), "label-never");
+	assert.equal(A.nodeConfigTone(never), "badge-neutral");
+	const offline = at({ appliedRevision: "7", online: false, lastSeenAt: "2024-01-02T00:00:00Z" });
+	assert.equal(offline.configState, "offline");
+	assert.match(A.nodeConfigLabel(offline), /^label-offline-since /);
+	assert.equal(A.nodeConfigTone(offline), "badge-neutral");
+	const offlinePending = at({ configRevision: "8", appliedRevision: "7", online: false });
+	assert.equal(offlinePending.configState, "offline", "离线且配置未追平：配置态仍是离线，pending 是独立事实");
+	assert.equal(offlinePending.pending, true);
+	assert.equal(A.nodeConfigState(offlinePending), "offline");
+	const unknownConnect = at({ configRevision: "7", appliedRevision: "7", online: undefined });
+	assert.equal(unknownConnect.connectState, "unknown");
+	assert.equal(unknownConnect.configState, "unknown", "unknown 不能归入 offline");
+	assert.equal(A.nodeConfigLabel(unknownConnect), "label-unknown");
+	assert.equal(A.nodeConfigTone(unknownConnect), "badge-neutral");
+	const pending = at({ configRevision: "1", appliedRevision: "0", online: true });
+	assert.equal(pending.configState, "pending", "online + appliedRevision 0 = 尚未生效");
+	assert.equal(A.nodeConfigState(pending), "pending");
+	assert.equal(A.nodeConfigLabel(pending), "label-pending");
+	assert.equal(A.nodeConfigTone(pending), "badge-warn");
+	const applying = at({ configRevision: "8", appliedRevision: "7", online: true });
+	assert.equal(applying.configState, "applying", "有旧版本被应用、新版本未追平 = 生效中");
+	assert.equal(A.nodeConfigLabel(applying), "label-applying");
+	assert.equal(A.nodeConfigTone(applying), "badge-warn");
+	const applied = at({ configRevision: "7", appliedRevision: "7", online: true });
+	assert.equal(applied.configState, "applied");
+	assert.equal(A.nodeConfigLabel(applied), "label-applied");
+	assert.equal(A.nodeConfigTone(applied), "badge-success");
+	assert.equal(at({ configRevision: "0", appliedRevision: "0", online: true }).configState, "applied", "0/0 没有待应用配置");
+	assert.equal(at({ configRevision: "1", appliedRevision: "", online: true }).configState, "pending", "缺 appliedRevision 不能当已生效");
+	const missingBoth = at({ configRevision: "", appliedRevision: "", online: true });
+	assert.equal(missingBoth.configState, "unknown", "两个版本都缺失不能判成已生效");
+	assert.equal(A.nodeConfigLabel(missingBoth), "label-unknown");
 });
 
 test("model.edge：只留 v4 的 from/to/kind，v3 的 fromIsSource/position/port 一律丢掉", () => {
@@ -5525,9 +5575,12 @@ test("#1275 namespace detail: 改名后同步命名空间配置 CAS 令牌，继
   assert.notEqual(rv1, rv0, '改名推进命名空间 resource_version');
   assert.match(run.get('namespace-revisions').textContent, new RegExp('resourceVersion=' + rv1));
   assert.match(run.get('namespace-yaml-text').textContent, new RegExp('resourceVersion: "?' + rv1 + '"?'), 'YAML 文档令牌同步到改名后的值');
-
-  run.get('namespace-vars').value = JSON.stringify({ AFTER_RENAME: 'saved' });
-  await run.get('namespace-vars').fire('input');
+  const editor = run.get('namespace-yaml-editor');
+  assert.match(editor.value, new RegExp('resourceVersion: "?' + rv1 + '"?'), 'YAML 编辑框令牌同步到改名后的值');
+  const edited = run.sandbox.AnotifyYamlDoc.edit('Namespace', editor.value, { spec: { vars: { AFTER_RENAME: 'saved' } } });
+  assert.equal(edited.problems.length, 0);
+  editor.value = edited.text;
+  await editor.fire('input');
   const save = run.get('namespace-save');
   await save.onclick();
   await run.settle();
@@ -5537,7 +5590,7 @@ test("#1275 namespace detail: 改名后同步命名空间配置 CAS 令牌，继
   assert.equal(puts[0].url, '/v1/namespaces/default/yaml');
   assert.match(JSON.parse(puts[0].opts.body).yaml, new RegExp('resourceVersion: "?' + rv1 + '"?'), '保存使用改名后的新 CAS 令牌');
   assert.deepEqual(plain(run.Mock.state.nsVars.default), { AFTER_RENAME: 'saved' });
-  assert.match(b2Text(run.get('namespace-state')), /nodes\.v4\.saved/, '保存成功而不是 409 冲突');
+  assert.match(b2Text(run.get('namespace-state')), /namespace\.v4\.saved/, '保存成功而不是 409 冲突');
 
   const rv2 = row().rv;
   await run.get('ns-rename').fire('click');
@@ -5656,9 +5709,9 @@ test("#1128 namespace controller: 加载中改了 vars 走 stale 早退，保存
   };
   run.get('namespace-reload').onclick();
   assert.equal(save().hasAttribute('aria-busy'), true, '重新加载期间保存按钮在转圈');
-  const vars = run.get('namespace-vars');
-  vars.value = JSON.stringify({ ONLY_DEFAULT: 'typed-while-loading' });
-  await vars.fire('input');
+  const editor = run.get('namespace-yaml-editor');
+  editor.value = editor.value + '\n';
+  await editor.fire('input');
   release();
   await run.settle(); await run.settle();
   assert.equal(save().hasAttribute('aria-busy'), false, 'stale 早退（用户改了编辑框）也要摘掉 aria-busy');
@@ -6483,7 +6536,7 @@ test("F2b2 index failed KPI: zero is not a link, real count keeps the events ent
   assert.equal(emptyCard.getAttribute('aria-disabled'), 'true', '#601：不可点要有可读的语义');
   assert.equal(b2Text(empty.get('kpi-failed-sub')).trim(), '没有失败任务', '#601：副行写结论，不是口径说明');
   const busy = await b2Page('index', '?namespace=default');
-  assert.equal(busy.get('kpi-failed-link').getAttribute('href'), 'orphans.html?view=failed', '#1280：失败 KPI 落到阻塞任务页的失败任务视图');
+  assert.equal(busy.get('kpi-failed-link').getAttribute('href'), 'orphans.html?view=failed&namespace=default', '#1280：失败 KPI 落到阻塞任务页的失败任务视图并保留单 ns 范围');
   assert.equal(busy.get('kpi-failed-link').getAttribute('aria-disabled'), null);
   assert.notEqual(b2Text(busy.get('kpi-failed-sub')).trim(), '没有失败任务');
 });
@@ -7266,14 +7319,16 @@ test('#1063 events: ?namespace=* 跨 ns 读；单 ns 行为不变', async () => 
 });
 
 test('#1063 index: 全部命名空间模式下「全部事件 →」带 ?namespace=*，失败 KPI 落 orphans', async () => {
-  const all = await b2Page('index', '?namespace=*');
+  const all = await b2Page('index', '?namespace=*', ({ Mock }) => { Mock.state.events = []; });
   assert.equal(all.get('events-open').getAttribute('href'), 'events.html?namespace=*', '全部模式跳事件页必须带上全部范围');
+  assert.equal(all.get('flow-open').getAttribute('href'), 'events.html?namespace=*', '全部模式链路卡入口也必须带上全部范围');
   assert.equal(all.get('kpi-failed-link').getAttribute('href'), 'orphans.html?view=failed&namespace=*', '#1280：全部模式的失败 KPI 必须带上失败视图与全部范围');
-  const single = await b2Page('index', '?namespace=default');
-  assert.equal(single.get('events-open').getAttribute('href'), null, '单 ns 模式不改写事件页链接（沿用静态 href）');
-  assert.equal(single.get('kpi-failed-link').getAttribute('href'), 'orphans.html?view=failed', '#1280：单 ns 模式的失败 KPI 落到失败任务视图（范围由 localStorage 跟随）');
+  const single = await b2Page('index', '?namespace=default', ({ Mock }) => { Mock.state.events = []; });
+  assert.equal(single.get('events-open').getAttribute('href'), 'events.html?namespace=default', '单 ns 模式跳事件页也必须带上单 ns 范围');
+  assert.equal(single.get('flow-open').getAttribute('href'), 'events.html?namespace=default', '单 ns 模式链路卡入口也必须带上单 ns 范围');
+  assert.equal(single.get('kpi-failed-link').getAttribute('href'), 'orphans.html?view=failed&namespace=default', '#1280：单 ns 模式的失败 KPI 落到失败任务视图并带显式范围');
   const source = readFileSync(path.join(ROOT, 'web-src/pages/index.html'), 'utf8');
-  assert.match(source, /id="events-open"[^>]*href="events\.html"/, '静态链接仍指向事件页（JS 只在全部模式加范围）');
+  assert.match(source, /id="events-open"[^>]*href="events\.html"/, '静态链接仍指向事件页（JS 按当前范围改写 href）');
   assert.match(source, /id="kpi-failed-link"\s*\n\s*href="orphans\.html\?view=failed"/, '静态 KPI 落点也是失败任务视图');
   assert.equal(/status=failed/.test(source), false, '首页不得再留一个自称不生效的 status 深链');
 });
@@ -7350,7 +7405,7 @@ test('#1063 通知铃：落点是阻塞任务页，不是全量事件流', async
     const bell = await settleBell(h);
     assert.equal(bell.dataset.failed, '2');
     bell.click();
-    assert.equal(String(h.run.sandbox.location.href), 'orphans.html?view=failed', '铃铛落点必须是失败任务视图');
+    assert.equal(String(h.run.sandbox.location.href), 'orphans.html?view=failed&namespace=default', '铃铛落点必须是失败任务视图并保留当前单 ns 范围');
   } finally { for (const id of h.timers) clearInterval(id); }
 });
 
@@ -7438,7 +7493,7 @@ test('#1220 通道不再长回来：页面没有 .page-sub，首页标题是常�
   }
 });
 
-test('#1085 orphans: ?namespace=* 原样进请求，布局画成全部命名空间；单 ns / 裸 URL 行为不变', async () => {
+test('#1085 orphans: ?namespace=* 原样进请求，布局画成全部命名空间；单 ns 常驻能力、裸 URL 默认全部', async () => {
   const layouts = [];
   const orphanPage = (search, options) => b2Page('orphans', search, run => {
     run.A.mountLayout = opts => layouts.push(opts);
@@ -7461,15 +7516,73 @@ test('#1085 orphans: ?namespace=* 原样进请求，布局画成全部命名空�
   const single = await orphanPage('?namespace=default', storedProd);
   const singleCall = single.calls.filter(c => String(c.url).includes('/v1/orphans')).at(-1);
   assert.match(singleCall.url, /namespace=default/);
-  assert.equal(layouts[1].scopeAll, false, '单 ns 模式的选择器 DOM 与今天逐字不变');
-  assert.equal(layouts[1].scopeAllActive, false);
+  assert.equal(layouts[1].scopeAll, true, '单 ns 模式也常驻「全部命名空间」能力');
+  assert.equal(layouts[1].scopeAllActive, false, '单 ns 模式当前态不是全部');
   const singleRows = b2Find(single.get('orp-list'), n => String(n.className || '').includes('orp-id'));
   assert.ok(singleRows.length, '单 ns 模式必须照旧列出孤儿任务');
   assert.ok(singleRows.every(n => n.tagName === 'A' && /namespace=default/.test(String(n.href || n.getAttribute('href')))), '单 ns 的行必须链到本 ns 的任务详情');
   const bare = await orphanPage('', storedProd);
   const bareCall = bare.calls.filter(c => String(c.url).includes('/v1/orphans')).at(-1);
-  assert.match(bareCall.url, /namespace=prod/, '裸 URL 仍按持久化范围取数（既有行为不变）');
-  assert.equal(layouts[2].scopeAll, false);
+  assert.match(bareCall.url, /namespace=\*/, '裸 URL 默认全部命名空间（与总览同一默认）');
+  assert.equal(layouts[2].scopeAll, true);
+  assert.equal(layouts[2].scopeAllActive, true);
+});
+
+test('#1292 events: 裸 URL 默认全部命名空间，单 ns 仍常驻全部能力', async () => {
+  const layouts = [];
+  const eventPage = (search, options) => b2Page('events', search, run => {
+    run.A.mountLayout = opts => layouts.push(opts);
+  }, options);
+  const storedProd = { storage: { 'anotify.scope': JSON.stringify({ namespace: 'prod' }) } };
+  const bare = await eventPage('', storedProd);
+  const bareCall = bare.calls.filter(c => String(c.url).includes('/console/events')).at(-1);
+  assert.match(bareCall.url, /namespace=\*/, '裸 events URL 默认跨 ns 读（与总览同一默认）');
+  assert.equal(layouts[0].scopeAll, true);
+  assert.equal(layouts[0].scopeAllActive, true);
+  const single = await eventPage('?namespace=default', storedProd);
+  const singleCall = single.calls.filter(c => String(c.url).includes('/console/events')).at(-1);
+  assert.match(singleCall.url, /namespace=default/);
+  assert.equal(layouts[1].scopeAll, true, '单 ns 模式仍声明全部命名空间能力');
+  assert.equal(layouts[1].scopeAllActive, false, '单 ns 模式当前态不是全部');
+  const all = await eventPage('?namespace=*', storedProd);
+  assert.equal(layouts[2].scopeAll, true);
+  assert.equal(layouts[2].scopeAllActive, true);
+});
+
+test('#1292 选择器：能力与当前态拆开，单 ns 常驻「全部命名空间」且可切回；总览保持裸 URL 表示全部', async () => {
+  const h = await layoutHarness({ search: '?namespace=default', storage: { 'anotify.scope': JSON.stringify({ namespace: 'default' }) } });
+  try {
+    h.run.sandbox.location.href = 'https://anotify.test/events.html?namespace=default';
+    h.run.sandbox.location.search = '?namespace=default';
+    h.run.A.mountLayout({ active: 'events', scopeAll: true, scopeAllActive: false });
+    let all = null;
+    for (let i = 0; i < 40 && !all; i++) {
+      await new Promise(setImmediate);
+      all = b2Find(h.doc.getElementById('scope-switcher'), n => n.getAttribute && n.getAttribute('data-ns-id') === '*')[0] || null;
+    }
+    assert.ok(all, '单 ns 模式菜单必须常驻 [data-ns-id="*"]');
+    assert.equal(all.getAttribute('aria-checked'), 'false');
+    assert.equal(String(h.ids.get('scope-crumb').textContent), '#default');
+    all.click();
+    assert.equal(h.assigned.length, 1, '切到全部必须整页导航');
+    assert.match(h.assigned[0], /namespace=\*/);
+    assert.equal(JSON.parse(h.run.store.get('anotify.scope')).namespace, 'default', '切全部不写 localStorage');
+  } finally { for (const id of h.timers) clearInterval(id); }
+  const hi = await layoutHarness({ search: '?namespace=prod', storage: { 'anotify.scope': JSON.stringify({ namespace: 'prod' }) } });
+  try {
+    hi.run.sandbox.location.href = 'https://anotify.test/index.html?namespace=prod';
+    hi.run.sandbox.location.search = '?namespace=prod';
+    hi.run.A.mountLayout({ active: 'overview', scopeAll: true, scopeAllActive: false, scopeAllDropsParam: true });
+    let all = null;
+    for (let i = 0; i < 40 && !all; i++) {
+      await new Promise(setImmediate);
+      all = b2Find(hi.doc.getElementById('scope-switcher'), n => n.getAttribute && n.getAttribute('data-ns-id') === '*')[0] || null;
+    }
+    assert.ok(all, '总览单 ns 菜单也常驻全部项');
+    all.click();
+    assert.equal(hi.assigned.length, 1);
+    assert.equal(hi.assigned[0], 'https://anotify.test/index.html', '总览切全部仍落到不带 namespace 的裸 URL');
+  } finally { for (const id of hi.timers) clearInterval(id); }
 });
 
 test('#1280 orphans 失败视图：?view=failed 列真实失败任务，不再请求 /v1/orphans', async () => {
@@ -8649,15 +8762,16 @@ test("#607 node detail: offline node offers reinstall, online node does not, no 
 test("#614 从未连接 ≠ 已应用：列表/详情只报服务端事实（排空与待应用各有出口）", async () => {
 	const dict = plain({
 		"res.common.never_connected": "Never connected",
+		"res.common.offline": "Offline",
 		"res.common.offline_since": "Offline · last seen {ago}",
-		"res.common.applying_config": "Online · applying config…",
+		"res.common.applying_config": "Applying",
 		"res.common.after_connect": "— (shown after first connect)",
 		"res.common.demo_badge": "Sample",
 		"res.common.pending_apply": "New config waiting for the node",
 		"res.common.draining": "Draining (manual)",
 		"res.common.slots_value_unknown": "{busy} busy / {idle} idle / {unknown} unknown",
-		"res.node.apply_never": "This node has never connected.",
-		"res.node.apply_offline_pending": "Offline, and the latest config is not applied yet.",
+		"namespace.v4.node_status_applied": "Applied",
+		"namespace.v4.node_status_pending": "Not applied yet",
 		"nodes.v4.drained_by": "by {actor}",
 		"nodes.v4.drained_at": "drained {time}",
 	});
@@ -8701,10 +8815,11 @@ test("#614 从未连接 ≠ 已应用：列表/详情只报服务端事实（排
 		'缺 busy 的槽是未知：只给「1/3 忙」会被读成 2 个空闲');
 
 	const liveRow = rowOf('online-no-version');
-	assert.equal(b2Find(liveRow, n => n && n.dataset && n.dataset.connectState === 'applying')[0]?.textContent, 'Online · applying config…',
-		'online + 没回报 applied 必须是「在线 · 配置生效中…」');
+	const liveBadge = b2Find(liveRow, n => n && n.dataset && n.dataset.configState === 'pending')[0];
+	assert.ok(liveBadge, 'online + 没回报 applied 必须有统一的 pending 状态');
+	assert.equal(liveBadge.textContent, 'Not applied yet', 'online + 没回报 applied 显示「尚未生效」');
 	assert.equal(b2Find(liveRow, n => n && n.dataset && n.dataset.connectState === 'never').length, 0, '在线不能说成「从未连接」');
-	assert.equal(b2Find(liveRow, n => n && n.dataset && n.dataset.drift === 'config-vs-applied').length, 0, 'applying 徽章已表达待应用，不叠第二个');
+	assert.equal(b2Find(liveRow, n => n && n.dataset && n.dataset.drift === 'config-vs-applied').length, 0, '待应用状态已表达在统一徽章里，不叠第二个');
 
 	assert.equal(b2Find(rowOf('demo-sample'), n => n && n.dataset && n.dataset.demo === 'true')[0]?.textContent, 'Sample', 'tags 含 demo → 示例徽章');
 	assert.equal(b2Find(rowOf('anode-1'), n => n && n.dataset && n.dataset.demo === 'true').length, 0, '没有 demo 标签的节点不显示示例徽章');
@@ -8738,7 +8853,11 @@ test("#614 从未连接 ≠ 已应用：列表/详情只报服务端事实（排
 	assert.match(audit.textContent, /^by demo · drained /, '操作人与时间是人话，不是原始 JSON');
 	const applyState = b2Find(detail.get('node-applied'), n => n && n.dataset && n.dataset.applyState)[0];
 	assert.equal(applyState?.dataset.applyState, 'never');
-	assert.equal(applyState?.textContent, 'This node has never connected.');
+	assert.equal(applyState?.textContent, 'Never connected');
+	assert.equal(applyState?.dataset.configState, 'never');
+	const configDev = b2Find(detail.get('node-dev-host'), n => n && n.dataset && n.dataset.key === 'configRevision')[0];
+	assert.ok(configDev, '开发者信息保留 configRevision');
+	assert.match(b2Text(detail.get('node-dev-host')), /dev\.revisions_hint/, '开发者信息给出版本令牌解释');
 	assert.match(b2Text(detail.get('node-effective-namespaces')), /shown after first connect/, '生效命名空间在没连过时写「连上后显示」，不写「无」');
 	assert.equal(detail.get('node-ns-never').hidden, false);
 
@@ -10909,8 +11028,17 @@ test("R1 namespace config: 保存把 CAS 令牌绑在已加载的 RV 上、写 /
   const vars = () => JSON.parse(run.get('namespace-vars').value);
   assert.deepEqual(vars(), plain(run.Mock.state.nsVars.default));
   assert.match(run.get('namespace-revisions').textContent, /resourceVersion=shared-config-rv/);
+  const editor = run.get('namespace-yaml-editor');
+  const YD = run.sandbox.AnotifyYamlDoc;
+  assert.match(editor.value, /kind: Namespace/);
+  const setVars = async next => {
+    const edited = YD.edit('Namespace', editor.value, { spec: { vars: next } });
+    assert.equal(edited.problems.length, 0);
+    editor.value = edited.text;
+    await editor.fire('input');
+  };
 
-  run.get('namespace-vars').value = JSON.stringify({ ONLY_DEFAULT: 'saved-in-default' });
+  await setVars({ ONLY_DEFAULT: 'saved-in-default' });
   await run.get('namespace-save').onclick(); await run.settle();
   const put = run.calls.filter(c => c.opts && c.opts.method === 'PUT').at(-1);
   assert.ok(put, '保存必须发一次 PUT');
@@ -10921,16 +11049,277 @@ test("R1 namespace config: 保存把 CAS 令牌绑在已加载的 RV 上、写 /
   assert.deepEqual(plain(run.Mock.state.nsVars.default), { ONLY_DEFAULT: 'saved-in-default' });
   assert.deepEqual(plain(run.Mock.state.nsVars.prod), { NOTIFY_URL: 'https://hooks.example/notify/prod', SLACK_CHANNEL: '#prod' },
     'prod config must never receive the default draft');
-  assert.match(b2Text(run.get('namespace-state')), /nodes\.v4\.saved/, '保存成功要报出来');
+  assert.match(b2Text(run.get('namespace-state')), /namespace\.v4\.saved/, '保存成功要报出来');
 
   run.sandbox.r1.failDefaultRead();
-  run.get('namespace-vars').value = JSON.stringify({ ONLY_DEFAULT: 'second-save' });
+  await setVars({ ONLY_DEFAULT: 'second-save' });
   await run.get('namespace-save').onclick(); await run.settle();
   const state = b2Text(run.get('namespace-state'));
-  assert.match(state, /nodes\.v4\.saved/, 'the save itself is still reported');
+  assert.match(state, /namespace\.v4\.saved/, 'the save itself is still reported');
   assert.match(state, /服务端出错/, '#1123：刷新失败的说明走 errorFacts 分级（不再拼机器原文）');
   assert.doesNotMatch(state, /501/, '状态码不上屏');
   assert.equal(run.calls.some(c => c.opts && c.opts.method === 'PUT' && c.url === '/v1/namespaces/prod/yaml'), false, 'no namespace write ever crosses scopes');
+});
+
+test("R1 namespace edit surface: YAML 可编辑、原始 JSON 只读、保存反馈说明生效时机", async () => {
+  const html = readFileSync(path.join(ROOT, 'web-src/pages/namespace.html'), 'utf8');
+  const raw = html.match(/<textarea[^>]*id="namespace-vars"[^>]*>/);
+  assert.ok(raw, '保留原始 JSON 只读预览');
+  assert.match(raw[0], /\breadonly\b/, '原始 JSON 不得再可编辑');
+  assert.doesNotMatch(raw[0], /\bdisabled\b/, '只读预览仍可读可选中');
+  const yaml = html.match(/<textarea[^>]*id="namespace-yaml-editor"[^>]*>/);
+  assert.ok(yaml, '命名空间页必须有 YAML 编辑框');
+  assert.doesNotMatch(yaml[0], /\breadonly\b/, 'YAML 编辑框必须可编辑');
+  const dict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries].map(([k, v]) => [k, v.value]),
+  );
+  const run = await b2Page('namespace', '?name=default', ({ sandbox }) => {
+    sandbox.AnotifyI18n = Object.assign({}, sandbox.AnotifyI18n, {
+      'namespace.v4.saved': dict['namespace.v4.saved'],
+      'namespace.v4.vars_saved': dict['namespace.v4.vars_saved'],
+    });
+  });
+  const editor = run.get('namespace-yaml-editor');
+  const YD = run.sandbox.AnotifyYamlDoc;
+  assert.match(editor.value, /kind: Namespace/);
+  assert.equal(editor.disabled, false);
+  assert.deepEqual(JSON.parse(run.get('namespace-vars').value), plain(run.Mock.state.nsVars.default));
+  const edited = YD.edit('Namespace', editor.value, { spec: { vars: { YAML_EDIT: 'saved-through-yaml' } } });
+  assert.equal(edited.problems.length, 0);
+  editor.value = edited.text;
+  await editor.fire('input');
+  assert.equal(run.get('namespace-save').disabled, false);
+  await run.get('namespace-save').onclick();
+  await run.settle();
+  await run.settle();
+  const put = run.calls.filter(c => c.opts?.method === 'PUT').at(-1);
+  assert.equal(put.url, '/v1/namespaces/default/yaml');
+  assert.equal(JSON.parse(put.opts.body).yaml, edited.text, '保存发送编辑框里的整份 YAML 原文');
+  assert.deepEqual(plain(run.Mock.state.nsVars.default), { YAML_EDIT: 'saved-through-yaml' });
+  assert.equal(b2Text(run.get('namespace-state')), dict['namespace.v4.saved'], '保存反馈说明新任务立即生效、已接受任务不受影响');
+  assert.equal(editor.value, run.get('namespace-yaml-text').textContent, '保存后用服务端规范化文档回填编辑框与当前文档');
+  assert.equal(run.get('namespace-save').hasAttribute('aria-busy'), false);
+
+  run.get('namespace-vars-add').onclick();
+  const editing = b2Find(run.get('namespace-effective-vars'), n => n && n.dataset && n.dataset.editing === 'true')[0];
+  assert.ok(editing, '表格新增行进入编辑态');
+  b2Find(editing, n => n && n.dataset && n.dataset.field === 'name')[0].value = 'TABLE_EDIT';
+  b2Find(editing, n => n && n.dataset && n.dataset.field === 'value')[0].value = 'table-value';
+  b2Find(editing, n => n && n.dataset && n.dataset.act === 'vars-apply')[0].onclick();
+  await run.get('namespace-vars-save').onclick();
+  await run.settle();
+  await run.settle();
+  assert.equal(run.Mock.state.nsVars.default.TABLE_EDIT, 'table-value');
+  assert.equal(b2Text(run.get('namespace-vars-state')), dict['namespace.v4.vars_saved'], '表格保存反馈也说明生效时机');
+});
+
+test("R1 namespace YAML save: 409 保留草稿并刷新当前文档，校验失败回显字段错误且释放 busy", async () => {
+  const run = await b2Page('namespace', '?name=default');
+  const editor = run.get('namespace-yaml-editor');
+  const staleDoc = editor.value.replace(/resourceVersion:.*/, 'resourceVersion: "stale"');
+  assert.notEqual(staleDoc, editor.value);
+  editor.value = staleDoc;
+  await editor.fire('input');
+  await run.get('namespace-save').onclick();
+  await run.settle();
+  await run.settle();
+  assert.equal(editor.value, staleDoc, '409 不覆盖用户草稿');
+  assert.notEqual(run.get('namespace-yaml-text').textContent, staleDoc, '409 后当前文档回到服务端最新原文');
+  assert.match(run.get('namespace-yaml-text').textContent, /resourceVersion:/);
+  assert.equal(run.get('namespace-save').hasAttribute('aria-busy'), false);
+  assert.equal(run.get('namespace-save').disabled, false);
+  assert.equal(b2Text(run.get('namespace-state')).includes('namespace.v4.saved'), false, '冲突不能报保存成功');
+
+  const originalFetch = run.sandbox.fetch;
+  run.sandbox.fetch = async (url, opts = {}) => String(url) === '/v1/namespaces/default/yaml' && opts.method === 'PUT'
+    ? jsonResponse({ kind: 'Status', reason: 'value_invalid', details: { causes: [{ field: 'spec.vars', message: 'must be a map' }] } }, 400)
+    : originalFetch(url, opts);
+  const badDoc = run.get('namespace-yaml-text').textContent.replace(/spec:\n[\s\S]*$/, 'spec:\n  vars: []\n');
+  editor.value = badDoc;
+  await editor.fire('input');
+  await run.get('namespace-save').onclick();
+  await run.settle();
+  const errors = b2Find(run.get('namespace-yaml-errors'), n => n && n.tagName === 'LI');
+  assert.equal(errors.length, 1, '校验失败在编辑区列出字段原因');
+  assert.match(b2Text(errors[0]), /spec\.vars/);
+  assert.match(b2Text(run.get('namespace-state')), /nodes\.v4\.yaml_invalid/);
+  assert.equal(editor.value, badDoc, '校验失败保留草稿');
+  assert.equal(run.get('namespace-save').hasAttribute('aria-busy'), false, '失败路径也要摘掉 busy');
+  assert.equal(run.get('namespace-save').disabled, false, '失败后允许修改再保存');
+});
+
+test("R1 namespace YAML draft: 表格保存前确认覆盖草稿，取消保留草稿不写", async () => {
+  const run = await b2Page('namespace', '?name=default');
+  let answer = false;
+  const asks = [];
+  run.A.confirmDanger = async opts => { asks.push(opts || {}); return answer; };
+  const editor = run.get('namespace-yaml-editor');
+  const draft = editor.value + '\n';
+  editor.value = draft;
+  await editor.fire('input');
+  run.get('namespace-vars-add').onclick();
+  const editing = b2Find(run.get('namespace-effective-vars'), n => n && n.dataset && n.dataset.editing === 'true')[0];
+  assert.ok(editing, '表格新增行进入编辑态');
+  b2Find(editing, n => n && n.dataset && n.dataset.field === 'name')[0].value = 'DRAFT_TABLE';
+  b2Find(editing, n => n && n.dataset && n.dataset.field === 'value')[0].value = 'v';
+  b2Find(editing, n => n && n.dataset && n.dataset.act === 'vars-apply')[0].onclick();
+  await run.get('namespace-vars-save').onclick();
+  await run.settle();
+  assert.equal(asks.at(-1)?.body, 'nodes.v4.vars_save_yaml_confirm');
+  assert.equal(run.calls.some(c => c.opts?.method === 'PUT'), false, '取消后不写');
+  assert.equal(editor.value, draft, '取消后 YAML 草稿原样保留');
+  answer = true;
+  await run.get('namespace-vars-save').onclick();
+  await run.settle();
+  await run.settle();
+  assert.equal(asks.at(-1).body, 'nodes.v4.vars_save_yaml_confirm');
+  assert.equal(run.calls.filter(c => c.opts?.method === 'PUT').length, 1);
+  assert.equal(run.Mock.state.nsVars.default.DRAFT_TABLE, 'v');
+  assert.notEqual(editor.value, draft, '确认后编辑框改为新文档');
+  assert.equal(run.get('namespace-vars-save').disabled, true);
+});
+
+test("R1 namespace YAML save: 409 刷新 config 投影与表格 CAS，保留草稿", async () => {
+  const run = await b2Page('namespace', '?name=default');
+  const row = run.Mock.state.namespaces.find(n => n.name === 'default');
+  const editor = run.get('namespace-yaml-editor');
+  const staleDoc = editor.value.replace(/resourceVersion:.*/, 'resourceVersion: "stale"');
+  assert.notEqual(staleDoc, editor.value);
+  row.rv = 'server-latest-rv';
+  run.Mock.state.nsVars.default = { REMOTE: 'latest' };
+  editor.value = staleDoc;
+  await editor.fire('input');
+  await run.get('namespace-save').onclick();
+  await run.settle();
+  await run.settle();
+  assert.equal(editor.value, staleDoc, '409 保留用户草稿');
+  assert.match(run.get('namespace-revisions').textContent, /resourceVersion=server-latest-rv/);
+  assert.deepEqual(plain(JSON.parse(run.get('namespace-vars').value)), { REMOTE: 'latest' });
+  assert.match(run.get('namespace-yaml-text').textContent, /resourceVersion: "?server-latest-rv"?/);
+  assert.match(run.get('namespace-yaml-text').textContent, /REMOTE: latest/);
+  assert.match(b2Text(run.get('namespace-state')), /草稿完整保留/);
+  run.get('namespace-vars-add').onclick();
+  const editing = b2Find(run.get('namespace-effective-vars'), n => n && n.dataset && n.dataset.editing === 'true')[0];
+  assert.ok(editing, '表格新增行进入编辑态');
+  b2Find(editing, n => n && n.dataset && n.dataset.field === 'name')[0].value = 'TABLE_AFTER_409';
+  b2Find(editing, n => n && n.dataset && n.dataset.field === 'value')[0].value = 'ok';
+  b2Find(editing, n => n && n.dataset && n.dataset.act === 'vars-apply')[0].onclick();
+  await run.get('namespace-vars-save').onclick();
+  await run.settle();
+  await run.settle();
+  const puts = run.calls.filter(c => c.opts?.method === 'PUT');
+  assert.equal(puts.length, 2, '409 一次 + 表格保存一次');
+  assert.match(JSON.parse(puts.at(-1).opts.body).yaml, /resourceVersion:\s*"?server-latest-rv"?/, '表格保存使用最新 RV');
+  assert.equal(run.Mock.state.nsVars.default.TABLE_AFTER_409, 'ok');
+  assert.equal(run.Mock.state.nsVars.default.REMOTE, 'latest');
+});
+
+test("R1 namespace table save: PUT 在途时输入的新 YAML 草稿不被回填覆盖", async () => {
+  const run = await b2Page('namespace', '?name=default');
+  const original = run.sandbox.fetch;
+  const held = [];
+  run.sandbox.fetch = async (url, opts = {}) => {
+    const response = await original(url, opts);
+    if (String(url) === '/v1/namespaces/default/yaml' && opts.method === 'PUT') {
+      return new Promise(resolve => held.push({ response, resolve }));
+    }
+    return response;
+  };
+  const editor = run.get('namespace-yaml-editor');
+  run.get('namespace-vars-add').onclick();
+  const editing = b2Find(run.get('namespace-effective-vars'), n => n && n.dataset && n.dataset.editing === 'true')[0];
+  assert.ok(editing, '表格新增行进入编辑态');
+  b2Find(editing, n => n && n.dataset && n.dataset.field === 'name')[0].value = 'TABLE_INFLIGHT';
+  b2Find(editing, n => n && n.dataset && n.dataset.field === 'value')[0].value = 'table-inflight';
+  b2Find(editing, n => n && n.dataset && n.dataset.act === 'vars-apply')[0].onclick();
+  const saving = run.get('namespace-vars-save').onclick();
+  await run.settle();
+  assert.equal(held.length, 1, '表格 PUT 已在途');
+  const draft = editor.value + '\n# concurrent-yaml-draft\n';
+  editor.value = draft;
+  await editor.fire('input');
+  held[0].resolve(held[0].response);
+  await saving;
+  await run.settle();
+  assert.equal(editor.value, draft, '表格响应不得覆盖在途期间输入的新草稿');
+  assert.match(run.get('namespace-yaml-text').textContent, /TABLE_INFLIGHT: table-inflight/);
+  assert.equal(unloadWarns(run), true, '新草稿相对服务端新文档仍是脏的');
+  assert.equal(run.calls.filter(c => c.opts?.method === 'PUT').length, 1, '只有表格那一次 PUT');
+});
+
+test("R1 namespace YAML refresh: GET /yaml 在途时用户输入保留草稿并更新当前文档", async () => {
+  const run = await b2Page('namespace', '?name=default');
+  const original = run.sandbox.fetch;
+  const held = [];
+  run.sandbox.fetch = async (url, opts = {}) => {
+    const response = await original(url, opts);
+    if (String(url) === '/v1/namespaces/default/yaml' && !opts.method) {
+      return new Promise(resolve => held.push({ response, resolve }));
+    }
+    return response;
+  };
+  const row = run.Mock.state.namespaces.find(n => n.name === 'default');
+  row.rv = 'fresh-rv';
+  run.Mock.state.nsVars.default = { FRESH: 'server' };
+  const editor = run.get('namespace-yaml-editor');
+  const draft = editor.value + '\n# keep-this-draft\n';
+  const refreshing = run.get('namespace-reload').onclick();
+  await run.settle();
+  assert.equal(held.length, 1, 'GET /yaml 在途');
+  editor.value = draft;
+  await editor.fire('input');
+  held[0].resolve(held[0].response);
+  await refreshing;
+  await run.settle();
+  assert.equal(editor.value, draft, 'GET /yaml 返回不得覆盖在途期间的用户草稿');
+  assert.match(run.get('namespace-yaml-text').textContent, /resourceVersion: "?fresh-rv"?/);
+  assert.match(run.get('namespace-yaml-text').textContent, /FRESH: server/);
+  assert.equal(unloadWarns(run), true, '服务端新文档成为基准后旧草稿仍是脏的');
+});
+
+test("R1 namespace YAML reload/refresh: 校验失败后的字段错误在重载成功后清除", async () => {
+  const run = await b2Page('namespace', '?name=default');
+  const originalFetch = run.sandbox.fetch;
+  run.sandbox.fetch = async (url, opts = {}) => String(url) === '/v1/namespaces/default/yaml' && opts.method === 'PUT'
+    ? jsonResponse({ kind: 'Status', reason: 'value_invalid', details: { causes: [{ field: 'spec.vars', message: 'must be a map' }] } }, 400)
+    : originalFetch(url, opts);
+  const editor = run.get('namespace-yaml-editor');
+  const badDoc = editor.value.replace(/spec:\n[\s\S]*$/, 'spec:\n  vars: []\n');
+  editor.value = badDoc;
+  await editor.fire('input');
+  await run.get('namespace-save').onclick();
+  await run.settle();
+  assert.equal(b2Find(run.get('namespace-yaml-errors'), n => n && n.tagName === 'LI').length, 1, '校验失败列出字段错误');
+  await run.get('namespace-reload').onclick();
+  await run.settle();
+  await run.settle();
+  assert.equal(run.get('namespace-yaml-errors').hidden, true, '重载成功后清除旧字段错误');
+  assert.equal(b2Find(run.get('namespace-yaml-errors'), n => n && n.tagName === 'LI').length, 0);
+  editor.value = badDoc;
+  await editor.fire('input');
+  await run.get('namespace-save').onclick();
+  await run.settle();
+  assert.equal(b2Find(run.get('namespace-yaml-errors'), n => n && n.tagName === 'LI').length, 1, '再次失败重新列出错误');
+  await run.get('ns-refresh').onclick();
+  await run.settle();
+  await run.settle();
+  assert.equal(run.get('namespace-yaml-errors').hidden, true, '页头刷新成功后也清除旧字段错误');
+  assert.equal(b2Find(run.get('namespace-yaml-errors'), n => n && n.tagName === 'LI').length, 0);
+});
+
+test("R1 namespace locale: 四语言 YAML 编辑标题与保存生效时机文案齐全", () => {
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+    for (const key of ['namespace.v4.yaml_title', 'namespace.v4.vars_raw_title', 'namespace.v4.saved', 'namespace.v4.vars_saved']) {
+      const value = entries.get(key)?.value;
+      assert.ok(typeof value === 'string' && value.trim().length > 0, `${lang} 缺 ${key}`);
+    }
+    const readOnly = /read-only|只读|読み取り専用|solo lectura/i;
+    assert.doesNotMatch(entries.get('namespace.v4.yaml_title').value, readOnly, `${lang} YAML 标题不得再标只读`);
+    assert.match(entries.get('namespace.v4.vars_raw_title').value, readOnly, `${lang} 原始 JSON 标明只读`);
+    assert.match(entries.get('namespace.v4.saved').value, /new|新|nuev/i, `${lang} 保存反馈说明新任务`);
+    assert.match(entries.get('namespace.v4.vars_saved').value, /new|新|nuev/i, `${lang} 表格保存反馈说明新任务`);
+  }
 });
 
 test("R1 sources template copy: copyText(button, () => expr) 写进剪贴板的是表达式本身，不是 null", async () => {
@@ -11761,19 +12150,26 @@ for (const [journey, outcome] of [['ABA', 'success'], ['ABA', '409'], ['ABA', 'e
       sandbox.r1bHeld = held;
     });
     assert.equal(typeof run.get('namespace-save').onclick, 'function', 'namespace 页必须真的接上配置编辑器');
-    const edit = async text => { run.get('namespace-vars').value = text; await run.get('namespace-vars').fire('input'); };
+    const editor = run.get('namespace-yaml-editor');
+    const YD = run.sandbox.AnotifyYamlDoc;
+    const docWith = vars => {
+      const res = YD.edit('Namespace', editor.value, { spec: { vars } });
+      assert.equal(res.problems.length, 0);
+      return res.text;
+    };
+    const edit = async text => { editor.value = text; await editor.fire('input'); };
     const loadedRV = /resourceVersion=([^ ]+)/.exec(run.get('namespace-revisions').textContent)[1];
-    await edit('{"OLD_SAVE":"old-submission"}');
+    await edit(docWith({ OLD_SAVE: 'old-submission' }));
     const saving = run.get('namespace-save').onclick(); await run.settle();
     assert.equal(run.sandbox.r1bHeld.length, 1, 'actual PUT is now held');
     if (journey === 'ABA') await nsReload(run); // 新一代加载：旧提交不得触达新编辑器
-    await edit('{"NEW_DRAFT":"must-survive-old-response"}');
-    const before = { draft: run.get('namespace-vars').value, revisions: run.get('namespace-revisions').textContent,
+    await edit(docWith({ NEW_DRAFT: 'must-survive-old-response' }));
+    const before = { draft: editor.value, revisions: run.get('namespace-revisions').textContent,
       state: b2Text(run.get('namespace-state')), disabled: run.get('namespace-save').disabled, calls: run.calls.length };
     const held = run.sandbox.r1bHeld.shift();
     held.resolve(outcome === 'error' ? jsonResponse({ kind: 'Status', reason: 'DeferredFailure', message: 'old-response-error' }, 501) : held.response);
     await saving; await run.settle();
-    assert.equal(run.get('namespace-vars').value, before.draft);
+    assert.equal(editor.value, before.draft);
     assert.equal(run.get('namespace-revisions').textContent, before.revisions, 'new editor CAS must not be replaced');
     assert.equal(b2Text(run.get('namespace-state')), before.state, 'old completion must not claim the new draft saved/error');
     assert.equal(run.get('namespace-save').disabled, before.disabled, 'stale finally must not change the new editor button');
@@ -11990,7 +12386,8 @@ test('#932 命名空间页切节点：表格草稿先确认，取消后草稿与
   await nodeRow('anode-2').onclick();
   await run.settle();
   assert.equal(run.get('namespace-node').value, 'anode-2', '确认后真的切到那台节点');
-  assert.match(b2Text(run.get('namespace-node-status')), /node_online/, '节点状态跟着所选节点重画');
+  assert.equal(run.get('namespace-node-status').dataset.configState, 'applying', '节点状态跟着所选节点重画为统一配置态');
+  assert.match(b2Text(run.get('namespace-node-status')), /res\.common\.applying_config/, '节点状态跟着所选节点重画');
   assert.equal(b2Text(rowOf('TOOLCHAIN')).includes('draft-932'), false, '确认后按服务器当前值重建');
   assert.equal(run.get('namespace-vars-save').disabled, true, '重建后脏标记收掉');
 });
@@ -12083,6 +12480,124 @@ test('#1274 namespace: 节点表与下拉只列服务本命名空间的节点；
   });
   assert.match(b2Text(none.get('namespace-nodes')), /namespace\.v4\.no_nodes/, '集群里一台节点也没有时保留原有空态');
   assert.doesNotMatch(b2Text(none.get('namespace-nodes')), /no_serving_nodes/);
+});
+test('#1300 三页共用配置生效五态与开发者信息版本令牌，失败路径清掉状态', async () => {
+  const dict = plain({
+    'res.common.never_connected': '从未连接',
+    'res.common.offline': '离线',
+    'res.common.offline_since': '离线 · 最后在线 {ago}',
+    'res.common.applying_config': '生效中',
+    'namespace.v4.node_status_applied': '已生效',
+    'namespace.v4.node_status_pending': '尚未生效',
+    'namespace.v4.node_status_applying': '生效中',
+    'namespace.v4.node_draining': '排空',
+    'namespace.v4.node_online_draining': '在线（排空）',
+    'res.node.apply_offline_pending': '节点现在离线，中枢的新配置还没被应用，等它下次连上就会生效。',
+    'dev.revisions_hint': '写入令牌用于并发校验；配置版本是中枢当前版本；已生效版本是节点最近回报的版本；命名空间默认值版本单独递增。',
+  });
+  const list = await b2Page('nodes', '?namespace=default', async ({ req, Mock, sandbox }) => {
+    sandbox.AnotifyI18n = dict;
+    Mock.state.nodes.find(n => n.name === 'anode-laptop').appliedRevision = '0';
+    assert.equal((await req('/v1/nodes', jsonInit('POST', c2NodeBody('ui-never')))).status, 201);
+  });
+  const listRow = name => b2Find(list.get('nodes-list'), n => n && n.dataset && n.dataset.node === name)[0];
+  const configBadge = (row, state) => b2Find(row, n => n && n.dataset && n.dataset.configState === state)[0];
+  assert.equal(configBadge(listRow('anode-1'), 'applied')?.textContent, '已生效');
+  assert.equal(configBadge(listRow('anode-2'), 'applying')?.textContent, '生效中');
+  assert.equal(configBadge(listRow('anode-laptop'), 'pending')?.textContent, '尚未生效');
+  assert.match(configBadge(listRow('anode-offline'), 'offline')?.textContent || '', /^离线/);
+  assert.equal(configBadge(listRow('ui-never'), 'never')?.textContent, '从未连接');
+  assert.equal(b2Find(listRow('anode-2'), n => n && n.dataset && n.dataset.drift === 'config-vs-applied').length, 0, '生效中不叠待应用漂移徽章');
+  assert.equal(b2Find(listRow('anode-offline'), n => n && n.dataset && n.dataset.drift === 'config-vs-applied').length, 0, '离线且配置已追平没有待应用');
+
+  const detail = await b2Page('node', '?id=anode-laptop&namespace=default', ({ Mock, sandbox }) => {
+    sandbox.AnotifyI18n = dict;
+    Mock.state.nodes.find(n => n.name === 'anode-laptop').appliedRevision = '0';
+  });
+  const apply = b2Find(detail.get('node-applied'), n => n && n.dataset && n.dataset.applyState)[0];
+  assert.equal(apply?.dataset.applyState, 'pending');
+  assert.equal(apply?.textContent, '尚未生效', '节点详情应用态与列表/命名空间同一五态文案');
+  assert.equal(b2Find(detail.get('node-facts'), n => n && n.dataset && n.dataset.configState === 'pending')[0]?.textContent, '尚未生效');
+  const detailDev = detail.get('node-dev-host');
+  assert.ok(b2Find(detailDev, n => n && n.dataset && n.dataset.key === 'configRevision')[0], '开发者信息保留 configRevision');
+  assert.ok(b2Find(detailDev, n => n && n.dataset && n.dataset.key === 'appliedRevision')[0], '开发者信息保留 appliedRevision');
+  assert.match(b2Text(detailDev), /写入令牌用于并发校验/, '开发者信息给出版本令牌解释');
+
+  const offlinePending = await b2Page('node', '?id=anode-offline&namespace=default', ({ Mock, sandbox }) => {
+    sandbox.AnotifyI18n = dict;
+    const row = Mock.state.nodes.find(n => n.name === 'anode-offline');
+    row.configRevision = String(Number(row.appliedRevision) + 1);
+  });
+  const offlineApply = b2Find(offlinePending.get('node-applied'), n => n && n.dataset && n.dataset.applyState)[0];
+  assert.equal(offlineApply?.dataset.applyState, 'offline');
+  assert.equal(offlineApply?.dataset.configState, 'offline');
+  assert.equal(offlineApply?.textContent, '节点现在离线，中枢的新配置还没被应用，等它下次连上就会生效。', '离线且配置未追平仍保留待应用提示');
+
+  const ns = await b2Page('namespace', '?name=default&node=anode-2', ({ Mock, sandbox }) => {
+    sandbox.AnotifyI18n = dict;
+    Mock.state.nodes.find(n => n.name === 'anode-laptop').appliedRevision = '0';
+  });
+  const nsStatus = ns.get('namespace-node-status');
+  assert.equal(nsStatus.textContent, '生效中');
+  assert.equal(nsStatus.dataset.configState, 'applying');
+  assert.equal(nsStatus.getAttribute('title') || '', '', '版本令牌不进 title 悬停');
+  const nsRow = name => b2Find(ns.get('namespace-nodes'), n => n && n.dataset && n.dataset.node === name)[0];
+  const rowText = row => b2Find(row, n => n && n.tagName === 'TD')[1]?.textContent;
+  assert.equal(rowText(nsRow('anode-2')), '生效中');
+  assert.equal(rowText(nsRow('anode-laptop')), '尚未生效');
+  await nsRow('anode-laptop').onclick();
+  await ns.settle();
+  assert.equal(nsStatus.textContent, '尚未生效');
+  assert.equal(nsStatus.dataset.configState, 'pending');
+  const revPairs = b2Find(ns.get('namespace-node-revisions'), n => n && n.dataset && n.dataset.key);
+  const revText = Object.fromEntries(revPairs.map(cell => [cell.dataset.key, b2Text(cell)]));
+  assert.match(revText.configRevision || '', /6/);
+  assert.match(revText.appliedRevision || '', /0/);
+
+  const nsDrain = await b2Page('namespace', '?name=default&node=anode-1', ({ Mock, sandbox }) => {
+    sandbox.AnotifyI18n = dict;
+    Mock.state.nodes.find(n => n.name === 'anode-1').draining = true;
+  });
+  const drainStatus = nsDrain.get('namespace-node-status');
+  assert.equal(drainStatus.dataset.configState, 'applied');
+  assert.match(drainStatus.textContent, /已生效/);
+  assert.match(drainStatus.textContent, /在线（排空）/, '在线与排空是两个独立事实：选中的在线排空节点必须同时显示');
+  const drainRow = name => b2Find(nsDrain.get('namespace-nodes'), n => n && n.dataset && n.dataset.node === name)[0];
+  assert.match(b2Find(drainRow('anode-1'), n => n && n.tagName === 'TD')[1].textContent, /在线（排空）/, '逐节点表也要显示排空事实');
+  assert.equal(b2Find(drainRow('anode-2'), n => n && n.tagName === 'TD')[1].textContent, '生效中', '普通在线节点不误报排空');
+
+  const flaky = await b2Page('namespace', '?name=default', (run) => {
+    const real = run.A.api;
+    let fail = false;
+    run.sandbox.flags = { fail: value => { fail = value; } };
+    run.A.api = async (url, opts) => {
+      const u = String(url);
+      if (fail && (u === '/v1/namespaces/default/config' || u.startsWith('/v1/nodes?limit='))) throw new Error('down');
+      return real(url, opts);
+    };
+  });
+  assert.ok(flaky.get('namespace-revisions').textContent.includes('resourceVersion='), '加载成功展示命名空间版本令牌');
+  assert.equal(flaky.get('namespace-node-status').dataset.configState, 'applied');
+  flaky.sandbox.flags.fail(true);
+  await flaky.get('ns-refresh').onclick();
+  await flaky.settle();
+  await flaky.settle();
+  assert.equal(flaky.get('namespace-node-status').textContent, '', '节点加载失败清掉状态');
+  assert.equal(flaky.get('namespace-node-status').dataset.configState, undefined, '失败路径清掉配置态');
+  assert.equal(flaky.get('namespace-revisions').textContent, '', '命名空间配置加载失败清掉旧版本令牌');
+  assert.equal(b2Find(flaky.get('namespace-node-revisions'), n => n && n.dataset && n.dataset.key).length, 0, '失败路径清掉节点版本令牌');
+
+  const nsHtml = readFileSync(path.join(ROOT, 'web-src/pages/namespace.html'), 'utf8');
+  assert.ok(nsHtml.includes('dev.revisions_hint'), '命名空间页开发者信息渲染版本令牌解释');
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+    const hint = entries.get('dev.revisions_hint')?.value || '';
+    assert.ok(hint.length >= 20, `${lang} 的 dev.revisions_hint 必须给出版本令牌解释`);
+    assert.match(hint, /版本|version|versión|バージョン/i, `${lang} 的 dev.revisions_hint 要说明版本含义`);
+    for (const key of ['res.common.never_connected', 'res.common.offline', 'res.common.offline_since', 'res.common.applying_config', 'namespace.v4.node_status_applied', 'namespace.v4.node_status_pending']) {
+      assert.ok(entries.get(key)?.value, `${lang} 缺少统一状态文案 ${key}`);
+    }
+  }
 });
 test('R1b prod graph click opens task controller with exact Task GET and displayed identity; baseGraph exact mapping', async () => {
   const run = await b2Page('trace', '?namespace=prod&traceUID=trace_mock_t1', ({ Mock }) => {
@@ -12188,15 +12703,22 @@ for (const stage of ['sameNS edit ABA', 'refresh GET']) {
       }
       return response;
     };
-    const edit = async text => { run.get('namespace-vars').value = text; await run.get('namespace-vars').fire('input'); };
-    const text = '{"SAVED":"old-submission"}'; await edit(text);
+    const editor = run.get('namespace-yaml-editor');
+    const YD = run.sandbox.AnotifyYamlDoc;
+    const docWith = vars => {
+      const res = YD.edit('Namespace', editor.value, { spec: { vars } });
+      assert.equal(res.problems.length, 0);
+      return res.text;
+    };
+    const edit = async text => { editor.value = text; await editor.fire('input'); };
+    const text = docWith({ SAVED: 'old-submission' }); await edit(text);
     const saving = run.get('namespace-save').onclick(); await run.settle();
     assert.equal(held.length, 1);
-    await edit('{"TEMP":"intermediate edit"}'); await edit(text);
-    const before = [run.get('namespace-vars').value, run.get('namespace-revisions').textContent, b2Text(run.get('namespace-state')), run.get('namespace-save').disabled, run.calls.length];
+    await edit(docWith({ TEMP: 'intermediate edit' })); await edit(text);
+    const before = [editor.value, run.get('namespace-revisions').textContent, b2Text(run.get('namespace-state')), run.get('namespace-save').disabled, run.calls.length];
     held[0].resolve(held[0].response); await saving; await run.settle();
-    assert.deepEqual([run.get('namespace-vars').value, run.get('namespace-revisions').textContent, b2Text(run.get('namespace-state')), run.get('namespace-save').disabled, run.calls.length], before);
-    assert.equal(b2Text(run.get('namespace-state')).includes('nodes.v4.saved'), false, 'equal bytes do not make a newer edit the old submission');
+    assert.deepEqual([editor.value, run.get('namespace-revisions').textContent, b2Text(run.get('namespace-state')), run.get('namespace-save').disabled, run.calls.length], before);
+    assert.equal(b2Text(run.get('namespace-state')).includes('namespace.v4.saved'), false, 'equal bytes do not make a newer edit the old submission');
     assert.equal(run.calls.filter(c => c.opts?.method === 'PUT').length, 1);
   });
 }
