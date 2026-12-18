@@ -77,6 +77,17 @@
         color: var(--text);
         overflow-wrap: anywhere;
       }
+      .cap-reason-list {
+        display: inline-flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 4px 10px;
+      }
+      .cap-reason {
+        display: inline-flex;
+        align-items: baseline;
+        gap: 4px;
+      }
       a.cap-kv-val {
         color: var(--accent);
         text-decoration: underline;
@@ -927,6 +938,7 @@
       let TEST = null; // {schema, form, selected}
       const AUDIT = { status: "idle", items: [], err: null };
       let VARS_WARN_SEQ = 0;
+      let HINT_SEQ = 0;
       let RECENT_SEQ = 0;
       let RECENT = { seq: 0, status: "idle", items: [], err: null, name: "", ns: "" };
       let REF_SEQ = 0;
@@ -959,6 +971,49 @@
         const n = el(tag, { class: cls || null });
         n.textContent = text == null ? "" : String(text);
         return n;
+      }
+      function hintIcon(label, hint) {
+        const wrap = el("span", { class: "hint" });
+        const tipId = "cap-hint-" + (++HINT_SEQ);
+        const btn = el("button", { type: "button", class: "hint-trigger" });
+        btn.setAttribute("aria-label", t("caps.hint.icon", { field: label }, "查看 {field} 的说明"));
+        btn.setAttribute("aria-describedby", tipId);
+        btn.setAttribute("data-hint", label == null ? "" : String(label));
+        const glyph = el("span");
+        glyph.setAttribute("aria-hidden", "true");
+        glyph.textContent = "i";
+        btn.append(glyph);
+        const tip = el("span", { class: "hint-bubble", role: "tooltip", id: tipId });
+        tip.textContent = hint == null ? "" : String(hint);
+        wrap.append(btn, tip);
+        return wrap;
+      }
+      function labelWithHint(label, hint, cls) {
+        const box = el("span", { class: cls || "cap-kv-key" });
+        box.append(txt("span", null, label + "："));
+        if (hint) box.append(hintIcon(label, hint));
+        return box;
+      }
+      function schemaTypeLabel(prop) {
+        if (!isObj(prop)) return "—";
+        if (typeof prop.type === "string" && prop.type) return prop.type;
+        if (Array.isArray(prop.type) && prop.type.length) return prop.type.join(" | ");
+        if (isObj(prop.oneOf)) return "oneOf";
+        if (isObj(prop.anyOf)) return "anyOf";
+        if (isObj(prop.allOf)) return "allOf";
+        return "any";
+      }
+      function reasonList(codes) {
+        const wrap = el("span", { class: "cap-reason-list" });
+        for (const code of codes) {
+          const raw = String(code == null ? "" : code);
+          const item = el("span", { class: "cap-reason" });
+          item.append(rawSpan(raw, "cap-mono"));
+          const label = A.codeLabel("taskReason", raw);
+          if (label && label !== raw) item.append(txt("span", null, label));
+          wrap.append(item);
+        }
+        return wrap;
       }
       function intOr(v, dflt, min) {
         const n = Number(v);
@@ -1242,10 +1297,10 @@
         box.append(row);
         return box;
       }
-      function kvLine(label, value, mono) {
+      function kvLine(label, value, mono, hint) {
         const line = el("span", { class: "cap-kv" });
         line.append(
-          txt("span", "cap-kv-key", label + "："),
+          labelWithHint(label, hint),
           txt("span", "cap-kv-val" + (mono ? " mono" : ""), value == null || value === "" ? "—" : value),
         );
         return line;
@@ -1912,6 +1967,21 @@
 
         body.append(verdictBlock(m));
 
+        const warnItems = [];
+        for (const w of Array.isArray(res.warnings) ? res.warnings : []) warnItems.push(w);
+        if (res.status && Array.isArray(res.status.warnings)) {
+          for (const w of res.status.warnings) warnItems.push(w);
+        }
+        if (warnItems.length) {
+          const wsec = section("caps.detail.warnings", "warnings");
+          for (const w of warnItems) {
+            const line = el("div", { class: "cap-line" });
+            line.append(rawSpan(typeof w === "string" ? w : JSON.stringify(w)));
+            wsec.append(line);
+          }
+          body.append(wsec);
+        }
+
         // 四条 condition：type / status / reason 显示人话，服务端 message 收进开发者信息
         const csec = section("caps.cond.title", "conditions");
         if (!m.conditions.length) csec.append(txt("p", "cap-detail-empty", t("caps.cond.none", "服务端没有返回条件")));
@@ -2073,11 +2143,18 @@
         idf.append(el("summary", null, t("caps.identity.summary", "版本与标识")));
         const idBody = el("div", { class: "devf-body" });
         const idrow = el("div", { class: "cap-kv" });
+        const created = res && res.metadata && res.metadata.creationTimestamp ? String(res.metadata.creationTimestamp) : "";
+        const createdLine = el("span", { class: "cap-kv" });
+        createdLine.append(
+          labelWithHint(t("caps.detail.created", "创建时间"), null),
+          created ? fmtTime(created) : txt("span", "cap-kv-val", "—"),
+        );
         idrow.append(
           kvLine(t("caps.detail.namespace", "命名空间"), m.namespace || "—"),
           kvLine(t("caps.spec.version", "版本"), "v" + (m.version == null ? "—" : m.version)),
           kvLine(t("caps.spec.digest", "内容指纹"), shortDigest(m.status.digest), true),
           kvLine(t("caps.detail.rv", "版本令牌"), m.resourceVersion || "—", true),
+          createdLine,
         );
         idBody.append(idrow);
         if (m.installedFrom) {
@@ -2093,7 +2170,9 @@
         const conc = isObj(spec.concurrency) ? spec.concurrency : {};
         const nextRefs = Array.isArray(spec.next) ? spec.next : [];
         const paramsObj = isObj(spec.params) ? spec.params : {};
-        const paramNames = isObj(paramsObj.properties) ? Object.keys(paramsObj.properties) : [];
+        const paramsProps = isObj(paramsObj.properties) ? paramsObj.properties : {};
+        const paramNames = Object.keys(paramsProps);
+        const paramsRequired = new Set(Array.isArray(paramsObj.required) ? paramsObj.required.map(String) : []);
         const specSummary = t("caps.spec.summary", {
           p: paramNames.length,
           n: nextRefs.length ? nextRefs.join(" → ") : t("caps.spec.summary_terminal", "终端能力"),
@@ -2106,22 +2185,91 @@
         const sfold = el("details", { class: "devf" });
         sfold.append(el("summary", null, specSummary));
         const sbody = el("div", { class: "devf-body" });
-        sbody.append(txt("div", "cap-kv-key", t("caps.spec.params", "参数契约（JSON Schema）")));
-        sbody.append(preBlock(JSON.stringify(paramsObj, null, 2)));
+
+        const paramsHead = el("div", { class: "cap-kv" });
+        paramsHead.append(
+          labelWithHint(
+            t("caps.spec.params", "参数契约（JSON Schema）"),
+            t("caps.spec.params_hint", "JSON Schema 对象；参与内容指纹，改它会产生新版本。"),
+          ),
+        );
+        sbody.append(paramsHead);
+        if (paramNames.length) {
+          const tableWrap = el("div", { class: "table-wrap" });
+          const table = el("table", { class: "data-table" });
+          const thead = el("thead");
+          const headRow = el("tr");
+          headRow.append(
+            txt("th", null, t("caps.spec.param_name", "参数")),
+            txt("th", null, t("caps.spec.param_type", "类型")),
+            txt("th", null, t("caps.spec.param_required", "必填")),
+            txt("th", null, t("caps.spec.param_description", "说明")),
+          );
+          thead.append(headRow);
+          const tbody = el("tbody");
+          for (const name of paramNames) {
+            const prop = isObj(paramsProps[name]) ? paramsProps[name] : {};
+            const tr = el("tr");
+            const nameCell = el("td");
+            nameCell.append(rawSpan(name, "cap-mono"));
+            const typeCell = el("td");
+            typeCell.append(txt("span", "cap-mono", schemaTypeLabel(prop)));
+            const reqCell = el("td");
+            reqCell.append(
+              txt("span", null, paramsRequired.has(name) ? t("caps.spec.required_yes", "是") : t("caps.spec.required_no", "否")),
+            );
+            const descCell = el("td");
+            if (typeof prop.description === "string" && prop.description.trim()) descCell.append(rawSpan(prop.description));
+            else descCell.append(txt("span", "cap-detail-empty", "—"));
+            tr.append(nameCell, typeCell, reqCell, descCell);
+            tbody.append(tr);
+          }
+          table.append(thead, tbody);
+          tableWrap.append(table);
+          sbody.append(tableWrap);
+        } else {
+          sbody.append(txt("p", "cap-detail-empty", t("caps.spec.params_none", "没有声明参数")));
+        }
+        const rawParams = el("details", { class: "devf" });
+        rawParams.append(el("summary", null, t("caps.spec.params_raw", "JSON Schema 原文")));
+        const rawParamsBody = el("div", { class: "devf-body" });
+        rawParamsBody.append(preBlock(JSON.stringify(paramsObj, null, 2)));
+        rawParams.append(rawParamsBody);
+        sbody.append(rawParams);
+
         const nextRow = el("div", { class: "cap-kv" });
         nextRow.append(
-          txt("span", "cap-kv-key", t("caps.spec.next", "下游（next）") + "："),
+          labelWithHint(
+            t("caps.spec.next", "下游（next）"),
+            t("caps.spec.next_hint", "下游引用列表，可写裸名或 name@version；留空 = 终端能力。"),
+          ),
           txt("span", "cap-kv-val mono", nextRefs.length ? nextRefs.join(" → ") : t("caps.terminal_short", "终端能力（跑完就结束）")),
         );
         sbody.append(nextRow);
+
         sbody.append(
-          kvLine(t("caps.spec.entrypoint", "入口"), run.entrypoint || "—", true),
-          kvLine(t("caps.spec.workdir", "工作目录"), run.workDir || t("caps.spec.workdir_default", "未设置（每次任务独立目录）"), Boolean(run.workDir)),
+          kvLine(
+            t("caps.spec.entrypoint", "入口"),
+            run.entrypoint || "—",
+            true,
+            t("caps.spec.entrypoint_hint", "必须是 run.files 里的一个路径。"),
+          ),
+          kvLine(
+            t("caps.spec.workdir", "工作目录"),
+            run.workDir || t("caps.spec.workdir_default", "未设置（每次任务独立目录）"),
+            Boolean(run.workDir),
+            t("caps.spec.workdir_hint", "工作目录，可含 $(vars.X) 或 $(params.X)；留空 = 每次任务独立目录。"),
+          ),
         );
         const envNames = isObj(run.env) ? Object.keys(run.env) : [];
         if (envNames.length) {
           const envRows = el("div", { class: "cap-kv" });
-          envRows.append(txt("span", "cap-kv-key", t("caps.spec.env", "环境变量（env）") + "："));
+          envRows.append(
+            labelWithHint(
+              t("caps.spec.env", "环境变量（env）"),
+              t("caps.spec.env_hint", "环境变量可写固定值，或用 valueFrom 从 vars.* 取值。"),
+            ),
+          );
           for (const key of envNames) {
             const path = fieldPathOf(run.env[key]);
             envRows.append(
@@ -2134,26 +2282,303 @@
           }
           sbody.append(envRows);
         }
+
         const reqSpec = isObj(spec.requires) ? spec.requires : {};
         const cmds = Array.isArray(reqSpec.commands) ? reqSpec.commands : [];
         const vals = Array.isArray(reqSpec.values) ? reqSpec.values : [];
         const reqRow = el("div", { class: "cap-kv" });
         reqRow.append(
-          kvLine(t("caps.spec.commands", "命令"), cmds.length ? cmds.join(", ") : "—", Boolean(cmds.length)),
-          kvLine(t("caps.spec.values", "值"), vals.length ? vals.join(", ") : "—", Boolean(vals.length)),
+          kvLine(
+            t("caps.spec.commands", "命令"),
+            cmds.length ? cmds.join(", ") : "—",
+            Boolean(cmds.length),
+            t("caps.spec.commands_hint", "节点必须装好这些命令（LookPath 探测）。"),
+          ),
+          kvLine(
+            t("caps.spec.values", "值"),
+            vals.length ? vals.join(", ") : "—",
+            Boolean(vals.length),
+            t("caps.spec.values_hint", "节点必须能解析出这些 vars.NAME 的值（本机值 / 节点默认 / 命名空间默认三层）。"),
+          ),
         );
         sbody.append(reqRow);
+
         const lcRow = el("div", { class: "cap-kv" });
         lcRow.append(
-          kvLine(t("caps.spec.idempotent", "幂等"), lc.idempotent === true ? "true" : "false", true),
-          kvLine(t("caps.spec.max_attempts", "最大尝试"), lc.maxAttempts == null ? "—" : lc.maxAttempts),
-          kvLine(t("caps.spec.result_ttl", "结果保留（秒）"), lc.resultTtlSec == null ? "—" : lc.resultTtlSec),
-          kvLine(t("caps.spec.timeout", "执行超时（秒）"), lc.timeoutSec == null ? "—" : lc.timeoutSec),
-          kvLine(t("caps.spec.idle_timeout", "无进展上限（秒）"),
-            lc.idleTimeoutSec == null ? t("caps.spec.idle_timeout_default", "跟随节点（缺省关闭）") : lc.idleTimeoutSec),
-          kvLine(t("caps.spec.on_failure", "失败兜底"), isObj(lc.onFailure) && lc.onFailure.to ? String(lc.onFailure.to) : "—"),
-          kvLine(t("caps.spec.concurrency", "单节点并发上限"), conc.maxPerNode == null ? "—" : conc.maxPerNode),
+          kvLine(
+            t("caps.spec.idempotent", "幂等"),
+            lc.idempotent === true ? "true" : "false",
+            true,
+            t("caps.spec.idempotent_hint", "只作为任务事实记录，不决定是否重跑；要重跑就留默认，绝不重跑就把最大尝试次数写 1。"),
+          ),
+          kvLine(
+            t("caps.spec.max_attempts", "最大尝试"),
+            lc.maxAttempts == null ? "—" : lc.maxAttempts,
+            false,
+            t("caps.spec.max_attempts_hint", "总尝试次数上限（默认 3）：脚本失败或超时后自动重试。"),
+          ),
+          kvLine(
+            t("caps.spec.result_ttl", "结果保留（秒）"),
+            lc.resultTtlSec == null ? "—" : lc.resultTtlSec,
+            false,
+            t("caps.spec.result_ttl_hint", "结果保留多久（秒），默认 604800（7 天）；0 = 永不清理。"),
+          ),
+          kvLine(
+            t("caps.spec.timeout", "执行超时（秒）"),
+            lc.timeoutSec == null ? "—" : lc.timeoutSec,
+            false,
+            t("caps.spec.timeout_hint", "脚本本地执行超时（秒）；0 = 不设本地超时（上限 86400）。"),
+          ),
+          kvLine(
+            t("caps.spec.idle_timeout", "无进展上限（秒）"),
+            lc.idleTimeoutSec == null ? t("caps.spec.idle_timeout_default", "跟随节点（缺省关闭）") : lc.idleTimeoutSec,
+            false,
+            t("caps.spec.idle_timeout_hint", "多久没有新进展就判定卡住（秒）；缺省跟随节点配置（节点缺省关闭），0 = 关闭。"),
+          ),
+          kvLine(
+            t("caps.spec.concurrency", "单节点并发上限（maxPerNode）"),
+            conc.maxPerNode == null ? t("caps.spec.concurrency_default", "未设置（默认 1）") : conc.maxPerNode,
+            conc.maxPerNode == null,
+            t("caps.spec.concurrency_hint", "同一节点同时运行的任务数上限（默认 1）；超出时任务停在等待槽位，不会失败。"),
+          ),
         );
+        sbody.append(lcRow);
+
+        const locks = Array.isArray(conc.locks) ? conc.locks : [];
+        const locksRow = el("div", { class: "cap-kv" });
+        locksRow.append(
+          labelWithHint(
+            t("caps.spec.concurrency_locks", "并发锁（locks）"),
+            t("caps.spec.concurrency_locks_hint", "按名称互斥或共享的锁；名称可含 $(vars.X) / $(params.X)，最多 16 条。"),
+          ),
+        );
+        if (!locks.length) {
+          locksRow.append(txt("span", "cap-kv-val", t("caps.spec.locks_none", "没有声明并发锁")));
+        } else {
+          const lockList = el("div", { class: "cap-hint-list" });
+          for (const item of locks) {
+            const lock = isObj(item) ? item : {};
+            const line = el("div", { class: "cap-kv" });
+            line.append(
+              labelWithHint(t("caps.spec.lock_name", "锁名"), null),
+              txt("span", "cap-kv-val mono", lock.name == null || lock.name === "" ? "—" : lock.name),
+              labelWithHint(
+                t("caps.spec.lock_mode", "模式"),
+                t("caps.spec.lock_mode_hint", "exclusive（独占，默认）同一时刻只允许一个任务持有；shared（共享）允许多个任务同时持有。"),
+              ),
+              txt("span", "cap-kv-val mono", lock.mode == null || lock.mode === "" ? "exclusive" : lock.mode),
+              labelWithHint(
+                t("caps.spec.lock_scope", "范围"),
+                t("caps.spec.lock_scope_hint", "node（仅同节点互斥，默认）或 namespace（跨节点同命名空间互斥）。"),
+              ),
+              txt("span", "cap-kv-val mono", lock.scope == null || lock.scope === "" ? "node" : lock.scope),
+            );
+            lockList.append(line);
+          }
+          locksRow.append(lockList);
+        }
+        sbody.append(locksRow);
+
+        const join = isObj(spec.join) ? spec.join : null;
+        const joinRow = el("div", { class: "cap-kv" });
+        joinRow.append(
+          labelWithHint(
+            t("caps.spec.join", "汇聚（join）"),
+            t("caps.spec.join_hint", "把一次扇出后的多个下游任务汇聚回一个任务；参与路由，不改版本。"),
+          ),
+        );
+        if (!join) joinRow.append(txt("span", "cap-kv-val", t("caps.spec.join_none", "没有声明汇聚（join）")));
+        sbody.append(joinRow);
+        if (join) {
+          const joinPolicyRow = el("div", { class: "cap-kv" });
+          joinPolicyRow.append(
+            kvLine(
+              t("caps.spec.join_policy", "汇聚策略（policy）"),
+              join.policy == null || join.policy === "" ? "—" : join.policy,
+              true,
+              t("caps.spec.join_policy_hint", "all_settled：全部成员进入终态后继续；all_succeeded：全部成功才继续；first_succeeded：第一个成功就继续（不支持 subtree）。"),
+            ),
+          );
+          sbody.append(joinPolicyRow);
+
+          const joinToRow = el("div", { class: "cap-kv" });
+          joinToRow.append(
+            labelWithHint(
+              t("caps.spec.join_to", "汇聚到（to）"),
+              t("caps.spec.join_to_hint", "汇聚后创建的下游能力，必须是 spec.next 中的一项。"),
+            ),
+          );
+          const joinTo = join.to == null ? "" : String(join.to);
+          if (joinTo) {
+            const link = el("a", {
+              class: "cap-kv-val mono",
+              href: namedPageHref("capability.html", capRefBase(joinTo)),
+            });
+            link.textContent = joinTo;
+            joinToRow.append(link);
+          } else {
+            joinToRow.append(txt("span", "cap-kv-val", "—"));
+          }
+          sbody.append(joinToRow);
+
+          const joinScopeRow = el("div", { class: "cap-kv" });
+          joinScopeRow.append(
+            kvLine(
+              t("caps.spec.join_scope", "汇聚范围（scope）"),
+              join.scope == null || join.scope === "" ? t("caps.spec.join_scope_default", "未设置（默认 direct）") : join.scope,
+              join.scope == null || join.scope === "",
+              t("caps.spec.join_scope_hint", "direct：只等直接下游（默认）；subtree：连同下游再派生的整棵子树。"),
+            ),
+          );
+          sbody.append(joinScopeRow);
+        }
+
+        const resume = isObj(lc.resume) ? lc.resume : null;
+        const resumeRow = el("div", { class: "cap-kv" });
+        resumeRow.append(
+          labelWithHint(
+            t("caps.spec.resume", "自动续跑（resume）"),
+            t("caps.spec.resume_hint", "生命周期失败后由平台自动续跑的策略；未声明时不会自动续跑。"),
+          ),
+        );
+        if (!resume) resumeRow.append(txt("span", "cap-kv-val", t("caps.spec.resume_none", "没有声明自动续跑（resume）")));
+        sbody.append(resumeRow);
+        if (resume) {
+          const whenCodes = Array.isArray(resume.when) ? resume.when.map(String) : [];
+          const whenRow = el("div", { class: "cap-kv" });
+          whenRow.append(
+            labelWithHint(
+              t("caps.spec.resume_when", "触发条件（when）"),
+              t("caps.spec.resume_when_hint", "允许触发自动续跑的失败码（如 timeout、no_progress、script_failed）；resume_precheck_failed 不能写进这里。"),
+            ),
+          );
+          if (whenCodes.length) whenRow.append(reasonList(whenCodes));
+          else whenRow.append(txt("span", "cap-kv-val", "—"));
+          sbody.append(whenRow);
+
+          const resumeModeRow = el("div", { class: "cap-kv" });
+          resumeModeRow.append(
+            kvLine(
+              t("caps.spec.resume_mode", "续跑方式（mode）"),
+              resume.mode == null || resume.mode === "" ? "—" : resume.mode,
+              true,
+              t("caps.spec.resume_mode_hint", "rerun：用原参数从头重跑（本版唯一实现）；resume-from-artifact 暂未实现。"),
+            ),
+          );
+          sbody.append(resumeModeRow);
+
+          const resumeRoundsRow = el("div", { class: "cap-kv" });
+          const maxRounds =
+            resume.maxRounds == null
+              ? t("caps.spec.resume_max_rounds_default", "未设置（默认 1）")
+              : resume.maxRounds;
+          resumeRoundsRow.append(
+            kvLine(
+              t("caps.spec.resume_max_rounds", "最大轮数（maxRounds）"),
+              maxRounds,
+              resume.maxRounds == null,
+              t("caps.spec.resume_max_rounds_hint", "最多自动续跑几轮（0–10，省略 = 1，0 = 声明了但当前关闭）。"),
+            ),
+          );
+          sbody.append(resumeRoundsRow);
+
+          const checks = Array.isArray(resume.preCheck) ? resume.preCheck : [];
+          const preRow = el("div", { class: "cap-kv" });
+          preRow.append(
+            labelWithHint(
+              t("caps.spec.resume_precheck", "前置检查（preCheck）"),
+              t("caps.spec.resume_precheck_hint", "续跑前逐条执行的 shell 单行命令；任一条返回非零就放弃续跑，交给 onFailure。"),
+            ),
+          );
+          if (!checks.length) {
+            preRow.append(txt("span", "cap-kv-val", t("caps.spec.resume_precheck_none", "没有声明前置检查")));
+          } else {
+            const checkList = el("div", { class: "cap-hint-list" });
+            for (const item of checks) {
+              const check = isObj(item) ? item : {};
+              const line = el("div", { class: "cap-kv" });
+              line.append(
+                labelWithHint(t("caps.spec.precheck_name", "名称（name）"), null),
+                txt("span", "cap-kv-val mono", check.name == null || check.name === "" ? "—" : check.name),
+                labelWithHint(t("caps.spec.precheck_run", "命令（run）"), null),
+                txt("span", "cap-kv-val mono", check.run == null || check.run === "" ? "—" : check.run),
+              );
+              checkList.append(line);
+            }
+            preRow.append(checkList);
+          }
+          sbody.append(preRow);
+        }
+
+        const failure = isObj(lc.onFailure) ? lc.onFailure : null;
+        const failureRow = el("div", { class: "cap-kv" });
+        failureRow.append(
+          labelWithHint(
+            t("caps.spec.on_failure", "失败兜底（onFailure）"),
+            t("caps.spec.on_failure_hint", "终态失败（含超时被杀）时改投的下游；to 必须是 spec.next 中的一项。"),
+          ),
+        );
+        if (!failure) {
+          failureRow.append(txt("span", "cap-kv-val", t("caps.spec.on_failure_none", "没有声明失败兜底")));
+        } else {
+          failureRow.append(labelWithHint(t("caps.spec.on_failure_to", "兜底到（to）"), null));
+          const failureTo = failure.to == null ? "" : String(failure.to);
+          if (failureTo) {
+            const link = el("a", {
+              class: "cap-kv-val mono",
+              href: namedPageHref("capability.html", capRefBase(failureTo)),
+            });
+            link.textContent = failureTo;
+            failureRow.append(link);
+          } else {
+            failureRow.append(txt("span", "cap-kv-val", "—"));
+          }
+        }
+        sbody.append(failureRow);
+        if (failure) {
+          const reasons = Array.isArray(failure.reasons) ? failure.reasons.map(String) : [];
+          const reasonsRow = el("div", { class: "cap-kv" });
+          reasonsRow.append(
+            labelWithHint(
+              t("caps.spec.on_failure_reasons", "触发原因（reasons）"),
+              t("caps.spec.on_failure_reasons_hint", "只有这些失败码才触发兜底；省略 = 任何失败都触发（含取消、放弃、租约过期）。"),
+            ),
+          );
+          if (reasons.length) reasonsRow.append(reasonList(reasons));
+          else {
+            reasonsRow.append(
+              txt("span", "cap-kv-val", t("caps.spec.on_failure_reasons_none", "未限定（任何失败都触发）")),
+            );
+          }
+          sbody.append(reasonsRow);
+
+          const failureParams = isObj(failure.params) ? failure.params : {};
+          const paramKeys = Object.keys(failureParams);
+          const paramsRow = el("div", { class: "cap-kv" });
+          paramsRow.append(
+            labelWithHint(
+              t("caps.spec.on_failure_params", "附加参数（params）"),
+              t("caps.spec.on_failure_params_hint", "固定传给兜底任务的参数，不接受 $(…) 模板；平台另注入 failure_reason，同名时平台值优先。"),
+            ),
+          );
+          if (!paramKeys.length) {
+            paramsRow.append(txt("span", "cap-kv-val", t("caps.spec.on_failure_params_none", "没有附加参数")));
+          } else {
+            const paramList = el("div", { class: "cap-hint-list" });
+            for (const key of paramKeys) {
+              const line = el("div", { class: "cap-kv" });
+              line.append(
+                rawSpan(key, "cap-mono"),
+                txt("span", "cap-kv-val", "="),
+                rawSpan(JSON.stringify(failureParams[key]), "cap-mono"),
+              );
+              paramList.append(line);
+            }
+            paramsRow.append(paramList);
+          }
+          sbody.append(paramsRow);
+        }
+
         sbody.append(lcRow);
         sfold.append(sbody);
         ssec.append(sfold);
