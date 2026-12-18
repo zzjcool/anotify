@@ -1157,6 +1157,7 @@ func (a *capabilityAPI) statusForFacts(ctx context.Context, facts *capabilityFac
 		Conditions:       make([]capabilityCondition, 0, 4),
 		Nodes:            []capabilityNodeState{},
 		DeployCandidates: []capabilityDeployCandidate{},
+		DeployExcluded:   []capabilityDeployExcluded{},
 		Resolved:         capabilityResolved{Next: []capabilityResolvedNext{}},
 		Observed:         capabilityObserved{}, // 无事实时就是 {}（⑥ 有事实再填）
 		InstalledFrom:    row.InstalledFrom,
@@ -1211,11 +1212,12 @@ func (a *capabilityAPI) statusForFacts(ctx context.Context, facts *capabilityFac
 	// nodes 是「现在已经持有这份能力（或持有旧 digest）的机器」，candidates 是
 	// 「可以把这份能力推过去的机器」（授权覆盖本 ns、不在排空中；online 取自活连接）。
 	// 第一次部署时后者非空、前者必然为空 —— 把两者混用就是「没有候选节点」那股死结。
-	candidates, err := facts.candidatesFor(ctx)
+	candidates, excluded, err := facts.candidatesFor(ctx)
 	if err != nil {
 		return status, err
 	}
 	status.DeployCandidates = candidates
+	status.DeployExcluded = excluded
 
 	// ⑥ Observed：最近任务 + 它的 emit/剪枝 + 24h 计数（capability.md §2）。
 	//
@@ -1300,6 +1302,9 @@ func (a *capabilityAPI) nodesAvailableCondition(ctx context.Context, facts *capa
 		condition.Message = capabilityNodeAvailabilityMessage(reason, len(nodes), reasons, func(nodeID string) string {
 			return facts.nodeNameFor(ctx, nodeID)
 		})
+		condition.NodeReasons = capabilityNodeReasons(reasons, func(nodeID string) string {
+			return facts.nodeNameFor(ctx, nodeID)
+		})
 		return condition
 	}
 	if len(nodes) == 0 {
@@ -1348,6 +1353,25 @@ func capabilityNodeAvailabilityMessage(reason string, eligible int, reasons map[
 		parts = append(parts, row.name+" "+row.text)
 	}
 	return message + "：" + strings.Join(parts, "；")
+}
+
+func capabilityNodeReasons(reasons map[string]string, nameOf func(string) string) []capabilityNodeReason {
+	out := make([]capabilityNodeReason, 0, len(reasons))
+	for nodeID, reason := range reasons {
+		if reason == "" || !protocol.IsConditionReason(protocol.ConditionNodesAvailable, reason) {
+			continue
+		}
+		name := nodeID
+		if nameOf != nil {
+			name = nameOf(nodeID)
+		}
+		out = append(out, capabilityNodeReason{Name: name, Reason: reason})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
 }
 
 func capabilityNodeAvailabilitySummary(reason string, eligible int) string {
@@ -1441,10 +1465,10 @@ func (a *capabilityAPI) downstreamResolved(ctx context.Context, facts *capabilit
 //
 // 判据只有 store.DeployCandidateNodes（授权 ∩ 申报覆盖本 ns、不在排空中）+ 活连接事实，
 // 不看「已经部署过没有」—— 否则首次部署时弹窗永远空。
-func (a *capabilityAPI) deployCandidateStates(ctx context.Context, namespaceID string) ([]capabilityDeployCandidate, error) {
-	nodes, err := a.d.DB.DeployCandidateNodes(ctx, namespaceID)
+func (a *capabilityAPI) deployCandidateStates(ctx context.Context, namespaceID string, nameOf func(string) string) ([]capabilityDeployCandidate, []capabilityDeployExcluded, error) {
+	nodes, excluded, err := a.d.DB.DeployCandidates(ctx, namespaceID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out := make([]capabilityDeployCandidate, 0, len(nodes))
 	for _, n := range nodes {
@@ -1453,7 +1477,16 @@ func (a *capabilityAPI) deployCandidateStates(ctx context.Context, namespaceID s
 			Online: a.d.Hub != nil && a.d.Hub.Online(n.ID),
 		})
 	}
-	return out, nil
+	outExcluded := make([]capabilityDeployExcluded, 0, len(excluded))
+	for nodeID, reason := range excluded {
+		name := nodeID
+		if nameOf != nil {
+			name = nameOf(nodeID)
+		}
+		outExcluded = append(outExcluded, capabilityDeployExcluded{Name: name, Reason: reason})
+	}
+	sort.SliceStable(outExcluded, func(i, j int) bool { return outExcluded[i].Name < outExcluded[j].Name })
+	return out, outExcluded, nil
 }
 
 // deployedState 派生 Deployed 条件与 `status.nodes`（已持有该能力的机器）。
@@ -1572,10 +1605,21 @@ const (
 
 // capabilitySpecStatus 是 status 的四个条件 + 派生面（capability.md §2.4）。
 type capabilityCondition struct {
-	Type    string `json:"type"`
-	Status  string `json:"status"`
-	Reason  string `json:"reason"`
-	Message string `json:"message,omitempty"`
+	Type        string                 `json:"type"`
+	Status      string                 `json:"status"`
+	Reason      string                 `json:"reason"`
+	Message     string                 `json:"message,omitempty"`
+	NodeReasons []capabilityNodeReason `json:"nodeReasons,omitempty"`
+}
+
+type capabilityNodeReason struct {
+	Name   string `json:"name"`
+	Reason string `json:"reason"`
+}
+
+type capabilityDeployExcluded struct {
+	Name   string `json:"name"`
+	Reason string `json:"reason"`
 }
 
 type capabilityNodeState struct {
@@ -1671,6 +1715,7 @@ type capabilityStatus struct {
 	Conditions       []capabilityCondition       `json:"conditions"`
 	Nodes            []capabilityNodeState       `json:"nodes"`
 	DeployCandidates []capabilityDeployCandidate `json:"deployCandidates"`
+	DeployExcluded   []capabilityDeployExcluded  `json:"deployExcluded"`
 	Resolved         capabilityResolved          `json:"resolved"`
 	Observed         capabilityObserved          `json:"observed"`
 	InstalledFrom    string                      `json:"installedFrom,omitempty"`

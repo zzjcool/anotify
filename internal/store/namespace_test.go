@@ -264,6 +264,54 @@ func TestNamespaceDeleteRequiresForceWhenNotEmpty(t *testing.T) {
 	}
 }
 
+func TestListNamespacesCountsDistinctLiveCapabilityNames(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	otherNS := newTestExtraNS(t, db, "count-other")
+
+	for _, version := range []int{1, 2, 3} {
+		v4Cap(t, db, nsID, "alpha", version)
+	}
+	for _, version := range []int{1, 2} {
+		v4Cap(t, db, nsID, "beta", version)
+	}
+	v4Cap(t, db, otherNS, "gamma", 1)
+	v4Cap(t, db, otherNS, "gamma", 2)
+
+	countOf := func(id string) int {
+		t.Helper()
+		list, err := db.ListNamespaces(ctx)
+		if err != nil {
+			t.Fatalf("list namespaces: %v", err)
+		}
+		for _, ns := range list {
+			if ns.ID == id {
+				return ns.CapabilityCount
+			}
+		}
+		t.Fatalf("namespace %s not found", id)
+		return 0
+	}
+	if got := countOf(nsID); got != 2 {
+		t.Fatalf("capabilityCount = %d, want 2 distinct live names", got)
+	}
+	if got := countOf(otherNS); got != 1 {
+		t.Fatalf("other capabilityCount = %d, want 1 distinct live name", got)
+	}
+
+	latest, err := db.GetCapabilityLatest(ctx, nsID, "alpha")
+	if err != nil {
+		t.Fatalf("get latest alpha: %v", err)
+	}
+	if err := db.DeleteCapability(ctx, nsID, "alpha", ResourceVersion(latest.ID, latest.ResourceVersion)); err != nil {
+		t.Fatalf("delete alpha: %v", err)
+	}
+	if got := countOf(nsID); got != 1 {
+		t.Fatalf("capabilityCount after soft delete = %d, want 1", got)
+	}
+}
+
 func TestGetNamespaceBySlug(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()

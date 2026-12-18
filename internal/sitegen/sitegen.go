@@ -196,7 +196,7 @@ func (g *Generator) Generate() error {
 	}
 
 	// 5. Generate i18n.{lang}.js for runtime JS strings.
-	if err := g.GenerateI18nJS(g.outDir); err != nil {
+	if err := g.GenerateI18nJS(g.outDir, nextPageNames(pages)); err != nil {
 		return fmt.Errorf("sitegen: generate i18n JS: %w", err)
 	}
 

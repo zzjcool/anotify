@@ -155,7 +155,8 @@ export async function capabilityLifecycle(d) {
 	await page.locator('#test-submit').click();
 	await page.waitForFunction(() => {
 		const n = document.getElementById('test-result');
-		return !!n && (n.textContent || '').includes('evt_');
+		const link = n && n.querySelector('a[href*="trace.html"]');
+		return !!link && /^trc_/.test((link.textContent || '').trim());
 	}, null, { timeout: 15000 });
 	const testCall = (await d.calls()).findLast((c) => c.method === 'POST' && c.url.endsWith(`/capabilities/${CAP}/test`));
 	assert.ok(testCall, '试跑必须真的发 POST …/test');

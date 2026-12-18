@@ -30,8 +30,8 @@ func TestIngestManualUnifiedReceiptAndTask(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Ingest: %v", err)
 	}
-	if receipt.EventID == "" || receipt.TraceID == "" {
-		t.Fatalf("回执必须有 eventId/traceId: %+v", receipt)
+	if !strings.HasPrefix(receipt.EventID, "evt_") || !strings.HasPrefix(receipt.TraceID, "trc_") {
+		t.Fatalf("回执 eventId/traceId 前缀必须可区分（evt_ / trc_）: %+v", receipt)
 	}
 	if receipt.Duplicate {
 		t.Fatal("首次投递不是重复")

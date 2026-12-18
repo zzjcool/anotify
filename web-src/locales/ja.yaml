@@ -1,6 +1,7 @@
 common:
   skip_to_content: メインコンテンツへ
   close: 閉じる
+  crumb_label: パンくずリスト
   omitted: '空（既定値を使用）'
   origin_test: '手動試走'
   action:
@@ -11,10 +12,11 @@ common:
   server_error: 'サーバーエラー HTTP {code}'
   request_rejected: 'リクエスト拒否 HTTP {code}'
   request_failed: 'リクエスト失敗'
+  invalid_json: '正しい JSON ではありません：{msg}'
   truncated: 先頭 {n} 件のみ表示しています（実際の件数はもっと多い）
   aux_failed: '取得できませんでした（{reason}）'
   save_failed_fields: '保存できませんでした：{n} か所の修正が必要です'
-  preview_failed_fields: '試行に失敗しました：{n} か所の修正が必要です'
+  preview_failed_fields: '試運転に失敗しました：{n} か所の修正が必要です'
   save_failed_raw: 'JSON 原文'
   save_failed_copy: 'コピー'
   unknown: '不明'
@@ -31,6 +33,7 @@ common:
       server: サーバーエラー
       offline: サーバーに接続できません
       failed: リクエストに失敗しました
+      local: 入力に誤りがあります
     hint:
       unauthorized: セッションが切れました。再度ログインするとこのページに戻ります。
       forbidden: 権限の問題で、故障ではありません。名前空間内のリソースは名前空間の所有者へ、このハブの設定は管理者へお問い合わせください。
@@ -43,6 +46,7 @@ common:
       server: 操作の問題ではありません。数秒後に再試行し、直らない場合は詳細を管理者へ送ってください。
       offline: ネットワークかサーバープロセスを確認してから再試行してください。
       failed: 後でもう一度お試しください。直らない場合は詳細を管理者へ送ってください。
+      local: 入力内容を確認してからやり直してください。
     go_login: ログインへ
     back_to_list: 一覧へ戻る
     reload: 再読み込み
@@ -102,6 +106,7 @@ common:
     overview: 概要
     orphans: 滞留タスク
     events: イベントストリーム
+    tasks: タスク
     capabilities: 能力
     playbooks: "プレイブック"
     nodes: ノード
@@ -113,8 +118,8 @@ common:
     logout: ログアウト
     menu: メニュー
     notification: 通知
-    notification_count: '通知：新規の異常 {n} 件'
-    notification_quiet: '通知：新しい失敗タスクはありません'
+    notification_count: '通知：新規の滞留タスク {n} 件'
+    notification_quiet: '通知：新しい滞留タスクはありません'
     notification_unavailable: 通知を取得できません
     admin_section: 管理
     admin: 管理コンソール
@@ -219,10 +224,15 @@ common:
 index:
   title: 概要
   recovery_lost:
-    title: リカバリーコードを保存していません
-    body: リカバリーコードの平文は生成時に一度だけ表示されます。このブラウザーには保存済みの記録がありません。以前に生成している場合、再生成すると古いコードはすぐに使えなくなります。
-    action: いますぐ再生成
-    ack: 保存しました
+    title: この端末ではリカバリーコードの保存をまだ確認していません
+    body: リカバリーコードの平文は生成時に一度だけ表示されます。別の端末で保存済みの場合は「保存しました」を押せばよく、再生成は不要です。
+    body_has_codes: 'アカウントには未使用のリカバリーコードが {n} 個あります。別の端末で保存済みの場合は「保存しました」を押してください。再生成すると古いコードはすぐに使えなくなります。'
+    title_missing: アカウントに未使用のリカバリーコードがありません
+    body_missing: すべての端末を失ったときはリカバリーコードでしかサインインできません。セキュリティページでコードを生成して保存してください。
+    action_missing: セキュリティページでコードを生成
+    status: リカバリーコードの状態を見る
+    ack: 保存しました（この端末で確認）
+    regenerate: 再生成（古いコードは無効になります）
   kpi:
     total: イベント総数
     today: 今日のイベント
@@ -230,7 +240,7 @@ index:
     running: 実行中
     running_sub: "待機中 + 実行中（このネームスペース）"
     running_sub_all: "全ネームスペースの待機中 + 実行中"
-    failed: 異常タスク
+    failed: 滞留タスク
     failed_sub: "実行に失敗（このネームスペース）"
     failed_sub_all: "全ネームスペースの実行失敗"
     failed_none: 失敗タスクはありません
@@ -270,20 +280,23 @@ index:
       title: "Agent を連携（ログイン承認）"
       desc: "このマシンでコマンド 1 本を実行するとログイン承認が完了し、上報用のキーが書き込まれます。"
       state: "ステップ 1 · コマンドは下の「その他の連携方法」にあります"
-    source:
-      title: "ソースを作成"
-      desc: "イベントの入口：スケジュール、Webhook、手動トリガー。"
     capability:
       title: "能力を作成"
       desc: "イベント到着後に実行するもの（スクリプトとパラメータ）。"
     node:
-      title: "ノードを登録"
-      desc: "能力が実際に動く場所。登録するとインストール用トークンが発行されます。"
+      title: "ノードを登録してオンラインにする"
+      desc: "能力が実際に動く場所。登録後にトークンでインストールし、ノードがオンラインになって完了です。"
+    deploy:
+      title: "能力をノードへデプロイ"
+      desc: "能力ページで現在のバージョンをオンラインのノードへデプロイします。未デプロイの間、新しいタスクは待機します。"
+    source:
+      title: "ソースを作成"
+      desc: "イベントの入口：スケジュール、Webhook、手動トリガー。デプロイ済みの能力を指定します。"
     state_done: "完了"
     state_current: "今この手順"
     state_todo: "前の手順待ち"
     state_unknown: "取得できず、判定できません"
-    all_done: "3 つが揃いました。ソースページを開いて「今すぐ実行」を押すと、最初のイベントが書き込まれます。"
+    all_done: "5 つすべてが揃いました。ソースページを開いて「今すぐ実行」を押すと最初のイベントが書き込まれます。イベントは先に保存され、タスクは能力がオンラインのノードへデプロイされてから実行されます。"
     all_done_link: "ソースページへ →"
   quickstart:
     cta: 新しい Agent を連携
@@ -301,9 +314,13 @@ index:
 
       1. curl -fsSL {base}/agent-login.sh | ANOTIFY_BASE_URL={base} sh を実行し、ブラウザで承認すると証明書が本機に保存されます
 
-      2. sources.html で手動ソースを agent という名前で作成
+      2. capabilities.html で能力（スクリプトとパラメータ）を作成
 
-      3. docs.html#agent の例に従い、Agent 終了時にイベントを上報
+      3. nodes.html でノードを登録してトークンでインストールし、オンラインになるまで待つ
+
+      4. 能力ページで現在のバージョンをオンラインのノードへデプロイ
+
+      5. sources.html で手動ソースを agent という名前で作成し、デプロイ済みの能力を指定する。続いて docs.html#agent の例に従い、Agent 終了時にイベントを上報
 
       '
   flow:
@@ -340,15 +357,17 @@ scope:
   new_ns_create: "作成"
   new_ns_taken: "{name} というネームスペースは既にあります。"
   new_ns_created: "ネームスペース {name} を作成しました"
-  deployment_wide: "デプロイ全体で共通"
+  deployment_wide: "グローバル"
   all_namespaces: "すべてのネームスペース"
   all_sub: "すべてのネームスペースの合計"
-  deployment_scope: "デプロイ全体"
-  no_namespace_here: "このページは名前空間に分かれていません"
+  deployment_scope: "グローバル"
+  no_namespace_here: "このページはネームスペースを切り替えても変わりません"
+  deep_link_notice: "このページはネームスペース {ns} を表示中です（サイト全体の範囲は変わっていません）"
+  back_all: "すべてに戻る"
   healed: "以前の名前空間は削除されたため、{ns} に切り替えました"
   shared_note: "このデプロイのネームスペースは全メンバーで共有されます"
   sync_deferred: "別のタブでネームスペースが切り替わりました。このページには未保存の変更があります。保存するか破棄してから再読み込みすると同期されます"
-  deployment_wide_hint: "このページはデプロイ全体で共通で、名前空間の切り替えでは変わりません"
+  deployment_wide_hint: "このページはネームスペースを切り替えても変わりません"
 graph:
   zoom_in: 拡大
   replay: アニメーションを再生し直す
@@ -389,7 +408,12 @@ task:
   task_title: タスク詳細
   chain_title: トレース
   back_events: 'イベント一覧に戻る'
-  back_orphans: '滞留中のタスクに戻る'
+  back_orphans: '滞留タスクに戻る'
+  back_capability: '能力詳細へ戻る'
+  back_node: 'ノード詳細へ戻る'
+  back_source: 'ソース詳細へ戻る'
+  back_trace: 'トレースへ戻る'
+  back_overview: '概要に戻る'
   missing_id_hint: ディープリンクにはタスク id が必要です（例：task.html?id=tsk_xxx）。
   not_found_hint: このタスクは存在しません。削除されたか、別のネームスペースに属している可能性があります。
   node:
@@ -400,12 +424,33 @@ task:
     current: 現在
   v4:
     diagnostics: "実行診断"
+    conclusion_failed: "タスクに失敗しました"
+    conclusion_failed_reason: "タスクに失敗しました：{reason}"
     pending_title: "待機中 · まだ配信されていません"
     pending_checking: "原因を確認しています…"
     pending_reason_label: "原因："
     pending_unknown: "現在このバージョンを実行できるノードがありません。"
     pending_next: "能力の詳細を開いてデプロイ"
     pending_hint: "このバージョンがデプロイされると、次の配信ラウンドでこのタスクが実行されます。"
+    pending_waiting_title: "待機中 · 待っています"
+    pending_next_nodes: "オンラインノードを見る"
+    pending_next_logs: "前回の実行ログを見る"
+    pending_next_config: "名前空間ページで設定を適用"
+    pending_waiting_hint: "条件が満たされると自動で配信されます。手動で再試行する必要はありません。"
+    waiting_reason_label: "待機理由"
+    next_attempt_label: "次回試行"
+    lease_expires_label: "リース期限"
+    node_label: "ノード"
+    parent_task_label: "親タスク"
+    tail_lines_label: "末尾ログ行数"
+    since_seconds_label: "直近の秒数"
+    waiting_reason:
+      waiting_for_slot: 利用可能なノードに空きスロットがない
+      retry_backoff: 前回の失敗後にバックオフ中
+      waiting_for_config: ノード設定がこのリビジョン未適用
+      not_deployed: このバージョンはどのノードにも未配備
+      no_eligible_node: 派遣条件を満たすノードがない
+      waiting_for_predecessor: 同じキーの前のタスクがまだ実行中
     elapsed_ms: "所要 {ms} ms"
     attempt: "試行 / 上限"
     facts_stale: "接続が切れています。表示は最後に取得した状態です"
@@ -473,12 +518,16 @@ task:
     logs_stream_replaced: "新しい実行に置き換えられました — 最新の実行を追跡します"
     logs_snapshot_at: "ハブの末尾スナップショット（{at} に書き込み）。リアルタイム読み取りではありません"
     logs_follow_previous: "「前回の実行」はリアルタイム追尾に対応していません。「現在」に戻してください"
+    logs_follow_other: "リアルタイム追尾は現在の試行のみ対応しています。「最新ログ」または現在の試行に戻してください"
     logs_offline: "ノードがオフラインのため、この実行のログアーカイブを読めません"
     logs_timeout: "ノードが制限時間内に応答しませんでした"
     logs_unreadable: "ノード上のログアーカイブを読み取れません"
     logs_internal: "ハブ内部エラーです。しばらくしてから再試行してください"
     logs_stream_failed: "ログストリームが中断しました：{reason}"
     logs_stream_refused: "サーバーがライブ追跡を拒否しました（同時接続上限またはセッション切れ）。停止しました。後で再試行してください"
+    logs_tail_label: "最後の N 行（0–5000）"
+    logs_since_label: "最近 N 秒（空=すべて）"
+    logs_reload: "ログを再読み込み"
     emissions: "emit 記録（拒否を含む）"
     missing: "URL にタスク id がありません。"
     not_found: "タスクがない、削除済み、または別の名前空間です。"
@@ -495,6 +544,32 @@ task:
       abandoned: "放棄済み"
       requeued: "再割り当て"
   unset: "未設定"
+
+tasks:
+  title: タスク
+  status_label: 状態
+  status_all: すべての状態
+  capability_label: 能力
+  capability_ph: 能力名で絞り込み
+  node_label: ノード
+  node_ph: ノード名または ID
+  trace_label: トレース ID
+  trace_ph: トレース ID
+  limit_label: 1 ページの件数
+  clear: 絞り込みを解除
+  refresh: 更新
+  loading: タスクを読み込み中…
+  copy_id: タスク ID をコピー
+  count: "タスク {n} 件"
+  truncated: "先頭 {n} 件のタスクのみ表示しています。絞り込みで範囲を狭めてください"
+  truncated_all: "一部の名前空間は先頭 {n} 件のタスクのみ表示しています。絞り込みで範囲を狭めてください"
+  empty_title: タスクはまだありません
+  empty_hint: 配信されたタスクがここに表示されます。
+  pager_prev: 前へ
+  pager_next: 次へ
+  page_of: "{page} / {pages} ページ"
+  attempt_label: 試行
+  created_label: 作成
 
 login:
   title: ログイン
@@ -582,18 +657,19 @@ login:
     login_success: ログイン成功 — ワークスペースに入ります…
     signup_success: 登録完了 — ワークスペースに入ります…
     unsupported: このブラウザは Passkey（WebAuthn）に対応していません。 最新の Safari / Chrome をお使いください。
-    cancelled_login: キャンセルしました。もう一度試し、システム表示でこの端末の Passkey を選んでください。まだ無い場合は先に登録してください。
+    cancelled_login: キャンセルしました。もう一度試し、システム表示でこの端末の Passkey を選んでください。まだ無い場合は先に登録してください。パスワードを設定している場合は、下の「パスワードでログイン」も使えます。
     cancelled_signup: キャンセルしました。もう一度試し、表示された案内で Passkey の作成を許可してください。
-    timeout_login: ログインがタイムアウトし、案内は閉じました。再試行してください。案内が一度も出ない場合、この環境には使える認証器がありません。
+    timeout_login: ログインがタイムアウトし、案内は閉じました。再試行してください。案内が一度も出ない場合、この環境には使える認証器がありません。パスワードを設定している場合は、下の「パスワードでログイン」も使えます。
     timeout_signup: Passkey の作成がタイムアウトし、案内は閉じました。再試行してください。システム表示が一度も出ない場合は、指紋 / Face ID / Windows Hello のある端末に替えてください。下のリカバリーコードログインも使えます。
-    no_authenticator_login: この環境にはプラットフォーム認証器がなく、ブラウザは Passkey の案内を出していません。登録済みの Passkey がある端末を使うか、下のリカバリーコードでログインしてください。
+    no_authenticator_login: この環境にはプラットフォーム認証器がなく、ブラウザは Passkey の案内を出していません。登録済みの Passkey がある端末を使ってください。パスワードを設定している場合は下の「パスワードでログイン」、または下のリカバリーコードでログインできます。
     no_authenticator_signup: この環境にはプラットフォーム認証器がなく、許可できる作成案内は出ていません。指紋 / Face ID / Windows Hello のある端末を使ってください。既にアカウントがある場合は、下のリカバリーコードでもログインできます。
-    uncertain_login: Passkey ログインを完了できませんでした。システム表示が出なかった場合は、登録済みの端末を使うか、下のリカバリーコードでログインしてください。案内を閉じた場合は、再試行して Passkey を選んでください。
+    uncertain_login: Passkey ログインを完了できませんでした。システム表示が出なかった場合は、登録済みの端末を使ってください。パスワードを設定している場合は下の「パスワードでログイン」、または下のリカバリーコードでログインできます。案内を閉じた場合は、再試行して Passkey を選んでください。
     uncertain_signup: Passkey を作成できませんでした。システム表示が出なかった場合は、指紋 / Face ID / Windows Hello のある端末を使ってください。案内を閉じた場合は、再試行して作成を許可してください。
     security: ブラウザが Passkey を拒否しました（安全な接続ではないか、ドメインがサイト設定と一致しません）。https または localhost で開いてください。
     need_username: まずユーザー名を決めてください。
     login_failed: '{msg}'
     signup_failed: '{msg}'
+    registration_closed: "このインスタンスではセルフ登録は受け付けていません。管理者にお問い合わせください。"
     login_success_short: ログイン成功、ワークスペースに移動中…
     signup_success_short: 登録成功！ワークスペースに移動中…
     need_username_short: まずユーザー名を決めてください。
@@ -616,12 +692,13 @@ keys:
     my_keys: マイ API Keys
   create:
     title: 新しい API Key
-    subtitle: 名前を付けてスコープを選択
+    subtitle: 名前を付けます。スコープは送信に固定されます。
     name_label: 名前
     name_placeholder: 例：ローカル開発 / CI パイプライン / 本番 Agent
     scope_label: スコープ
     scope_send_label: 送信
     scope_send_desc: Agent / CI がイベントの POST に使用。プレフィックス ant_send_
+    scope_fixed: この Key は常に送信スコープを持ちます（選択不要）。
     scope_hint: この Key はイベントの上報のみ可能で、コンソールのデータは読めません。
     cancel: キャンセル
     generate: Key を生成
@@ -635,14 +712,19 @@ keys:
     done: 保存しました
   scope:
     send: 送信
+    receive_retired: ノード受信（廃止）
+    retired_hint: このスコープは廃止済みで、この Key は利用できません。失効して notify:send を含む新しい Key を作成してください。
+    retired_mixed_hint: このスコープは廃止済みですが、他のスコープでは引き続き利用できます。
   unnamed: 名前なし
   unnamed_key: 名前なし Key
   summary: '{total} 個の Key · {active} 有効'
+  summary_filtered: '{total} 個の Key · {active} 有効 · 読み込み済み {loaded} 件を絞り込み、{matched} 件一致'
   empty: キーを作成して、Agent の報告を始めましょう。
   created_at: 作成日 {date}
   status:
     enabled: 有効
     disabled: 失効済み
+    retired: 廃止
   action:
     revoke: 失効
   confirm:
@@ -656,7 +738,6 @@ keys:
     revoke_failed: 失効に失敗：{msg}
     created: Key を作成しました
   error:
-    no_scope: 少なくとも1つのスコープを選択してください
     name_required: '後で無効化できるよう、このキーに名前を付けてください'
     name_too_long: '名前は 64 文字までです（現在 {n} 文字）'
     no_plaintext: サーバーが Key の平文を返しませんでした
@@ -685,6 +766,7 @@ security:
     set_button: パスワードを設定
     change_button: パスワードを変更
     remove_button: パスワードを削除
+    remove_needs_passkey: パスワードを削除する前に Passkey を追加してください
     modal:
       set_title: パスワードを設定
       change_title: パスワードを変更
@@ -705,7 +787,7 @@ security:
       removed: パスワードを削除しました
       failed: 操作に失敗：{msg}
     confirm:
-      remove: 削除すると Passkey かリカバリーコードでしかログインできなくなります。続行しますか？
+      remove: 削除すると Passkey でしかログインできなくなります。続行しますか？
   session:
     title: ログインセッション
     count: 件のアクティブなセッション
@@ -722,15 +804,13 @@ security:
     hint_plaintext: 今すぐコピーして保存 · 離れるか再読み込みすると残数のみ表示されます
     confirm_regen: 再生成すると古いリカバリーコードはすべて直ちに無効になります。続行しますか？
     stepup_password_title: '本人確認'
-    stepup_password_body: '再生成すると古いコードはすべて無効になります。現在のパスワードを入力してください。'
+    stepup_password_body: '再生成の前に本人確認が必要です。現在のパスワードを入力してください。古いコードはすべて無効になります。'
     stepup_continue: '続行'
     stepup_no_passkey: 'このブラウザは Passkey に対応していないため、本人確認をやり直せません。先にパスワードを設定してください。'
     stepup_no_passkey_setting: 'このブラウザは Passkey に対応しておらず、アカウントにはすでに Passkey があります。本人確認ができないためパスワードを設定できません。Passkey に対応したブラウザ、または Passkey を登録した端末で操作してください。'
     stepup_failed: '本人確認に失敗しました：{msg}'
-    stepup_requirement: '再生成には本人確認（現在のパスワードまたは Passkey）が必要で、その資格情報は今回のログインより前に存在する必要があります。今回のログイン後に設定したパスワードや追加した Passkey は使えないため、一度ログアウトして再ログインしてください。どちらも無いアカウントは再生成できません — いまパスワードを設定しても「以後ログインできる」だけで、再生成は回復しません（この自己ブートストラップがアカウントに印を付けます）。今のコードを安全な場所に保管してください。使い切ると二度とログインできません。'
-    stepup_requirement_have: '再生成の前に本人確認（現在のパスワードまたは Passkey）が必要です。資格情報は今回のログインより前に存在する必要があるため、今回のログイン後に設定・追加した場合は一度ログアウトして再ログインしてください。'
-    stepup_requirement_bootstrapped: 'このアカウントのログイン資格情報はセッションだけから自己ブートストラップされたものです（それ以前はパスワードも Passkey もありませんでした）。そのためリカバリーコードの再生成はできず、Passkey の追加と新しい端末の承認も拒否されます。再ログインしても解除されません。現在のコードは保管してください。これらを復旧するには、運用担当者がこのアカウントの自己ブートストラップ印（users.bootstrap_only）を解除する必要があります。'
-    stepup_no_credential: 'このアカウントにはパスワードも Passkey も無いため、リカバリーコードを再生成できません。既存のコードでログインしてパスワードを設定してください（コードを使い切ってもログインできるようにするため）。再生成は回復しません — 運用担当者が自己ブートストラップ印を解除する必要があります。'
+    stepup_requirement_bootstrapped: 'このアカウントでは現在、リカバリーコードの再生成、Passkey の追加、新しい端末の承認ができません。既存のコードを安全に保管してください。'
+    stepup_no_credential: 'このアカウントにはパスワードも Passkey もないため、リカバリーコードを再生成できません。既存のコードでログインしてパスワードを設定し、コードを使い切ってもログインできるようにしてください。'
     toast_regen: 新しいリカバリーコードを生成しました。今すぐ保存してください
     toast_regen_failed: 生成に失敗しました。もう一度お試しください
     toast_status_failed: リカバリーコードの状態を読み込めません
@@ -745,8 +825,12 @@ security:
     nudge_dismiss: 了解
   unnamed_passkey: 名前なし Passkey
   unknown_device: 不明なデバイス
-  credential: 資格情報
   current_session: 現在のセッション
+  revoke_others: 他のすべてのデバイスからサインアウト
+  revoking_others: サインアウト中…
+  device:
+    browser: ブラウザー
+    unknown_os: 不明な OS
   empty_passkeys: Passkey を追加すると、このデバイスで指紋や Face ID を使ってサインインできます。
   empty_sessions: アクティブなセッションはありません。
   in_use: 使用中
@@ -766,6 +850,7 @@ security:
 
       この Passkey を使うデバイスはログインできなくなります（復旧コードで対応可能）。'
     revoke: 「{name}」のログインセッションを取り消しますか？そのデバイスは再ログインが必要になります。
+    revoke_others: '他のすべてのデバイスからサインアウトしますか？残り {n} 件のセッションを取り消します。これらのデバイスは再ログインが必要になります。'
   alert:
     add_requirement: 'Passkey の追加に必要な条件：
 
@@ -785,6 +870,8 @@ security:
     add_failed: 追加に失敗：{msg}
     revoked: 「{name}」のセッションを取り消しました
     revoke_failed: 取り消しに失敗：{msg}
+    revoked_others: '他の {n} 台のデバイスからサインアウトしました'
+    revoke_others_failed: '操作に失敗しました：{msg}'
 docs:
   title: 連携ドキュメント
   toc_heading: このページの目次
@@ -798,20 +885,48 @@ docs:
     params: パラメータの説明
   back_top: トップへ戻る
   toc:
+    object_model: オブジェクトモデルとイベントの経路
     agent: Agent 連携
     api: API 概要
     auth: 認証方法
     stream: WebSocket 受信
     events: POST /v1/namespaces/{namespace}/events
-    node: ノードプロトコル
+    node: "anode: 本機実行と設定"
+    playbooks: プレイブックの書き方
     endpoints: 全エンドポイント
     design: "動作と境界"
   design:
     title: "動作と境界：誤解しやすいところ"
     lede: "以下は製品の動作のうち誤解しやすい点です。おかしいと感じたらここで突き合わせてください。"
     sources: 'ソースはイベントを生成し、対象の能力にパラメータを渡します。ソース詳細の下流構成図は参照関係を示すだけで、実行成功の証明ではありません。受信されたかはイベント一覧、実行されたかはタスク詳細で確認します。deliveryId は既定で 30 日間重複排除され、同じ id は「受信済み」だけを意味します。'
-    playbooks: "playbook.yaml が唯一のルートマニフェストで、参照する能力・ソースのファイルはすべてプレイブック内に必要です。プリセット（Playbook）ページはプレイブックを保存するだけで、インストールもデプロイもしません。インストールは POST …/install、デプロイは能力の POST …/deploy です。"
+    playbooks: "playbook.yaml が唯一のルートマニフェストで、参照する能力・ソースのファイルはすべてプレイブック内に必要です。プレイブックページはプレイブックを保存するだけで、インストールもデプロイもしません。インストールは POST …/install、デプロイは能力の POST …/deploy です。"
     nodes: 'ノード設定はノードごとに編集できます。一括 API はノード単位で原子的で、部分成功を許します。保持期間の単位は秒で 0 は永久です。既定値はログ・成果物が 604800 秒、イベントと終端タスクが 2592000 秒で、活動中のタスクと参照保護は有効なまま、ユーザーの workDir は削除しません。設定バージョンと適用済みバージョンはサーバーの現在値を表示し、読めないときは「不明」と表示して既定値を入れません。'
+  object_model:
+    title: オブジェクトモデルと 1 件のイベントの旅
+    lede: 'まず対象を把握してから流れを追います。次の関係図は名前空間内のオブジェクトを結び、五つの定義で参照関係とイベントの経路を示します。'
+    glossary: 用語集
+    diagram_title: 'オブジェクトの関係とイベントの経路'
+    defs:
+      namespace: '<b class="doc-em">Namespace（名前空間）</b>：分離の境界。ケイパビリティ、ソース、プレイブック、タスク、イベントはすべてここに属します。'
+      node: '<b class="doc-em">Node（ノード）</b>：タスクを実行する本機（anode）。ハブに接続して実行可能なケイパビリティを宣言し、デプロイ済みのケイパビリティを受け取って実行します。'
+      capability: '<b class="doc-em">Capability（ケイパビリティ）</b>：実行スクリプトの定義。ノードへデプロイされて初めてタスクが実行されます。'
+      source: '<b class="doc-em">Source（ソース）</b>：イベントの入口。イベント種別に応じて下流のケイパビリティへ配信します。'
+      playbook: '<b class="doc-em">Playbook → Install → Deploy（プレイブック → インストール → デプロイ）</b>：プレイブックはインストール可能なマニフェスト。インストールでケイパビリティとソースを名前空間に書き込み、デプロイでケイパビリティをノードへ配置します。'
+    vars: '<b class="doc-em">Vars（三層の変数）</b>：<b class="doc-em">本機値 &gt; ノード既定値 &gt; 名前空間既定値</b> の順にキーごとに解決し、本機がノードを、ノードが名前空間を上書きします。本機値はノードの anode.yaml に由来します。'
+  playbooks:
+    title: プレイブックを書く（playbook.yaml）
+    intro: 'プレイブックは 1 つのディレクトリです。唯一の入口 playbook.yaml がパッケージ内の能力・ソースファイルを列挙し、インストール時に values でパラメータを埋めます。以下は保存できる最小の例です。参照するファイルはすべて同じプレイブック内に置いてください。'
+    minimal:
+      title: '最小例 · playbook.yaml'
+    fields:
+      title: フィールドの説明
+      name: '<code class="doc-code">metadata.name</code>：プレイブック名（slug）。小文字・数字・単一のハイフンのみで、64 文字以内です。'
+      values: '<code class="doc-code">spec.values</code>：任意のインストールパラメータ定義（オブジェクト型にプロパティを並べる）。入力検証・既定値・フォーム生成に使います。'
+      capabilities: '<code class="doc-code">spec.capabilities</code>：パッケージ内の能力ファイルの相対パス一覧（最大 32 件）。参照先のファイルが存在し、<code class="doc-code">playbook.yaml</code> を除くパッケージ内のすべての <code class="doc-code">.yaml</code> / <code class="doc-code">.yml</code> ファイルが参照されている必要があります。'
+      sources: '<code class="doc-code">spec.sources</code>：パッケージ内のソースファイルの相対パス一覧（最大 32 件）。参照先のファイルが存在し、<code class="doc-code">spec.kind</code> を書く必要があります。'
+      requires: '<code class="doc-code">spec.requires</code>：任意。インストール前にネームスペースへ既にあるべき能力を列挙します。'
+      files: '<code class="doc-code">metadata.namespace</code> は書きません（ネームスペースはインストール先で決まります）。<code class="doc-code">playbook.yaml</code> を除くパッケージ内のすべての <code class="doc-code">.yaml</code> / <code class="doc-code">.yml</code> ファイルは <code class="doc-code">spec.capabilities</code> か <code class="doc-code">spec.sources</code> から参照してください。'
+    open: 'テンプレートを保存したら「プレイブック」ページでファイル集かディレクトリをインポートします。プレビュー・試行・インストールはその後で別に行います。'
   endpoints:
     title: 全エンドポイント
   openapi:
@@ -856,7 +971,7 @@ docs:
     note: イベントを保存した時点で 200 を返します。派発に失敗しても 200 です — 下流の失敗でイベントが失われることはなく、後から再送できます。
     curl:
       title: curl の例
-      prereq: '例のソース <code class="doc-code">agent</code> を先に作成してください（「Agent 連携」の手順 1）。無いまま実行すると 404 source not found になります。'
+      prereq: '例のソース <code class="doc-code">agent</code> を先に作成してください（「Agent 連携」の手順 5）。無いまま実行すると 404 source not found になります。'
   node:
     intro: 'ノードはコードを実行する側です。ハブに接続し、実行できる能力を宣言して assign フレームを受け取ります。'
     connect:
@@ -869,16 +984,25 @@ docs:
       comment: '# welcome / assign / cancel / error'
     note: ハブは「何をするか」（能力 + params）だけを伝え、「どうやるか」は決して伝えません — argv も shell もコマンドラインもありません。
   copy: コピー
-  your_domain: あなたのドメイン
+  your_domain: hub.example.com
   agent:
     title: Agent 連携
-    intro: Anotify の中核シナリオ：<b class="doc-em">Agent がタスクを完了すると、その完了イベントがイベントストリームに入ります</b>。ソースの下流テーブルに沿ってケイパビリティへ配信されます。連携は 2 ステップ — ソースと上報用 Key を作成し、タスク終了時に POST リクエストを送るだけです。
+    intro: 'Anotify の中核シナリオ：<b class="doc-em">Agent がタスクを完了すると、その完了イベントがイベントストリームに入ります</b>。ソースの下流テーブルに沿ってケイパビリティへ配信されます。全体は 5 ステップ — Agent を連携し、能力を作成し、ノードを登録してオンラインにし、能力をノードへデプロイし、ソースを作成して上報します。タスクは能力がオンラインのノードへデプロイされてから実行されます。'
     step1:
-      title: ソースと上報用 Key を作成
-      desc: <a href="sources.html" class="doc-link">ソース</a> ページで手動ソースを新規作成（例では <code class="doc-code">agent</code>）。続いて <a href="keys.html" class="doc-link">API Keys</a> ページで <code class="doc-code">notify:send</code> 権限の Key を作成し、すぐに保存してください。
+      title: Agent を連携（ログイン承認）
+      desc: 下のログインコマンドを本機で実行し、ブラウザで承認すると証明書が <code class="doc-code">~/.config/anotify/credentials.json</code> に保存されます。イベントの上報と Key の代行作成に使います。
     step2:
-      title: タスク終了時に上報
-      desc: Agent の終了イベント（例：pi の <code class="doc-code">agent_settled</code>）またはスクリプトの末尾で、Key を添えて <code class="doc-code">POST /v1/namespaces/{namespace}/events</code> を送信します（namespace は自分の名前空間に置き換え）。
+      title: 能力を作成
+      desc: <a href="capabilities.html" class="doc-link">能力</a> ページで、実行するスクリプトとパラメータを指定して能力を作成します。
+    step3:
+      title: ノードを登録してオンラインにする
+      desc: <a href="nodes.html" class="doc-link">ノード</a> ページでノードを登録し、表示されたトークンでインストールして、状態がオンラインになるまで待ちます。
+    step4:
+      title: 能力をノードへデプロイ
+      desc: 能力の詳細ページを開き、現在のバージョンをオンラインのノードへデプロイします。未デプロイの間、新しいタスクは待機します。
+    step5:
+      title: ソースを作成してイベントを上報
+      desc: <a href="sources.html" class="doc-link">ソース</a> ページで手動ソース（例では <code class="doc-code">agent</code>）を作成し、デプロイ済みの能力を指定します。続いて <a href="keys.html" class="doc-link">API Keys</a> ページで <code class="doc-code">notify:send</code> 権限の Key を作成し、すぐに保存してください。Agent の終了イベント（例：pi の <code class="doc-code">agent_settled</code>）またはスクリプトの末尾で、Key を添えて <code class="doc-code">POST /v1/namespaces/{namespace}/events</code> を送信します（namespace は自分の名前空間に置き換え）。
     login:
       title: スクリプトでキーを作ることもできます
       note: '次のコマンドを本機で実行してブラウザで承認すると、証明書が <code class="doc-code">~/.config/anotify/credentials.json</code> に保存されます。<code class="doc-code">ANOTIFY_BASE_URL</code> とコマンド内のドメインを自分のハブのアドレスに置き換えてください（2 か所とも同じ値）。スクリプトはこの環境変数か最初の位置引数しか見ないため、無ければ終了します。'
@@ -923,6 +1047,9 @@ docs:
     node_note: "Node を登録し長期識別トークンを発行します。申告と認可は積集合、install は自動登録しません。"
     resource: 'ネームスペースのリソース（保存時の競合保護）'
     resource_note: 'リソース一覧を読み取ります。作成時は apiVersion・kind・metadata と定義フィールドを送ります。編集は書き込み可能なフィールドとバージョントークンだけを送ります。トークンが無いと 400、古いと 409 で下書きは保持されます。削除はクエリのバージョントークンを使います。'
+    config_read_only: 'エンドポイント一覧の <code class="doc-code">/config</code> エンドポイントは現在有効な設定の読み取り専用投影です。ノードとネームスペースの設定書き込みは、対応する <code class="doc-code">/yaml</code> エンドポイントに YAML 文書全体を送って行います。<code class="doc-code">GET /v1/system/config</code> はシステム保持期間を読み取り、管理者の書き込み面は <code class="doc-code">PUT /v1/system/config</code>、システム YAML は読み取り専用です。'
+    config_read_only_tag: '← 読み取り専用投影'
+    yaml_write_tag: '← 書き込み面（YAML）'
 
 cliauth:
   title: CLI デバイス認証
@@ -932,6 +1059,8 @@ cliauth:
     code_label: ターミナルに表示される 10 文字のコード
     placeholder: XXXXX-XXXXX
     hint: コードは 10 分間有効 · 大文字小文字は区別しません · 0/O・1/I などの紛らわしい文字は含まれません
+    login_first: 'コードがまだない場合は、先にターミナルで次のログインコマンドを実行してください：'
+    already_ran: ターミナルでスクリプトを実行済みですか？下にターミナルに表示されたコードを入力してください
     continue: 続ける
     busy: セッションを検索中…
     not_found: このコードに対応する認証セッションが見つかりません。確認して再入力してください
@@ -961,11 +1090,11 @@ cliauth:
     denied_desc: ターミナルに拒否結果が通知されます。心当たりがない場合は、第三者がアカウントにログインしようとしていないか確認してください。
     expired_badge: 期限切れ
     expired_title: セッションの有効期限が切れました
-    expired_desc: 認証セッションは 10 分間有効です。ターミナルでログインスクリプトを再実行し、新しいリンクまたはコードを取得してください。
+    expired_desc: 認証セッションは 10 分間有効です。ターミナルで下のログインコマンドを再実行し、新しいリンクまたはコードを取得してください。
     expired_action: 新しいコードを入力
     notfound_badge: 見つかりません
     notfound_title: セッションが存在しないか、コードが間違っています
-    notfound_desc: ターミナルに表示されたコードを確認して再試行するか、ログインスクリプトを再実行してください。
+    notfound_desc: ターミナルに表示されたコードを確認して再試行するか、下のログインコマンドを再実行してください。
     notfound_action: 再入力
     consumed_badge: 使用済み
     consumed_title: このセッションは承認済みです
@@ -1136,10 +1265,10 @@ admin:
     load_messages: イベントの読み込みに失敗
     load_sessions: セッションの読み込みに失敗
     network: ネットワークエラー
-  scopeChip: 'デプロイ全体'
-  usersEmptySub: 'ユーザーが登録されるとここに表示されます'
+  scopeChip: 'グローバル'
+  usersEmptySub: 'まだユーザーは登録されていません'
   messagesEmptySub: 'ソースが受け取ったイベントがここに並びます'
-  sessionsEmptySub: 'デバイスが常時接続するとここに表示されます'
+  sessionsEmptySub: 'アクティブなログインセッションはありません'
 events:
   load_failed_hint: '読み込みに失敗：サーバーに接続できません。再試行してください。'
   load_failed: '読み込みに失敗：サーバーに接続できません。再試行してください'
@@ -1192,6 +1321,39 @@ events:
     dispatched: "送出されたタスク"
     outcome_dispatched: '{n} 件を送信済み'
     outcome_pruned: '枝刈り済み'
+    outcome_failed: "失敗 {n}"
+    outcome_failed_hint: "このトレースの失敗タスクを見る"
+    category: "ソース種別"
+    category_all: "すべてのイベント"
+    category_source: "外部配信"
+    category_test: "テスト実行"
+    category_route: "剪枝・観察行"
+    range: "期間"
+    range_all: "全期間"
+    range_1h: "直近 1 時間"
+    range_24h: "直近 24 時間"
+    range_7d: "直近 7 日"
+    range_30d: "直近 30 日"
+    status: "失敗状態"
+    status_all: "すべてのイベント"
+    status_failed: "失敗タスクあり"
+    trace_id: "トレース ID"
+    copy_trace: "トレース ID をコピー"
+    filter_hint: "時刻は受信時刻で絞り込みます。1 ページ 10–100 件、API の上限は 1 リクエスト 500 件です。"
+    default_note: "既定では外部配信イベントのみ表示し、テスト実行と剪枝・観察行は表示しません。"
+    show_all: "すべて表示"
+    status_filtered_title: "失敗タスクを含むイベントのみ表示中"
+    status_filtered: "トレースに失敗タスクが 1 件以上あるイベントのみ表示しています。失敗状態フィルターを切り替えると全イベントを表示します。"
+    replay: "再生"
+    replay_dry: "試行"
+    replay_dry_hint: "書き込まずに一致と剪枝だけを確認"
+    replay_confirm_title: "このイベントを再生しますか？"
+    replay_confirm_body: "元のイベントを現在のソース設定でもう一度受理し、新しいタスクを作成する場合があります。元のイベントは変更されません。"
+    replay_dry_result: "試行：一致 {targets} 件、剪枝 {pruned} 件"
+    replay_done: "再生しました：新イベント {event}、新規タスク {tasks} 件"
+    replay_failed: "再生に失敗しました：{msg}"
+    replay_bad_response: "再生レスポンスの形式が不正です"
+    prune_next: "次の操作"
     status_unsupported_title: "このページは失敗で絞り込まれていません"
     status_unsupported: "イベントストリームはイベントを並べるもので、タスクの状態では絞り込めません。このリンクの status パラメータは効きません。失敗したタスクは各トレースの詳細で赤く表示されます。"
     details: "送出 / 枝刈り / ペイロード詳細"
@@ -1220,31 +1382,44 @@ caps:
   act:
     enable: '有効化'
     disable: '無効化'
-    test: 'テスト実行'
+    test: '実際に実行'
     disable_title: '能力 {name} を無効化'
-    disable_body: '「{name}」を無効化すると、ソースイベントも上流の emit も新しいタスクを作らなくなります（capability_disabled の剪枝事実が残ります）。キュー済み・実行中のタスクには影響しません。デプロイ、新バージョン、テスト実行は引き続き使えます。'
+    disable_body: '「{name}」を無効化すると、ソースイベントも上流の emit も新しいタスクを作らなくなります（capability_disabled の剪枝事実が残ります）。キュー済み・実行中のタスクには影響しません。新バージョンのデプロイ、バージョン作成、実際に実行は引き続き使えます。'
   audit:
     title: '最近の操作'
     loading: '最近の操作を読み込み中…'
-    empty: 'まだ手動操作の記録はありません。有効化 / 無効化 / テスト実行がここに残ります。'
+    empty: 'まだ手動操作の記録はありません。有効化 / 無効化 / 実際に実行がここに残ります。'
     actor_none: 'セッション主体なし（CLI / システム）'
     act_enable: '有効化'
     act_disable: '無効化'
-    act_test: 'テスト実行'
+    act_test: '実際に実行'
     reason_label: '理由：'
     version: 'バージョン v{version}'
+  candidates:
+    excluded: '候補外：{list}'
+    item: '{name}（{reason}）'
+    reason:
+      draining: '排空中'
+      namespace_unauthorized: 'このネームスペースの許可なし'
+      namespace_not_declared: 'このネームスペースを未宣言'
   cond:
-    Deployed: '配備済み'
+    Deployed: '現行バージョン配備済み'
     DownstreamResolved: '下流解決'
     Implemented: '実装済み'
     NodesAvailable: 'ノード可用'
     none: 'サーバーが条件を返していません'
     title: '実行できるか'
     hint:
-      Deployed: '少なくとも 1 台のノードがこの版を保持'
+      Deployed: '少なくとも 1 台のノードが現行バージョンを配備済みです（他のノードは古いバージョンのままの場合があります）'
       DownstreamResolved: '送出先の下流能力がすべて解決できる'
       Implemented: 'スクリプトが登録され、実行入口も定義済み'
-      NodesAvailable: '少なくとも 1 台のノードが実行できると宣言'
+      NodesAvailable: '少なくとも 1 台のノードがオンラインで、このネームスペースを許可・宣言済み、マシン設定が適用済み、現行バージョンが配備済みで、requires.commands と requires.values を満たす必要があります'
+    fix:
+      authorize: 'ノードページで許可'
+      config: 'ノードページで設定を適用'
+      deploy: 'デプロイ'
+      vars: '値を入力'
+      nodes: 'ノードを開く'
   conflict:
     body: 'サーバー側のバージョントークンは {rv} です。入力内容は保持されています。最新を読み込むとローカルの変更は破棄されます。'
     reload: '最新を読み込む（ローカル変更を破棄）'
@@ -1267,26 +1442,38 @@ caps:
     deploy_none: '配備先がありません（0 台）：ノードがこの名前空間に認可され、オンラインか確認してください。'
     pushed: 'デプロイ済み'
     result_title: 'デプロイ結果'
-    submit: 'デプロイ実行'
+    submit: '新バージョンをデプロイ'
     submitting: 'デプロイ中…'
-    title: '手動デプロイ {name}'
-    version: '対象バージョン'
+    title: '{name} に新バージョンをデプロイ'
+    version: 'デプロイするバージョン'
+    version_hint: '新バージョン v{v} をデプロイ：選択したノードの新しいタスクは v{v} を使用します（既存タスクには影響しません）。'
+    rollback_option: 'v{v} · ロールバック'
+    rollback_hint: 'v{v} へロールバック：選択したノードは旧バージョン v{v} に戻ります。能力ページは最新バージョン v{current} を基準とするため、これらのノードは引き続き「古いバージョンを実行中」と表示されます。'
+    submit_rollback: 'v{v} へロールバック'
     banner_title: 'v{v} はまだどのノードにもデプロイされていません'
-    banner_body: '裸の名前で参照しているソースと上流の能力は常に最新バージョンを解決します：このバージョンがデプロイされるまで、それらの新しいタスクは待ち続けます。'
-    banner_deploy: 'v{v} をデプロイ'
+    banner_body: '裸の名前で参照しているソースと上流の能力は常に最新バージョンを解決します：新しいバージョンがノードにデプロイされるまで、それらの新しいタスクは待ち続けます。'
+    banner_deploy: '新バージョン v{v} をデプロイ'
     pick_nodes: 'ノードを選ぶ…'
+    stale_body: '現行バージョンは少なくとも 1 台のオンラインノードにデプロイ済みです。遅れているノードは古いバージョンのままです。新バージョンをデプロイしても現行バージョン配備済みのノードには影響しません。'
+    update_failed_body: '遅れているノードにはまだ現行バージョンがデプロイされていません。再試行してください。'
   save:
-    and_deploy: '保存して {n} 台のノードにデプロイ'
-    only: '保存のみ（デプロイしない）'
+    and_deploy: '新バージョンを保存して {n} 台のノードにデプロイ'
+    only: '新バージョンを保存のみ（デプロイしない）'
     warn_title: '保存すると新しいバージョンができます：ノードはまだ旧バージョンを実行しています'
     warn_text: '{nodes} は v{old} を実行しています。裸の名前で参照しているソースと上流の能力は常に最新バージョンを配信します：それらの新しいタスクは新しいバージョンがデプロイされるまで実行されません。'
     warn_no_online: '現在オンラインのデプロイ候補がありません：保存後も参照元の新しいタスクは待ち続けます。'
     deploy_failed_title: 'デプロイに失敗しました：{reason}'
+  vars_missing:
+    title: '保存しましたが、まだ値のない変数があります'
+    body: 'これらの値は現在の三層のどこにもありません：{values}。ローカル値・ノード既定・名前空間既定はいずれも中枢に保存され、値がないままノードに配信されると欠落として報告されます。'
+    namespace_link: '名前空間既定を設定'
+    node_link: 'ノード既定を設定'
+    local_link: 'ローカル値の説明'
   detail:
     back: '能力一覧に戻る'
     btn: '詳細'
     delete: '削除'
-    deploy: 'デプロイ'
+    deploy: '新バージョンをデプロイ'
     edit: '編集'
     gone: 'この能力は削除されました'
     gone_hint: '必要なら下部の取り消しバーで復元できます。一覧に戻って他の能力を見ることもできます。'
@@ -1334,7 +1521,7 @@ caps:
     env_add: '行を追加'
     env_del: '削除'
     env_empty: '環境変数はありません'
-    env_hint: 'vars.* は requires.values にも宣言が必要。値はノード上のみで、中枢は保存しません。'
+    env_hint: 'vars.* から取得するフィールドは requires.values に自動で入ります。値はローカル値 → ノード既定 → 名前空間既定の順に解決されます（三層とも中枢に保存）。'
     env_key: '名前'
     env_literal: 'リテラル'
     env_value: '値（空文字は空文字）'
@@ -1380,8 +1567,10 @@ caps:
     params_hint: 'JSON Schema オブジェクト。内容フィンガープリントに含まれ、変更すると新バージョンになります。'
     requires_commands: 'ノードのコマンド（1 行に 1 つ）'
     requires_hint: 'ノードにこれらのコマンドが必要です（LookPath で確認）。'
-    requires_values: 'ノードの値（1 行に vars.NAME）'
-    requires_values_hint: 'ノードがこれらの値を解決できる必要があります（ローカル → ノード既定 → 名前空間既定）。'
+    requires_values: '追加要件（1 行に vars.NAME）'
+    requires_values_hint: 'ノードがこれらの値を解決できる必要があります（ローカル値 → ノード既定 → 名前空間既定、三層とも中枢に保存）。run.env / workDir / concurrency.locks の vars.* 参照は自動派生するので、ここには追加要件だけを書きます。'
+    derived_values: '自動派生：{values}'
+    derived_values_none: '自動派生：なし'
     result_ttl: '結果保持（秒）'
     result_ttl_hint: '0 = 削除しない。'
     save: '保存'
@@ -1414,27 +1603,42 @@ caps:
     nodes: 'ノード {total}'
   next:
     title: '次の一手'
-    deploy: 'ノードに配備して初めてスクリプトがローカルで動きます'
+    deploy: '新バージョンをノードにデプロイすると、スクリプトが実際にローカルで実行されます'
     edit: 'スクリプトと実行入口を先に埋めてください'
-    nodes: 'オンラインのノードにこの能力を宣言させてください'
+    nodes: 'オンライン・このネームスペースの許可と宣言・設定適用済み・現行バージョン配備済み・requires.commands 命中・requires.values 解決済みのノードが必要です'
+    vars: 'requires.values に必要な値を入力してください（ネームスペース既定 / ノード既定 / ローカル値）'
     capabilities: '受け渡す下流の能力を先に用意してください'
-    test: '試しに一度実行して、このネームスペースで通るか確認'
+    test: '実際に実行して、このネームスペースで通るか確認'
     enable: '有効にすると再びタスクが作られます'
     none: '今はやることがありません（次の確認待ち）'
     nodes_btn: 'ノードを開く'
     caps_btn: '能力一覧を開く'
+  node_reason:
+    NotDeployed: 'このノードには現行バージョンが配備されていません'
+    CommandMissing: 'このノードに requires.commands のコマンドがありません'
+    ValueMissing: 'このノードに requires.values の値がありません'
+    ConfigPending: 'このノードのマシン設定がまだ適用されていません'
+    NodeOffline: 'このノードはオフラインです'
+    NamespaceUnauthorized: 'このノードはこのネームスペースの許可を受けておらず宣言もしていません'
   nodes:
-    deployed: '同期済み'
-    held_empty: 'この能力を保持するノードはまだありません（「配備」で送信）'
-    missing: '未配備'
-    stale: 'バージョンが古い'
-    title: 'ノード上の状態'
+    deployed: '現行バージョン配備済み'
+    held_empty: 'この能力を保持するノードはまだありません（「新バージョンをデプロイ」から開始）'
+    missing: '現行バージョン未配備'
+    stale: '古いバージョンを実行中'
+    title: 'ノード上のデプロイ状態'
+    rollout: 'オンラインノード {updated}/{total} 台が現行バージョン v{v} を配備済み'
+    rollout_behind: '、{n} 台が現行バージョン未配備'
+    update_stale: '遅れているノードに新バージョンをデプロイ'
   observed:
     emits: '送出記録'
     empty: '保持された履歴はありません（整理後は observed が空です。日時は推測しません）'
     fields: 'フィールド：{f}'
     no_fields: 'フィールドなし'
     pruned: '剪定の痕跡'
+    recent_empty: 'この能力にはまだタスクがありません'
+    recent_error: '最近のタスクを読み込めません'
+    recent_loading: '最近のタスクを読み込んでいます…'
+    recent_title: '最近のタスク（最大 {n} 件）'
     task: '直近のタスク'
     tasks: '直近 24 時間のタスク'
     tasks_failed: '直近 24 時間の失敗'
@@ -1442,6 +1646,13 @@ caps:
     truncated: '直近 {n} 件のみ表示しています（それ以前は表示していません）'
     unavailable: 'この能力にはまだ実行記録がありません（一度実行すると表示されます）'
     window: '件数は直近 24 時間の範囲です'
+  referenced:
+    title: '参照元'
+    loading: '参照元を読み込み中…'
+    error: '参照元を読み込めませんでした'
+    empty: 'まだソースも上流能力もこれを参照していません'
+    sources: 'ソースから'
+    capabilities: '上流能力から'
   resolved:
     empty: '終端能力：実行後は終了し、下流に渡しません'
     missing: '解決できません'
@@ -1481,10 +1692,10 @@ caps:
     enabled: '有効'
     disabled: '無効'
   test:
-    title: 'テスト実行'
-    title_named: '能力 {name} をテスト実行'
+    title: '実際に実行'
+    title_named: '実際に実行：{name}'
     rerun_from: "タスク {task} のパラメータを読み込みました。バージョンは既定で現在のものです。"
-    hint: 'テスト実行は実際にタスクを作成して配信します（プレビューではありません）。イベントには origin=test が付き、統計には含まれません。'
+    hint: '実際に実行は書き込みと配信を行います（プレビューではありません）。実際にタスクを作成して配信し、監査を 1 件記録します。イベントには origin=test が付き、統計には含まれません。'
     version: 'バージョン'
     version_hint: '既定は現在の live バージョン。明示する場合は既存のバージョンである必要があります。'
     params: 'パラメータ（定義から描画）'
@@ -1493,28 +1704,30 @@ caps:
     params_degraded: 'このパラメータ契約（oneOf / allOf / $ref など）はフォームにできないため、JSON を直接入力してください。'
     params_empty: 'この能力はパラメータを取りません。'
     params_invalid: 'params は JSON オブジェクトである必要があります'
-    nodes: 'ノードを限定'
-    nodes_hint: '空 = このバージョンを持つオンラインの全ノード。候補はデプロイ候補から取得します。'
-    nodes_none: 'デプロイ候補のノードがありません（空のままにするとサーバーが選びます）。'
-    submit: 'テスト実行'
+    nodes: '診断ノード（警告のみ、配信先に影響しません）'
+    nodes_hint: '空 = 診断範囲を限定しません。選ぶと、受領書の「実行できるマシンがない」警告をこれらのノードだけで判定します（候補はデプロイ候補から取得）。タスクが実際にどのマシンに配信されるかはディスパッチ側が決め、ここでは変わりません。'
+    nodes_none: 'デプロイ候補のノードがありません（空 = 診断範囲を限定しません）。'
+    submit: '実際に実行'
     submitting: '送信中…'
     trace: 'トレース ID: '
     tasks: 'タスク'
     tasks_none: '今回はタスクが作成されませんでした（下の警告と剪枝を参照）。'
     pruned: '剪枝'
     warnings: '警告'
-    failed: 'テスト実行に失敗しました'
+    failed: '実際の実行に失敗しました'
     err_version: 'バージョンは 1 以上の整数である必要があります'
   toast:
     enabled: '能力 {name} を有効化しました'
     disabled: '能力 {name} を無効化しました'
-    test_sent: 'テスト実行を送信しました'
+    test_sent: '実際に実行を送信しました'
     created: '能力 {name} を作成しました'
     deleted: '能力 {name} を削除しました'
-    deployed: 'デプロイしました（{n} 台）'
+    deployed: '新バージョンをデプロイしました（{n} 台）'
+    rolled_back: 'v{v} へロールバックしました（{n} 台）'
     saved: '能力 {name} を保存しました'
   verdict:
     ready: '実行できます：4 つの条件がすべて満たされています'
+    ready_behind: '実行可能：オンラインノード {updated}/{total} 台が現行バージョン v{v} を配備済み、{n} 台が未配備'
     blocked: 'まだ実行できません：{cond} が未達（{reason}）'
     disabled: '条件は満たされていますが無効です：タスクは作られません'
     unknown: 'サーバーが条件を返していないため、まだ判断できません'
@@ -1529,7 +1742,9 @@ caps:
   yaml:
     open: 'YAML から作成'
     title: 'YAML からケイパビリティを作成'
-    hint: 'ケーパビリティ文書を貼り付けてください。status とバージョントークンはサーバーが管理するので書かないでください。'
+    hint: 'ケーパビリティ文書を貼り付けてください。status とバージョントークンはサーバーが管理するので書かないでください。<code>spec.run.entrypoint</code> と <code>spec.run.files</code> は必須です。'
+    example: '最小限のケイパビリティ例'
+    example_fill: '例を入力'
     submit: '作成'
     cancel: 'キャンセル'
     created: 'YAML からケイパビリティを作成しました'
@@ -1546,9 +1761,9 @@ code:
     Valid: 正常
     Invalid: 定義が不正です
     NoMatchingNode: この能力を宣言するノードがありません
-    CommandMissing: 起動コマンドが設定されていません
+    CommandMissing: ノードに requires.commands のコマンドがありません
     ValueMissing: 必須の値がありません
-    ConfigPending: 設定がまだノードに届いていません
+    ConfigPending: ノードのマシン設定がまだ適用されていません
     NodeOffline: 実行できるオンラインノードがありません
     NamespaceUnauthorized: ノードがこのネームスペースに許可されていません
     NotFound: 参照先の能力が存在しません
@@ -1561,6 +1776,51 @@ code:
     applied: 配備済み
     pending: 配備中
     failed: 配備失敗
+  source_health:
+    ok: 正常
+    blocked: ブロック
+    disabled: 無効
+  reclaim_reason:
+    result: タスクが結果を返却
+    cancel_ack: キャンセル確認でプロセス回収済み
+    node_instance_idle: ノードインスタンスが空き
+    node_report: ノードが回収済みを報告
+    lease_abandon: リース期限切れで回収
+    sweep_converge: 巡回収束で回収
+    node_lost_execution: ノードがこの実行を保持していない
+    node_slot_accept: スロットが新しい実行に引き渡された
+    superseded_result: 新しい試行の結果に置き換え
+    manual_reclaim: 運用者が手動で回収
+  task_reason:
+    timeout: 実行がタイムアウト
+    no_progress: 長時間進捗なし
+    script_failed: スクリプト実行失敗
+    files_escape: ファイルが作業ディレクトリ外へ逸脱
+    workdir_unavailable: 作業ディレクトリ利用不可
+    home_unavailable: ホームディレクトリ利用不可
+    missing_requirement: 実行条件が不足
+    artifact_export_invalid: 成果物の出力先が不正
+    max_attempts_exceeded: 再試行回数の上限に到達
+    lease_expired: リース期限切れ
+    infra_transient: 基盤の一時障害
+    downstream_missing: 下流能力が存在しない
+    cancelled_by_user: ユーザーが取消
+    abandoned_by_user: ユーザーが放棄
+    stale_config: ノード設定が古い
+    slot_unavailable: ノードのスロットが利用不可
+    dispatch_unreachable: ノードへ配信できない
+    resume_precheck_failed: 再開前チェックに失敗
+    artifact_upload_failed: 成果物のアップロード失敗
+  route_reason:
+    task_failed: タスク失敗
+    downstream_missing: 下流能力が存在しません
+    auto_resumed: 自動再開しました
+    outcome_not_declared: 結末が宣言にありません
+    decision_already_taken: すでに判定済みです
+    no_decision: 結末が判定されていません
+    router_failed: ルーティングに失敗しました
+    outcome_dropped: 結末に下流アクションがありません
+    outcome_error: 結末の送出に失敗しました
 prune:
   no_target: 'ソースにターゲットがない'
   event_schema: 'イベントのペイロードがソースの宣言した契約に適合していません'
@@ -1569,8 +1829,38 @@ prune:
   param_missing: 必須パラメータがありません
   capability_disabled: 対象の能力が無効になっています
   no_match: イベント種別が対象の match.types にありません
+  concurrency_active: 同じ並行キーのタスクが実行中です
+  downstream_missing: 下流能力が存在しません
   max_hops: hop 予算を超過（チェーンが深すぎます）
   budget: この trace のタスク数が予算を超過しました
+  target_not_declared: ターゲットが親能力の next に宣言されていません
+state:
+  unknown: 状態不明
+  failed: '実行失敗：{reason}'
+  failed_no_reason: 実行失敗
+  pending: 待機中 · まだ送出されていません
+  pending_waiting: '待機中：{reason}'
+  pruned: '枝刈り済み：{reason}'
+  action_logs: この実行のログを見る
+  action_nodes: オンラインノードを見る
+  action_config: 設定を適用する
+  action_deploy: 能力詳細で配備を確認
+  action_capability: 能力を見る
+  action_source: ソースを見る
+  action_edit_source: ソース詳細で設定を修正
+  action_edit_capability: 能力のパラメータを修正
+  action_trace: トレースを見る
+  action_open_task: 影響タスクを開く
+  action_open_resume_task: 再開タスクを開く
+  action_rerun: 再実行
+  route_task_failed: 'タスク失敗：{reason}'
+  route_downstream_missing: '下流能力が存在しません：{capability}'
+  route_auto_resumed: '自動再開しました（{round}/{maxRounds} 回目）'
+  route_outcome_dropped: '結末が送出されていません：{outcome}'
+  route_outcome_error: '結末の送出に失敗しました：{reason}'
+  route_no_decision: タスクは成功しましたが結末が判定されていません
+  route_router_failed: タスクが成功せず、結末は実行されていません
+  route_observation: 'ルート観察：{reason}'
 nodes:
   title: ノード
   refresh: 更新
@@ -1593,14 +1883,14 @@ nodes:
     version_unknown: 不明（旧バージョン）
     stale_hint: 新しいバージョンがあります
     latest: 最新です
-    btn: アップグレード
-    sending: アップグレード中…
-    confirm: '{name} の agent をアップグレードしますか？ノード上のバイナリを置き換えて agent を再起動します。実行中のタスクは完了を待ちます（grace 20 秒）。'
-    sent: 'アップグレードを開始しました。ノードの再起動後に有効になります（しばらくしてから更新すると新しいバージョンが見えます）'
-    failed: 'アップグレードに失敗: '
-    ack_failed: 'ノード上のアップグレードが失敗しました: '
+    btn: ノードプログラムを更新
+    sending: ノードプログラムを更新中…
+    confirm: '{name} のノードプログラムを更新しますか？ノード上のバイナリを置き換えて agent を再起動します。実行中のタスクは完了を待ちます（grace 20 秒）。'
+    sent: 'ノードプログラムの更新を開始しました。ノードの再起動後に有効になります（しばらくしてから更新すると新しいバージョンが見えます）'
+    failed: 'ノードプログラムの更新に失敗: '
+    ack_failed: 'ノード上のノードプログラム更新が失敗しました: '
     ack_stale: ノードが応答していません（切断された可能性があります）
-    no_binary_hint: ハブが agent バイナリを持っていないため（ANOTIFY_AGENT_BIN）、自己アップグレードは使えません。ノード上で anotify-agent upgrade を実行するか、インストールスクリプトを再実行してください
+    no_binary_hint: ハブがノードプログラムを持っていないため（ANOTIFY_AGENT_BIN）、リモート更新は使えません。ノード上で anotify-agent upgrade を実行するか、インストールスクリプトを再実行してください
     err:
       need_root: 'root 権限が必要です。ノード上で実行: sudo anotify-agent upgrade'
       bad_sha: ハブのバイナリが改変された可能性があるため拒否しました
@@ -1644,8 +1934,8 @@ nodes:
     name: 'ノード名'
     name_ph: '例: my-mbp'
     name_hint: '小文字・数字・ドット（.）・アンダースコア（_）・ハイフン（-）のみ、1〜63 文字、先頭は英数字'
-    instances: "インストール（release）"
-    instances_hint: "1 行が 1 インストール：一覧は release でまとめ（同じ release を複数の値で入れた場合は「N グループ」）、開くとオブジェクト・結果・YAML・削除を扱います。"
+    instances: "インストール"
+    instances_hint: "1 行が 1 インストール：同じインストールを複数の値で入れた場合は 1 行にまとめてパラメータセット数を示します。開くとオブジェクト・受領書・YAML・アンインストールを扱います。"
     submit: '登録'
     cancel: 'キャンセル'
     submitting: '登録中…'
@@ -1768,20 +2058,21 @@ nodes:
     revision: '設定と適用の状態'
     override_stale: '下位の既定値が更新されましたが、本機の値が優先です'
     context: '有効値の名前空間コンテキスト'
-    effective_vars: '有効な vars（本機の上書き > ノード既定、キーごとに出所）'
-    machine_vars: 'このノードで実際に有効な vars（名前空間の既定を除く）'
-    vars_table_title: "変数の一覧（値 / 出所 / 必要とする能力）"
+    effective_vars: '有効値（本機値がノード既定を上書き、キーごとに出所）'
+    machine_vars: '本機値とノード既定値（このノードで実際に有効、名前空間既定を除く）'
+    vars_table_title: "ノード既定値と名前空間既定値の有効値（値 / 出所 / 必要とする能力）"
+    vars_ns: "{ns}：ノード既定値と名前空間既定値の有効値（値 / 出所 / 必要とする能力）"
     vars_truncated_basis: "必須判定は先頭 {n} 件の能力のみに基づきます（それ以降は未計上）"
     vars_col_name: "名前"
     vars_col_value: "値"
     vars_col_source: "出所"
     vars_col_used: "使用する能力"
     vars_col_ops: "操作"
-    vars_source_local: "マシンのスナップショット"
+    vars_source_local: "本機値"
     vars_source_node: "ノード既定値"
-    vars_source_namespace: "名前空間"
-    vars_overridden_namespace: "名前空間の既定値は{source}で上書きされています（ここを変えても効きません）"
-    vars_overridden_node: "ノードの既定値は{source}で上書きされています（ここを変えても効きません）"
+    vars_source_namespace: "名前空間既定値"
+    vars_overridden_namespace: "名前空間既定値は{source}で上書きされています（ここを変えても効きません）"
+    vars_overridden_node: "ノード既定値は{source}で上書きされています（ここを変えても効きません）"
     vars_missing_value: "（欠落）"
     vars_required_badge: "必須"
     vars_used_by_n: "{n} 個の能力"
@@ -1798,7 +2089,8 @@ nodes:
     vars_reset: "変更を破棄"
     vars_reset_confirm: "表の未保存の変更を破棄し、サーバーの現在値で描き直しますか？"
     vars_refresh_paused: "未保存の変更があるため、更新を一時停止しています"
-    vars_refresh_confirm: "更新するとサーバーの現在値で表を描き直すため、未保存の変更は失われます。更新しますか？"
+    vars_refresh_confirm: "更新するとサーバーの現在値で表と YAML を描き直すため、未保存の変更は失われます。更新しますか？"
+    vars_save_yaml_confirm: "表を保存すると未保存の YAML 下書きが上書きされます。保存しますか？"
     vars_saved: "保存しました: 表の変更は同じ YAML 文書に書き込まれました。"
     vars_no_changes: "変更はありません。"
     vars_finish_edit: "編集中の行を先に確定するかキャンセルしてください。"
@@ -1808,12 +2100,15 @@ nodes:
     vars_err_value: "値は空にできません。不要なら削除してください。"
     vars_err_dup: "その名前は既に表にあります。"
     vars_rename_impact: "{n} 個の能力が {name} を参照しています。改名するとこの値を解決できなくなります。"
-    vars_locked_local: "マシンのスナップショット（anode.yaml）はノード自身が提供するため、ハブからは変更できません。"
-    vars_shadowed: "現在の有効値は {source} 由来です。名前空間の既定値を書いても変わりません。"
+    vars_locked_local: "本機値はノードの anode.yaml が提供するため、ハブからは変更できません。ノードページで確認してください。"
+    vars_shadowed: "現在の有効値は {source} 由来です。名前空間既定値を書いても変わりません。"
     vars_other_layer: "現在の有効値は {source} 由来です。編集するとこのノードの既定値を追加します（その層を書き換えるのではありません）。"
-    vars_no_context: "名前空間のコンテキストがありません。能力の要求と欠落を判定するには名前空間を選んでください。"
+    vars_no_context: "名前空間のコンテキストがありません。サイドバーで名前空間を選ぶと、能力の要求と欠落を判定できます。"
     vars_missing_summary: "{n} 個の必須変数に有効値がありません。"
     vars_name_hint: "名前: 英字または下線で開始し、英字 / 数字 / 下線のみ。サーバーは大文字開始・64 文字以内を要求します。"
+    vars_local_note: "本機値はノードの anode.yaml（ノードのインストール / 再インストール時に書き込み）が提供し、ハブは読み取り専用です。"
+    vars_local_link: "ノードページへ"
+    vars_layers_line: "本機値 {local} · ノード既定値 {node} · 名前空間既定値 {namespace}"
     source: "出所"
     key: "名前 / リーフフィールド"
     value: "値"
@@ -1833,35 +2128,36 @@ nodes:
     not_draining: "このノードはすでに排出中ではありません。"
     drained_by: "実行者 {actor}"
     drained_at: "排出: {time}"
-    upgrade: "更新を要求"
-    upgrade_title: "{name} を更新しますか？"
-    upgrade_confirm: "ノードは中枢が同梱する新しいバージョンをダウンロードして自動で再起動します。再起動中（通常 10 秒未満）は新しいタスクを受け取りませんが、実行中のタスクには影響しません。"
+    upgrade: "ノードプログラムを更新"
+    upgrade_title: "{name} のノードプログラムを更新しますか？"
+    upgrade_confirm: "ノードは中枢が同梱するノードプログラムをダウンロードして agent を再起動します。実行中のタスクは完了を待ち、再起動中（通常 10 秒未満）は新しいタスクを受け取りません。"
     upgrade_latest: "最新です"
-    latest_hint: "このノードはすでに最新バージョン {version} です。"
-    upgrade_offline_hint: "{name} はオフラインです。接続が戻ってから更新できます。"
-    upgrade_up_to_date: "すでに最新バージョン {version} です。"
-    upgrade_sent: "{name} に {version} への更新を通知しました。ノードは自動で再起動します。"
-    upgrade_no_binary: "この中枢はノードのバイナリを同梱していないため、リモート更新はできません。"
-    upgrade_failed: "更新は完了しませんでした。ノードは旧バージョンのままです（{error}）。"
-    upgrading: "更新中…"
-    upgrade_timeout: "更新が 2 分以内に完了しませんでした：ノードがまだダウンロード中か、失敗した可能性があります。再試行できます。"
-    upgrade_timeline: "アップグレードの進行状況"
+    upgrade_available: "v{version} に更新可能"
+    latest_hint: "このノードのノードプログラムはすでに最新バージョン {version} です。"
+    upgrade_offline_hint: "{name} はオフラインです。接続が戻ってからノードプログラムを更新できます。"
+    upgrade_up_to_date: "ノードプログラムはすでに最新バージョン {version} です。"
+    upgrade_sent: "{name} にノードプログラムの {version} への更新を通知しました。ノードは自動で再起動します。"
+    upgrade_no_binary: "この中枢はノードプログラムを同梱していないため、リモート更新はできません。"
+    upgrade_failed: "ノードプログラムの更新は完了しませんでした。ノードは旧バージョンのままです（{error}）。"
+    upgrading: "ノードプログラムを更新中…"
+    upgrade_timeout: "ノードプログラムの更新が 2 分以内に完了しませんでした：ノードがまだダウンロード中か、失敗した可能性があります。再試行できます。"
+    upgrade_timeline: "ノードプログラム更新の進行状況"
     upgrade_phase_downloaded: "ダウンロード済み"
     upgrade_phase_verified: "検証済み"
     upgrade_phase_drained: "新規受付を停止"
     upgrade_phase_replaced: "バイナリを置換済み"
     upgrade_phase_restarting: "再起動中"
     upgrade_phase_reconnected: "新しいバージョンで再接続"
-    upgrade_status_sent: "アップグレード中"
-    upgrade_status_ok: "アップグレード完了"
-    upgrade_status_failed: "アップグレード失敗"
+    upgrade_status_sent: "ノードプログラム更新中"
+    upgrade_status_ok: "ノードプログラム更新完了"
+    upgrade_status_failed: "ノードプログラム更新失敗"
     upgrade_status_stuck: "手動での再起動が必要"
     upgrade_failed_reason: "{phase} で停止：{reason}"
     upgrade_failed_only_reason: "理由：{reason}"
     upgrade_stuck_hint: "バイナリは置換されましたが、プロセスが新しいバージョンで再起動していません。ノードで anode を再起動してください（systemctl restart anode など）。"
     upgrade_from_to: "{from} → {to}"
     upgrade_supervisor_none: "プロセス管理なし"
-    upgrade_supervisor_none_hint: "このノードにはプロセス管理（systemd など）がありません。アップグレードは自己再起動に依存し、失敗時は手動での再起動が必要です。"
+    upgrade_supervisor_none_hint: "このノードにはプロセス管理（systemd など）がありません。ノードプログラムの更新は自己再起動に依存し、失敗時は手動での再起動が必要です。"
     failed_unknown: "もう一度お試しください。失敗が続く場合は管理者に詳細を送ってください。"
     retry: "再試行"
     rotate_failed: "ローテーションできませんでした：{error}"
@@ -1876,7 +2172,7 @@ nodes:
     back: "ノード一覧へ"
     tasks: '現在の名前空間の最近のタスク'
     tasks_all: '{n} 件をすべて表示'
-    artifacts: "能力デプロイの実際の状態"
+    artifacts: "現在の名前空間の能力デプロイ"
     deployments_ns: "{ns}：このノードが報告したデプロイ"
     tasks_ns: "{ns}：このノードで実行されたタスク"
     batch_hint: "設定は各ノードで編集できます。バッチ API はノード単位で原子的で、部分成功を許します。"
@@ -1913,14 +2209,17 @@ sources:
     display: "表示名（任意）"
     kind: 'ソース種別'
     immutable: "作成後は名前と種別を変更できません。削除して再作成してください。"
-    kept_config: 'また {keys} も設定されています。YAML で管理し、保存時はそのまま保持します。'
-    kept_target: 'この行には {keys} もあります。YAML で管理し、保存時はそのまま保持します。'
+    kept_config: 'また {keys} も設定されています。このフォームでは編集できませんが、保存時はそのまま保持します。'
+    kept_target: 'この行には {keys} もあります。このフォームでは編集できませんが、保存時はそのまま保持します。'
     expr: "Cron 式（5項目）"
     tz: "IANA タイムゾーン（既定 Local）"
     token: "新しい token（書き込み専用）"
     secret: "新しい HMAC secret（書き込み専用）"
     sample: 'ヒント用の例（配信には使用しない）'
     blank_credentials: '編集時にトークン／シークレットを空のままにすると変更されず、既存の資格情報が残ります。画面に表示されるのは hook の URL と「署名あり」だけです。'
+    new_credentials_github: '新規作成：token を空にすると自動生成されます。GitHub webhook には Secret が必須です（GitHub 側にも同じ値を入力）。'
+    new_credentials_custom: '新規作成：token を空にすると自動生成されます。Secret は任意です（設定すると署名ヘッダーを検証します）。'
+    token_new_hint: '空のままにすると自動生成されます。保存後は hook の URL だけが表示され、token は再表示されません。'
     hmac: "外部 POST は {type?, id?, payload?}。secret 設定時は本文の生バイトを HMAC-SHA256 で署名し X-Anotify-Signature: sha256=<hex> を付けます。不正な署名は401、イベントは生成されません。"
     payload: '静的ペイロード（JSON オブジェクト）'
     schema: 'ペイロード契約（任意）'
@@ -1938,24 +2237,25 @@ sources:
     override: "今回のペイロード上書き（JSON、任意）"
     omitted: "空なら payload を省略します。cron/manual は設定値に浅い上書きを適用し、webhook の既定値は {}、sample はヒントのみです。"
     suggestions: "ペイロード候補（クリックで参照をコピー）"
-    suggest_dry: "今回のプレビュー入力から"
+    suggest_dry: "今回の試運転入力から"
     suggest_event: "最新の実イベントから"
     suggest_sample: '例のペイロードから（ヒントのみ）'
     suggest_schema: '契約に書かれたフィールドから'
     suggest_payload: '静的ペイロードから'
-    preview: "プレビュー結果（永続書き込みなし）"
-    receipt: "受付結果"
+    preview: "試運転の結果（書き込みなし）"
+    receipt: "受付結果（イベント書き込み済み）"
     accepted: "イベントを受け付けました。タスク成功を意味しません。"
     duplicate: '重複排除キーの重複：元のイベントとトレースを返し、再配信せず、タスク成功も保証しません。'
     dedup: '重複排除キーは既定で 30 日間保持します：同じソースの同じキーは「受信済み」を意味するだけで、下流の実行成功を保証しません。内容を変えた場合や再実行には新しいキーを使ってください。期間を過ぎれば同じキーも再受信できますが、再生はできません。'
     no_target: "対象なしも有効：イベント/trace を保持し no_target で枝刈り、タスクはなし。"
     event_id: "イベント ID"
     fire: "今すぐ実行"
-    saved_dry: "保存済みソースをプレビュー"
+    fire_submit: "今すぐ実行（イベントを書き込んで配信）"
+    saved_dry: "試運転（書き込みなし）"
     more: "その他の操作"
-    saved_dry_hint: "プレビューのみ（イベントを作成しません）。「今すぐ実行」はイベントを作成して配送します"
+    saved_dry_hint: "「試運転」は対象とパラメータを解決するだけで、イベントの書き込みもタスクの配信もしません。「今すぐ実行」はイベントを書き込んでタスクを配信します。"
     yaml: "元の YAML"
-    yaml_hint: '保存された定義から再構築。認証情報は書き込み専用。マスク済み config を含みます'
+    yaml_hint: '読み取り専用：保存された定義から再構築。認証情報は書き込み専用。マスク済み config を含みます'
     yaml_loading: "YAML を生成中…"
     yaml_error: "元の YAML を読み込めませんでした"
     yaml_create:
@@ -1992,13 +2292,17 @@ sources:
     poll_secret_set: '書き込み専用です。空欄なら保存済みの値が維持され、空欄で上書きされることはありません'
     poll_cred_pair: '認証情報の名前とヘッダーは両方入力するか、両方空欄にしてください'
     poll_env_whole: '項目全体をペイロードにする'
-    draft_dry: "下書きをプレビュー（保存不要）"
+    draft_dry: "下書きを試運転（書き込みなし）"
+    draft_label: "下書き（未保存）"
     sender: "送信元"
     sender_hint: "外部システムの送り方と、こちらの読み取り方"
-    sender_github: "GitHub"
-    sender_envelope: "Anotify エンベロープ（スクリプト・curl）"
-    sender_custom: "その他（上級：既存のエンベロープを保持）"
-    sender_custom_hint: "この源の既存 envelope / signature をそのまま使います。変更は「生の YAML」で行ってください。"
+    sender_github: "GitHub webhook"
+    sender_envelope: "カスタム HTTP リクエスト（スクリプト・curl）"
+    sender_custom_hint: "Anotify エンベロープで JSON リクエストを受け付けます（HMAC 署名は任意）。"
+    advanced_title: "上級：エンベロープと署名（JSON）"
+    advanced_hint: "このソースには独自の envelope / signature があります。ここで直接編集でき、空のまま保存すると Anotify 既定のエンベロープに戻ります。"
+    advanced_envelope: "envelope（JSON オブジェクト）"
+    advanced_signature: "signature（JSON オブジェクト）"
     gh_events: "処理するイベント"
     gh_events_hint: "各ターゲットの match.types に書き込みます。他のイベントは記録のみで、タスクは作られません。"
     gh_ev_opened: "PR 新規（opened）"
@@ -2036,7 +2340,6 @@ sources:
     last_fire: "最終実行"
     next_fire: "次回実行"
     last_error: "最終エラー"
-    installed: 'インストール元'
     config: "設定と状態"
     edges: "読み取り専用の対象参照"
     graph: "下流の構成図"
@@ -2050,6 +2353,8 @@ sources:
     capability_required: "各行に能力参照が必要です。"
     delete: "ソースを削除"
     delete_confirm: "ソース「{name}」を削除しますか？イベントとタスクは保持されます。"
+    delete_confirm_credentials: "ソース「{name}」を削除しますか？イベントとタスクは保持されます。認証情報は復元できないため、削除後は再作成が必要です。"
+    undo_failed_recreate: "ソース「{name}」は削除され、自動では復元できません。認証情報は復元できないため、再作成してください。"
     confirm_again: "再読込しました。最新状態を確認してください。削除は再確認が必要です。"
     reload_draft: "下書きを破棄して最新を再読込"
     draft_preserved: 'バージョン競合：下書きは保持し、新トークンで自動再試行しません。明示的に最新を再読込してください。'
@@ -2221,9 +2526,13 @@ trace:
   subtitle: '1 本のトレースの全体像 — 何が起点で、どの経路を通り、各タスクがどれだけかかったか'
   back: イベント一覧へ戻る
   back_source: ソース詳細へ戻る
+  back_capability: 能力詳細へ戻る
+  back_node: ノード詳細へ戻る
+  back_trace: 前のトレースへ戻る
+  back_overview: 概要に戻る
   refresh: 更新
   loading: トレースを読み込み中…
-  no_id: 'イベント一覧の「トレースを開く」から開くか、アドレスに ?traceUID=evt_…（各イベントの Trace UID）を追加してください。'
+  no_id: "イベント一覧の「トレースを開く」から開くか、アドレスに ?traceId=trc_…（各イベントのトレース ID）を追加してください。"
   no_id_title: リンクにトレース ID がありません
   copy: コピー
   copied: コピーしました
@@ -2264,6 +2573,39 @@ trace:
     slowest: '最遅タスク'
     failed: 失敗
 
+  task_failure_label: 失敗の理由
+  task_actions:
+    logs: ログを見る
+    rerun: 再実行
+    capability: 能力を開く
+  observation:
+    fallback_label: フォールバックタスク
+    resume_label: 再開タスク
+    detail_label: 詳細
+    not_prune: "タスクの失敗と自動再開は実際のタスク事実であり、枝刈りではないため、上の「枝刈りの理由」には表示されません。"
+    label:
+      task_failed: タスク失敗
+      downstream_missing: 下流能力が存在しない
+      auto_resumed: 自動再開
+      no_decision: 判定が未提出
+      router_failed: ルーティング配信失敗
+      outcome_dropped: 結果にアクションなし
+      outcome_not_declared: 結果が未宣言
+      outcome_error: 結果の配信失敗
+      target_not_declared: ターゲットが未宣言
+    sentence:
+      task_failed: "タスク {task} が失敗しました。理由：{reason}"
+      downstream_missing: "下流能力 {capability} が存在しないため、タスク {task} は配信されませんでした"
+      auto_resumed: "タスク {task} が失敗しました（{reason}）。プラットフォームは {rerun} として自動再開しました（{round}/{max} 回目）"
+      auto_resumed_plain: "タスク {task} が失敗しました（{reason}）。プラットフォームは {rerun} として自動再開しました"
+      no_decision: "タスク {task} は判定を提出しなかったため、結果は配信されませんでした"
+      router_failed: "タスク {task} のルーティング配信に失敗しました：{error}"
+      router_failed_no_task: "能力 {capability} のルーティング配信に失敗しました：{error}"
+      outcome_dropped: "タスク {task} は結果 {outcome} を選択しましたがアクションがないため、下流は配信されませんでした"
+      outcome_not_declared: "タスク {task} は未宣言の結果 {outcome} を選択しました"
+      outcome_error: "タスク {task} の結果 {outcome} の配信に失敗しました：{error}"
+      outcome_error_plain: "タスク {task} の結果の配信に失敗しました：{error}"
+      target_not_declared: "ターゲット {capability} はタスク {task} で宣言されていないため、提出は拒否されました"
   v4:
     graph: "実際の業務タスク連鎖"
     tasks: "タスク / 試行 / 待機診断"
@@ -2273,7 +2615,7 @@ trace:
     empty: "このトレースから送出されたタスクはありません。"
     no_pruned: "保持されている枝刈り記録はありません。"
     autorefresh: "自動更新中（{n} 秒ごと）"
-    missing: "URL にトレース ID がありません（?traceId=trace_xxx）。"
+    missing: "URL にトレース ID がありません（?traceId=trc_…）。"
 
 srcpage:
   vars: "変数"
@@ -2349,7 +2691,7 @@ pb:
   install_failed: 補完に失敗しました：
   installed_n: '{n} 件を補完しました'
   installed_none: 自動で補完できる項目はありません
-  empty: このネームスペースにはまだプレイブックがありません。
+  empty: '既存のプレイブックファイルをインポートするか、最小例を入力してから能力とソースを追加してください。'
   empty_title: プレイブックはまだありません
   load_failed: 読み込みに失敗しました。再読み込みしてください。
   meta: '能力 {c} · 下流 {e} · ソース {tr}'
@@ -2420,10 +2762,16 @@ pb:
     files: "元ファイル"
     oci: "OCI ソース"
     slug: "プレイブック名（slug）"
+    slug_hint: "小文字・数字・単一のハイフンのみ。先頭と末尾にハイフンは使えません。最大 64 文字（例：my-playbook）。"
+    docs_link: "書き方ドキュメント"
+    sample_title: "最小例（playbook.yaml）"
+    sample_fill: "例を入力"
     upload_files: "ファイル／エクスポートした JSON マップを選択"
     upload_directory: "自己完結プレイブックのディレクトリを選択"
-    upload_hint: "複数ファイルはディレクトリで相対パスを保持するか、完全なファイルマップ JSON を貼り付けます。"
-    file_map: "完全なファイルマップ JSON（パス → 未展開の原文）"
+    upload_hint: "複数ファイルはディレクトリで capabilities/・sources/ の相対パスを保つか、下の「上級」で完全なファイルセット JSON を編集します。"
+    file_map: "完全なファイルセット JSON"
+    file_map_summary: "上級者向け：ファイルセット JSON を直接編集"
+    invalid_json: "有効な JSON ではありません：{msg}"
     oci_hint: '中枢が一度だけ取得して内容指紋を保存します。OCI とファイルは択一。認証情報は中枢に置きます。'
     store: "プレイブックを保存"
     saving: "保存中…"
@@ -2432,43 +2780,45 @@ pb:
     slug_taken: '同名プレイブックがあります。詳細でテンプレート全体を保存すると置き換わります（入力は保持）。'
     loading: "読み込み中…"
     load_failed: "読み込みに失敗しました"
-    not_ready: "未準備（診断を確認）"
+    not_ready: "未準備（点検を確認）"
     not_installed: "インストール済みリソースはありません。保存済みテンプレートはインストールではありません。"
     unapplied_count: "未適用の差分 {n} 件"
-    last_install: "最新インストール記録"
+    last_install: "最新のインストール受領書"
     last_install_prefix: "最新のインストール"
-    last_install_open: "このインストール記録を開く"
+    last_install_open: "このインストール受領書を開く"
     count_total: "全 {n} 件"
     count_loaded_more: "{n} 件読み込み済み（未読み込みあり）"
     count_matched: "{k} 件一致"
     search_scope: "検索は読み込み済みの {n} 件だけが対象です"
     duplicate_files: "パスが重複しています。相対パスを保持するディレクトリを選択してください。"
     checkup: "点検：conditions / items"
-    values: "インストール値（values）"
-    release: "インストール名（release）"
-    release_hint: "同じプレイブックから複数回インストールできます。名前ごとに値が分かれ、互いに干渉しません。空のままならプレイブック名を使います。"
-    values_json: "完全な values JSON 入力"
-    values_json_hint: "フォームと同じ values オブジェクトです（別プロトコルではありません）。採用後のみ使用します。"
+    values: "インストールパラメータ"
+    release: "インストール名"
+    release_hint: "同じプレイブックから複数回インストールできます。名前ごとにパラメータが分かれ、互いに干渉しません。空のままならプレイブック名を使います。"
+    values_json: "完全なパラメータ JSON 入力"
+    values_json_hint: "フォームと同じパラメータオブジェクトを送ります。採用後にのみ使用します。"
     use_json: "JSON 値を採用"
-    render: "レンダー（純粋プレビュー）"
-    dry_run: "試行（競合確認、書き込みゼロ）"
+    dry_run: "試行（書き込みなし、競合確認あり）"
     install: "インストール（追加のみ）"
     install_new: "インストール（追加のみ）"
-    install_upgrade: "v{n} にアップグレード"
-    install_upgrade_hint: "このインスタンス名はインストール済みです：この版の値で置き換わります"
-    actions_hint: "レンダーは競合状態を読みません。試行は記録を保存せず、通常インストールは毎回新しい記録を作ります。自動デプロイはありません。"
-    open_install: "インストール / アップグレード"
+    install_upgrade: "v{n} にアップグレードインストール"
+    install_upgrade_hint: "このインストール名はすでに有効です：再インストールはアップグレードインストールであり、ロールバックではありません。新しい受領書が増え、内容が変われば新しいバージョンのリソースを作成し、値が異なれば別のパラメータセットとして記録されます。既存のパラメータセットと受領書は残ります。"
+    install_reinstall: "再インストール"
+    install_reinstall_hint: "このインストール名は過去にインストール済みで現在はアンインストールされています：この版で作り直します。"
+    release_installed_version: "インストール時のバージョン v{n}"
+    actions_hint: "試行は現在の競合状態を読み、プレイブック全体の競合確認を行います。何も書き込まず、受領書も保存しません。インストールは書き込みを行い新しい受領書を作ります。どちらも自動デプロイはしません。"
+    open_install: "インストール / アップグレードインストール"
     drawer_title: "このプレイブックをインストール"
     version_pick: "インストールするバージョン"
-    advanced: "詳細：プレビューとドライラン"
-    checkup_ok: "チェック合格"
+    version_pick_hint: "旧バージョンでのインストールはロールバックではありません：内容が同じ能力は既存の版を再利用し、内容が異なる場合は新しい版番号が増えます。"
+    checkup_ok: "点検合格"
     checkup_incomplete: "まだ揃っていない項目があります"
-    checkup_attention: "{n} 件が未反映"
+    checkup_attention: "{n} 件が未適用"
     status_version: "バージョン v{n}"
-    status_instances: "{n} 件のインストール"
+    status_instances: "有効なインストール {n} 件"
     versions_brief: "{n} バージョン"
-    instances: "インストール（release）"
-    instances_hint: "1 行が 1 インストール：一覧は release でまとめ（同じ release を複数の値で入れた場合は「N グループ」）、開くとオブジェクト・結果・YAML・削除を扱います。"
+    instances: "インストール"
+    instances_hint: "1 行が 1 インストール：同じインストールを複数の値で入れた場合は 1 行にまとめてパラメータセット数を示します。開くとオブジェクト・受領書・YAML・アンインストールを扱います。"
     attempts_n: "{n} 回試行"
     template: "元プレイブックの編集／エクスポート"
     file_path: "プレイブック内の相対パス"
@@ -2482,37 +2832,51 @@ pb:
     reload_template: "テンプレートを再読込（下書きを破棄）"
     delete_manifest: "マニフェストのみ削除"
     delete_section: 'このプレイブックを削除'
-    delete_hint: 'アンインストールではありません。能力・ソース・記録は残ります。削除には最新の版トークンと確認が必要です。'
+    delete_hint: 'アンインストールではありません。能力・ソース・受領書は残ります。削除には最新の版トークンと確認が必要です。'
     unapplied: "未適用の差分 — 未準備"
-    unapplied_hint: "既存定義を再利用し、next / targets.params は変更しません。宣言と実際を比較して手動編集してください。"
-    declared: "プレイブックの宣言（declared）"
-    actual: "保存された実際の値（actual）"
+    unapplied_hint: "既存定義を再利用し、経路やパラメータは変更しません。宣言と実際を比較して手動編集してください。"
+    declared: "プレイブックの宣言"
+    actual: "保存されている実際の値"
     omitted: '省略（既定値）'
     schema_loaded: '元ルートマニフェストから値定義を読み込みました。'
-    dry_receipt: "試行記録（未保存）"
-    receipt: "単一インストール記録"
-    created: "作成（created）"
-    skipped: "再利用（skipped）"
+    dry_receipt: "試行受領書（競合確認済み・未保存）"
+    receipt: "単一のインストール受領書"
+    created: "新規作成"
+    skipped: "再利用"
     none: "なし"
     upgraded: "内容更新と影響範囲"
     external: "既存の外部参照"
     pending: "未解決の参照"
-    notes: "注記（固定コード）"
+    notes: "注記"
     manual_deploy_hint: "インストールはデプロイしません。能力ページで版とノードを選び手動デプロイします。"
     manual_deploy: "能力ページで手動デプロイ"
-    rendered: "レンダー結果（試行ではありません）"
-    rendered_hint: "プレイブックと値のみ。競合判定・書き込み・記録はありません。"
-    dry_hint: "試行完了：永続書き込みゼロ、インストール記録は保存していません。"
-    dry_conclusion: "試行結果：{a} 件を新規・{r} 件を再利用、書き込みなし"
-    installed_hint: "リソースを追加／再利用し新しい記録を保存しました。自動デプロイはしません。未適用・未解決を確認してください。"
-    atomic_conflict: "プレイブック全体の競合：リソース・記録の書き込みゼロ。"
-    release_conflict: "インストール名の競合：再利用する名前が別インストールのものです。今回の書き込みはゼロです。"
-    release_conflict_owner: "所有元：{release}（インストール記録 {id}）"
+    deploy_hint: "インストールは自動デプロイしません。「すべてデプロイ」で全候補ノードへ順にデプロイします。"
+    deploy_all: "全 {n} 件の能力をデプロイ"
+    deploying: "デプロイ中…"
+    deploy_retry: "失敗した {n} 件を再試行"
+    deploy_state_pending: "デプロイ待ち"
+    deploy_state_running: "デプロイ中…"
+    deploy_state_ok: "デプロイ済み（{n} 台）"
+    deploy_state_failed: "デプロイ失敗"
+    deploy_no_nodes: "デプロイ可能なノードがありません（0 台）：ノードがこのネームスペースに認可されオンラインか確認してください。"
+    deploy_refresh_failed: "デプロイは完了しましたが、詳細の再読み込みに失敗しました：{msg}"
+    next_title: "次のステップ"
+    next_deploy_hint: "能力はインストール済みですが、まだノードへデプロイされていません。デプロイ後に試行やイベント起動ができます。"
+    next_deployed_hint: "すべての能力がデプロイ済みです。試行、トリガーソースの作成、または実行トレースの確認に進めます。"
+    next_test: "試行"
+    next_source: "トリガーソースを作成"
+    next_trace: "実行トレースを見る"
+    dry_hint: "試行完了：競合確認済み。状態は書き込まれず、インストール受領書も保存されません。"
+    dry_conclusion: "試行（競合確認済み）：{a} 件を新規・{r} 件を再利用、書き込みなし"
+    installed_hint: "リソースを追加／再利用し新しい受領書を保存しました。自動デプロイはしません。未適用・未解決を確認してください。"
+    atomic_conflict: "競合確認で失敗：プレイブック全体の競合、リソース・受領書の書き込みゼロ。"
+    release_conflict: "競合確認で失敗：インストール名の競合、再利用する名前が別インストールのものです。今回の書き込みはゼロです。"
+    release_conflict_owner: "所有元：{release}（インストール受領書 {id}）"
     dependency_missing: "依存関係が未充足です：先にこの名前空間でこれらの能力をインストールしてください。"
     invalid_installs: "サーバーの installs ビューが不正です。"
-    group_count: "{n} グループ"
-    release_group: "{release} · {n} グループ"
-    single_receipt: "完全な単一記録を読む"
+    group_count: "{n} 個のパラメータセット"
+    release_group: "{release} · {n} パラメータセット"
+    single_receipt: "単一のインストール受領書を読む"
     no_installs: "インストールはまだありません。最初のインストールで 1 つ作られます。"
     no_active_installs: "現在稼働中のインストールはありません。以下は履歴です。"
     uninstalled_group: "アンインストール済み · {n} 件"
@@ -2522,12 +2886,18 @@ pb:
     release_uninstalled: "アンインストール済み"
     release_uninstalled_at: "削除 {at}"
     release_objects: "{c} ケイパビリティ / {s} ソース"
-    release_last_install: "{at} にインストール"
-    restore_highlight: "スナップショットから復元して作成したインストール"
+    release_last_install: "最終インストール {at}"
+    restore_highlight: "インストール記録から復元して作成したインストール"
     yaml_title: "インストール YAML"
     yaml_empty: "このインストールに表示できるオブジェクトはありません"
     yaml_load_failed: "YAML の読み込みに失敗しました"
-    raw_missing: '元の <code>spec.files</code> / <code>playbook.yaml</code> がありません。要約をテンプレートとして保存できません。'
+    raw_missing: '元のプレイブックファイル（playbook.yaml を含む）がありません。要約をテンプレートとして保存できません。'
+    file_map_invalid: "完全なファイルセットはパスから原文への JSON オブジェクトである必要があります。"
+    file_map_values: "ファイルセット内の各ファイル内容は文字列である必要があります。"
+    playbook_yaml_required: "ファイルセットに playbook.yaml がありません。"
+    playbook_yaml_empty: "playbook.yaml は空にできません。"
+    import_file_missing: "インポートする完全なファイルセットの JSON ファイルを選択してください。"
+    import_file_read_failed: "選択したファイルを読み込めませんでした。もう一度選択してください。"
     missing_id: "プレイブック slug がありません。"
     invalid_path: "無効または重複したパス。プレイブック内の相対パスを使用してください。"
     entry_required: "playbook.yaml は必須入口で削除できません。"
@@ -2537,30 +2907,43 @@ pb:
     draft_kept: "400 / 409：下書きを保持。エラー確認または明示的再読込をしてください。自動上書き再試行はしません。"
     reload_confirm: "再読込で未保存ファイルと値入力を破棄します。続行しますか？"
     reloaded: '最新元プレイブックと版トークンを読み込みました。'
-    values_object: "values は JSON オブジェクトである必要があります。"
-    json_selected: "次の操作ではこの完全な values JSON を使用します。"
-    delete_confirm: "マニフェストのみ削除しますか？能力・ソース・記録・由来は残ります。アンインストールではありません。"
+    values_object: "パラメータは JSON オブジェクトである必要があります。"
+    json_selected: "次の操作ではこの完全なパラメータ JSON を使用します。"
+    delete_confirm: "マニフェストのみ削除しますか？能力・ソース・受領書・由来は残ります。アンインストールではありません。"
     deleted: "マニフェストを削除。以下の内容は保持。"
     delete_stale: '版が古いです。再読み込みで最新を取得し、再削除時も確認が必要です。'
     uninstall: "アンインストール"
-    uninstall_confirm: "このインストール「{release}」をアンインストールしますか？このインストールが作成した能力とソースを削除します。他のインストールに属するものは保持され、インストール記録は引き続き参照できます。"
+    uninstall_confirm: "このインストール「{release}」をアンインストールしますか？このインストールが作成した能力とソースを削除します。他のインストールに属するものは保持され、インストール受領書は引き続き参照できます。"
     uninstall_row: "アンインストール"
     uninstalled_n: "「{release}」をアンインストールしました：能力 {c} 個 / ソース {s} 個を削除。"
     uninstall_kept_n: "このインストールに属さない {n} 個のオブジェクトを保持しました（明細は下）。"
     uninstall_already: "このインストールはすでにアンインストール済みです。今回は何も変わっていません。"
     uninstall_reason: "明細の理由：手動作成、別のインストールに属する、別のインストールがまだ再利用中。"
     versions: "バージョン履歴"
-    versions_hint: "内容が変わる保存のたびに 1 版残ります。同じ内容の保存では増えません。どの版からでもインストールできます。"
+    versions_hint: "内容が変わる保存のたびに 1 版残ります。同じ内容の保存では増えません。どの版からでもインストールできますが、旧バージョンでのインストールはロールバックではありません：内容が同じ能力は既存の版を再利用し、内容が異なる場合は新しい版番号が増え、既存の版はそのまま残ります。"
     current_version: "現在のバージョン {n}"
     version_n: "バージョン {n}"
     version_current_badge: "現在"
-    version_digest: "内容ダイジェスト"
+    version_digest: "内容フィンガープリント"
     install_version: "このバージョンでインストール"
     installing_version: "バージョン {n} でインストール中…"
-    version_installed: "バージョン {n} でインストールしました。受領書は下にあります。"
+    version_installed: "バージョン {n} でインストールしました。インストール受領書は下にあります。"
     version_empty: "バージョン履歴はまだありません（最初の保存で作成されます）。"
     version_load_failed: "バージョン履歴を読み込めませんでした"
     version_unknown: "そのバージョンは存在しないか、現在のバージョンではありません。再読み込みしてください。"
+    receipt_summary: "新規 {a} · 再利用 {b} · 更新 {c}"
+    developer_details: "詳細（生データ）"
+    unapplied_routing: "宣言された経路が未適用です"
+    unapplied_targets: "宣言された対象とパラメータが未適用です"
+    uninstalled_done: "「{release}」をアンインストールしました"
+    uninstalled_no_undo: "「{release}」をアンインストールしました。復元できるインストール記録は残っていません"
+    undo_restored: "インストール記録から「{release}」を復元しました"
+    undo_restore_failed: "復元できませんでした：{msg}"
+    restore_already_installed: "このインストールは有効なままなので復元は不要です"
+    restore_no_snapshot: "このインストールには復元できる記録が残っていません"
+    restore_pinned_gone: "インストール記録内のケイパビリティ版が削除済みのため復元できません"
+    restore_pin_missing_source: "インストール記録内のソースを作り直せません。先にソースを作成してから復元してください"
+    restore_conflict: "同じ名前と版のケイパビリティが別内容で存在するため復元できません"
 
 node:
   artifacts:
@@ -2620,7 +3003,7 @@ res:
     offline_since: 'オフライン · 最終オンライン {ago}'
     online: 'オンライン'
     offline: 'オフライン'
-    applying_config: 'オンライン · 設定を適用中…'
+    applying_config: '反映中'
     draining_online: 'オンライン · 排出中（手動）'
     draining: '排出中（手動）'
     pending_apply: '未適用の新しい設定があります'
@@ -2700,14 +3083,12 @@ work:
   pb_choose_dir: フォルダーを選択
   pb_no_file: ファイル未選択
   pb_files_n: "{n} 件選択済み"
-  checkup_title: チェック
+  checkup_title: 点検
   note: 説明
   copy: コピー
-  render_short: プレビュー
-  dry_run_short: ドライラン
+  dry_run_short: 試行（書き込みなし）
   install_short: インストール
   code_json: JSON 原文
-  code_rendered: レンダー結果
   code_receipt: インストール受領書
 
 shell:
@@ -2720,6 +3101,7 @@ shell:
 
 dev:
   summary: '開発者情報'
+  revisions_hint: '書き込みトークンは同時編集を守り、設定バージョンはハブの現在値、反映済みバージョンはノードが最後に報告した値、ネームスペース既定値のバージョンは別に進みます。'
   instance: 'スロット {n}'
   copy: 'コピー'
   raw: '元の JSON を表示'
@@ -2756,7 +3138,6 @@ source_detail:
   resolved_yes: 'targets 解決済み'
   resolved_no: 'targets 未解決'
   created: '作成日時'
-  updated: '更新日時'
   last_poll: '最終ポーリング'
   consecutive_failures: '連続失敗'
   poll_config: 'ポーリング設定'
@@ -2806,6 +3187,12 @@ source_detail:
   recent_loading: '最近の受信を読み込み中…'
   recent_empty: 'このソースにはまだ受信イベントがありません。'
   recent_error: '最近の受信を読み込めませんでした'
+  referenced_title: '参照元'
+  referenced_hint: 'このソースのターゲット能力を参照している他のソースや上流能力（このソース自身を除く）'
+  referenced_loading: '参照元を読み込み中…'
+  referenced_error: '参照元を読み込めませんでした'
+  referenced_empty: 'このソースにはターゲット能力がないため、逆引きできる参照がありません'
+  referenced_none: '他の参照元はありません'
   view_trace: 'トレースを見る'
   no_name_hint: 'ソース一覧から名前をクリックするか、アドレスに ?namespace=<ns>&name=<name> を付けてください。'
   audit_title: '最近の操作'
@@ -2842,6 +3229,12 @@ namespaces:
     col_deployments: "デプロイ"
     col_created: "作成日時"
     create: "ネームスペースを作成"
+    rename: "名前を変更"
+    rename_title: "ネームスペース {name} の名前を変更"
+    rename_label: "表示名"
+    rename_empty: "表示名は空にできません。"
+    rename_save: "保存"
+    renamed: "表示名を更新しました：{name}"
     delete: "削除"
     delete_title: "ネームスペース {name} を削除しますか？"
     delete_body: "元に戻せません。ネームスペース内のものも一緒に消えます。"
@@ -2863,34 +3256,46 @@ namespace:
   v4:
     title: "ネームスペース"
     back: "ネームスペース一覧へ"
+    rename: "名前を変更"
+    display_name: "表示名"
+    rename_title: "ネームスペース {name} の名前を変更"
+    rename_label: "表示名"
+    rename_empty: "表示名は空にできません。"
+    rename_save: "保存"
+    renamed: "表示名を更新しました：{name}"
     scope_label: "ネームスペース"
     count_capabilities: "能力"
     count_nodes: "ノード"
     count_sources: "ソース"
     count_tasks: "タスク"
     count_tasks_hint: "タスク一覧はノード詳細にあります（先にノードを選択）"
-    effective: "あるノードの有効変数"
+    effective: "あるノードの有効値"
     node: "ノード"
-    effective_hint: 'ローカル > ノード > ネームスペースの順に、変数ごとに解決します。各値の出所はサーバーが示します。'
+    effective_hint: '本機値 > ノード既定値 > 名前空間既定値 の順に、変数ごとに解決します。各値の出所はサーバーが示します。'
     col_node: "ノード"
     col_status: "状態"
     node_online: "オンライン"
     node_offline: "オフライン"
     node_draining: "ドレイン中"
     node_online_draining: "オンライン（ドレイン中）"
-    node_status_applied: "設定は反映済み"
-    node_status_applying: "設定を反映中…"
-    node_status_pending: "まだ反映されていません"
+    node_status_applied: "反映済み"
+    node_status_applying: "反映中"
+    node_status_pending: "未適用"
     revisions: "設定リビジョン {config} · 反映済み {effect}"
     revisions_pending: "設定リビジョン {config} · まだ反映されていません"
     advanced: "上級：ドキュメントとして編集"
-    vars_table_title: "既定の変数"
-    vars_raw_title: "生 JSON"
-    yaml_title: "ネームスペース YAML（読み取り専用）"
+    vars_table_title: "名前空間既定値"
+    vars_table_scope: "下の折りたたみは選択ノードで解決した有効値です。表の保存は名前空間既定層に書き込みます。"
+    vars_raw_title: "生 JSON（読み取り専用）"
+    yaml_title: "ネームスペース YAML"
     yaml_view: "現在のドキュメント"
+    saved: "保存しました：新しいタスクはこのネームスペースの既定値をすぐに使います。既に受け付けたタスクには影響しません。"
+    vars_saved: "保存しました：変数の変更をこの YAML 文書に書き込みました。新しいタスクにはすぐ反映され、既に受け付けたタスクには影響しません。"
     context_namespace: "ネームスペースのコンテキスト"
-    pick_node: "ノードを選ぶと、このネームスペースでの有効変数が表示されます。"
+    pick_node: "ノードを選ぶと、このネームスペースでの有効値が表示されます。"
     no_nodes: "ノードがまだありません。"
+    no_serving_nodes: "このネームスペースにサービスするノードはまだありません。"
+    no_serving_nodes_link: "ノードページで承認を設定"
     no_param: "name パラメータがありません：ネームスペース一覧から入ってください。"
     not_found: "ネームスペースが存在しません（または削除済み）。"
 release:
@@ -2898,16 +3303,22 @@ release:
   back: プレイブックに戻る
   loading: 読み込み中…
   release_word: インストール
-  params_full: パラメータ
-  copy_digest: パラメータ全文をコピー
+  params_full: 内容フィンガープリント
+  copy_digest: 内容フィンガープリントをコピー
   copy_install_id: インストール ID をコピー
   installed_at: 最終インストール
+  current_badge: "現在"
+  installed_version: "インストール時のバージョン v{n}"
+  receipt_playbook: "インストール時のバージョン"
+  upgrade: "アップグレードインストール"
   objects: 作成したオブジェクト
   capabilities: ケイパビリティ
   sources: ソース
   no_objects: このインストールはまだオブジェクトを作成していません。
-  receipt: 直近のインストール結果
-  no_receipt: 表示できるインストール結果がありません。
+  receipt: 最新のインストール受領書
+  no_receipt: 表示できるインストール受領書がありません。
+  receipt_summary: "今回のインストール：新規 {created} 件 · 再利用 {reused} 件 · アップグレード {upgraded} 件"
+  receipt_details: "詳細（生データ）"
   dependencies: 依存関係
   no_dependencies: 外部依存はありません。
   group_current: 'パラメータセット {n}'
@@ -2917,16 +3328,17 @@ release:
   yaml_failed: エクスポートに失敗しました
   as_current: 現在有効
   as_installed: インストール時
-  as_no_snapshot: このインストールにはスナップショットが残っていないため、現在有効なバージョンのみ表示します。
+  as_no_snapshot: このインストールにはインストール記録が残っていないため、現在有効なバージョンのみ表示します。
   as_current_gone: "インストールはアンインストール済みのため、表示できる現在有効なバージョンはありません。"
   uninstall: このインストールを削除
-  uninstall_confirm: 'インストール「{release}」を削除します：作成したケイパビリティとソースを削除し、結果は保持します。'
+  uninstall_confirm: 'インストール「{release}」を削除します：作成したケイパビリティとソースを削除し、受領書は保持します。'
   uninstalled_done: '「{release}」をアンインストールしました'
-  undo_restored: 'スナップショットから「{release}」を復元しました'
+  uninstalled_no_record: '「{release}」をアンインストールしました。復元できるインストール記録はありません。'
+  undo_restored: 'インストール記録から「{release}」を復元しました'
   undo_restore_failed: '復元できませんでした：{msg}'
   uninstalled: 削除済み
-  uninstalled_notice: "このインストールは {at} にアンインストールされ、オブジェクトは削除されました。以下はインストール時点のスナップショットです。"
-  objects_gone: "オブジェクトは削除されました（インストールは {at} にアンインストール済み）。YAML の「インストール時」で当時のスナップショットを書き出せます。"
+  uninstalled_notice: "このインストールは {at} にアンインストールされ、オブジェクトは削除されました。以下はインストール記録です。"
+  objects_gone: "オブジェクトは削除されました（インストールは {at} にアンインストール済み）。YAML の「インストール時」で当時のインストール記録を書き出せます。"
   gone_title: このインストールは存在しません
   gone_hint: '一度もインストールされていないか、所属するプレイブックが削除されています。'
   gone_back: プレイブックに戻る
@@ -2935,19 +3347,18 @@ release:
   missing_back: プレイブック一覧に戻る
   missing_target: リンクにプレイブック名またはインストール名がありません。
   invalid_detail: サーバーが有効なインストール詳細を返しませんでした。
-  restore: スナップショットから復元
-  restore_confirm_title: スナップショットからこのインストールを復元
-  restore_confirm_body: "スナップショットから次のケイパビリティを作り直します：{caps}。関与するソースは {sources} 件です。"
-  restore_confirm_note: "ソースも作り直します：スナップショットのパッケージバージョンと今回のインストール時の値から再描画し、作り直せない場合にのみ拒否されます（409）。"
-  restore_confirm_ok: スナップショットから復元
+  restore: インストール記録から復元
+  restore_confirm_title: インストール記録からこのインストールを復元
+  restore_confirm_body: "インストール記録から次のケイパビリティを作り直します：{caps}。関与するソースは {sources} 件です。"
+  restore_confirm_note: "ソースも作り直します：インストール記録のパッケージバージョンと今回のインストール時の値から再描画し、作り直せない場合にのみ拒否されます（409）。"
+  restore_confirm_ok: インストール記録から復元
   restore_list_sep: 、
   restore_more: "…ほか計 {n} 件"
-  restore_no_snapshot: このインストールにはスナップショットが残っていないため、スナップショットから復元できません。
+  restore_no_snapshot: このインストールにはインストール記録が残っていないため、復元できません。
   restore_already_installed: このインストールはまだ有効なため、復元は不要です。
-  restore_pinned_gone: スナップショット内のケイパビリティのバージョンが削除済みのため、復元できません。
-  restore_pin_missing_source: スナップショット内のソースをパッケージのそのバージョンから作り直せません。先にこのソースを作成してから復元してください。
-  restore_conflict: 同じ名前・バージョンのケイパビリティが別の内容で存在するため、復元できません。
-
+  restore_pinned_gone: インストール記録内のケイパビリティのバージョンが削除済みのため、復元できません。
+  restore_pin_missing_source: インストール記録内のソースをパッケージのそのバージョンから作り直せません。先にこのソースを作成してから復元してください。
+  restore_conflict: 同じ名前・バージョンのケイパビリティがインストール記録と別の内容で存在するため、復元できません。
 site:
   notfound:
     title: このページは存在しません
@@ -2957,39 +3368,43 @@ site:
     docs: 連携ドキュメントを開く
     entries: よく使うページ
 orphans:
-  title: 滞留中のタスク
-  window: 期間
-  win_2m: 直近 2 分
-  win_10m: 直近 10 分
-  win_1h: 直近 1 時間
-  win_24h: 直近 24 時間
+  title: 滞留タスク
+  tab_failed: 失敗したタスク
+  failed_count: "失敗タスク {n} 件"
+  failed_truncated: "先頭 {n} 件の失敗タスクのみ表示しています"
+  failed_empty_hint: 失敗したタスクはここに残ります。タスク ID を開くとログと再実行を確認できます。
+  failed_open: タスクを開く
+  window: 滞留期間
+  win_2m: 2 分以上滞留
+  win_10m: 10 分以上滞留
+  win_1h: 1 時間以上滞留
+  win_24h: 24 時間以上滞留
   refresh: 更新
   loading: 読み込み中…
-  count: 期間内に {n} 件滞留
-  empty_title: この時間枠に滞留中のタスクはありません
-  truncated: 先頭 {n} 件のみ表示しています。時間枠を狭めると全体を確認できます
+  count: この期間以上滞留 {n} 件
+  empty_title: この期間以上滞留中のタスクはありません
+  truncated: 先頭 {n} 件のみ表示しています。期間を長くすると全体を確認できます
+  truncated_all: 一部の名前空間は先頭 {n} 件のみ表示しています。期間を長くすると全体を確認できます
   copy_id: タスク ID をコピー
   empty_hint: タスクが pending のまま進まないとき、ノード側の正確な理由がここに出ます。
   idle_label: 待機
-  idle_min: "{n} 分前"
-  idle_hour: "{n} 時間前"
+  idle_min: "{n} 分"
+  idle_hour: "{n} 時間"
   reason_label: 未充足
   node_reason_label: ノード側
   fix_deploy: このバージョンを配備
   fix_vars: 変数値を補う
   fix_nodes: オンラインノードを見る
   fix_capability: 能力一覧を開く
+  fix_config: 名前空間ページで設定を適用
   reason:
-    waiting_for_slot: 利用可能なノードに空きスロットがない
-    retry_backoff: 前回の失敗後にバックオフ中
-    waiting_for_config: ノード設定がこのリビジョン未適用
-    not_deployed: このバージョンはどのノードにも未配備
-    no_eligible_node: 派遣条件を満たすノードがない
-    waiting_for_predecessor: 同じキーの前のタスクがまだ実行中
+    no_capability: 能力が存在しません
+    no_online_node: 利用可能なノードがありません
   node_reason:
     NotDeployed: このノードに該当バージョンがない
     CommandMissing: このノードに入口コマンドがない
     ValueMissing: 変数値が不足
+    ConfigPending: ノード設定がまだ適用されていません
     NodeOffline: ノードがオフライン
     NoMatchingNode: 一致するノードがない
     NamespaceUnauthorized: このノードに名前空間の権限がない

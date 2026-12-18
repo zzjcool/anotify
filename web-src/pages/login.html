@@ -830,7 +830,9 @@
           // 状态条是两个 tab 共用的。切走时清掉，避免注册错误留在登录页。
           hideStatus();
         }
+        let registrationMode = "unknown";
         function switchTab(tab) {
+          if (registrationMode === "closed" && tab !== "login") return false;
           if (!TABS || !TABS.select(tab)) applyTab(tab);
         }
 
@@ -902,7 +904,7 @@
           // force 是提交时：即使请求锁还在，也要把非法用户名的按钮关掉。
           if (!signupBusy || force) {
             const block = show && value.length > 0;
-            btn.disabled = block;
+            btn.disabled = registrationMode === "closed" || block;
             if (block) btn.title = problem;
             else btn.removeAttribute("title");
           }
@@ -955,6 +957,11 @@
             return { platform: false, known: false };
           }
         }
+        function applyAuthPriority(env) {
+          const promote = !!(env && env.known && !env.platform);
+          pwdToggle.classList.toggle("btn-primary", promote);
+          pwdToggle.classList.toggle("btn-quiet", !promote);
+        }
         // Chrome 把「用户取消」和「超时」都报成 NotAllowedError，
         // message 里同时写着 timed out / not allowed，不能靠文案区分。
         // 没有平台认证器时，即便等到 timeout 走完，也没有可允许的弹窗。
@@ -984,19 +991,19 @@
           login: {
             cancelled: [
               "login.status.cancelled_login",
-              "已取消。请重试，并在系统提示里选择本机 Passkey；若本机还没有，请先注册。",
+              "已取消。请重试，并在系统提示里选择本机 Passkey；若本机还没有，请先注册。如果设置过密码，也可点击下方「用密码登录」。",
             ],
             timeout: [
               "login.status.timeout_login",
-              "登录超时，提示已关闭。请重试；如果一直没有提示，说明当前环境没有可用的认证器。",
+              "登录超时，提示已关闭。请重试；如果一直没有提示，说明当前环境没有可用的认证器。如果设置过密码，也可点击下方「用密码登录」。",
             ],
             no_authenticator: [
               "login.status.no_authenticator_login",
-              "当前环境没有可用的平台认证器，浏览器没有弹出 Passkey 提示。请换用已经注册过 Passkey 的设备，或检查浏览器的安全密钥设置。也可点击下方用恢复码登录。",
+              "当前环境没有可用的平台认证器，浏览器没有弹出 Passkey 提示。请换用已经注册过 Passkey 的设备；如果设置过密码，可点击下方「用密码登录」，也可用恢复码登录。",
             ],
             uncertain: [
               "login.status.uncertain_login",
-              "未能完成 Passkey 登录。如果没有看到系统提示，请换用已注册 Passkey 的设备，或检查浏览器的安全密钥设置。如果刚才取消了提示，请重试并在提示中选择 Passkey。也可点击下方用恢复码登录。",
+              "未能完成 Passkey 登录。如果没有看到系统提示，请换用已注册 Passkey 的设备；如果设置过密码，可点击下方「用密码登录」，也可用恢复码登录。如果刚才取消了提示，请重试并在提示中选择 Passkey。",
             ],
             security: [
               "login.status.security",
@@ -1066,27 +1073,15 @@
           if (!res.ok) {
             let data = {};
             try { data = JSON.parse(text) || {}; } catch (e) { data = {}; }
-            const err = new Error(typeof data.error === "string" ? data.error : "HTTP " + res.status);
+            const rawMessage = typeof data.error === "string" ? data.error : "HTTP " + res.status;
+            const err = new Error(rawMessage.replace(/^auth:\s*/, ""));
             err.status = res.status; // 供 classifyFailure 判断 4xx / 5xx
             throw err;
           }
           return JSON.parse(text);
         }
 
-        // 登录成功后跳回来源页（?next=xxx）。白名单硬编码映射，不接受任意 URL，防 open redirect。
-        const NEXT_MAP = {
-          "index.html": "index.html",
-          "task.html": "task.html",
-          "message.html": "message.html",
-          "keys.html": "keys.html",
-          "security.html": "security.html",
-          "docs.html": "docs.html",
-          "cli-auth.html": "cli-auth.html",
-          "passkey-enroll.html": "passkey-enroll.html",
-          "events.html": "events.html",
-          "capabilities.html": "capabilities.html",
-          "nodes.html": "nodes.html",
-        };
+        // 登录成功后跳回来源页（?next=xxx）。白名单来自 sitegen 页面清单（window.AnotifyPages），不接受任意 URL，防 open redirect。
         function nextTarget() {
           const n = new URLSearchParams(location.search).get("next") || "";
           // next 形如 "index.html?msg=ntf_xx"：页名走白名单，查询串只允许安全字符
@@ -1094,7 +1089,8 @@
           const q = n.indexOf("?");
           const page = q >= 0 ? n.slice(0, q) : n;
           const qs = q >= 0 ? n.slice(q) : "";
-          const target = NEXT_MAP[page] || "index.html";
+          const known = Array.isArray(window.AnotifyPages) ? window.AnotifyPages : [];
+          const target = known.includes(page) ? page : "index.html";
           return /^[?][\w\-=&%.]*$/.test(qs) ? target + qs : target;
         }
 
@@ -1167,20 +1163,6 @@
           }
         }
 
-        /* ---------- #381 首跑：无会话 + 本浏览器首次来访 → 默认落在「注册」 ----------
-         *
-         * 服务端**没有**「实例是否已初始化 / 还有没有用户」的接口：/v1/auth 下只有
-         * register·login·me·…，全仓 grep `needsSetup|setup|UserCount` 在 HTTP 层没有任何
-         * 匿名可读的判定位（UserCount 只在 store 内部用于「首用户成为 admin」）。
-         * 所以这里**不发明接口**，只用两条真事实决定默认 tab：
-         *   ① /v1/auth/me 回 401 —— 确实没有会话；
-         *   ② 这个浏览器在本站从未成功登录/注册过（localStorage 标记，由 navigate() 写入）。
-         * 任一不成立就保留「登录」tab。界面也不会声称“实例是空的”——那是没证据的断言。
-         *
-         * 已知局限（写进 REPORT）：换浏览器/清 storage 的回访用户会先看到注册 tab，
-         * 一次点击可切回登录。这比“新用户要自己发现注册”的 7 步死路代价小得多，
-         * 也比编造一个 needsSetup 探针诚实。隐私模式下 localStorage 不可用 → 保持登录 tab。
-         */
         const FIRST_RUN_KEY = "anotify.login.seen";
         function firstVisit() {
           try {
@@ -1196,17 +1178,83 @@
             /* 隐私模式：不持久化，下次仍按首次处理 */
           }
         }
-        function applyFirstRunDefault(sessionState) {
+        function registrationClosedMessage() {
+          return t(
+            "login.status.registration_closed",
+            "本站不开放自助注册，请联系管理员。",
+          );
+        }
+        function applyRegistrationClosedUi() {
+          registrationMode = "closed";
+          const tab = document.getElementById("tab-signup");
+          if (tab) {
+            tab.classList.add("hidden");
+            tab.disabled = true;
+            tab.setAttribute("aria-selected", "false");
+            tab.setAttribute("tabindex", "-1");
+          }
+          signupPanel.classList.add("hidden");
+          const passkeyBtn = document.getElementById("signup-btn");
+          if (passkeyBtn) passkeyBtn.disabled = true;
+          const pwdBtn = document.getElementById("password-signup-btn");
+          if (pwdBtn) pwdBtn.disabled = true;
+          const pwdToggle = document.getElementById("password-signup-toggle");
+          if (pwdToggle) {
+            pwdToggle.disabled = true;
+            pwdToggle.setAttribute("aria-expanded", "false");
+          }
+          const pwdPanel = document.getElementById("password-signup-panel");
+          if (pwdPanel) pwdPanel.classList.add("hidden");
+          if (TABS && TABS.current() === "signup") switchTab("login");
+          else if (!TABS) applyTab("login");
+        }
+        function showRegistrationClosed(tone) {
+          applyRegistrationClosedUi();
+          showStatus(registrationClosedMessage(), tone || "info");
+        }
+        function showSignupError(e) {
+          const msg = String((e && e.message) || e || "");
+          if (msg === "registration_closed") {
+            showRegistrationClosed("error");
+            return;
+          }
+          showStatus(
+            t("login.status.signup_failed", { msg }, "注册失败："),
+            "error",
+          );
+        }
+        async function readRegistrationMode() {
+          try {
+            const { res, body: text } = await Anotify.api("/v1/auth/registration", {
+              raw: true,
+              read: (r) => r.text(),
+            });
+            if (!res.ok) return "unknown";
+            const data = JSON.parse(text);
+            if (data && data.registration === "open") return "open";
+            if (data && data.registration === "closed") return "closed";
+            return "unknown";
+          } catch (e) {
+            return "unknown";
+          }
+        }
+        function applyFirstRunDefault(sessionState, mode) {
           if (sessionState !== "anonymous") return;
-          // 注意：**不能**用 `?next=` 当“回访用户”信号。partials.js 的 redirectToLogin()
-          // 对所有 401 都拼 `login.html?next=<page>`，所以首跑用户从 `/` 进来时
-          // **一定**带着 next —— 把它当回访依据等于让这个功能永不生效。
-          // 真正能区分“这个浏览器曾经登录过”的只有本机标记。
+          if (mode === "closed") {
+            showRegistrationClosed("info");
+            return;
+          }
+          if (mode !== "open") return;
           if (!firstVisit()) return;
-          if (TABS && TABS.fromHash()) return; // 深链已指定页签：首跑默认值不得把它覆盖成另一种读法
+          if (TABS && TABS.fromHash()) return;
           switchTab("signup");
         }
-        checkExistingSession().then(applyFirstRunDefault);
+        checkExistingSession().then((sessionState) => {
+          if (sessionState !== "anonymous") return;
+          return readRegistrationMode().then((mode) =>
+            applyFirstRunDefault(sessionState, mode),
+          );
+        });
 
         // 把请求失败分成三类：网络不可达 / 服务端 5xx（都算"后端没连上"）、
         // 客户端 4xx（**是后端明确拒绝**，必须如实报给用户）。
@@ -1305,6 +1353,7 @@
             navigate(nextTarget(), 500);
           } catch (e) {
             const env = await currentAuthEnv();
+            applyAuthPriority(env);
             const elapsed = ceremony ? performance.now() - ceremony.started : -1;
             if (
               ceremony &&
@@ -1346,6 +1395,7 @@
         }
         pwdUserInput.addEventListener("input", clearPwdMarks);
         pwdPassInput.addEventListener("input", clearPwdMarks);
+        currentAuthEnv().then(applyAuthPriority);
 
         // 展开/收起：#password-panel 的 hidden、aria-expanded、按钮文案三者同步。
         // 展开后把焦点送进用户名；收起后交回 Passkey 按钮（键盘用户不丢焦点）。
@@ -1428,6 +1478,10 @@
         const signupBtn = document.getElementById("signup-btn");
         async function doSignup() {
           if (signupBusy) return;
+          if (registrationMode === "closed") {
+            showRegistrationClosed("error");
+            return;
+          }
           signupBusy = true;
           try {
             await _doSignup();
@@ -1513,10 +1567,14 @@
               backendUnavailable(e); // 真·后端不可用
             } else if (kind === "rejected") {
               // 后端明确拒绝（用户名已存在 / 校验失败 / RP 不匹配…）：如实显示，不伪造数据
-              showStatus(
-                t("login.status.signup_failed", { msg: String((e && e.message) || e) }, "注册失败："),
-                "error",
-              );
+              if (String((e && e.message) || e) === "registration_closed") {
+                showSignupError(e);
+              } else {
+                showStatus(
+                  t("login.status.signup_failed", { msg: String((e && e.message) || e) }, "注册失败："),
+                  "error",
+                );
+              }
             } else if (
               ceremony &&
               showCeremonyError(
@@ -1529,14 +1587,11 @@
             ) {
               /* 已区分：取消 / 超时 / 无认证器。无提示时不说「请允许」。 */
             } else {
-              showStatus(
-                t("login.status.signup_failed", { msg: e.message || e }, "注册失败："),
-                "error",
-              );
+              showSignupError(e);
             }
           } finally {
             signupBusy = false;
-            signupBtn.disabled = false;
+            signupBtn.disabled = registrationMode === "closed";
             refreshUsername(false);
           }
         }
@@ -1608,6 +1663,10 @@
         }
 
         async function _doPasswordSignup() {
+          if (registrationMode === "closed") {
+            showRegistrationClosed("error");
+            return;
+          }
           const usernameInput = document.getElementById("new-username");
           hideStatus();
           // 用户名复用注册面板既有的校验/错误位（#username-error），不另写一套。
@@ -1666,14 +1725,11 @@
             } else {
               // 与 Passkey 注册共用同一条失败模板
               // （{msg} = 服务端 error 或 postJSON 抛的 HTTP <status>）。
-              showStatus(
-                t("login.status.signup_failed", { msg: (e && e.message) || String(e) }, "注册失败："),
-                "error",
-              );
+              showSignupError(e);
             }
           } finally {
             pwdSignupBusy = false;
-            pwdSignupBtn.disabled = false;
+            pwdSignupBtn.disabled = registrationMode === "closed";
             pwdSignupBtn.textContent = prevLabel;
           }
         }

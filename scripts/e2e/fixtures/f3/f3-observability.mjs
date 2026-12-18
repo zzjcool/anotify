@@ -38,9 +38,12 @@ export async function observability(d, mode) {
   if (mode === 'events') {
     await goto('events', 'namespace=default&status=failed');
     await settledList();
-    assert.equal(await page.locator('#ev-status-notice').isVisible(), true, '#601：带 status 进来必须看到「不按任务状态筛选」提示条');
-    assert.ok((await page.locator('#ev-status-notice').innerText()).trim().length > 0, '#601：提示条不能是空的');
-    assert.ok((await count('#ev-list article')) > 0, '#601：提示条不该改变事件列表本身');
+    assert.equal(await page.locator('#ev-status').inputValue(), 'failed', '#1303：status=failed 同步到筛选控件');
+    assert.equal(await page.locator('#ev-status-notice').isVisible(), true, '#1303：带 status=failed 进来显示生效说明');
+    assert.ok((await page.locator('#ev-status-notice').innerText()).trim().length > 0, '#1303：说明条不能是空的');
+    const failedReq = (await calls()).findLast(call => call.url.includes('/console/events') && call.response);
+    assert.ok(failedReq.url.includes('status=failed'), '#1303：status=failed 必须进真实查询');
+    assert.ok((await count('#ev-list article')) > 0, '#1303：失败筛选不应清空含失败任务的事件');
     await goto('events', 'namespace=default');
     assert.equal(await page.locator('#ev-status-notice').isVisible(), false, '#601：没有 status 参数时不占位（不制造新的空行）');
     /* B-3：筛选栏**全即时** —— 每个控件 change 即查询，不再有「应用筛选」按钮。
@@ -48,22 +51,36 @@ export async function observability(d, mode) {
      * （浏览器在失焦时补的就是这个事件）—— 断的就是「change 即查询」这条接线本身。 */
     assert.equal(await page.locator('#ev-filter').count(), 0, 'events 页不得再有「应用筛选」按钮');
     const fireChange = (sel) => page.locator(sel).dispatchEvent('change');
-    await page.locator('#ev-limit').selectOption('2');
-    await page.waitForFunction(() => document.querySelectorAll('#ev-list article').length === 2);
-    const first = (await calls()).findLast(call => call.url.includes('/console/events')).response;
-    assert.equal(first.kind, 'EventList'); assert.ok(first.metadata.continue);
-    // D-2 的反面：还有下一页时它必须真的看得见，否则下面的 click 就是点空气。
-    assert.equal(await page.locator('#ev-more').isVisible(), true, '还有下一页时「加载更多」必须可见');
-    await page.locator('#ev-more').click();
-    await page.waitForFunction(() => document.querySelectorAll('#ev-list article').length === 4);
+    const allEvents = await req('/v1/console/events?namespace=default&category=source&limit=100');
+    assert.equal(allEvents.kind, 'EventList');
+    const totalEvents = allEvents.items.length;
+    if (!d.mock) assert.ok(totalEvents > 10, '夹具必须在默认 ns 造出 >10 条事件覆盖两页，实际 ' + totalEvents);
+    const isLimit10 = call => /\/console\/events\?/.test(call.url) && /[?&]limit=10(?:&|$)/.test(call.url);
+    const beforeLimit = (await calls()).length;
+    await page.locator('#ev-limit').selectOption('10');
+    await page.waitForFunction((before) => window.__f3Calls.slice(before).some(call =>
+      /\/console\/events\?/.test(call.url) && /[?&]limit=10(?:&|$)/.test(call.url) && !!call.response), beforeLimit);
+    await settledList();
+    const first = (await calls()).findLast(call => isLimit10(call) && call.response).response;
+    assert.equal(first.kind, 'EventList');
+    assert.equal(await count('#ev-list article'), Math.min(10, totalEvents));
+    if (totalEvents > 10) {
+      assert.ok(first.metadata.continue);
+      // D-2 的反面：还有下一页时它必须真的看得见，否则下面的 click 就是点空气。
+      assert.equal(await page.locator('#ev-more').isVisible(), true, '还有下一页时「加载更多」必须可见');
+      await page.locator('#ev-more').click();
+      await page.waitForFunction((n) => document.querySelectorAll('#ev-list article').length === n, totalEvents);
+    } else {
+      assert.equal(first.metadata.continue || '', '');
+    }
     // D-2：这一页已经到底（所有事件都在）⇒「加载更多」整块 hidden，而不是只置灰占位。
     await page.waitForFunction(() => document.getElementById('ev-more').hidden === true);
     assert.equal(await page.locator('#ev-more').isVisible(), false, '到底后「加载更多」必须整块 hidden');
     await page.locator('#ev-refresh').click();
     await page.waitForFunction(() => !document.querySelector('#ev-refresh').disabled);
-    assert.equal(await count('#ev-list article'), 4);
+    assert.equal(await count('#ev-list article'), totalEvents);
     const uids = await page.locator('#ev-list article').evaluateAll(nodes => nodes.map(n => n.dataset.uid));
-    assert.equal(new Set(uids).size, 4);
+    assert.equal(new Set(uids).size, totalEvents);
     check('Actual EventList pagination and first-page UID refresh dedup');
     await page.locator('#ev-source').fill(d.fx('source'));
     await fireChange('#ev-source');
@@ -180,7 +197,7 @@ export async function observability(d, mode) {
       await shot('statistics-graph');
       await archiveCalls();
       await page.locator('#flow-open').click();
-      await page.waitForURL('**/trace.html?namespace=default&traceUID=trace_mock_t1');
+      await page.waitForURL((u) => u.pathname.endsWith('/trace.html') && u.searchParams.get('namespace') === 'default' && u.searchParams.get('traceUID') === 'trace_mock_t1' && u.searchParams.get('from') === 'index');
       await page.locator('#trace-tasks [data-task]').first().waitFor();
       check('Genuine namespace statistics/heatmap/events/graph, retained zero-device KPI, actual trace click');
       await clean('index-to-trace'); await shot('statistics-trace-link');
@@ -223,7 +240,7 @@ export async function observability(d, mode) {
     const failedLink = page.locator('#kpi-failed-link');
     assert.equal(await failedLink.count(), 1, '失败 KPI 必须有入口链接 #kpi-failed-link');
     assert.equal(await failedLink.evaluate(n => n.tagName), 'A', '入口必须是 <a>（不是 div + onclick）');
-    assert.equal(await failedLink.getAttribute('href'), 'orphans.html', '入口指向阻塞任务页（那里有「怎么修」下一步）');
+    assert.equal(await failedLink.getAttribute('href'), 'orphans.html?view=failed&namespace=default', '入口指向阻塞任务页的失败任务视图（#1280）');
     assert.equal(await failedLink.locator('#kpi-failed').count(), 1, '链接必须包住 KPI 数字本身（#kpi-failed）');
     await page.waitForFunction(() => document.getElementById('notify-bell')?.dataset.failed != null, null, { timeout: 10000 });
     assert.equal(await page.locator('#notify-bell .notify-count').isVisible(), true, '#601：有失败任务时铃铛必须显示红点');
@@ -258,7 +275,7 @@ export async function observability(d, mode) {
     await shot('statistics-graph');
     await archiveCalls();
     await page.locator('#flow-open').click();
-    await page.waitForURL('**/trace.html?namespace=default&traceUID=' + latestWithTrace.spec.traceUID);
+    await page.waitForURL((u) => u.pathname.endsWith('/trace.html') && u.searchParams.get('namespace') === 'default' && u.searchParams.get('traceUID') === latestWithTrace.spec.traceUID && u.searchParams.get('from') === 'index');
     await page.locator('#trace-tasks [data-task]').first().waitFor();
     assert.equal(await count('#trace-tasks [data-task]'), flowTrace.body.tasks.length);
     check('Genuine namespace statistics/heatmap/events/graph, retained zero-device KPI, actual trace click');
@@ -294,10 +311,13 @@ export async function observability(d, mode) {
       assert.match(await page.locator('#trace-tasks [data-task="tsk_mock_4"]').innerText(), /3\/3/);
       await shot('nonempty-graph-pruned');
       await archiveCalls();
-      await page.locator('#trace-tasks [data-task="tsk_mock_5"] a').click();
-      await page.waitForURL('**/task.html?namespace=default&id=tsk_mock_5');
+      await page.locator('#trace-tasks [data-task="tsk_mock_5"] .tr-head > a.tr-id').click();
+      await page.waitForURL((u) => u.pathname.endsWith('/task.html') && u.searchParams.get('namespace') === 'default' && u.searchParams.get('id') === 'tsk_mock_5' && u.searchParams.get('from') === 'trace' && u.searchParams.get('name') === 'trace_mock_t1');
       await page.locator('#task-phase').waitFor();
-      assert.match(await page.locator('#task-facts').innerText(), /retry_backoff/);
+      const taskFactsDict = await page.evaluate(() => Object.assign({}, window.AnotifyI18n || {}));
+      const waitingText = await page.locator('#task-facts [data-field="waitingReason"]').innerText();
+      assert.ok(waitingText.includes(taskFactsDict['task.v4.waiting_reason.retry_backoff']), 'waitingReason must render locale text: ' + waitingText);
+      assert.ok(waitingText.includes('retry_backoff'), 'waitingReason keeps the raw code beside the label: ' + waitingText);
       check('Actual single Trace readmodel, nonempty v4 graph/pruned/attempt facts and Task deep link');
       await clean('trace-to-task');
       return;
@@ -339,8 +359,8 @@ export async function observability(d, mode) {
       new RegExp(firstTask.status.attempt + '/' + firstTask.status.maxAttempts));
     await shot('nonempty-graph-pruned');
     await archiveCalls();
-    await page.locator('#trace-tasks [data-task="' + firstTask.metadata.name + '"] a').click();
-    await page.waitForURL('**/task.html?namespace=default&id=' + firstTask.metadata.name);
+    await page.locator('#trace-tasks [data-task="' + firstTask.metadata.name + '"] .tr-head > a.tr-id').click();
+    await page.waitForURL((u) => u.pathname.endsWith('/task.html') && u.searchParams.get('namespace') === 'default' && u.searchParams.get('id') === firstTask.metadata.name && u.searchParams.get('from') === 'trace' && u.searchParams.get('name') === traceId);
     await page.locator('#task-phase').waitFor();
     assert.equal(await page.locator('#task-phase').getAttribute('data-phase'), firstTask.status.phase);
     const factsText = await page.locator('#task-facts').innerText();
@@ -356,9 +376,13 @@ export async function observability(d, mode) {
   if (mode === 'task') {
     if (d.mock) {
       await goto('task', 'namespace=default&id=tsk_mock_5');
-      assert.match(await page.locator('#task-facts').innerText(), /retry_backoff/);
+      const mockTaskDict = await page.evaluate(() => Object.assign({}, window.AnotifyI18n || {}));
+      const mockWaitingText = await page.locator('#task-facts [data-field="waitingReason"]').innerText();
+      assert.ok(mockWaitingText.includes(mockTaskDict['task.v4.waiting_reason.retry_backoff']), 'waitingReason must render locale text: ' + mockWaitingText);
+      assert.ok(mockWaitingText.includes('retry_backoff'), 'waitingReason keeps the raw code beside the label: ' + mockWaitingText);
       assert.match(await page.locator('#task-facts #task-dev').textContent(), /namespaceVarsRevision/);
-      assert.match(await page.locator('#task-facts').innerText(), /leaseExpiresAt/);
+      assert.equal(await page.locator('#task-facts [data-field="leaseExpiresAt"]').count(), 1, 'unset leaseExpiresAt keeps its field hook');
+      assert.equal((await page.locator('#task-facts').innerText()).includes('leaseExpiresAt'), false, 'raw leaseExpiresAt label must not be visible');
       await page.locator('#logs-previous').selectOption('true');
       await page.waitForFunction(() => document.querySelector('#logs-output').textContent.includes('infra_transient'));
       assert.match(await page.locator('#logs-status').innerText(), /Truncated/);
@@ -374,9 +398,11 @@ export async function observability(d, mode) {
       await page.waitForFunction(() => document.querySelector('#task-phase').dataset.phase === 'abandoned');
       check('Actual running-task confirmed abandon terminal state, real unavailable log state');
       await goto('task', 'namespace=default&id=tsk_mock_2');
-      assert.equal(await count('#emissions-list [data-event-id]'), 2);
-      await page.locator('#emissions-more').click();
       await page.waitForFunction(() => document.querySelectorAll('#emissions-list [data-event-id]').length === 3);
+      assert.equal(await count('#emissions-list [data-event-id]'), 3);
+      assert.equal(await page.locator('#emissions-more').isDisabled(), true);
+      const emissionsCall = (await calls()).findLast(call => /\/emissions(\?|$)/.test(call.url));
+      assert.match(emissionsCall.url, /limit=20/);
       const emissionsText = await page.locator('#emissions-list').innerText();
       assert.match(emissionsText, /params do not satisfy the target contract/);
       assert.ok(!emissionsText.includes('param_schema'), '页面文案不出现实现术语（原因码只在 API/标题里）');
@@ -401,7 +427,7 @@ export async function observability(d, mode) {
       assert.equal(download.suggestedFilename(), 'report.md');
       const data = await readFile(await download.path());
       assert.equal(createHash('sha256').update(data).digest('hex'), href.split('/').at(-1));
-      check('Actual emissions continue pagination and managed artifact download hash, env names only');
+      check('Actual emissions first page shows all 3 at 20 per page and managed artifact download hash, env names only');
       await shot('emissions-env-managed-artifact');
       await goto('task', 'namespace=default&id=tsk_mock_4');
       await page.locator('#task-result a').click();
@@ -414,7 +440,7 @@ export async function observability(d, mode) {
      *   · 在跑任务：真实 lease（leaseExpiresAt/attempt 都是产品写的行）；
      *     日志档案由执行它的节点回答 logs_request（truncated=true）；
      *   · pending 任务：真取消 → cancelled 终态（不乐观上屏）；
-     *   · 成功任务：3 条真实 emission（2 条建子任务 + 1 条 param_schema 剪枝，分页 2+1）
+     *   · 成功任务：3 条真实 emission（2 条建子任务 + 1 条 param_schema 剪枝，每页 20 首屏全部展示）
      *     + 一条**真实上传**的产物（下载字节的 sha256 就是路径里的 sha256）；
      *   · 产物副本被保留期清掉的任务：下载必须 410 artifact_expired。 */
     const runningTask = d.fx('runningTask');
@@ -423,8 +449,10 @@ export async function observability(d, mode) {
     assert.equal(running.body.status.phase, 'running');
     await goto('task', 'namespace=default&id=' + runningTask);
     const factsText = await page.locator('#task-facts').innerText();
-    assert.match(factsText, /waitingReason/);
-    assert.match(factsText, /leaseExpiresAt/);
+    assert.equal(await page.locator('#task-facts [data-field="waitingReason"]').count(), 1, 'unset waitingReason keeps its field hook');
+    assert.equal(await page.locator('#task-facts [data-field="leaseExpiresAt"]').count(), 1, 'running leaseExpiresAt keeps its field hook');
+    assert.equal(factsText.includes('waitingReason'), false, 'raw waitingReason label must not be visible: ' + factsText);
+    assert.equal(factsText.includes('leaseExpiresAt'), false, 'raw leaseExpiresAt label must not be visible: ' + factsText);
     assert.match(factsText, new RegExp(running.body.status.attempt + '/' + running.body.status.maxAttempts));
     // 任务行的真实配置版本（不是 mock 的固定 7/12）。
     // #374：revision 字段收进「开发者信息」折叠 —— 断言改读折叠区
@@ -464,12 +492,14 @@ export async function observability(d, mode) {
     await page.waitForFunction(() => document.querySelector('#task-phase').dataset.phase === 'abandoned');
     assert.equal((await d.api('/v1/namespaces/default/tasks/' + runningTask)).body.status.phase, 'abandoned');
     check('Actual running-task confirmed abandon terminal state, real unavailable log state');
-    // 成功任务：emission 分页 + 真实产物下载。
+    // 成功任务：emission 首屏 + 真实产物下载。
     const messageTask = d.fx('messageTask');
     await goto('task', 'namespace=default&id=' + messageTask);
-    assert.equal(await count('#emissions-list [data-event-id]'), 2);
-    await page.locator('#emissions-more').click();
     await page.waitForFunction(() => document.querySelectorAll('#emissions-list [data-event-id]').length === 3);
+    assert.equal(await count('#emissions-list [data-event-id]'), 3);
+    assert.equal(await page.locator('#emissions-more').isDisabled(), true);
+    const firstEmissionsCall = (await calls()).findLast(call => /\/emissions(\?|$)/.test(call.url));
+    assert.match(firstEmissionsCall.url, /limit=20/);
     const pagedEmissionsText = await page.locator('#emissions-list').innerText();
     assert.match(pagedEmissionsText, /params do not satisfy the target contract/);
     assert.ok(!pagedEmissionsText.includes('param_schema'), '页面文案不出现实现术语（原因码只在 API/标题里）');
@@ -492,7 +522,7 @@ export async function observability(d, mode) {
     assert.equal(download.suggestedFilename(), 'report.md');
     const data = await readFile(await download.path());
     assert.equal(createHash('sha256').update(data).digest('hex'), href.split('/').at(-1));
-    check('Actual emissions continue pagination and managed artifact download hash, env names only');
+    check('Actual emissions first page shows all 3 at 20 per page and managed artifact download hash, env names only');
     await shot('emissions-env-managed-artifact');
     // 产物与日志档案被保留期清掉：元数据在、副本不在 → 410 artifact_expired；跑过的任务档案不在 → 410 no_local_archive。
     await goto('task', 'namespace=default&id=' + d.fx('expiredTask'));

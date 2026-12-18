@@ -12,7 +12,7 @@ const anchors = {admin:'#kpi-messages',capabilities:'[data-cap]',capability:'#ca
 '404':'.nf-page',orphans:'#orp-list','source-detail':'#src-detail[data-source]',
   // 源只读详情页：渲染成功后才带 data-source（空态/404 不带），所以它是吊吊的事实锤。
   'source-detail':'#src-detail[data-source]',
-  sources:'#src-list [data-name]',trace:'#trace-tasks [data-task]'};
+  sources:'#src-list [data-name]',tasks:'#tasks-list [data-task]',trace:'#trace-tasks [data-task]'};
 const pkgFiles = {
   'playbook.yaml': 'apiVersion: anotify/v1\nkind: Playbook\nmetadata:\n  name: f3-locale-package\n  version: 1\nspec:\n  values: { type: object }\n  capabilities:\n    - cap.yaml\n  sources: []\n',
   'cap.yaml': 'metadata:\n  name: f3-locale-cap\nspec:\n  next: [notify, f3-locale-missing]\n  run:\n    entrypoint: run.sh\n    files:\n      run.sh: |\n        #!/bin/sh\n        echo locale\n',
@@ -200,10 +200,13 @@ async function retained(d,lang) {
   await dialogClick(d,button,'keys.confirm.revoke',{name:enabled.name});
   assert.ok(!(await d.calls()).some(c=>c.method==='POST'&&c.url.endsWith('/revoke')),'Dismissed confirmation sends zero revoke');
   await d.page.locator('#btn-create').click();await hasText(d,'#kx-title-create','keys.create.title');
-  await d.page.locator('#new-key-name').fill('locale-retained-draft');
-  await d.page.locator('input[name="key-scope"]:checked').uncheck();
-  await d.page.locator('#kxf-generate').click();await hasText(d,'#create-error','keys.error.no_scope');
-  assert.equal(await d.page.inputValue('#new-key-name'),'locale-retained-draft');
+  const scopeText=await d.page.locator('.kx-scope-readonly').innerText();
+  assert.ok(scopeText.includes(await t(d,'keys.scope.send')),'Readonly scope shows exact localized label');
+  assert.equal(await d.page.locator('input[name="key-scope"]').count(),0,'Single scope has no checkbox');
+  const longDraft='locale-retained-draft-'+'x'.repeat(60);
+  await d.page.locator('#new-key-name').fill(longDraft);
+  await d.page.locator('#kxf-generate').click();await hasText(d,'#create-error','keys.error.name_too_long',{n:[...longDraft].length});
+  assert.equal(await d.page.inputValue('#new-key-name'),longDraft);
   d.check('Retained key real validation exact localized error + draft, zero network write');
   await scan(d,lang,f);
 }
@@ -236,7 +239,14 @@ async function resourceStates(d,lang) {
   await d.page.locator('#btn-install').click();await d.page.waitForFunction(()=>__f3Calls.some(c=>c.url.endsWith('/install')&&c.httpStatus===200));
   await d.page.locator('#btn-rescan').click();
   await hasText(d,'#pb-unapplied','pb.v4.unapplied');
-  assert.ok((await d.page.locator('#pb-unapplied').innerText()).includes('f3-locale-missing'),'Unapplied next is genuine resource graph, not static heading');
+  const unappliedRoot=d.page.locator('#pb-unapplied');
+  const unappliedDetails=unappliedRoot.locator('details.pb-section').first();
+  assert.ok(await unappliedDetails.count(),'Unapplied declared/actual details present');
+  assert.equal(await unappliedDetails.evaluate(el=>el.open),false,'Unapplied declared/actual details collapsed by default');
+  assert.ok((await unappliedRoot.textContent()).includes('f3-locale-missing'),'Unapplied next is genuine resource graph, not static heading');
+  await unappliedDetails.locator('summary').click();
+  assert.equal(await unappliedDetails.evaluate(el=>el.open),true,'Unapplied declared/actual details expand on click');
+  assert.ok((await unappliedRoot.innerText()).includes('f3-locale-missing'),'Expanded unapplied next shows declared route');
   assert.ok((await d.calls()).some(c=>c.url.endsWith('/install')&&c.result?.install?.id&&c.result?.skipped?.capabilities?.length),'Installed reused resource receipt nonempty');
   /* 抽屉在 #page-main 之外，它的文案也要进「无残留 / 无裸 key」的扫描面。 */
   await d.page.locator('#pb-install-open').click();
@@ -248,7 +258,12 @@ async function taskStates(d,lang) {
   assert.ok(waiting,'Nonempty real waiting Task fixture required');
   await d.goto('task','namespace=default&id='+encodeURIComponent(waiting.metadata.name),lang);
   await hasText(d,'#task-phase','task.v4.phase.'+waiting.status.phase);
-  assert.ok((await d.page.locator('#task-facts').innerText()).includes('waitingReason'));
+  const waitingReasonLabel=await d.page.evaluate(()=>window.AnotifyI18n?.['task.v4.waiting_reason.retry_backoff']);
+  assert.ok(typeof waitingReasonLabel==='string'&&waitingReasonLabel.trim(),'Runtime dictionary must localize waitingReason');
+  const waitingReasonText=await d.page.locator('#task-facts [data-field="waitingReason"]').innerText();
+  assert.ok(waitingReasonText.includes(waitingReasonLabel),'waitingReason must render locale text: '+waitingReasonText);
+  assert.ok(waitingReasonText.includes('retry_backoff'),'waitingReason keeps the raw code beside the label: '+waitingReasonText);
+  assert.equal(await d.page.locator('#task-facts [data-field="waitingReason"]').count(),1,'waitingReason field hook must exist');
   // 精确到「刷新」这个提交按钮：#378 在同一个日志区加了「复制」按钮，
   // `#task-logs button` 会匹配到两个（strict mode 直接报错），语义也从来只是「刷新」。
   await d.page.locator('#logs-previous').selectOption('true');await d.page.locator('#logs-form button[type=submit]').click();

@@ -32,7 +32,7 @@ const add=(id,run,options={})=>definitions.push({id,run,options});
  *   · no_local_archive —— **跑过**的任务档案不在（被 GC / 在别的机器上）时 GET …/logs 是 410；
  *   · slug_taken —— playbook 的 slug 已被占用（POST 409）；
  *   · resource_version_conflict —— CAS 旧 rv（409，PATCH/PUT/DELETE 都会出现）；
- *   · values_missing —— render 缺 values（400）；
+ *   · values_missing —— dry-run 缺 values（400）；
  *   · version_content_immutable —— install 的版本内容不可变（400）；
  *   · immutable_field —— PATCH 改不可变字段（400）。 */
 const LOGS_410=[{status:410,path:'/v1/namespaces/',pathSuffix:'/logs',note:'no_local_archive：跑过的任务档案不在（保留期 GC / 别的机器）时 GET …/logs 是 410，页面按“档案不可用”显示'}];
@@ -115,7 +115,7 @@ add('playbook-matrix',d=>playbook(d,'matrix'),{expectHttpStatus:[
   {status:400,path:'/v1/namespaces/default/playbooks/project-chain/install',exact:true,note:'playbook_conflict：复用行的 next/targets 与库里不一致 → 400，原子 0 写'},
 ]});
 // upload-edit：slug_taken（POST 409）+ 并发 PUT 的 CAS 409；matrix-12：install 版本内容不可变（400）；
-// errors：render 缺 values（400）。都是用例故意触发的拒绝路径，声明范围到具体请求为止。
+// errors：dry-run 缺 values（400）。都是用例故意触发的拒绝路径，声明范围到具体请求为止。
 const PB_409_SLUG={status:409,path:'/v1/namespaces/default/playbooks',exact:true,note:'slug_taken：故意用已存在的 slug 创建验证前端冲突提示'};
 const PB_409_CAS={status:409,path:'/v1/namespaces/default/playbooks/project-chain',exact:true,note:'resource_version_conflict：并发写之后的旧 rv 保存/删除必须 409'};
 add('playbook-upload-edit',d=>playbook(d,'upload-edit'),{expectHttpStatus:[PB_409_SLUG,PB_409_CAS]});
@@ -124,7 +124,7 @@ add('playbook-delete',d=>playbook(d,'delete'),{expectHttpStatus:[PB_409_CAS,
   {status:404,path:'/v1/namespaces/default/playbooks/project-chain',exact:true,note:'删除清单后父资源 GET 必须 404'},
   {status:404,path:'/v1/namespaces/default/playbooks/project-chain/installs',exact:true,note:'删除父清单后 installs 组 GET 必须 404'},
 ]});
-add('playbook-errors',d=>playbook(d,'errors'),{expectHttpStatus:[{status:400,path:'/v1/namespaces/default/playbooks/project-chain/render',exact:true,note:'values_missing：render 缺 values 必须 400，页面显示原因'}]});
+add('playbook-errors',d=>playbook(d,'errors'),{expectHttpStatus:[{status:400,path:'/v1/namespaces/default/playbooks/project-chain/install',exact:true,note:'values_missing：dry-run 缺 values 必须 400，页面显示原因'}]});
 // playbook-missing（#380）：访问不存在的 playbook id。GET 这个资源**必须** 404，
 // 前端失败路径要露出它就是靠这个真实拒绝，且要能重试（重试会再发一次同样的 404）。
 add('playbook-missing',d=>playbook(d,'missing'),{expectHttpStatus:[{status:404,path:'/v1/namespaces/default/playbooks/f3-no-such-package',exact:true,note:'not_found：不存在的 playbook id，前端必须把徽章收敛成失败态并移除残留空容器'}]});
@@ -167,10 +167,10 @@ add('namespace-detail',d=>nodeRetained(d,'namespace-detail'),{expectHttpStatus:[
 // 这条用例用**真实 PUT** 证明「顶栏显示 prod ⇒ 写进 prod、default 不变」。
 add('ns-scope-topbar',nsScopeTopbar);
 add('node-aba',aba);
-// retained-security-permissions：用错误的当前密码移除密码必须 400（账户已有密码，
+// retained-security-permissions：用错误的当前密码改密码必须 400（账户已有密码，
 // 用例先走真实 POST /v1/auth/password 建密码再验这个失败面）。
 add('retained-security-permissions',d=>nodeRetained(d,'retained'),{expectHttpStatus:[
-  {status:400,path:'/v1/auth/password',exact:true,note:'wrong_current_password：错误的当前密码移除密码必须 400，页面显示失败'},
+  {status:400,path:'/v1/auth/password',exact:true,note:'wrong_current_password：错误的当前密码改密码必须 400，页面显示失败'},
   {status:401,path:'/v1/auth/me',exact:true,note:'guest：未登录时读 me 必须 401（登录页/CLI 页都靠它判游客）'},
   {status:401,path:'/v1/auth/password/login',exact:true,note:'AUTH1：未知用户/错密码登录必须 401，页面显示服务端 message 且不吞'},
 ]});
@@ -337,11 +337,11 @@ add('auth-route-guards',async d=>{
 ]});
 // 深链里的对象身份来自当前权威：mock 是固定事实，real 是 bootstrap 用真实 API 造出来的同一角色。
 // 名字类（source/playbook）两边一致，只有中枢生成的 id（任务/追踪/节点）需要经 d.fx 取。
-const queryFor=(file,d)=>file==='namespace'?'namespace=default&name=default':file==='task'?'namespace=default&id='+d.fx('msgTask'):file==='trace'?'namespace=default&traceUID='+d.fx('defaultTrace'):file==='node'?'namespace=default&id='+d.fx('node'):file==='source'?'namespace=default&name='+d.fx('source'):file==='source-detail'?'namespace=default&name='+d.fx('source'):file==='playbook'?'namespace=default&id=f3-page-package':file==='capability'?'namespace=default&name='+d.fx('capability'):'namespace=default';
+const queryFor=(file,d)=>file==='namespace'?'namespace=default&name=default':file==='task'?'namespace=default&id='+d.fx('msgTask'):file==='trace'?'namespace=default&traceId='+d.fx('defaultTrace'):file==='node'?'namespace=default&id='+d.fx('node'):file==='source'?'namespace=default&name='+d.fx('source'):file==='source-detail'?'namespace=default&name='+d.fx('source'):file==='playbook'?'namespace=default&id=f3-page-package':file==='capability'?'namespace=default&name='+d.fx('capability'):'namespace=default';
 const pageAnchors={'404':'.nf-page',admin:'#kpi-messages',orphans:'#orp-list',capabilities:'[data-cap="fixer"]',capability:'#cap-name','cli-auth':'#code-input',docs:'#endpoints',events:'#ev-list article',index:'#kpi-total',keys:'#keys-body tr',task:'#task-facts',namespace:'#ns-counts .ns-count',namespaces:'#ns-list [data-ns]',node:'#node-machine-vars [data-key]',nodes:'[data-node="anode-1"]','passkey-enroll':'#code-input',playbook:'#pb-installs',playbooks:'#pb-grid [data-slug]',release:'#rd-gone-panel',security:'#passkey-list',source:'#src-name',
   // 源只读详情页：data-source 只在真的读到一个源之后才落盘（空态/404 不带它）。
   'source-detail':'#src-detail[data-source]',
-  sources:'#src-list > div[data-name]',trace:'#trace-tasks [data-task]'};
+  sources:'#src-list > div[data-name]',tasks:'#tasks-list [data-task]',trace:'#trace-tasks [data-task]'};
 async function seedPagePackage(d){
   await d.goto('playbooks');
   const files={'playbook.yaml':JSON.stringify({apiVersion:'anotify/v1',kind:'Playbook',metadata:{name:'f3-page-package',version:1},spec:{values:{type:'object'},capabilities:['cap.yaml'],sources:[]}}),'cap.yaml':JSON.stringify({apiVersion:'anotify/v1',kind:'Capability',metadata:{name:'f3-page-cap'},spec:{next:[],run:{entrypoint:'run.sh',files:{'run.sh':'#!/bin/sh\necho page'}}}})};
@@ -364,7 +364,7 @@ for(const lang of LANGS)add('pages-21-'+lang,async d=>{
       continue;
     }
     await d.page.locator(pageAnchors[file]).first().waitFor();
-    if(file==='namespace')await d.page.locator('#namespace-vars:not([disabled])').waitFor({state:'attached'});
+    if(file==='namespace')await d.page.locator('#namespace-yaml-editor:not([disabled])').waitFor({state:'attached'});
     assert.equal(await d.page.evaluate(()=>document.documentElement.lang),lang);
     const title=(await d.page.title()).trim();assert.ok(title.length>0);
     const text=await d.page.locator('body').innerText();assert.ok(!/\b(?:pb\.v4|nodes\.v4|sources\.v4|caps\.[a-z_]|namespace\.v4)/.test(text),'No bare translation keys');
@@ -437,7 +437,7 @@ add('node-deployments',async d=>{
 add('graph-prod-node-click',async d=>{
   const traceUID=d.fx('prodTrace'),taskId=d.fx('prodTask');
   assert.ok(taskId,'Graph click requires a real prod Task identity (bootstrap fires a prod event, never a fabricated node)');
-  await d.goto('trace','namespace=prod&traceUID='+traceUID);
+  await d.goto('trace','namespace=prod&traceId='+traceUID);
   // 底图（源的配置拓扑）上线后，trace 图的节点 id 是**能力名**（配置拓扑的身份），
   // 不再是任务名 —— 图里有触发器节点 __trigger__ + 这次执行的能力节点。这里点那个
   // 能力节点，并断言它仍然落到这条 trace 的**那个任务**（id 空间变了，链接语义没变）。
@@ -446,7 +446,7 @@ add('graph-prod-node-click',async d=>{
   const capId=ids.find(id=>id!=='__trigger__'&&id);
   assert.ok(capId,'底图应包含这次执行的能力节点：'+JSON.stringify(ids));
   const node=d.page.locator('#trace-graph [data-node-id="'+capId+'"]');await node.waitFor();assert.equal(await node.count(),1);
-  await node.click();await d.page.waitForURL('**/task.html?namespace=prod&id='+taskId,{waitUntil:'domcontentloaded'});
+  await node.click();await d.page.waitForURL((u) => u.pathname.endsWith('/task.html') && u.searchParams.get('namespace') === 'prod' && u.searchParams.get('id') === taskId && u.searchParams.get('from') === 'trace' && u.searchParams.get('name') === traceUID,{waitUntil:'domcontentloaded'});
   const id=taskId;
   await d.page.waitForFunction(id=>__f3Calls.some(c=>c.url==='/v1/namespaces/prod/tasks/'+id&&c.result?.metadata?.name===id),id);
   assert.equal(await d.page.locator('#msg-sub').innerText(),'prod · '+id);

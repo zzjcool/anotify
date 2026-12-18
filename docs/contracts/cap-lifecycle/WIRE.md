@@ -79,7 +79,7 @@ type CapabilityTestReceipt struct {
 
 ```json
 {
-  "traceId": "evt_...",
+  "traceId": "trc_...",
   "origin": "test",
   "tasks": [{"taskId": "tsk_...", "capability": "review", "version": 2}],
   "pruned": [],
@@ -129,7 +129,7 @@ Go：`capabilityStatus.Enabled bool \`json:"enabled"\``，由 `statusFor` 从
 | `#cap-actions [data-act="disable"]` | 停用按钮（`status.enabled=true` 时出现） |
 | `#cap-actions [data-act="test"]` | 试跑按钮（恒出现） |
 | `#test-modal` / `#test-version` / `#test-params` / `#test-params-json` / `#test-nodes` / `#test-submit` / `#test-close` / `#test-result` | 试跑弹窗（照抄 `sources.html` 的 `#fire-modal` 范式） |
-| `#test-result` 文本含 `traceId` 值 | 回执面板（traceId 可点，链接到 `trace.html?traceUID=`） |
+| `#test-result` 文本含 `traceId` 值 | 回执面板（traceId 可点，链接到 `trace.html?traceId=`） |
 | `#cap-audit`（`[data-sec="audit"]` 节内） | 最近操作列表（读 `GET …/audit?limit=10`） |
 
 试跑参数表单：优先按 `spec.params` 的 JSON Schema 渲染（对象/原始类型/`enum`），

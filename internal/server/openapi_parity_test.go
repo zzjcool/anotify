@@ -31,7 +31,7 @@ package server
 // - **每个 component schema 都有归属**（F1）：必须要么在 `parityPairs` 里，
 // 要么被某对 pair 顺着 `$ref` 递归比对到（`schemaReachability` 的真实可达集），要么在
 // `unpairedSchemas` 里（理由 + 源码证人）。Go 侧形状可以直接反射具名类型，也可以从
-// handler 源码里读（`goWire`：`writeJSON` 的 map 字面量 / 函数内的匿名 struct）。实测 285 个 schema @count go test ./internal/server -run TestOpenAPIParityDTOFields -count=1 -v
+// handler 源码里读（`goWire`：`writeJSON` 的 map 字面量 / 函数内的匿名 struct）。实测 287 个 schema @count go test ./internal/server -run TestOpenAPIParityDTOFields -count=1 -v
 // - **宽投影不许静默退出比对**（F3）：`additionalProperties` 的 schema 必须登记在
 // `wideSchemas`（理由 + 证人），未登记 = 红；证人符号消失 = 红。
 // - **注册语句里有真实中间件**（F4）：adminSession / consoleKey / nodeToken 三种方案靠
@@ -163,8 +163,8 @@ func TestOpenAPIParitySpecLoadAndRefs(t *testing.T) {
 
 	ops, _ := collectSpecOps(docs)
 	// 快照逐次只增（历次增量见 git log）：#554 的凭据 CRUD 四条 + #555 的立即拉取 + #561 的按快照重装。
-	if len(ops) != 155 {
-		t.Errorf("五份 spec 的 operation 总数 = %d，本门禁冻结的是 155（152 + #598 身份复核的两条 stepup 路径 + #810 任务日志实时流）", len(ops))
+	if len(ops) != 156 {
+		t.Errorf("五份 spec 的 operation 总数 = %d，本门禁冻结的是 156（155 + #1271 退出其他全部设备）", len(ops))
 	}
 	// 至少一条来自 components.pathItems（agent.yaml 四条 + events/ingress 的共享 pathItem）。
 	fromPathItems := 0
@@ -2431,6 +2431,7 @@ func bareMountSpec() []bareMountEntry {
 			HandlerFile: "auth_handlers.go",
 			Ops: []bareOp{
 				{"GET", "/v1/auth/sessions", `case http.MethodGet:`, "", `case "sessions":`},
+				{"DELETE", "/v1/auth/sessions", `case http.MethodDelete:`, "", `func (h *authHandler) revokeOtherSessions(w http.ResponseWriter`},
 			},
 		},
 		{
@@ -3444,6 +3445,8 @@ func parityPairs() []parityPair {
 		// ---- capability ----
 		{GoLabel: "capabilityStatus", File: "resource.yaml", Schema: "CapabilityStatus", Sample: capabilityStatus{}},
 		{GoLabel: "capabilityCondition", File: "resource.yaml", Schema: "CapabilityCondition", Sample: capabilityCondition{}},
+		{GoLabel: "capabilityNodeReason", File: "resource.yaml", Schema: "CapabilityNodeReason", Sample: capabilityNodeReason{}},
+		{GoLabel: "capabilityDeployExcluded", File: "resource.yaml", Schema: "CapabilityDeployExcluded", Sample: capabilityDeployExcluded{}},
 		{GoLabel: "capabilityNodeState", File: "resource.yaml", Schema: "CapabilityNodeState", Sample: capabilityNodeState{}},
 		{GoLabel: "capabilityResolved", File: "resource.yaml", Schema: "CapabilityResolved", Sample: capabilityResolved{}},
 		{GoLabel: "capabilityResolvedNext", File: "resource.yaml", Schema: "CapabilityResolvedNext", Sample: capabilityResolvedNext{}},

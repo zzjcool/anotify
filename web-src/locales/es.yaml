@@ -1,6 +1,7 @@
 common:
   skip_to_content: Ir al contenido
   close: Cerrar
+  crumb_label: Ruta de navegación
   omitted: 'Vacío (usar el valor por defecto)'
   origin_test: 'Ejecución manual'
   action:
@@ -11,10 +12,11 @@ common:
   server_error: 'error del servidor HTTP {code}'
   request_rejected: 'solicitud rechazada HTTP {code}'
   request_failed: 'la solicitud falló'
+  invalid_json: 'No es JSON válido: {msg}'
   truncated: Solo se muestran las primeras {n}; el total es mayor
   aux_failed: 'No se pudo cargar ({reason})'
   save_failed_fields: 'No se pudo guardar: hay que corregir {n} campos'
-  preview_failed_fields: 'La prueba falló: hay que corregir {n} campos'
+  preview_failed_fields: 'La simulación falló: hay que corregir {n} campos'
   save_failed_raw: 'JSON original'
   save_failed_copy: 'Copiar'
   unknown: 'Desconocido'
@@ -31,6 +33,7 @@ common:
       server: Error del servidor
       offline: No se puede contactar al servidor
       failed: La solicitud falló
+      local: Entrada no válida
     hint:
       unauthorized: La sesión terminó. Inicia sesión de nuevo y volverás a esta página.
       forbidden: Es un tema de permisos, no un fallo. Pide al propietario del espacio de nombres para recursos dentro de él, o al administrador para ajustes del hub.
@@ -43,6 +46,7 @@ common:
       server: No es por lo que hiciste. Reintenta en unos segundos; si sigue fallando, envía los detalles al administrador.
       offline: Revisa la red o si el proceso del servidor está en marcha, y reintenta.
       failed: Inténtalo más tarde; si sigue fallando, envía los detalles al administrador.
+      local: Revisa los datos introducidos e inténtalo de nuevo.
     go_login: Iniciar sesión
     back_to_list: Volver a la lista
     reload: Recargar
@@ -102,6 +106,7 @@ common:
     overview: Resumen
     orphans: Tareas bloqueadas
     events: Flujo de eventos
+    tasks: Tareas
     capabilities: Capacidades
     playbooks: "Playbooks"
     nodes: Nodos
@@ -113,8 +118,8 @@ common:
     logout: Cerrar sesión
     menu: Menú
     notification: Notificaciones
-    notification_count: 'Notificaciones: {n} incidencias nuevas'
-    notification_quiet: 'Notificaciones: sin tareas fallidas nuevas'
+    notification_count: 'Notificaciones: {n} tareas bloqueadas nuevas'
+    notification_quiet: 'Notificaciones: sin tareas bloqueadas nuevas'
     notification_unavailable: Notificaciones no disponibles ahora
     admin_section: Admin
     admin: Consola Admin
@@ -219,10 +224,15 @@ common:
 index:
   title: Resumen
   recovery_lost:
-    title: Aún no guardaste tus códigos de recuperación
-    body: El texto plano de los códigos se muestra una sola vez y este navegador no tiene registro de que los guardaras. Si ya los habías generado antes, regenerarlos invalida los anteriores de inmediato.
-    action: Regenerar ahora
-    ack: Ya los guardé
+    title: Este dispositivo aún no confirmó guardar tus códigos de recuperación
+    body: 'Los códigos de recuperación se muestran en texto plano una sola vez. Si ya los guardaste en otro dispositivo, pulsa "Ya los guardé" y no hace falta regenerarlos.'
+    body_has_codes: 'Tu cuenta aún tiene {n} códigos de recuperación sin usar. Si ya los guardaste en otro dispositivo, pulsa "Ya los guardé"; regenerarlos invalida los antiguos de inmediato.'
+    title_missing: Tu cuenta no tiene códigos de recuperación sin usar
+    body_missing: Si pierdes todos tus dispositivos, necesitarás un código de recuperación para iniciar sesión. Genera y guarda un conjunto en la página de Seguridad.
+    action_missing: Generar códigos en Seguridad
+    status: Ver estado de los códigos
+    ack: Ya los guardé (confirmar en este dispositivo)
+    regenerate: Regenerar (invalida los antiguos)
   kpi:
     total: Eventos totales
     today: Eventos de hoy
@@ -230,7 +240,7 @@ index:
     running: En curso
     running_sub: "En cola + en curso en este espacio"
     running_sub_all: "En cola + en curso en todos los espacios"
-    failed: Tareas con error
+    failed: Tareas bloqueadas
     failed_sub: "Ejecuciones fallidas en este espacio"
     failed_sub_all: "Ejecuciones fallidas en todos los espacios"
     failed_none: No hay tareas fallidas
@@ -270,20 +280,23 @@ index:
       title: "Conecta un Agent (iniciar sesión)"
       desc: "Ejecuta un comando en esta máquina para iniciar sesión; la clave que escribe es la que reporta eventos después."
       state: "Paso 1 · el comando está en «Más formas de conectar», abajo"
-    source:
-      title: "Crea una fuente"
-      desc: "La entrada de eventos: programación, webhook o disparo manual."
     capability:
       title: "Crea una capacidad"
       desc: "Lo que se ejecuta al llegar un evento (script y parámetros)."
     node:
-      title: "Registra un nodo"
-      desc: "Donde se ejecutan de verdad las capacidades; al registrarlo obtienes un token para instalar."
+      title: "Registra un nodo y ponlo en línea"
+      desc: "Donde se ejecutan de verdad las capacidades; instálalo con el token tras registrarlo — el paso termina cuando el nodo está en línea."
+    deploy:
+      title: "Despliega la capacidad en el nodo"
+      desc: "En la página de la capacidad despliega la versión actual en un nodo en línea; hasta entonces las tareas nuevas esperan."
+    source:
+      title: "Crea una fuente"
+      desc: "La entrada de eventos: programación, webhook o disparo manual, apuntando a la capacidad desplegada."
     state_done: "Hecho"
     state_current: "Hazlo ahora"
     state_todo: "Espera al paso anterior"
     state_unknown: "No se pudo comprobar: desconocido"
-    all_done: "Los tres están listos: abre una fuente y pulsa «Ejecutar ahora» para escribir tu primer evento."
+    all_done: "Los cinco pasos están listos: abre una fuente y pulsa «Ejecutar ahora» para escribir tu primer evento. El evento se guarda primero; la tarea se ejecuta cuando la capacidad está desplegada en un nodo en línea."
     all_done_link: "Ir a fuentes →"
   quickstart:
     cta: Conectar nuevo Agent
@@ -301,9 +314,13 @@ index:
 
       1. Ejecuta curl -fsSL {base}/agent-login.sh | ANOTIFY_BASE_URL={base} sh, apruébalo en el navegador y la credencial queda guardada en esta máquina
 
-      2. Crea una fuente Manual llamada agent en sources.html
+      2. Crea una capacidad (script y parámetros) en capabilities.html
 
-      3. Sigue el ejemplo de docs.html#agent para reportar un evento al terminar el Agent
+      3. Registra un nodo en nodes.html e instálalo con el token, luego espera a que esté en línea
+
+      4. Despliega la versión actual de la capacidad en el nodo en línea desde la página de la capacidad
+
+      5. Crea una fuente Manual llamada agent en sources.html apuntando a la capacidad desplegada; luego sigue el ejemplo de docs.html#agent para reportar un evento al terminar el Agent
 
       '
   flow:
@@ -340,15 +357,17 @@ scope:
   new_ns_create: "Crear"
   new_ns_taken: "Ya existe un espacio de nombres llamado {name}."
   new_ns_created: "Espacio de nombres {name} creado"
-  deployment_wide: "Todo el despliegue"
+  deployment_wide: "Global"
   all_namespaces: "Todos los espacios de nombres"
   all_sub: "Suma de todos los espacios de nombres"
-  deployment_scope: "Todo el despliegue"
-  no_namespace_here: "Esta página no depende del espacio de nombres"
+  deployment_scope: "Global"
+  no_namespace_here: "Esta página no cambia al cambiar de espacio de nombres"
+  deep_link_notice: "Esta página muestra el espacio de nombres {ns} (el alcance global no ha cambiado)"
+  back_all: "Volver a todos"
   healed: "El espacio de nombres en el que estabas se eliminó; se cambió a {ns}"
   shared_note: "Los espacios de nombres de este despliegue son compartidos por todos los miembros"
   sync_deferred: "Otra pestaña cambió de espacio de nombres. Esta página tiene cambios sin guardar: guárdalos o descártalos y recarga para sincronizar"
-  deployment_wide_hint: "Esta página es común a todo el despliegue y no cambia al cambiar de espacio de nombres"
+  deployment_wide_hint: "Esta página no cambia al cambiar de espacio de nombres"
 graph:
   zoom_in: Acercar
   replay: Repetir la animación
@@ -389,7 +408,12 @@ task:
   task_title: Detalle de tarea
   chain_title: Traza
   back_events: 'Volver a eventos'
-  back_orphans: 'Volver a tareas atascadas'
+  back_orphans: 'Volver a tareas bloqueadas'
+  back_capability: 'Volver a la capacidad'
+  back_node: 'Volver al nodo'
+  back_source: 'Volver al origen'
+  back_trace: 'Volver a la traza'
+  back_overview: 'Volver al resumen'
   missing_id_hint: Los enlaces directos deben incluir el id de la tarea, por ejemplo task.html?id=tsk_xxx.
   not_found_hint: Esta tarea no existe; puede que se haya eliminado o que pertenezca a otro espacio de nombres.
   node:
@@ -400,12 +424,33 @@ task:
     current: Actual
   v4:
     diagnostics: "Diagnóstico de ejecución"
+    conclusion_failed: "La tarea falló"
+    conclusion_failed_reason: "La tarea falló: {reason}"
     pending_title: "En espera · aún sin despachar"
     pending_checking: "Comprobando el motivo…"
     pending_reason_label: "Motivo: "
     pending_unknown: "Ahora ningún nodo puede ejecutar esta versión."
     pending_next: "Abrir la capacidad para desplegar"
     pending_hint: "Cuando esta versión esté desplegada, la tarea se despachará en la siguiente ronda."
+    pending_waiting_title: "Pendiente · en espera"
+    pending_next_nodes: "Ver nodos en línea"
+    pending_next_logs: "Ver los registros del intento anterior"
+    pending_next_config: "Abrir el espacio de nombres para aplicar la configuración"
+    pending_waiting_hint: "Se despachará automáticamente cuando se cumpla la condición; no hace falta reintentar a mano."
+    waiting_reason_label: "Motivo de espera"
+    next_attempt_label: "Próximo intento"
+    lease_expires_label: "Vence el lease"
+    node_label: "Nodo"
+    parent_task_label: "Tarea padre"
+    tail_lines_label: "Líneas finales"
+    since_seconds_label: "Segundos recientes"
+    waiting_reason:
+      waiting_for_slot: Ningún nodo elegible tiene ranura libre
+      retry_backoff: En espera tras el fallo anterior
+      waiting_for_config: La configuración del nodo no aplicó esta revisión
+      not_deployed: Esta versión no está desplegada en ningún nodo
+      no_eligible_node: Ningún nodo cumple los criterios de despacho
+      waiting_for_predecessor: La tarea anterior con la misma clave sigue en ejecución
     elapsed_ms: "Duró {ms} ms"
     attempt: "Intento / máximo"
     facts_stale: "Conexión interrumpida: se muestra el último estado obtenido"
@@ -473,12 +518,16 @@ task:
     logs_stream_replaced: "Una ejecución nueva reemplazó a esta — siguiendo la más reciente"
     logs_snapshot_at: "Desde la instantánea del tramo final del hub (escrita en {at}), no es una lectura en vivo"
     logs_follow_previous: "La ejecución anterior no admite seguimiento en vivo: vuelve a «actual»"
+    logs_follow_other: "El seguimiento en vivo solo está disponible para el intento actual: vuelve al último registro o al intento actual"
     logs_offline: "El nodo está desconectado, así que no se puede leer el archivo de esta ejecución"
     logs_timeout: "El nodo no respondió dentro del límite de tiempo"
     logs_unreadable: "El archivo de registros del nodo no se puede leer"
     logs_internal: "Error interno del hub; inténtalo de nuevo en un momento"
     logs_stream_failed: "El flujo de registros se interrumpió: {reason}"
     logs_stream_refused: "El servidor rechazó el seguimiento en vivo (límite de conexiones o sesión caducada); detenido, reintenta luego"
+    logs_tail_label: "Últimas N líneas (0–5000)"
+    logs_since_label: "Últimos N segundos (vacío = todo)"
+    logs_reload: "Recargar registros"
     emissions: "Hechos emit (incluye rechazos)"
     missing: "Falta el id de tarea en la URL."
     not_found: "Tarea inexistente, eliminada o de otro espacio."
@@ -495,6 +544,32 @@ task:
       abandoned: "Abandonada"
       requeued: "Replanificada"
   unset: "Sin definir"
+
+tasks:
+  title: Tareas
+  status_label: Estado
+  status_all: Todos los estados
+  capability_label: Capacidad
+  capability_ph: Filtrar por nombre de capacidad
+  node_label: Nodo
+  node_ph: Nombre o ID del nodo
+  trace_label: ID de traza
+  trace_ph: ID de traza
+  limit_label: Por página
+  clear: Limpiar filtros
+  refresh: Actualizar
+  loading: Cargando tareas…
+  copy_id: Copiar ID de tarea
+  count: "{n} tareas"
+  truncated: "Se muestran las primeras {n} tareas; acota los filtros para ver más"
+  truncated_all: "Algunos espacios de nombres muestran solo las primeras {n} tareas; acota los filtros para ver más"
+  empty_title: Aún no hay tareas
+  empty_hint: Las tareas despachadas aparecerán aquí.
+  pager_prev: Anterior
+  pager_next: Siguiente
+  page_of: "Página {page} de {pages}"
+  attempt_label: Intento
+  created_label: Creada
 
 login:
   title: Iniciar sesión
@@ -582,18 +657,19 @@ login:
     login_success: Sesión iniciada — entrando al espacio…
     signup_success: Cuenta creada — entrando al espacio…
     unsupported: Este navegador no soporta Passkey (WebAuthn). Usa la versión más reciente de Safari / Chrome.
-    cancelled_login: Cancelado. Reintenta y elige el Passkey de este dispositivo en el aviso del sistema, o regístrate si todavía no tiene uno.
+    cancelled_login: Cancelado. Reintenta y elige el Passkey de este dispositivo en el aviso del sistema, o regístrate si todavía no tiene uno. Si tienes contraseña configurada, también puedes pulsar «Entrar con contraseña» abajo.
     cancelled_signup: Cancelado. Reintenta y permite crear el Passkey en el aviso que apareció.
-    timeout_login: El inicio de sesión expiró y el aviso se cerró. Reintenta. Si nunca aparece un aviso, este entorno no tiene un autenticador usable.
+    timeout_login: El inicio de sesión expiró y el aviso se cerró. Reintenta. Si nunca aparece un aviso, este entorno no tiene un autenticador usable. Si tienes contraseña configurada, también puedes pulsar «Entrar con contraseña» abajo.
     timeout_signup: La creación del Passkey expiró y el aviso se cerró. Reintenta. Si nunca aparece un aviso del sistema, usa un dispositivo con huella, Face ID o Windows Hello. También puedes entrar con un código de recuperación abajo.
-    no_authenticator_login: Este entorno no tiene un autenticador de plataforma, así que el navegador no mostró un aviso de Passkey. Usa un dispositivo que ya tenga tu Passkey, o entra con un código de recuperación abajo.
+    no_authenticator_login: Este entorno no tiene un autenticador de plataforma, así que el navegador no mostró un aviso de Passkey. Usa un dispositivo que ya tenga tu Passkey; si tienes contraseña configurada, pulsa «Entrar con contraseña» abajo o entra con un código de recuperación.
     no_authenticator_signup: Este entorno no tiene un autenticador de plataforma, así que el navegador no mostró un aviso que pudieras permitir. Usa un dispositivo con huella, Face ID o Windows Hello. Si ya tienes cuenta, también puedes entrar con un código de recuperación abajo.
-    uncertain_login: El inicio con Passkey no terminó. Si no viste ningún aviso, usa un dispositivo que ya tenga tu Passkey, o entra con un código de recuperación abajo. Si cerraste un aviso, reintenta y elige el Passkey.
+    uncertain_login: El inicio con Passkey no terminó. Si no viste ningún aviso, usa un dispositivo que ya tenga tu Passkey; si tienes contraseña configurada, pulsa «Entrar con contraseña» abajo o entra con un código de recuperación. Si cerraste un aviso, reintenta y elige el Passkey.
     uncertain_signup: No se pudo crear el Passkey. Si no viste ningún aviso, usa un dispositivo con huella, Face ID o Windows Hello. Si cerraste un aviso, reintenta y permite la creación ahí.
     security: El navegador bloqueó Passkey (la página no es un origen seguro, o el dominio no coincide con la configuración del sitio). Ábrela con https o localhost.
     need_username: Primero elige un nombre de usuario.
     login_failed: '{msg}'
     signup_failed: '{msg}'
+    registration_closed: "El registro de autoservicio está cerrado en esta instancia. Ponte en contacto con tu administrador."
     login_success_short: Sesión iniciada — entrando al workspace…
     signup_success_short: ¡Cuenta creada! — entrando al workspace…
     need_username_short: Por favor elige un usuario primero.
@@ -616,12 +692,13 @@ keys:
     my_keys: Mis API Keys
   create:
     title: Nueva API Key
-    subtitle: Ponle un nombre y elige sus permisos
+    subtitle: Ponle un nombre; el permiso queda fijado en Enviar.
     name_label: Nombre
     name_placeholder: ej. Dev local / pipeline CI / Agent producción
     scope_label: Permisos
     scope_send_label: Enviar
     scope_send_desc: Para que Agents / CI hagan POST de eventos. Prefijo ant_send_
+    scope_fixed: Esta clave siempre tiene el permiso Enviar; no hace falta seleccionarlo.
     scope_hint: 'Esta Key solo puede reportar eventos; no puede leer nada de la consola.'
     cancel: Cancelar
     generate: Generar Key
@@ -635,14 +712,19 @@ keys:
     done: La he guardado
   scope:
     send: Enviar
+    receive_retired: Recepción de nodos (retirada)
+    retired_hint: 'Este permiso está retirado y la clave ya no se puede usar. Revócala y crea una nueva con notify:send.'
+    retired_mixed_hint: 'Este permiso está retirado, pero la clave sigue funcionando con sus otros permisos.'
   unnamed: Sin nombre
   unnamed_key: Key sin nombre
   summary: '{total} Keys · {active} activos'
+  summary_filtered: '{total} Keys · {active} activos · filtrando los {loaded} cargados — {matched} coinciden'
   empty: Crea una clave para que los Agents empiecen a reportar.
   created_at: Creado {date}
   status:
     enabled: Activado
     disabled: Revocado
+    retired: Retirado
   action:
     revoke: Revocar
   confirm:
@@ -656,7 +738,6 @@ keys:
     revoke_failed: 'Error al revocar: {msg}'
     created: Key creado
   error:
-    no_scope: Selecciona al menos un ámbito
     name_required: 'Ponle un nombre a esta clave para poder revocarla después'
     name_too_long: 'El nombre admite hasta 64 caracteres (ahora {n})'
     no_plaintext: El servidor no devolvió el texto plano del Key
@@ -685,6 +766,7 @@ security:
     set_button: Configurar contraseña
     change_button: Cambiar contraseña
     remove_button: Eliminar contraseña
+    remove_needs_passkey: Añade un Passkey antes de eliminar la contraseña
     modal:
       set_title: Configurar una contraseña
       change_title: Cambiar la contraseña
@@ -705,7 +787,7 @@ security:
       removed: Contraseña eliminada
       failed: 'Error: {msg}'
     confirm:
-      remove: Si la eliminas solo podrás entrar con Passkey o con un código de recuperación. ¿Continuar?
+      remove: Si la eliminas solo podrás entrar con Passkey. ¿Continuar?
   session:
     title: Sesiones de acceso
     count: ' sesiones activas'
@@ -722,15 +804,13 @@ security:
     hint_plaintext: Copia y guarda ahora · al salir o actualizar solo verás la cantidad restante
     confirm_regen: Regenerar anula de inmediato todos los códigos antiguos. ¿Continuar?
     stepup_password_title: 'Confirma que eres tú'
-    stepup_password_body: 'Regenerar invalida todos los códigos anteriores. Introduce tu contraseña actual para continuar.'
+    stepup_password_body: 'Regenerar requiere verificar tu identidad primero. Introduce tu contraseña actual; todos los códigos anteriores dejarán de funcionar.'
     stepup_continue: 'Continuar'
     stepup_no_passkey: 'Este navegador no admite Passkey, así que no se puede verificar tu identidad otra vez. Configura antes una contraseña.'
     stepup_no_passkey_setting: 'Este navegador no admite Passkey y la cuenta ya tiene una Passkey, así que no se puede verificar tu identidad para configurar la contraseña. Usa un navegador compatible con Passkey o el dispositivo donde está registrada.'
     stepup_failed: 'No se pudo verificar tu identidad: {msg}'
-    stepup_requirement: 'Regenerar pide verificar de nuevo (contraseña actual o Passkey), y esa credencial debe ser anterior a este inicio de sesión: una contraseña puesta o una Passkey añadida en esta sesión no cuenta, así que cierra sesión y vuelve a entrar. Una cuenta sin ninguna de las dos no puede regenerar: poner ahora una contraseña solo te deja entrar más adelante, no restaura la regeneración (ese autoarranque marca la cuenta). Guarda ya tus códigos actuales en un lugar seguro: si se agotan, no podrás volver a entrar.'
-    stepup_requirement_have: 'Regenerar pide verificar de nuevo tu identidad (contraseña actual o Passkey). Esa credencial debe ser anterior a este inicio de sesión, así que si la pusiste o añadiste en esta sesión, cierra sesión y vuelve a entrar.'
-    stepup_requirement_bootstrapped: 'La credencial de acceso de esta cuenta se creó solo a partir de la sesión (antes no tenía contraseña ni Passkey): no se pueden regenerar los códigos de recuperación, y añadir una Passkey o aprobar un dispositivo nuevo también se rechaza; volver a iniciar sesión no lo cambia. Guarda los códigos que tengas: para recuperar estas acciones, un operador debe borrar la marca de autoarranque de la cuenta (users.bootstrap_only).'
-    stepup_no_credential: 'Esta cuenta no tiene contraseña ni Passkey, así que los códigos no se pueden regenerar. Inicia sesión con un código de recuperación y configura una contraseña para poder entrar cuando los códigos se agoten; esto no restaura la regeneración: un operador debe borrar la marca de autoarranque.'
+    stepup_requirement_bootstrapped: 'Esta cuenta no puede regenerar códigos de recuperación, añadir un Passkey ni aprobar un dispositivo nuevo en este momento. Guarda tus códigos actuales en un lugar seguro.'
+    stepup_no_credential: 'Esta cuenta no tiene contraseña ni Passkey, así que no se pueden regenerar los códigos de recuperación. Inicia sesión con un código existente y configura una contraseña para poder entrar cuando se agoten.'
     toast_regen: Nuevos códigos generados — guárdalos ahora
     toast_regen_failed: No se pudo generar. Inténtalo de nuevo.
     toast_status_failed: No se pudo cargar el estado de los códigos
@@ -745,8 +825,12 @@ security:
     nudge_dismiss: Entendido
   unnamed_passkey: Passkey sin nombre
   unknown_device: Dispositivo desconocido
-  credential: Credencial
   current_session: Sesión actual
+  revoke_others: Cerrar sesión en otros dispositivos
+  revoking_others: Cerrando sesión…
+  device:
+    browser: Navegador
+    unknown_os: Sistema desconocido
   empty_passkeys: Añade un Passkey para iniciar sesión en este equipo con huella o Face ID, sin escribir contraseña.
   empty_sessions: No hay sesiones activas.
   in_use: En uso
@@ -766,6 +850,7 @@ security:
 
       Los dispositivos que lo usen ya no podrán iniciar sesión (códigos de recuperación como respaldo).'
     revoke: ¿Revocar la sesión de "{name}"? Ese dispositivo tendrá que iniciar sesión de nuevo.
+    revoke_others: '¿Cerrar sesión en otros dispositivos? Se revocarán las otras {n} sesiones; esos dispositivos tendrán que iniciar sesión de nuevo.'
   alert:
     add_requirement: 'Para añadir un Passkey se necesita:
 
@@ -785,6 +870,8 @@ security:
     add_failed: 'Error al añadir: {msg}'
     revoked: Sesión revocada para "{name}"
     revoke_failed: 'Error al revocar: {msg}'
+    revoked_others: 'Sesión cerrada en otros {n} dispositivos'
+    revoke_others_failed: 'Error: {msg}'
 docs:
   title: Documentación de integración
   toc_heading: En esta página
@@ -798,12 +885,14 @@ docs:
     params: Parámetros
   back_top: Volver arriba
   toc:
+    object_model: Modelo de objetos y recorrido del evento
     agent: Conectar Agent
     api: Resumen de API
     auth: Autenticación
     stream: Recepción WebSocket
     events: POST /v1/namespaces/{namespace}/events
-    node: Protocolo de nodo
+    node: "anode: ejecución y configuración local"
+    playbooks: Escribir playbooks
     endpoints: Todos los endpoints
     design: "Comportamiento y límites"
   design:
@@ -812,6 +901,32 @@ docs:
     sources: 'Las fuentes producen eventos y las capacidades destino reciben parámetros. El grafo de destinos de una fuente refleja referencias: no demuestra una ejecución correcta. Para saber si se recibió, mira la lista de eventos; para saber si se ejecutó, el detalle de la tarea. El deliveryId se deduplica 30 días por defecto y el mismo id solo significa «ya recibido».'
     playbooks: "playbook.yaml es el único manifiesto raíz y todos los archivos de capacidades y fuentes a los que hace referencia deben estar dentro del playbook. La página de playbooks solo guarda el playbook: instalar es un POST …/install aparte y desplegar es un POST …/deploy de la capacidad."
     nodes: 'La configuración de cada nodo se edita por separado. El API por lotes es atómico por nodo y permite éxito parcial. La retención va en segundos y 0 significa para siempre; los valores iniciales son 604800 s para registros/artefactos y 2592000 s para eventos y tareas terminales, las tareas activas y la protección de referencias siguen vigentes y el workDir del usuario nunca se elimina. La versión de configuración y la versión aplicada muestran los valores actuales del servidor; si no se pueden leer muestran desconocido y no suponen un valor por defecto.'
+  object_model:
+    title: Modelo de objetos y el recorrido de un evento
+    lede: 'Primero los objetos y después el flujo: un mapa de relaciones enlaza los objetos de un espacio de nombres y cinco definiciones muestran qué referencia a qué y cómo viaja un evento.'
+    glossary: Glosario
+    diagram_title: 'Relaciones entre objetos y recorrido del evento'
+    defs:
+      namespace: '<b class="doc-em">Namespace (espacio de nombres)</b>: el límite de aislamiento; capacidades, fuentes, playbooks, tareas y eventos le pertenecen.'
+      node: '<b class="doc-em">Node (nodo)</b>: la máquina que ejecuta tareas (anode); se conecta al hub, declara las capacidades que puede ejecutar y recibe las capacidades desplegadas para ejecutarlas.'
+      capability: '<b class="doc-em">Capability (capacidad)</b>: la definición de un script ejecutable; las tareas solo se ejecutan después de desplegarla en un nodo.'
+      source: '<b class="doc-em">Source (fuente)</b>: la entrada de eventos; despacha eventos a las capacidades descendentes según el tipo de evento.'
+      playbook: '<b class="doc-em">Playbook → Install → Deploy (playbook → instalación → despliegue)</b>: el playbook es un manifiesto instalable; la instalación escribe sus capacidades y fuentes en un espacio de nombres y el despliegue coloca las capacidades en los nodos.'
+    vars: '<b class="doc-em">Vars (tres capas)</b>: se resuelven clave por clave como <b class="doc-em">valor local &gt; valor por defecto del nodo &gt; valor por defecto del espacio de nombres</b>; lo local sobrescribe al nodo y el nodo al espacio de nombres. El valor local proviene de anode.yaml en el nodo.'
+  playbooks:
+    title: 'Escribir un playbook (playbook.yaml)'
+    intro: 'Un playbook es un directorio: su única entrada playbook.yaml enumera los archivos de capacidades y orígenes del paquete, y al instalar se rellenan los parámetros con values. Abajo está el ejemplo mínimo que se puede guardar; todo archivo referenciado debe estar en el mismo playbook.'
+    minimal:
+      title: 'Ejemplo mínimo · playbook.yaml'
+    fields:
+      title: Referencia de campos
+      name: '<code class="doc-code">metadata.name</code>: nombre del playbook (slug), solo letras minúsculas, dígitos y guiones simples, hasta 64 caracteres.'
+      values: '<code class="doc-code">spec.values</code>: definición opcional de parámetros de instalación (tipo objeto con propiedades) usada para validar, dar valores por defecto y generar el formulario.'
+      capabilities: '<code class="doc-code">spec.capabilities</code>: rutas relativas de los archivos de capacidad del paquete (hasta 32); cada archivo referenciado debe existir y todo archivo <code class="doc-code">.yaml</code> / <code class="doc-code">.yml</code> del paquete salvo <code class="doc-code">playbook.yaml</code> debe estar referenciado.'
+      sources: '<code class="doc-code">spec.sources</code>: rutas relativas de los archivos de origen del paquete (hasta 32); cada archivo referenciado debe existir y declarar <code class="doc-code">spec.kind</code>.'
+      requires: '<code class="doc-code">spec.requires</code>: opcional, capacidades que deben existir ya en el espacio de nombres antes de instalar.'
+      files: 'No escriba <code class="doc-code">metadata.namespace</code>: el espacio de nombres lo decide dónde se instala; todo archivo <code class="doc-code">.yaml</code> / <code class="doc-code">.yml</code> del paquete salvo <code class="doc-code">playbook.yaml</code> debe estar referenciado por <code class="doc-code">spec.capabilities</code> o <code class="doc-code">spec.sources</code>.'
+    open: 'Guarde la plantilla y luego abra la página de playbooks para importar un conjunto de archivos o un directorio; la vista previa, la simulación y la instalación se hacen después.'
   endpoints:
     title: Todos los endpoints
   openapi:
@@ -856,7 +971,7 @@ docs:
     note: Devuelve 200 en cuanto el evento se guarda. Un fallo de despacho también devuelve 200 — los eventos no se pierden por un error posterior; puedes reenviarlos luego.
     curl:
       title: ejemplo curl
-      prereq: 'La fuente <code class="doc-code">agent</code> del ejemplo debe existir primero (paso 1 de Conectar Agent); si no, el comando copiado devuelve 404 source not found.'
+      prereq: 'La fuente <code class="doc-code">agent</code> del ejemplo debe existir primero (paso 5 de Conectar Agent); si no, el comando copiado devuelve 404 source not found.'
   node:
     intro: 'Los nodos ejecutan código. Se conectan al hub, declaran qué capacidades pueden ejecutar y aceptan los frames assign.'
     connect:
@@ -869,16 +984,25 @@ docs:
       comment: '# welcome, assign, cancel, error'
     note: El hub solo dice QUÉ hacer (capacidad + params), nunca CÓMO — sin argv, sin shell, sin línea de comandos.
   copy: Copiar
-  your_domain: su-dominio
+  your_domain: hub.example.com
   agent:
     title: Conectar Agent
-    intro: 'El escenario principal de Anotify: <b class="doc-em">cuando un Agent termina una tarea, esa finalización entra en el flujo de eventos</b> y se despacha a las capacidades según la tabla descendente de la fuente. La integración son dos pasos: cree una fuente y una Key de reporte, y luego envíe un POST cuando termine la tarea.'
+    intro: 'El escenario principal de Anotify: <b class="doc-em">cuando un Agent termina una tarea, esa finalización entra en el flujo de eventos</b> y se despacha a las capacidades según la tabla descendente de la fuente. La ruta completa tiene cinco pasos: conecta el Agent, crea una capacidad, registra un nodo y ponlo en línea, despliega la capacidad en el nodo, y crea una fuente para reportar eventos; las tareas solo se ejecutan cuando la capacidad está desplegada en un nodo en línea.'
     step1:
-      title: Crear una fuente y una Key de reporte
-      desc: Vaya a <a href="sources.html" class="doc-link">Fuentes</a> y cree una fuente Manual (el ejemplo usa <code class="doc-code">agent</code>); luego vaya a la página <a href="keys.html" class="doc-link">API Keys</a> y cree una Key con permiso <code class="doc-code">notify:send</code>. Guárdela inmediatamente.
+      title: Conecta un Agent (iniciar sesión)
+      desc: Ejecuta el comando de inicio de sesión de abajo en esta máquina y apruébalo en el navegador; la credencial se guarda en <code class="doc-code">~/.config/anotify/credentials.json</code> y se usa para reportar eventos y crear Keys.
     step2:
-      title: Reportar al terminar la tarea
-      desc: En un evento de finalización del Agent (p. ej. <code class="doc-code">agent_settled</code> de pi) o al final del script, incluya la Key y haga <code class="doc-code">POST /v1/namespaces/{namespace}/events</code> (namespace = su espacio de nombres).
+      title: Crea una capacidad
+      desc: Ve a <a href="capabilities.html" class="doc-link">Capacidades</a> y crea una capacidad con el script y los parámetros que se ejecutarán.
+    step3:
+      title: Registra un nodo y ponlo en línea
+      desc: Ve a <a href="nodes.html" class="doc-link">Nodos</a>, registra un nodo, instálalo con el token que se muestra y espera a que su estado sea en línea.
+    step4:
+      title: Despliega la capacidad en el nodo
+      desc: Abre la página de detalle de la capacidad y despliega la versión actual en un nodo en línea; las tareas nuevas esperan hasta que esté desplegada.
+    step5:
+      title: Crea una fuente y reporta eventos
+      desc: Ve a <a href="sources.html" class="doc-link">Fuentes</a> y crea una fuente Manual (el ejemplo usa <code class="doc-code">agent</code>) apuntando a la capacidad desplegada; luego ve a la página <a href="keys.html" class="doc-link">API Keys</a> y crea una Key con permiso <code class="doc-code">notify:send</code>. Guárdala inmediatamente. En un evento de finalización del Agent (p. ej. <code class="doc-code">agent_settled</code> de pi) o al final del script, incluye la Key y haz <code class="doc-code">POST /v1/namespaces/{namespace}/events</code> (namespace = su espacio de nombres).
     login:
       title: O deja que el script cree la Key
       note: 'Ejecuta el comando en tu máquina y apruébalo en el navegador; la credencial se guarda en <code class="doc-code">~/.config/anotify/credentials.json</code>. Cambia <code class="doc-code">ANOTIFY_BASE_URL</code> y el dominio del comando por la dirección de tu hub (deben coincidir): el script toma la dirección de esa variable o de su primer argumento posicional, y sin ella termina.'
@@ -923,6 +1047,9 @@ docs:
     node_note: "Registre Node y emita identidad duradera. Se intersectan namespaces declarados y autorizados; install nunca registra."
     resource: 'Recursos por espacio de nombres (protección de conflictos al guardar)'
     resource_note: 'Lee la lista de recursos; crea con apiVersion, kind, metadata y los campos de definición. Al editar se envían solo los campos escribibles y el token de versión: sin token devuelve 400, caducado devuelve 409 y conserva el borrador; DELETE usa el token de versión en la query.'
+    config_read_only: 'En la lista de endpoints, los endpoints <code class="doc-code">/config</code> son solo proyecciones de lectura de la configuración vigente; las escrituras de configuración de nodos y espacios de nombres van siempre por el endpoint <code class="doc-code">/yaml</code> correspondiente, con un documento YAML completo. <code class="doc-code">GET /v1/system/config</code> lee la retención del sistema; la superficie de escritura del administrador es <code class="doc-code">PUT /v1/system/config</code> y el YAML del sistema es de solo lectura.'
+    config_read_only_tag: '← solo proyección de lectura'
+    yaml_write_tag: '← superficie de escritura (YAML)'
 
 cliauth:
   title: Autorización de dispositivo CLI
@@ -932,6 +1059,8 @@ cliauth:
     code_label: Código de autorización de 10 caracteres que aparece en tu terminal
     placeholder: XXXXX-XXXXX
     hint: Válido durante 10 minutos · No distingue mayúsculas · Sin caracteres ambiguos como 0/O o 1/I
+    login_first: '¿Aún no tienes código? Ejecuta primero este comando de inicio de sesión en tu terminal:'
+    already_ran: ¿Ya ejecutaste el script en tu terminal? Introduce abajo el código que muestra
     continue: Continuar
     busy: Buscando la sesión…
     not_found: No se encontró ninguna sesión de autorización para este código. Compruébalo e inténtalo de nuevo.
@@ -961,11 +1090,11 @@ cliauth:
     denied_desc: La terminal recibirá el resultado. Si no has sido tú, comprueba si alguien está intentando acceder a tu cuenta.
     expired_badge: Caducado
     expired_title: La sesión ha caducado
-    expired_desc: Las sesiones de autorización son válidas durante 10 minutos. Vuelve a ejecutar el script en tu terminal para obtener un nuevo enlace o código.
+    expired_desc: Las sesiones de autorización son válidas durante 10 minutos. Vuelve a ejecutar el comando de inicio de sesión de abajo en tu terminal para obtener un nuevo enlace o código.
     expired_action: Introducir un código nuevo
     notfound_badge: No encontrado
     notfound_title: La sesión no existe o el código es incorrecto
-    notfound_desc: Comprueba el código que aparece en tu terminal e inténtalo de nuevo, o vuelve a ejecutar el script.
+    notfound_desc: Comprueba el código que aparece en tu terminal e inténtalo de nuevo, o vuelve a ejecutar el comando de inicio de sesión de abajo.
     notfound_action: Reintentar
     consumed_badge: Ya utilizado
     consumed_title: Esta sesión ya fue autorizada
@@ -1136,10 +1265,10 @@ admin:
     load_messages: Error al cargar eventos
     load_sessions: Error al cargar sesiones
     network: Error de red
-  scopeChip: 'Todo el despliegue'
-  usersEmptySub: 'Los usuarios aparecerán aquí cuando se registren'
+  scopeChip: 'Global'
+  usersEmptySub: 'Aún no hay usuarios registrados'
   messagesEmptySub: 'Los eventos de tus fuentes aparecen aquí, del más reciente al más antiguo'
-  sessionsEmptySub: 'Las conexiones activas de dispositivos aparecen aquí'
+  sessionsEmptySub: 'No hay sesiones de acceso activas'
 events:
   load_failed_hint: 'Error al cargar: no se puede conectar al servidor, reintenta.'
   load_failed: 'Error al cargar: no se puede conectar al servidor, reintenta'
@@ -1192,6 +1321,39 @@ events:
     dispatched: "Tareas enviadas"
     outcome_dispatched: '{n} enviadas'
     outcome_pruned: 'Podado'
+    outcome_failed: "{n} fallidas"
+    outcome_failed_hint: "Ver tareas fallidas de esta traza"
+    category: "Categoría de origen"
+    category_all: "Todos los eventos"
+    category_source: "Entrega externa"
+    category_test: "Ejecución de prueba"
+    category_route: "Poda / observación"
+    range: "Rango de tiempo"
+    range_all: "Todo el tiempo"
+    range_1h: "Última hora"
+    range_24h: "Últimas 24 horas"
+    range_7d: "Últimos 7 días"
+    range_30d: "Últimos 30 días"
+    status: "Estado de fallo"
+    status_all: "Todos los eventos"
+    status_failed: "Con tareas fallidas"
+    trace_id: "ID de traza"
+    copy_trace: "Copiar ID de traza"
+    filter_hint: "El tiempo se filtra por hora de recepción; el tamaño de página es 10–100 y el límite de la API es 500 por solicitud."
+    default_note: "Por defecto solo se muestran eventos de entrega externa; las ejecuciones de prueba y las filas de poda/observación se ocultan."
+    show_all: "Ver todo"
+    status_filtered_title: "Mostrando eventos con tareas fallidas"
+    status_filtered: "Solo se muestran eventos cuya traza tiene al menos una tarea fallida; cambia el estado de fallo para ver todos los eventos."
+    replay: "Reproducir"
+    replay_dry: "Simulación"
+    replay_dry_hint: "Previsualiza las coincidencias y podas sin escribir nada"
+    replay_confirm_title: "¿Reproducir este evento?"
+    replay_confirm_body: "Vuelve a aceptar el evento original con la configuración actual del origen y puede crear tareas nuevas; el evento original no cambia."
+    replay_dry_result: "Simulación: {targets} destino(s) coinciden, {pruned} podados"
+    replay_done: "Reproducido: evento nuevo {event}, {tasks} tarea(s) nueva(s)"
+    replay_failed: "Error al reproducir: {msg}"
+    replay_bad_response: "La respuesta de reproducción tiene una forma inesperada"
+    prune_next: "Siguiente paso"
     status_unsupported_title: "Esta página no está filtrada por fallo"
     status_unsupported: "El flujo de eventos lista eventos, no estados de tarea, así que el parámetro status de este enlace no se aplica; las tareas fallidas se marcan en rojo dentro de cada traza."
     details: "Detalles de envío / poda / carga"
@@ -1220,31 +1382,44 @@ caps:
   act:
     enable: 'Habilitar'
     disable: 'Deshabilitar'
-    test: 'Ejecución de prueba'
+    test: 'Ejecutar de verdad'
     disable_title: 'Deshabilitar la capacidad {name}'
-    disable_body: 'Tras deshabilitar «{name}», los eventos de origen y los emit de aguas arriba ya no crean tareas (se registra un hecho de poda capability_disabled). Las tareas en cola o en ejecución no se ven afectadas; el despliegue, las nuevas versiones y las ejecuciones de prueba siguen funcionando.'
+    disable_body: 'Tras deshabilitar «{name}», los eventos de origen y los emit de aguas arriba ya no crean tareas (se registra un hecho de poda capability_disabled). Las tareas en cola o en ejecución no se ven afectadas; desplegar nuevas versiones, crear versiones y ejecutar de verdad siguen funcionando.'
   audit:
     title: 'Acciones recientes'
     loading: 'Cargando acciones recientes…'
-    empty: 'Aún no hay acciones manuales: habilitar / deshabilitar / ejecución de prueba aparecerán aquí.'
+    empty: 'Aún no hay acciones manuales: habilitar / deshabilitar / ejecutar de verdad aparecerán aquí.'
     actor_none: 'Sin principal de sesión (CLI / sistema)'
     act_enable: 'Habilitar'
     act_disable: 'Deshabilitar'
-    act_test: 'Ejecución de prueba'
+    act_test: 'Ejecutar de verdad'
     reason_label: 'Motivo: '
     version: 'Versión v{version}'
+  candidates:
+    excluded: 'No candidatos: {list}'
+    item: '{name} ({reason})'
+    reason:
+      draining: 'en drenaje'
+      namespace_unauthorized: 'sin autorización para este espacio de nombres'
+      namespace_not_declared: 'no declara este espacio de nombres'
   cond:
-    Deployed: 'Desplegado'
+    Deployed: 'Versión actual desplegada'
     DownstreamResolved: 'Destinos resueltos'
     Implemented: 'Implementado'
     NodesAvailable: 'Nodos disponibles'
     none: 'El servidor no devolvió condiciones'
     title: '¿Puede ejecutarse?'
     hint:
-      Deployed: 'Al menos un nodo tiene esta versión'
+      Deployed: 'Al menos un nodo tiene desplegada la versión actual (otros nodos pueden seguir con una versión anterior)'
       DownstreamResolved: 'Todas las capacidades destino a las que emite se resuelven'
       Implemented: 'Script subido y punto de entrada declarado'
-      NodesAvailable: 'Al menos un nodo declara poder ejecutarla'
+      NodesAvailable: 'Al menos un nodo en línea, autorizado y declarando este espacio de nombres, con la configuración de máquina aplicada, la versión actual desplegada y requires.commands y requires.values satisfechos'
+    fix:
+      authorize: 'Autorizar en la página del nodo'
+      config: 'Aplicar configuración en la página del nodo'
+      deploy: 'Desplegar'
+      vars: 'Rellenar valores'
+      nodes: 'Abrir nodos'
   conflict:
     body: 'El token de versión actual del servidor es {rv}; tus datos locales siguen aquí. Recargar lo último descarta los cambios locales.'
     reload: 'Recargar lo último (descartar cambios locales)'
@@ -1267,26 +1442,38 @@ caps:
     deploy_none: 'No se desplegó nada (0 nodos): confirma que un nodo esté autorizado para este espacio y en línea.'
     pushed: 'Desplegado'
     result_title: 'Resultado del despliegue'
-    submit: 'Confirmar despliegue'
+    submit: 'Desplegar nueva versión'
     submitting: 'Desplegando…'
-    title: 'Despliegue manual de {name}'
-    version: 'Versión objetivo'
+    title: 'Desplegar nueva versión de {name}'
+    version: 'Versión a desplegar'
+    version_hint: 'Despliega la nueva versión v{v}: las tareas nuevas de los nodos seleccionados usarán v{v}; las tareas existentes no se ven afectadas.'
+    rollback_option: 'v{v} · Reversión'
+    rollback_hint: 'Revertir a v{v}: los nodos seleccionados pasarán a ejecutar la versión anterior v{v}; la página de capacidad sigue tomando la última versión v{current} como referencia, así que esos nodos seguirán mostrando «Ejecuta una versión anterior».'
+    submit_rollback: 'Revertir a v{v}'
     banner_title: 'v{v} aún no está desplegada en ningún nodo'
-    banner_body: 'Las fuentes y capacidades anteriores que la referencian por nombre simple siempre resuelven a la última versión: sus tareas nuevas esperarán hasta que se despliegue esta versión.'
-    banner_deploy: 'Desplegar v{v}'
+    banner_body: 'Las fuentes y capacidades anteriores que la referencian por nombre simple siempre resuelven a la última versión: sus tareas nuevas esperarán hasta que la nueva versión se despliegue en un nodo.'
+    banner_deploy: 'Desplegar nueva versión v{v}'
     pick_nodes: 'Elegir nodos…'
+    stale_body: 'La versión actual ya está desplegada en al menos un nodo en línea; los nodos atrasados siguen ejecutando una versión anterior. Desplegar la nueva versión no afecta a los nodos que ya tienen la actual.'
+    update_failed_body: 'Los nodos atrasados aún no tienen desplegada la versión actual. Inténtalo de nuevo.'
   save:
-    and_deploy: 'Guardar y desplegar en {n} nodo(s)'
-    only: 'Solo guardar (sin desplegar)'
+    and_deploy: 'Guardar y desplegar la nueva versión en {n} nodo(s)'
+    only: 'Solo guardar la nueva versión (sin desplegar)'
     warn_title: 'Guardar crea una versión nueva: los nodos siguen con la anterior'
     warn_text: '{nodes} ejecuta v{old}. Las fuentes y capacidades anteriores que la referencian por nombre simple siempre despachan la última versión: sus tareas nuevas esperan a que se despliegue.'
     warn_no_online: 'Ahora no hay ningún candidato de despliegue en línea: tras guardar, las tareas que la referencian también esperarán.'
     deploy_failed_title: 'El despliegue falló: {reason}'
+  vars_missing:
+    title: 'Guardado, pero aún faltan valores de variables'
+    body: 'Estos valores no están en ninguna de las tres capas: {values}. Los valores locales, los valores predeterminados del nodo y los del espacio de nombres se guardan en el hub; las tareas avisarán de valor faltante hasta que alguna capa lo aporte.'
+    namespace_link: 'Definir valor del espacio de nombres'
+    node_link: 'Definir valor del nodo'
+    local_link: 'Acerca de los valores locales'
   detail:
     back: 'Volver a capacidades'
     btn: 'Detalles'
     delete: 'Eliminar'
-    deploy: 'Desplegar'
+    deploy: 'Desplegar nueva versión'
     edit: 'Editar'
     gone: 'Esta capacidad fue eliminada'
     gone_hint: 'Usa la barra de deshacer de abajo para restaurarla, o vuelve a la lista para ver las demás.'
@@ -1334,7 +1521,7 @@ caps:
     env_add: 'Añadir fila'
     env_del: 'Eliminar'
     env_empty: 'Sin variables de entorno'
-    env_hint: 'vars.* también debe declararse en requires.values; los valores solo están en el nodo, el hub no los guarda.'
+    env_hint: 'Los campos tomados de vars.* se añaden automáticamente a requires.values; los valores se resuelven por valor local -> valor del nodo -> valor del espacio de nombres (las tres capas se guardan en el hub).'
     env_key: 'Nombre'
     env_literal: 'Literal'
     env_value: 'Valor (cadena vacía es cadena vacía)'
@@ -1380,8 +1567,10 @@ caps:
     params_hint: 'Objeto JSON Schema; entra en la huella de contenido y cambiarlo crea una versión nueva.'
     requires_commands: 'Comandos del nodo (uno por línea)'
     requires_hint: 'Los nodos deben tener estos comandos instalados (se comprueba con LookPath).'
-    requires_values: 'Valores del nodo (vars.NAME por línea)'
-    requires_values_hint: 'Los nodos deben resolver estos valores (local -> nodo -> espacio de nombres).'
+    requires_values: 'Requisitos adicionales (vars.NAME por línea)'
+    requires_values_hint: 'Los nodos deben resolver estos valores (valor local -> valor del nodo -> valor del espacio de nombres; las tres capas se guardan en el hub). Las referencias vars.* en run.env / workDir / concurrency.locks se derivan automáticamente; aquí solo añade requisitos adicionales.'
+    derived_values: 'Derivado automáticamente: {values}'
+    derived_values_none: 'Derivado automáticamente: ninguno'
     result_ttl: 'Retención del resultado (s)'
     result_ttl_hint: '0 = no se limpia nunca.'
     save: 'Guardar'
@@ -1414,27 +1603,42 @@ caps:
     nodes: 'Nodos {total}'
   next:
     title: 'Siguiente paso'
-    deploy: 'Despliégalo en un nodo para que el script se ejecute allí'
+    deploy: 'Despliega la nueva versión en un nodo para que el script se ejecute de verdad en local'
     edit: 'Completa el script y su punto de entrada'
-    nodes: 'Haz que un nodo en línea declare esta capacidad'
+    nodes: 'Se necesita un nodo en línea, autorizado y declarando este espacio de nombres, con la configuración aplicada, la versión actual desplegada y requires.commands y requires.values satisfechos'
+    vars: 'Rellena los valores de requires.values (valor predeterminado del espacio, del nodo o local)'
     capabilities: 'Crea antes las capacidades destino a las que entrega trabajo'
-    test: 'Ejecútalo una vez para confirmar que funciona en este espacio'
+    test: 'Ejecútalo de verdad para confirmar que funciona en este espacio'
     enable: 'Actívalo para que vuelva a crear tareas'
     none: 'Nada que hacer ahora; revisa tras la próxima comprobación'
     nodes_btn: 'Abrir nodos'
     caps_btn: 'Abrir capacidades'
+  node_reason:
+    NotDeployed: 'Este nodo no tiene desplegada la versión actual'
+    CommandMissing: 'A este nodo le falta un comando requerido por requires.commands'
+    ValueMissing: 'A este nodo le falta un valor requerido por requires.values'
+    ConfigPending: 'La configuración de nivel máquina de este nodo no se ha aplicado'
+    NodeOffline: 'Este nodo está fuera de línea'
+    NamespaceUnauthorized: 'Este nodo no está autorizado para este espacio de nombres ni lo declara'
   nodes:
-    deployed: 'Sincronizado'
-    held_empty: 'Ningún nodo tiene esta capacidad todavía (pulsa Desplegar)'
-    missing: 'sin desplegar'
-    stale: 'Versión atrasada'
-    title: 'Estado en los nodos'
+    deployed: 'Versión actual desplegada'
+    held_empty: 'Ningún nodo tiene todavía esta capacidad (pulsa «Desplegar nueva versión» para empezar)'
+    missing: 'Versión actual sin desplegar'
+    stale: 'Ejecuta una versión anterior'
+    title: 'Estado de despliegue en los nodos'
+    rollout: '{updated}/{total} nodos en línea con la versión actual v{v}'
+    rollout_behind: ', {n} sin la versión actual'
+    update_stale: 'Desplegar la nueva versión en nodos atrasados'
   observed:
     emits: 'Registro de envíos'
     empty: 'No hay historial conservado (tras la limpieza observed queda vacío; no se inventan fechas)'
     fields: 'Campos: {f}'
     no_fields: 'Sin campos'
     pruned: 'Rastro de poda'
+    recent_empty: 'Esta capacidad aún no tiene tareas'
+    recent_error: 'No se pudieron cargar las tareas recientes'
+    recent_loading: 'Cargando tareas recientes…'
+    recent_title: 'Tareas recientes (hasta {n})'
     task: 'Última tarea'
     tasks: 'Tareas en las últimas 24 h'
     tasks_failed: 'Fallidas en las últimas 24 h'
@@ -1442,6 +1646,13 @@ caps:
     truncated: 'Solo se listan los últimos {n}; los anteriores no se muestran'
     unavailable: 'Esta capacidad aún no tiene historial de ejecución (aparece tras la primera ejecución)'
     window: 'Los recuentos cubren las últimas 24 horas'
+  referenced:
+    title: 'Referenciada por'
+    loading: 'Cargando referencias…'
+    error: 'No se pudieron cargar las referencias'
+    empty: 'Todavía ningún origen ni capacidad aguas arriba la referencia'
+    sources: 'Desde orígenes'
+    capabilities: 'Desde capacidades aguas arriba'
   resolved:
     empty: 'Capacidad terminal: termina al ejecutarse y no entrega a ningún destino'
     missing: 'No se resuelve'
@@ -1481,10 +1692,10 @@ caps:
     enabled: 'Habilitada'
     disabled: 'Deshabilitada'
   test:
-    title: 'Ejecución de prueba'
-    title_named: 'Probar la capacidad {name}'
+    title: 'Ejecutar de verdad'
+    title_named: 'Ejecutar de verdad: {name}'
     rerun_from: "Se cargaron los parámetros de la tarea {task}; la versión es la actual por defecto."
-    hint: 'Una ejecución de prueba crea y despacha una tarea de verdad (no es una vista previa): el evento se marca origin=test y queda fuera de las estadísticas.'
+    hint: 'Ejecutar de verdad escribe y despacha (no es una vista previa): crea y despacha una tarea de verdad y registra una entrada de auditoría; el evento se marca origin=test y queda fuera de las estadísticas.'
     version: 'Versión'
     version_hint: 'Por defecto la versión live actual; una versión explícita debe existir.'
     params: 'Parámetros (generados desde la definición)'
@@ -1493,28 +1704,30 @@ caps:
     params_degraded: 'Este contrato de params (oneOf / allOf / $ref…) no se puede renderizar como formulario: rellena el JSON directamente.'
     params_empty: 'Esta capacidad no recibe params.'
     params_invalid: 'params debe ser un objeto JSON'
-    nodes: 'Limitar a nodos'
-    nodes_hint: 'Vacío = todos los nodos online que tienen esta versión; los candidatos salen de los candidatos de despliegue.'
-    nodes_none: 'No hay nodos candidatos de despliegue (déjalo vacío y el servidor elige).'
-    submit: 'Ejecución de prueba'
+    nodes: 'Nodos de diagnóstico (solo avisos, no despacho)'
+    nodes_hint: 'Vacío = sin alcance de diagnóstico; si eliges nodos, solo se usan para el aviso «ninguna máquina puede ejecutarlo» del recibo (los candidatos salen de los candidatos de despliegue). La máquina a la que se despacha la tarea la decide el despacho y esto no la cambia.'
+    nodes_none: 'No hay nodos candidatos de despliegue (vacío = sin alcance de diagnóstico).'
+    submit: 'Ejecutar de verdad'
     submitting: 'Enviando…'
     trace: 'ID de traza: '
     tasks: 'Tareas'
     tasks_none: 'Esta vez no se creó ninguna tarea (mira los avisos y las podas de abajo).'
     pruned: 'Podado'
     warnings: 'Avisos'
-    failed: 'La ejecución de prueba falló'
+    failed: 'Falló la ejecución de verdad'
     err_version: 'La versión debe ser un entero ≥ 1'
   toast:
     enabled: 'Capacidad {name} habilitada'
     disabled: 'Capacidad {name} deshabilitada'
-    test_sent: 'Ejecución de prueba enviada'
+    test_sent: 'Ejecución de verdad enviada'
     created: 'Capacidad {name} creada'
     deleted: 'Capacidad {name} eliminada'
-    deployed: 'Desplegado ({n} nodos)'
+    deployed: 'Nueva versión desplegada ({n} nodos)'
+    rolled_back: 'Revertido a v{v} ({n} nodos)'
     saved: 'Capacidad {name} guardada'
   verdict:
     ready: 'Puede ejecutarse: se cumplen las cuatro condiciones'
+    ready_behind: 'Puede ejecutarse: {updated}/{total} nodos en línea con la versión actual v{v}, {n} sin ella'
     blocked: 'Aún no puede ejecutarse: {cond} sin cumplir ({reason})'
     disabled: 'Las condiciones se cumplen, pero está desactivada: no se crearán tareas'
     unknown: 'El servidor no devolvió condiciones, así que aún no se puede decidir'
@@ -1529,7 +1742,9 @@ caps:
   yaml:
     open: 'Crear desde YAML'
     title: 'Crear capacidad desde YAML'
-    hint: 'Pega un documento de capacidad; el estado y el token de versión los gestiona el servidor, no los escribas.'
+    hint: 'Pega un documento de capacidad; el estado y el token de versión los gestiona el servidor, no los escribas. <code>spec.run.entrypoint</code> y <code>spec.run.files</code> son obligatorios.'
+    example: 'Ejemplo mínimo de capacidad'
+    example_fill: 'Insertar ejemplo'
     submit: 'Crear'
     cancel: 'Cancelar'
     created: 'Capacidad creada desde YAML'
@@ -1546,9 +1761,9 @@ code:
     Valid: Correcto
     Invalid: Definición no válida
     NoMatchingNode: Ningún nodo declara esta capacidad
-    CommandMissing: No hay comando de arranque configurado
+    CommandMissing: A un nodo le falta un comando requerido por requires.commands
     ValueMissing: Falta un valor obligatorio
-    ConfigPending: La configuración aún no llegó al nodo
+    ConfigPending: La configuración de nivel máquina del nodo aún no se aplicó
     NodeOffline: Ningún nodo en línea puede ejecutarla
     NamespaceUnauthorized: El nodo no está autorizado en este espacio de nombres
     NotFound: La capacidad de destino no existe
@@ -1561,6 +1776,51 @@ code:
     applied: Desplegada
     pending: Desplegando
     failed: Despliegue fallido
+  source_health:
+    ok: Normal
+    blocked: Bloqueado
+    disabled: Desactivado
+  reclaim_reason:
+    result: La tarea reportó su resultado
+    cancel_ack: La cancelación confirmó la liberación del proceso
+    node_instance_idle: La instancia del nodo quedó libre
+    node_report: El nodo reportó la recolección
+    lease_abandon: Recolectada al vencer el lease
+    sweep_converge: Recolectada por la convergencia periódica
+    node_lost_execution: El nodo ya no tiene esta ejecución
+    node_slot_accept: El nodo aceptó la ranura para una nueva ejecución
+    superseded_result: Reemplazada por el resultado de un intento nuevo
+    manual_reclaim: Recolectada manualmente por un operador
+  task_reason:
+    timeout: La ejecución agotó el tiempo
+    no_progress: Sin progreso durante demasiado tiempo
+    script_failed: El script terminó con error
+    files_escape: Archivos fuera del directorio de trabajo
+    workdir_unavailable: Directorio de trabajo no disponible
+    home_unavailable: Directorio home no disponible
+    missing_requirement: Falta un requisito de ejecución
+    artifact_export_invalid: Directorio de exportación de artefactos inválido
+    max_attempts_exceeded: Se agotaron los reintentos
+    lease_expired: El lease venció
+    infra_transient: Falla transitoria de infraestructura
+    downstream_missing: La capacidad destino no existe
+    cancelled_by_user: Cancelada por el usuario
+    abandoned_by_user: Abandonada por el usuario
+    stale_config: La configuración del nodo está desactualizada
+    slot_unavailable: Ranura del nodo no disponible
+    dispatch_unreachable: No se pudo despachar a un nodo
+    resume_precheck_failed: Falló la comprobación previa de reanudación
+    artifact_upload_failed: Falló la subida del artefacto
+  route_reason:
+    task_failed: La tarea falló
+    downstream_missing: La capacidad de destino no existe
+    auto_resumed: Se reanudó automáticamente
+    outcome_not_declared: El desenlace no está declarado
+    decision_already_taken: Ya se registró una decisión
+    no_decision: No se decidió ningún desenlace
+    router_failed: Falló el enrutamiento
+    outcome_dropped: El desenlace no tiene acción posterior
+    outcome_error: Falló el despacho del desenlace
 prune:
   no_target: 'La fuente no tiene destinos'
   event_schema: 'El payload del evento no cumple el contrato que declara el origen'
@@ -1569,8 +1829,38 @@ prune:
   param_missing: falta un parámetro obligatorio
   capability_disabled: la capacidad destino está desactivada
   no_match: el tipo de evento no está en match.types del destino
+  concurrency_active: ya hay una tarea en ejecución con la misma clave de concurrencia
+  downstream_missing: la capacidad de destino no existe
   max_hops: presupuesto de saltos agotado (cadena demasiado profunda)
   budget: este trace superó su presupuesto de tareas
+  target_not_declared: el destino no está declarado en next de la capacidad padre
+state:
+  unknown: Estado desconocido
+  failed: 'La ejecución falló: {reason}'
+  failed_no_reason: La ejecución falló
+  pending: 'Pendiente · aún no despachada'
+  pending_waiting: 'Pendiente: {reason}'
+  pruned: 'Podado: {reason}'
+  action_logs: Ver los registros de esta ejecución
+  action_nodes: Ver nodos en línea
+  action_config: Aplicar configuración
+  action_deploy: Abrir la capacidad para desplegar
+  action_capability: Ver capacidad
+  action_source: Ver origen
+  action_edit_source: Editar la configuración del origen
+  action_edit_capability: Editar los parámetros de la capacidad
+  action_trace: Ver traza
+  action_open_task: Abrir la tarea afectada
+  action_open_resume_task: Abrir la tarea reanudada
+  action_rerun: Volver a ejecutar
+  route_task_failed: 'La tarea falló: {reason}'
+  route_downstream_missing: 'La capacidad de destino no existe: {capability}'
+  route_auto_resumed: 'Se reanudó automáticamente (ronda {round}/{maxRounds})'
+  route_outcome_dropped: 'Desenlace no despachado: {outcome}'
+  route_outcome_error: 'Falló el despacho del desenlace: {reason}'
+  route_no_decision: La tarea tuvo éxito pero no decidió un desenlace
+  route_router_failed: La tarea no tuvo éxito; el desenlace no se ejecutó
+  route_observation: 'Observación de ruta: {reason}'
 nodes:
   title: Nodos
   refresh: Actualizar
@@ -1593,14 +1883,14 @@ nodes:
     version_unknown: Desconocida (agent antiguo)
     stale_hint: Hay una versión nueva
     latest: Actualizado
-    btn: Actualizar
-    sending: Actualizando…
-    confirm: '¿Actualizar el agent de {name}? Se reemplaza el binario del nodo y se reinicia el agent; las tareas en curso terminan primero (grace 20 s).'
-    sent: 'Actualización iniciada: se aplica cuando el nodo se reinicie (actualiza más tarde para ver la versión nueva)'
-    failed: 'Error al actualizar: '
-    ack_failed: 'La actualización en el nodo falló: '
+    btn: Actualizar programa del nodo
+    sending: Actualizando programa del nodo…
+    confirm: '¿Actualizar el programa del nodo en {name}? Se reemplaza el binario del nodo y se reinicia el agent; las tareas en curso terminan primero (grace 20 s).'
+    sent: 'Actualización del programa del nodo iniciada: se aplica cuando el nodo se reinicie (actualiza más tarde para ver la versión nueva)'
+    failed: 'Error al actualizar el programa del nodo: '
+    ack_failed: 'La actualización del programa del nodo falló: '
     ack_stale: 'El nodo no ha respondido (puede haberse desconectado)'
-    no_binary_hint: 'El hub no incluye el binario del agent (ANOTIFY_AGENT_BIN), así que la auto-actualización no está disponible: ejecuta anotify-agent upgrade en el nodo o vuelve a correr el script de instalación'
+    no_binary_hint: 'El hub no incluye el programa del nodo (ANOTIFY_AGENT_BIN), así que la actualización remota no está disponible: ejecuta anotify-agent upgrade en el nodo o vuelve a correr el script de instalación'
     err:
       need_root: 'Se necesita root: en el nodo ejecuta sudo anotify-agent upgrade'
       bad_sha: 'El binario del hub puede haber sido alterado: rechazado'
@@ -1644,8 +1934,8 @@ nodes:
     name: 'Nombre del nodo'
     name_ph: 'p. ej. my-mbp'
     name_hint: 'Minúsculas, dígitos, punto (.), guion bajo (_) o guion (-): de 1 a 63 caracteres, empezando por letra o dígito'
-    instances: "Instalaciones (release)"
-    instances_hint: "Una fila por instalación: la lista agrupa por release (un release instalado con varios valores muestra «N grupos»); al abrirla se ven objetos, recibo, YAML y desinstalación."
+    instances: "Instalaciones"
+    instances_hint: "Una fila por instalación: si una instalación se hizo con varios conjuntos de valores se muestra en una sola fila indicando cuántos conjuntos tiene; ábrala para ver objetos, recibo, YAML y desinstalación."
     submit: 'Registrar'
     cancel: 'Cancelar'
     submitting: 'Registrando…'
@@ -1768,18 +2058,19 @@ nodes:
     revision: 'Estado de configuración y aplicación'
     override_stale: 'El valor predeterminado inferior cambió; tu valor local sigue prevaleciendo'
     context: 'Contexto de espacio de nombres de los valores efectivos'
-    effective_vars: 'vars efectivos (anulación local > valor predeterminado del nodo, origen por clave)'
-    machine_vars: 'vars vigentes en este nodo (sin los valores predeterminados del espacio de nombres)'
-    vars_table_title: "Variables de un vistazo (valor / origen / quién lo necesita)"
+    effective_vars: 'Valores efectivos (el valor local cubre el valor predeterminado del nodo; origen por clave)'
+    machine_vars: 'Valor local y valor predeterminado del nodo (vigentes en este nodo; sin el espacio de nombres)'
+    vars_table_title: "Valor por defecto del nodo y del espacio de nombres: valores efectivos (valor / origen / quién lo necesita)"
+    vars_ns: "{ns}: valor por defecto del nodo y del espacio de nombres: valores efectivos (valor / origen / quién lo necesita)"
     vars_truncated_basis: "La marca de obligatorio se basa solo en las primeras {n} capacidades; el resto no se cuenta"
     vars_col_name: "Nombre"
     vars_col_value: "Valor"
     vars_col_source: "Origen"
     vars_col_used: "Usado por"
     vars_col_ops: "Acciones"
-    vars_source_local: "Instantánea de la máquina"
-    vars_source_node: "Valor del nodo"
-    vars_source_namespace: "Espacio de nombres"
+    vars_source_local: "Valor local"
+    vars_source_node: "Valor por defecto del nodo"
+    vars_source_namespace: "Valor por defecto del espacio de nombres"
     vars_overridden_namespace: "El valor por defecto del espacio de nombres queda cubierto por {source} (cambiarlo aquí no tiene efecto)"
     vars_overridden_node: "El valor por defecto del nodo queda cubierto por {source} (cambiarlo aquí no tiene efecto)"
     vars_missing_value: "(falta)"
@@ -1798,7 +2089,8 @@ nodes:
     vars_reset: "Descartar cambios"
     vars_reset_confirm: "¿Descartar los cambios sin guardar de la tabla y redibujar con los valores del servidor?"
     vars_refresh_paused: "Cambios sin guardar: actualización en pausa"
-    vars_refresh_confirm: "Actualizar redibuja la tabla con los valores del servidor y descarta los cambios sin guardar. ¿Actualizar igualmente?"
+    vars_refresh_confirm: "Actualizar redibuja la tabla y el YAML con los valores del servidor y descarta los cambios sin guardar. ¿Actualizar igualmente?"
+    vars_save_yaml_confirm: "Guardar la tabla sobrescribirá el borrador de YAML sin guardar. ¿Guardar igualmente?"
     vars_saved: "Guardado: los cambios de la tabla se escribieron en el mismo documento YAML."
     vars_no_changes: "Sin cambios."
     vars_finish_edit: "Aplica o cancela primero la fila que estás editando."
@@ -1808,12 +2100,15 @@ nodes:
     vars_err_value: "El valor no puede estar vacío; elimina la entrada si no la necesitas."
     vars_err_dup: "Ese nombre ya está en la tabla."
     vars_rename_impact: "{n} capacidades referencian {name}; tras renombrarlo no resolverán este valor."
-    vars_locked_local: "La instantánea de la máquina (anode.yaml) la aporta el propio nodo; el hub no puede cambiarla."
+    vars_locked_local: "Los valores locales vienen del anode.yaml del nodo; el hub no puede cambiarlos. Ábrelos en la página de nodos."
     vars_shadowed: "El valor efectivo viene de {source}; un valor por defecto del espacio de nombres no lo cambiará."
     vars_other_layer: "El valor efectivo viene de {source}; editar añade un valor por defecto del nodo en lugar de cambiar esa capa."
-    vars_no_context: "Sin contexto de espacio de nombres: elige uno para evaluar requisitos y faltantes."
+    vars_no_context: "Sin contexto de espacio de nombres: elige uno en la barra lateral para evaluar requisitos y faltantes."
     vars_missing_summary: "{n} variables obligatorias no tienen valor efectivo."
     vars_name_hint: "Nombre: empieza con letra o guion bajo, luego letras / dígitos / guiones bajos; el servidor exige mayúscula inicial y 64 caracteres como máximo."
+    vars_local_note: "Los valores locales vienen del anode.yaml del nodo (se escriben al instalar o reinstalar el nodo); el hub solo los muestra, no puede cambiarlos."
+    vars_local_link: "Ir a la página de nodos"
+    vars_layers_line: "Valor local {local} · Valor por defecto del nodo {node} · Valor por defecto del espacio de nombres {namespace}"
     source: "Origen"
     key: "Nombre / campo hoja"
     value: "Valor"
@@ -1833,35 +2128,36 @@ nodes:
     not_draining: "Este nodo ya no está drenando."
     drained_by: "por {actor}"
     drained_at: "drenado {time}"
-    upgrade: "Solicitar actualización"
-    upgrade_title: "¿Actualizar {name}?"
-    upgrade_confirm: "El nodo descarga la versión que trae el hub y se reinicia solo. Durante el reinicio (normalmente menos de 10 segundos) no acepta tareas nuevas; las tareas en curso no se ven afectadas."
+    upgrade: "Actualizar programa del nodo"
+    upgrade_title: "¿Actualizar el programa del nodo en {name}?"
+    upgrade_confirm: "El nodo descarga el programa del nodo que trae el hub y reinicia el agent; las tareas en curso terminan primero y durante el reinicio (normalmente menos de 10 segundos) no acepta tareas nuevas."
     upgrade_latest: "Ya está al día"
-    latest_hint: "Este nodo ya ejecuta la última versión {version}."
-    upgrade_offline_hint: "{name} está fuera de línea. Podrás actualizarlo cuando se reconecte."
-    upgrade_up_to_date: "Ya está en la última versión {version}."
-    upgrade_sent: "Se pidió a {name} actualizar a {version}; se reiniciará solo."
-    upgrade_no_binary: "Este hub no incluye el binario del nodo, así que la actualización remota no está disponible."
-    upgrade_failed: "La actualización no se completó; el nodo sigue con la versión anterior ({error})."
-    upgrading: "Actualizando…"
-    upgrade_timeout: "La actualización no terminó en 2 minutos: el nodo puede seguir descargando o haber fallado. Puedes reintentar."
-    upgrade_timeline: "Progreso de la actualización"
+    upgrade_available: "Actualización disponible: v{version}"
+    latest_hint: "El programa del nodo ya ejecuta la última versión {version}."
+    upgrade_offline_hint: "{name} está fuera de línea. Podrás actualizar el programa del nodo cuando se reconecte."
+    upgrade_up_to_date: "El programa del nodo ya está en la última versión {version}."
+    upgrade_sent: "Se pidió a {name} actualizar el programa del nodo a {version}; se reiniciará solo."
+    upgrade_no_binary: "Este hub no incluye el programa del nodo, así que la actualización remota no está disponible."
+    upgrade_failed: "La actualización del programa del nodo no se completó; el nodo sigue con la versión anterior ({error})."
+    upgrading: "Actualizando programa del nodo…"
+    upgrade_timeout: "La actualización del programa del nodo no terminó en 2 minutos: el nodo puede seguir descargando o haber fallado. Puedes reintentar."
+    upgrade_timeline: "Progreso de la actualización del programa del nodo"
     upgrade_phase_downloaded: "Descargado"
     upgrade_phase_verified: "Verificado"
     upgrade_phase_drained: "Dejó de aceptar tareas"
     upgrade_phase_replaced: "Binario reemplazado"
     upgrade_phase_restarting: "Reiniciando"
     upgrade_phase_reconnected: "Reconectado con la versión nueva"
-    upgrade_status_sent: "Actualización en curso"
-    upgrade_status_ok: "Actualización completada"
-    upgrade_status_failed: "Actualización fallida"
+    upgrade_status_sent: "Actualizando programa del nodo"
+    upgrade_status_ok: "Programa del nodo actualizado"
+    upgrade_status_failed: "Actualización del programa del nodo fallida"
     upgrade_status_stuck: "Requiere reinicio manual"
     upgrade_failed_reason: "Se detuvo en {phase}: {reason}"
     upgrade_failed_only_reason: "Motivo: {reason}"
     upgrade_stuck_hint: "El binario se reemplazó pero el proceso no se reinició con la versión nueva. Reinicia anode en el nodo (systemctl restart anode o vuelve a lanzar el proceso)."
     upgrade_from_to: "{from} → {to}"
     upgrade_supervisor_none: "Sin gestor de procesos"
-    upgrade_supervisor_none_hint: "Este nodo no tiene gestor de procesos (contenedor o proceso suelto): la actualización depende del auto-reinicio y, si falla, requiere un reinicio manual."
+    upgrade_supervisor_none_hint: "Este nodo no tiene gestor de procesos (contenedor o proceso suelto): la actualización del programa del nodo depende del auto-reinicio y, si falla, requiere un reinicio manual."
     failed_unknown: "Vuelve a intentarlo; si sigue fallando, envía los detalles al administrador."
     retry: "Reintentar"
     rotate_failed: "No se completó la rotación: {error}"
@@ -1876,7 +2172,7 @@ nodes:
     back: "Volver a nodos"
     tasks: 'Tareas recientes del espacio de nombres actual'
     tasks_all: 'Ver los {n}'
-    artifacts: "Estado real de despliegues de capacidades"
+    artifacts: "Despliegues de capacidades en el espacio de nombres actual"
     deployments_ns: "{ns}: despliegues reportados por este nodo"
     tasks_ns: "{ns}: tareas ejecutadas en este nodo"
     batch_hint: "Edite cada nodo. El API por lotes es atómico por nodo y permite éxito parcial."
@@ -1913,14 +2209,17 @@ sources:
     display: "Nombre visible (opcional)"
     kind: 'Tipo de fuente'
     immutable: "El nombre y tipo no se pueden cambiar; elimina y vuelve a crear."
-    kept_config: 'También hay {keys}. Se gestionan en YAML y se conservan tal cual al guardar.'
-    kept_target: 'Esta fila también tiene {keys}. Se gestionan en YAML y se conservan tal cual al guardar.'
+    kept_config: 'También hay {keys}. No se editan en este formulario y se conservan tal cual al guardar.'
+    kept_target: 'Esta fila también tiene {keys}. No se editan en este formulario y se conservan tal cual al guardar.'
     expr: "Expresión cron (cinco campos)"
     tz: "Zona IANA (por defecto Local)"
     token: "Nuevo token (solo escritura)"
     secret: "Nuevo secret HMAC (solo escritura)"
     sample: 'Ejemplo de referencia (no se despacha)'
     blank_credentials: 'Si dejas token/secret en blanco al editar no se cambia nada y las credenciales se conservan; la página solo muestra la URL del hook y si hay firma.'
+    new_credentials_github: 'Origen nuevo: si dejas token vacío se genera solo; un webhook de GitHub exige un secreto (el mismo que pongas en GitHub).'
+    new_credentials_custom: 'Origen nuevo: si dejas token vacío se genera solo; el secreto es opcional (si se define, se verifica la cabecera de firma).'
+    token_new_hint: 'Déjalo vacío para generarlo; después solo se muestra la URL del hook y el token no se vuelve a mostrar.'
     hmac: "El POST externo usa {type?, id?, payload?}. Con secret, firma los bytes originales con HMAC-SHA256 y X-Anotify-Signature: sha256=<hex>. Firma ausente o inválida: 401 sin eventos."
     payload: 'Payload estático (objeto JSON)'
     schema: 'Contrato del payload (opcional)'
@@ -1938,24 +2237,25 @@ sources:
     override: "Sobrescribir carga (objeto JSON, opcional)"
     omitted: "Vacío omite payload. Cron/manual usan la carga configurada con sobrescritura superficial. Webhook usa {}; sample solo orienta."
     suggestions: "Campos sugeridos (clic para copiar referencia)"
-    suggest_dry: "De la carga de vista previa"
+    suggest_dry: "De la entrada de esta simulación"
     suggest_event: "Del evento real más reciente"
     suggest_sample: 'Tomado del payload de ejemplo (solo sugerencia)'
     suggest_schema: 'Tomado de los campos del contrato'
     suggest_payload: 'Tomado del payload estático'
-    preview: "Resultado de vista previa (sin persistencia)"
-    receipt: "Recibo de aceptación"
+    preview: "Resultado de la simulación (sin escrituras)"
+    receipt: "Recibo de aceptación (evento escrito)"
     accepted: "Evento aceptado; no significa que las tareas hayan tenido éxito."
     duplicate: 'Clave de deduplicación repetida: se devuelven el evento y el trace originales, no se redistribuye y no se garantiza el éxito de la tarea.'
     dedup: 'La clave de deduplicación se conserva 30 días por defecto: la misma clave del mismo origen solo significa aceptado, no que el trabajo posterior haya ido bien. Si cambias el contenido o quieres reejecutar, usa una clave nueva. Pasado el plazo la misma clave se acepta otra vez; no se puede reproducir.'
     no_target: "Sin destinos es válido: evento/trace y poda no_target, sin tareas."
     event_id: "ID del evento"
     fire: "Ejecutar ahora"
-    saved_dry: "Vista previa de fuente guardada"
+    fire_submit: "Ejecutar ahora (escribe evento y despacha)"
+    saved_dry: "Simular (sin escrituras)"
     more: "Más acciones"
-    saved_dry_hint: "Solo vista previa, sin evento; «Ejecutar ahora» crea el evento y despacha"
+    saved_dry_hint: "«Simular» solo resuelve destinos y parámetros: no escribe eventos ni despacha tareas; «Ejecutar ahora» escribe un evento y despacha tareas."
     yaml: "YAML original"
-    yaml_hint: 'Reconstruido desde la definición guardada; las credenciales son de solo escritura; incluye el config saneado'
+    yaml_hint: 'Solo lectura: reconstruido desde la definición guardada; las credenciales son de solo escritura; incluye el config saneado'
     yaml_loading: "Generando YAML…"
     yaml_error: "No se pudo cargar el YAML original"
     yaml_create:
@@ -1992,13 +2292,17 @@ sources:
     poll_secret_set: 'Solo escritura: si lo dejas vacío se mantiene el valor guardado y un campo vacío nunca lo sobrescribe'
     poll_cred_pair: 'Rellena el nombre de la credencial y la cabecera, o deja ambos vacíos'
     poll_env_whole: 'Usar el elemento completo como carga útil'
-    draft_dry: "Vista previa de borrador (sin guardar)"
+    draft_dry: "Simular borrador (sin escrituras)"
+    draft_label: "Borrador (sin guardar)"
     sender: "Remitente"
     sender_hint: "Cómo envía el sistema externo y cómo lo lee este lado"
-    sender_github: "GitHub"
-    sender_envelope: "Sobre de Anotify (scripts, curl)"
-    sender_custom: "Otro (avanzado: conservar el sobre actual)"
-    sender_custom_hint: "Conserva el envelope / signature existente de este origen; para cambiarlo usa el YAML original."
+    sender_github: "Webhook de GitHub"
+    sender_envelope: "Solicitud HTTP personalizada (scripts, curl)"
+    sender_custom_hint: "Acepta solicitudes JSON con el sobre de Anotify; firma HMAC opcional."
+    advanced_title: "Avanzado: sobre y firma (JSON)"
+    advanced_hint: "Este origen ya tiene un sobre / firma personalizados. Puedes editarlos aquí; si los guardas vacíos vuelve al sobre predeterminado de Anotify."
+    advanced_envelope: "envelope (objeto JSON)"
+    advanced_signature: "signature (objeto JSON)"
     gh_events: "Procesar solo estos eventos"
     gh_events_hint: "Se escribe en match.types de cada destino; los demás eventos se guardan pero no se despachan."
     gh_ev_opened: "PR abierta (opened)"
@@ -2036,7 +2340,6 @@ sources:
     last_fire: "Última ejecución"
     next_fire: "Próxima ejecución"
     last_error: "Último error"
-    installed: 'Instalado desde'
     config: "Configuración y estado"
     edges: "Referencias de destino de solo lectura"
     graph: "Configuración posterior"
@@ -2050,6 +2353,8 @@ sources:
     capability_required: "Cada destino necesita una referencia."
     delete: "Eliminar fuente"
     delete_confirm: "¿Eliminar fuente «{name}»? Se conservan los eventos y tareas."
+    delete_confirm_credentials: "¿Eliminar fuente «{name}»? Se conservan los eventos y tareas. Las credenciales no se pueden recuperar; vuelve a crear el origen tras eliminarlo."
+    undo_failed_recreate: "El origen «{name}» se eliminó y no se pudo restaurar; las credenciales no se recuperan, vuelve a crearlo."
     confirm_again: "Recargado. Revisa el estado actual; eliminar exige otra confirmación."
     reload_draft: "Descartar borrador y recargar"
     draft_preserved: 'Conflicto de versión: se conserva el borrador; no se reintenta con otro token. Recarga explícitamente.'
@@ -2221,9 +2526,13 @@ trace:
   subtitle: 'Una traza completa — qué la activó, qué ruta siguió y cuánto tardó cada tarea'
   back: Volver a eventos
   back_source: Volver al origen
+  back_capability: Volver a la capacidad
+  back_node: Volver al nodo
+  back_trace: Volver a la traza anterior
+  back_overview: Volver al resumen
   refresh: Actualizar
   loading: Cargando traza…
-  no_id: 'Ábrela desde «Abrir traza» en el flujo de eventos, o añade ?traceUID=evt_… (el Trace UID que aparece en cada evento).'
+  no_id: "Ábrela desde «Abrir traza» en el flujo de eventos, o añade ?traceId=trc_… (el ID de traza que aparece en cada evento)."
   no_id_title: Falta el ID de la traza en el enlace
   copy: Copiar
   copied: Copiado
@@ -2264,6 +2573,39 @@ trace:
     slowest: 'Tarea más lenta'
     failed: Fallidas
 
+  task_failure_label: Motivo del fallo
+  task_actions:
+    logs: Ver registros
+    rerun: Reejecutar
+    capability: Abrir capacidad
+  observation:
+    fallback_label: Tarea de respaldo
+    resume_label: Tarea reanudada
+    detail_label: Detalles
+    not_prune: "Los fallos de tareas y las reanudaciones automáticas son hechos reales de la tarea, no podas, por lo que no aparecen en «Motivos de poda»."
+    label:
+      task_failed: Tarea fallida
+      downstream_missing: Falta la capacidad destino
+      auto_resumed: Reanudación automática
+      no_decision: No se envió decisión
+      router_failed: Falló el despacho de ruteo
+      outcome_dropped: El resultado no tiene acciones
+      outcome_not_declared: Resultado no declarado
+      outcome_error: Falló el despacho del resultado
+      target_not_declared: Destino no declarado
+    sentence:
+      task_failed: "La tarea {task} falló: {reason}"
+      downstream_missing: "La capacidad destino {capability} no existe; la tarea {task} no se despachó"
+      auto_resumed: "La tarea {task} falló ({reason}); la plataforma la reanudó como {rerun} (ronda {round}/{max})"
+      auto_resumed_plain: "La tarea {task} falló ({reason}); la plataforma la reanudó como {rerun}"
+      no_decision: "La tarea {task} no envió decisión, así que no se despachó ningún resultado"
+      router_failed: "Falló el despacho de ruteo de la tarea {task}: {error}"
+      router_failed_no_task: "Falló el despacho de ruteo de la capacidad {capability}: {error}"
+      outcome_dropped: "La tarea {task} eligió el resultado {outcome}, que no tiene acciones; no se despachó nada"
+      outcome_not_declared: "La tarea {task} eligió el resultado no declarado {outcome}"
+      outcome_error: "Falló el despacho del resultado {outcome} de la tarea {task}: {error}"
+      outcome_error_plain: "Falló el despacho del resultado de la tarea {task}: {error}"
+      target_not_declared: "La tarea {task} no declaró el destino {capability}; el envío fue rechazado"
   v4:
     graph: "Cadena real de tareas"
     tasks: "Tareas / intentos / espera"
@@ -2273,7 +2615,7 @@ trace:
     empty: "Esta traza no envió tareas."
     no_pruned: "No hay registros de poda retenidos."
     autorefresh: "Actualización automática (cada {n} s)"
-    missing: "Falta el ID de traza en la URL (?traceId=trace_xxx)."
+    missing: "Falta el ID de traza en la URL (?traceId=trc_…)."
 
 srcpage:
   vars: "Variables"
@@ -2349,7 +2691,7 @@ pb:
   install_failed: 'No se pudo completar: '
   installed_n: Se completaron {n} elemento(s)
   installed_none: No queda nada que completar automáticamente
-  empty: Todavía no hay playbooks en este espacio de nombres.
+  empty: 'Todavía no hay playbooks en este espacio de nombres. Importa archivos de playbook existentes o empieza con el ejemplo mínimo y añade capacidades y orígenes.'
   empty_title: Aún no hay playbooks
   load_failed: No se pudo cargar. Actualiza la página.
   meta: '{c} capacidades · {e} destinos · {tr} orígenes'
@@ -2420,10 +2762,16 @@ pb:
     files: "Archivos originales"
     oci: "Origen OCI"
     slug: "Nombre del playbook (slug)"
+    slug_hint: "Solo letras minúsculas, dígitos y un guion simple; no puede empezar ni terminar con guion; hasta 64 caracteres, p. ej. my-playbook."
+    docs_link: "Documentación"
+    sample_title: "Ejemplo mínimo (playbook.yaml)"
+    sample_fill: "Rellenar ejemplo"
     upload_files: "Elegir archivos / mapa JSON exportado"
     upload_directory: "Elegir directorio autocontenido"
-    upload_hint: "Use un directorio para conservar rutas relativas, o pegue el mapa JSON completo."
-    file_map: "Mapa JSON completo (ruta → texto sin renderizar)"
+    upload_hint: "Use un directorio para conservar las rutas relativas de capabilities/ y sources/, o edite el JSON completo del conjunto de archivos en «Avanzado» abajo."
+    file_map: "JSON completo del conjunto de archivos"
+    file_map_summary: "Avanzado: editar directamente el JSON del conjunto de archivos"
+    invalid_json: "No es JSON válido: {msg}"
     oci_hint: 'El servidor descarga una vez y guarda la huella de contenido. OCI o archivos; credenciales privadas solo en el servidor.'
     store: "Guardar playbook"
     saving: "Guardando…"
@@ -2444,31 +2792,33 @@ pb:
     search_scope: "La búsqueda solo recorre los {n} elementos cargados"
     duplicate_files: "Rutas duplicadas; elija un directorio que conserve las rutas relativas."
     checkup: "Chequeo: conditions / items"
-    values: "Valores de instalación"
-    release: "Nombre de la instalación (release)"
-    release_hint: "Un playbook se puede instalar varias veces; cada nombre conserva sus propios valores. Si se deja vacío, se usa el nombre del playbook."
-    values_json: "Entrada completa de values JSON"
-    values_json_hint: "Envía el mismo objeto values del formulario; solo se usa después de Aplicar."
+    values: "Parámetros de instalación"
+    release: "Nombre de la instalación"
+    release_hint: "Un playbook se puede instalar varias veces; cada nombre conserva sus propios parámetros. Si se deja vacío, se usa el nombre del playbook."
+    values_json: "Entrada completa de parámetros JSON"
+    values_json_hint: "Envía el mismo objeto de parámetros que el formulario; solo se usa después de Aplicar."
     use_json: "Aplicar valores JSON"
-    render: "Renderizar (vista pura)"
-    dry_run: "Simular (comprobar conflictos, cero escrituras)"
+    dry_run: "Simulación (sin escritura, con comprobación de conflictos)"
     install: "Instalar (solo añadir)"
     install_new: "Instalar (solo añadir)"
-    install_upgrade: "Actualizar a v{n}"
-    install_upgrade_hint: "Este nombre de instalación ya existe: se reemplaza con los valores de esta versión"
-    actions_hint: "El renderizado no lee conflictos. La simulación no guarda recibo. Cada instalación normal crea uno nuevo. Ninguna despliega automáticamente."
-    open_install: "Instalar / actualizar"
+    install_upgrade: "Actualizar instalación a v{n}"
+    install_upgrade_hint: "Este nombre de instalación ya está activo: volver a instalar es una instalación de actualización, no una reversión. Añade otro recibo; si cambia el contenido se crean nuevas versiones de los recursos, y si cambian los valores se registra otro conjunto de parámetros; los conjuntos y recibos anteriores se conservan."
+    install_reinstall: "Reinstalar"
+    install_reinstall_hint: "Este nombre de instalación se usó antes y ahora está desinstalado: al instalar de nuevo se recrea con esta versión."
+    release_installed_version: "Versión instalada v{n}"
+    actions_hint: "La simulación lee el estado de conflictos actual y comprueba los conflictos de todo el playbook sin escribir recursos ni guardar recibo; Instalar escribe y crea un recibo nuevo. Ninguna de las dos despliega automáticamente."
+    open_install: "Instalar / actualizar instalación"
     drawer_title: "Instalar este playbook"
     version_pick: "Versión a instalar"
-    advanced: "Avanzado: previsualizar y simular"
+    version_pick_hint: "Instalar una versión anterior no es una reversión: las capacidades con el mismo contenido reutilizan la versión existente y el contenido distinto recibe un número de versión nuevo."
     checkup_ok: "Comprobación superada"
     checkup_incomplete: "Aún faltan elementos por encajar"
     checkup_attention: "{n} elemento(s) requieren atención"
     status_version: "Versión v{n}"
-    status_instances: "{n} instalación(es)"
+    status_instances: "{n} instalaciones activas"
     versions_brief: "{n} versión(es)"
-    instances: "Instalaciones (release)"
-    instances_hint: "Una fila por instalación: la lista agrupa por release (un release instalado con varios valores muestra «N grupos»); al abrirla se ven objetos, recibo, YAML y desinstalación."
+    instances: "Instalaciones"
+    instances_hint: "Una fila por instalación: si una instalación se hizo con varios conjuntos de valores se muestra en una sola fila indicando cuántos conjuntos tiene; ábrala para ver objetos, recibo, YAML y desinstalación."
     attempts_n: "{n} intentos"
     template: "Editar / exportar playbook original"
     file_path: "Ruta relativa del playbook"
@@ -2484,34 +2834,48 @@ pb:
     delete_section: 'Eliminar este playbook'
     delete_hint: 'No es desinstalar: capacidades, orígenes y recibos permanecen. Requiere el token de versión actual y confirmación.'
     unapplied: "Diferencias sin aplicar — NO listo"
-    unapplied_hint: "Se reutilizan definiciones sin modificar next / targets.params. Compare lo declarado y actual, luego edite manualmente."
+    unapplied_hint: "Se reutilizan definiciones sin modificar su enrutamiento ni sus parámetros. Compare lo declarado y lo actual, luego edite manualmente."
     declared: "Declarado por el playbook"
     actual: "Valor actual almacenado"
     omitted: 'Omitido (valor predeterminado)'
     schema_loaded: 'Definición de valores cargada del manifiesto raíz original.'
-    dry_receipt: "Recibo de simulación (no persistido)"
+    dry_receipt: "Resultado de la simulación (conflictos comprobados, no guardado)"
     receipt: "Recibo de una instalación"
     created: "Creado"
-    skipped: "Reutilizado (skipped)"
+    skipped: "Reutilizado"
     none: "Ninguno"
     upgraded: "Actualizaciones e impacto"
     external: "Referencias externas existentes"
     pending: "Referencias pendientes"
-    notes: "Notas (códigos estables)"
+    notes: "Notas"
     manual_deploy_hint: "Instalar no despliega. Elija versiones/nodos en capacidades y despliegue manualmente."
     manual_deploy: "Abrir capacidades para despliegue manual"
-    rendered: "Playbook renderizado (no simulación)"
-    rendered_hint: "Solo playbook y values; sin comprobaciones de conflictos, escrituras ni recibo."
-    dry_hint: "Simulación terminada: cero escrituras persistentes, sin registro guardado."
-    dry_conclusion: "Simulación: {a} objetos nuevos, {r} reutilizados, sin escrituras"
+    deploy_hint: "Instalar no despliega automáticamente; Desplegar todo envía cada capacidad a todos los nodos candidatos en secuencia."
+    deploy_all: "Desplegar las {n} capacidades"
+    deploying: "Desplegando…"
+    deploy_retry: "Reintentar {n} capacidades fallidas"
+    deploy_state_pending: "Pendiente de desplegar"
+    deploy_state_running: "Desplegando…"
+    deploy_state_ok: "Desplegada ({n} nodos)"
+    deploy_state_failed: "Despliegue fallido"
+    deploy_no_nodes: "No hay nodos disponibles para desplegar (0 nodos). Comprueba que los nodos estén autorizados para este espacio de nombres y en línea."
+    deploy_refresh_failed: "El despliegue terminó, pero falló la actualización de detalles: {msg}"
+    next_title: "Siguiente paso"
+    next_deploy_hint: "Las capacidades ya están instaladas, pero aún no se han desplegado en nodos. Despliégalas antes de probar o esperar eventos."
+    next_deployed_hint: "Todas las capacidades están desplegadas. Puedes probar, crear un origen de disparo o ver trazas."
+    next_test: "Probar"
+    next_source: "Crear origen de disparo"
+    next_trace: "Ver trazas"
+    dry_hint: "Simulación completada: conflictos comprobados; no se escribió ningún estado ni se guardó un registro de instalación."
+    dry_conclusion: "Simulación (conflictos comprobados): {a} objetos nuevos, {r} reutilizados, sin escrituras"
     installed_hint: "Recursos añadidos/reutilizados y nuevo recibo guardado; sin despliegue automático. Revise diferencias y pendientes."
-    atomic_conflict: "Conflicto atómico: cero escrituras de recursos o recibos."
-    release_conflict: "Conflicto de nombre de instalación: los nombres a reutilizar pertenecen a otra instalación. Sin ninguna escritura."
+    atomic_conflict: "Comprobación de conflictos fallida: conflicto atómico del playbook; cero escrituras de recursos o recibos."
+    release_conflict: "Comprobación de conflictos fallida: conflicto de nombre de instalación; los nombres a reutilizar pertenecen a otra instalación. Sin ninguna escritura."
     release_conflict_owner: "Pertenece a {release} (recibo de instalación {id})"
     dependency_missing: "Dependencias no satisfechas: instala primero estas capacidades en este espacio de nombres."
     invalid_installs: "El servidor no devolvió una vista agrupada válida."
-    group_count: "{n} grupos de instalación"
-    release_group: "{release} · {n} grupos"
+    group_count: "{n} conjuntos de parámetros"
+    release_group: "{release} · {n} conjuntos de parámetros"
     single_receipt: "Leer recibo individual completo"
     no_installs: "Todavía no hay instalaciones. La primera instalación crea una."
     no_active_installs: "Ahora mismo no hay nada activo; el historial está debajo."
@@ -2522,12 +2886,18 @@ pb:
     release_uninstalled: "Desinstalada"
     release_uninstalled_at: "Desinstalada {at}"
     release_objects: "{c} capacidades / {s} fuentes"
-    release_last_install: "instalada {at}"
-    restore_highlight: "Instalación nueva creada al restaurar desde una instantánea"
+    release_last_install: "Última instalación {at}"
+    restore_highlight: "Instalación nueva creada al restaurar desde su registro de instalación"
     yaml_title: "YAML de la instalación"
     yaml_empty: "Esta instalación no tiene objetos que mostrar"
     yaml_load_failed: "No se pudo cargar el YAML"
-    raw_missing: 'Falta <code>spec.files</code> / <code>playbook.yaml</code> original; no se puede guardar el resumen como plantilla.'
+    raw_missing: 'Faltan los archivos originales del playbook (se requiere playbook.yaml); no se puede guardar el resumen como plantilla.'
+    file_map_invalid: "El conjunto de archivos debe ser un objeto JSON que asigne rutas a texto original."
+    file_map_values: "Cada valor del conjunto de archivos debe ser una cadena de texto."
+    playbook_yaml_required: "Falta playbook.yaml en el conjunto de archivos."
+    playbook_yaml_empty: "playbook.yaml no puede estar vacío."
+    import_file_missing: "Elija un archivo JSON del conjunto completo de archivos para importar."
+    import_file_read_failed: "No se pudo leer el archivo seleccionado; vuelva a elegirlo e inténtelo de nuevo."
     missing_id: "Falta el nombre del playbook."
     invalid_path: "Ruta inválida o duplicada; use una ruta relativa."
     entry_required: "playbook.yaml es la entrada obligatoria y no se puede quitar."
@@ -2537,8 +2907,8 @@ pb:
     draft_kept: "400 / 409: borrador conservado. Revise el error o recargue explícitamente; sin reintento automático de sobrescritura."
     reload_confirm: "Recargar descarta archivos y valores sin guardar. ¿Continuar?"
     reloaded: 'Playbook original y token de versión actuales cargados.'
-    values_object: "values debe ser un objeto JSON."
-    json_selected: "La próxima acción usa este JSON values completo."
+    values_object: "Los parámetros deben ser un objeto JSON."
+    json_selected: "La próxima acción usa este JSON completo de parámetros."
     delete_confirm: "¿Eliminar solo el manifiesto? Capacidades, orígenes, recibos y procedencia permanecen. No es desinstalar."
     deleted: "Manifiesto eliminado; contenido conservado a continuación."
     delete_stale: 'La versión está desactualizada. Actualiza para obtener la actual; volver a eliminar requiere otra confirmación.'
@@ -2550,7 +2920,7 @@ pb:
     uninstall_already: "Esta instalación ya estaba desinstalada; ahora no hubo cambios."
     uninstall_reason: "Motivos en el detalle: creado a mano, pertenece a otra instalación o todavía lo reutiliza otra instalación."
     versions: "Historial de versiones"
-    versions_hint: "Cada guardado que cambia el playbook conserva una versión; guardar el mismo contenido no añade nada. Puedes instalar cualquiera."
+    versions_hint: "Cada guardado que cambia el playbook conserva una versión; guardar el mismo contenido no añade nada. Puedes instalar cualquiera, pero instalar una versión anterior no es una reversión: las capacidades con el mismo contenido reutilizan la versión existente, el contenido distinto recibe un número de versión nuevo y las versiones existentes se conservan intactas."
     current_version: "Versión actual {n}"
     version_n: "Versión {n}"
     version_current_badge: "Actual"
@@ -2561,6 +2931,19 @@ pb:
     version_empty: "Aún no hay versiones (la primera se crea al guardar)."
     version_load_failed: "No se pudo cargar el historial de versiones"
     version_unknown: "Esa versión no existe o ya no es la actual. Actualiza e inténtalo de nuevo."
+    receipt_summary: "Nuevos {a} · Reutilizados {b} · Actualizados {c}"
+    developer_details: "Detalles (datos sin procesar)"
+    unapplied_routing: "El enrutamiento declarado no está aplicado"
+    unapplied_targets: "Los destinos y parámetros declarados no están aplicados"
+    uninstalled_done: "Se desinstaló «{release}»"
+    uninstalled_no_undo: "Se desinstaló «{release}»; esta instalación no dejó ningún registro restaurable"
+    undo_restored: "Se restauró «{release}» desde su registro de instalación"
+    undo_restore_failed: "No se pudo restaurar: {msg}"
+    restore_already_installed: "Esta instalación sigue activa; no hace falta restaurar"
+    restore_no_snapshot: "Esta instalación no guardó un registro restaurable"
+    restore_pinned_gone: "Se eliminó una versión de capacidad del registro de instalación; no se puede restaurar"
+    restore_pin_missing_source: "No se puede reconstruir un origen del registro; créalo primero y vuelve a restaurar"
+    restore_conflict: "Ya existe una capacidad con el mismo nombre y versión pero contenido distinto; no se puede restaurar"
 
 node:
   artifacts:
@@ -2620,7 +3003,7 @@ res:
     offline_since: 'Sin conexión · visto por última vez {ago}'
     online: 'En línea'
     offline: 'Sin conexión'
-    applying_config: 'En línea · aplicando configuración…'
+    applying_config: 'Aplicando'
     draining_online: 'En línea · vaciando (manual)'
     draining: 'Vaciando (manual)'
     pending_apply: 'Hay configuración nueva sin aplicar'
@@ -2703,11 +3086,9 @@ work:
   checkup_title: Comprobación
   note: Detalles
   copy: Copiar
-  render_short: Previsualizar
-  dry_run_short: Simulación
+  dry_run_short: Simulación (sin escritura)
   install_short: Instalar
   code_json: JSON original
-  code_rendered: Resultado renderizado
   code_receipt: Recibo de instalación
 
 shell:
@@ -2720,6 +3101,7 @@ shell:
 
 dev:
   summary: 'Información para desarrolladores'
+  revisions_hint: 'El token de escritura protege las ediciones concurrentes; la versión de configuración es la actual del hub; la versión vigente es la última que informó el nodo; la versión de los valores por defecto del namespace avanza por separado.'
   instance: 'Ranura {n}'
   copy: 'Copiar'
   raw: 'Ver JSON original'
@@ -2756,7 +3138,6 @@ source_detail:
   resolved_yes: 'targets resueltos'
   resolved_no: 'targets sin resolver'
   created: 'Creado'
-  updated: 'Actualizado'
   last_poll: 'Último sondeo'
   consecutive_failures: 'Fallos consecutivos'
   poll_config: 'Configuración del sondeo'
@@ -2806,6 +3187,12 @@ source_detail:
   recent_loading: 'Cargando recibos recientes…'
   recent_empty: 'Este origen todavía no tiene eventos de recibo.'
   recent_error: 'No se pudieron cargar los recibos recientes'
+  referenced_title: 'Referenciada por'
+  referenced_hint: 'Otros orígenes o capacidades aguas arriba que referencian las capacidades destino de este origen (sin contar este origen)'
+  referenced_loading: 'Cargando referencias…'
+  referenced_error: 'No se pudieron cargar las referencias'
+  referenced_empty: 'Este origen no tiene capacidades destino que consultar'
+  referenced_none: 'No hay otras referencias'
   view_trace: 'Ver traza'
   no_name_hint: 'Abre un origen desde la lista, o pon ?namespace=<ns>&name=<name> en la dirección.'
   audit_title: 'Actividad reciente'
@@ -2842,6 +3229,12 @@ namespaces:
     col_deployments: "Despliegues"
     col_created: "Creado"
     create: "Nuevo espacio de nombres"
+    rename: "Cambiar nombre"
+    rename_title: "Cambiar el nombre del espacio de nombres {name}"
+    rename_label: "Nombre visible"
+    rename_empty: "El nombre visible no puede estar vacío."
+    rename_save: "Guardar"
+    renamed: "Nombre visible actualizado: {name}"
     delete: "Eliminar"
     delete_title: "¿Eliminar el espacio de nombres {name}?"
     delete_body: "No se puede deshacer; lo que hay dentro del espacio desaparece con él."
@@ -2863,34 +3256,46 @@ namespace:
   v4:
     title: "Espacio de nombres"
     back: "Volver a espacios de nombres"
+    rename: "Cambiar nombre"
+    display_name: "Nombre visible"
+    rename_title: "Cambiar el nombre del espacio de nombres {name}"
+    rename_label: "Nombre visible"
+    rename_empty: "El nombre visible no puede estar vacío."
+    rename_save: "Guardar"
+    renamed: "Nombre visible actualizado: {name}"
     scope_label: "Espacio de nombres"
     count_capabilities: "Capacidades"
     count_nodes: "Nodos"
     count_sources: "Fuentes"
     count_tasks: "Tareas"
     count_tasks_hint: "Las tareas se listan en el detalle del nodo (elige un nodo primero)"
-    effective: "Vars efectivas en un nodo"
+    effective: "Valores efectivos de un nodo"
     node: "Nodo"
-    effective_hint: 'Local > nodo > espacio de nombres, resuelto variable por variable; el servidor indica de dónde viene cada valor.'
+    effective_hint: 'Valor local > Valor por defecto del nodo > Valor por defecto del espacio de nombres, resuelto variable por variable; el servidor indica de dónde viene cada valor.'
     col_node: "Nodo"
     col_status: "Estado"
     node_online: "En línea"
     node_offline: "Sin conexión"
     node_draining: "Drenando"
     node_online_draining: "En línea (drenando)"
-    node_status_applied: "configuración aplicada"
-    node_status_applying: "aplicando configuración…"
-    node_status_pending: "aún no está en vigor"
+    node_status_applied: "Aplicada"
+    node_status_applying: "Aplicando"
+    node_status_pending: "Aún no aplicada"
     revisions: "Revisión de configuración {config} · en vigor {effect}"
     revisions_pending: "Revisión de configuración {config} · aún no está en vigor"
     advanced: "Avanzado: editar como documento"
-    vars_table_title: "Vars por defecto"
-    vars_raw_title: "JSON sin procesar"
-    yaml_title: "YAML del espacio de nombres (solo lectura)"
+    vars_table_title: "Valores por defecto del espacio de nombres"
+    vars_table_scope: "El bloque plegable muestra los valores efectivos resueltos para el nodo elegido; guardar la tabla escribe la capa de valores por defecto del espacio de nombres."
+    vars_raw_title: "JSON sin procesar (solo lectura)"
+    yaml_title: "YAML del espacio de nombres"
     yaml_view: "Documento actual"
+    saved: "Guardado: las tareas nuevas usarán este valor predeterminado del espacio de nombres de inmediato; las tareas ya aceptadas no se verán afectadas."
+    vars_saved: "Guardado: los cambios de variables se escribieron en este documento YAML; las tareas nuevas los usan de inmediato y las ya aceptadas no se ven afectadas."
     context_namespace: "Contexto del espacio"
-    pick_node: "Elija un nodo para ver sus vars efectivas en este espacio."
+    pick_node: "Elige un nodo para ver sus valores efectivos en este espacio de nombres."
     no_nodes: "Todavía no hay nodos."
+    no_serving_nodes: "Todavía no hay nodos que sirvan este espacio de nombres."
+    no_serving_nodes_link: "Configurar la autorización en la página de Nodos"
     no_param: "Falta el parámetro name: entre desde la lista de espacios."
     not_found: "El espacio de nombres no existe (o fue eliminado)."
 release:
@@ -2898,35 +3303,42 @@ release:
   back: Volver al playbook
   loading: Cargando…
   release_word: instalación
-  params_full: Parámetros
-  copy_digest: Copiar parámetros completos
+  params_full: Huella del contenido
+  copy_digest: Copiar huella del contenido
   copy_install_id: Copiar ID de instalación
   installed_at: Última instalación
+  current_badge: "Actual"
+  installed_version: "Versión instalada v{n}"
+  receipt_playbook: "Versión instalada"
+  upgrade: "Actualizar instalación"
   objects: Objetos instalados
   capabilities: Capacidades
   sources: Fuentes
   no_objects: Esta instalación todavía no instaló ningún objeto.
   receipt: Último recibo de instalación
   no_receipt: No hay recibo de instalación para mostrar.
+  receipt_summary: "Esta instalación: {created} objetos nuevos · {reused} reutilizados · {upgraded} actualizados"
+  receipt_details: "Detalles (datos sin procesar)"
   dependencies: Dependencias
   no_dependencies: Sin dependencias externas.
   group_current: 'Conjunto de parámetros {n}'
-  attempts: 'instalada {n} veces'
+  attempts: 'Instalada {n} veces'
   yaml_title: YAML de la instalación
   yaml_empty: Esta instalación no tiene objetos para exportar.
   yaml_failed: La exportación falló
   as_current: Vigente
   as_installed: Al instalar
-  as_no_snapshot: Esta instalación no guardó una instantánea, así que solo se muestra la versión vigente.
+  as_no_snapshot: Esta instalación no guardó un registro de instalación, así que solo se muestra la versión vigente.
   as_current_gone: "La instalación está desinstalada, así que no hay una versión vigente que mostrar."
   uninstall: Desinstalar esta instalación
-  uninstall_confirm: 'Desinstalar «{release}»: elimina las capacidades y fuentes que instaló; los recibos se conservan.'
+  uninstall_confirm: 'Desinstalar «{release}»: elimina las capacidades y fuentes que instaló; el recibo de instalación se conserva.'
   uninstalled_done: 'Desinstalado «{release}»'
-  undo_restored: '«{release}» restaurado desde su instantánea'
+  uninstalled_no_record: 'Desinstalado «{release}»; no hay ningún registro de instalación para restaurar.'
+  undo_restored: '«{release}» restaurado desde su registro de instalación'
   undo_restore_failed: 'No se pudo restaurar: {msg}'
   uninstalled: Desinstalada
-  uninstalled_notice: "Esta instalación se desinstaló el {at}; sus objetos ya no están y lo que sigue es la instantánea tomada al instalar."
-  objects_gone: "Los objetos ya no están (la instalación se desinstaló el {at}). La vista «Al instalar» de YAML exporta la instantánea de entonces."
+  uninstalled_notice: "Esta instalación se desinstaló el {at}; sus objetos ya no están y lo que sigue es su registro de instalación."
+  objects_gone: "Los objetos ya no están (la instalación se desinstaló el {at}). La vista «Al instalar» de YAML exporta el registro de instalación de entonces."
   gone_title: Esta instalación no existe
   gone_hint: 'Nunca se instaló, o su playbook se ha eliminado.'
   gone_back: Volver al playbook
@@ -2935,19 +3347,18 @@ release:
   missing_back: Volver a playbooks
   missing_target: Al enlace le falta el nombre del playbook o de la instalación.
   invalid_detail: El servidor no devolvió un detalle de instalación válido.
-  restore: Restaurar desde instantánea
-  restore_confirm_title: Restaurar esta instalación desde su instantánea
-  restore_confirm_body: "Se reconstruirán estas capacidades desde la instantánea: {caps}. Fuentes implicadas: {sources}."
-  restore_confirm_note: "Las fuentes también se reconstruyen: se vuelven a renderizar con la versión del paquete en la instantánea y los valores de esta instalación, y la restauración solo se rechaza (409) cuando eso no es posible."
-  restore_confirm_ok: Restaurar desde instantánea
+  restore: Restaurar desde el registro de instalación
+  restore_confirm_title: Restaurar esta instalación desde su registro de instalación
+  restore_confirm_body: "Se reconstruirán estas capacidades desde el registro de instalación: {caps}. Fuentes implicadas: {sources}."
+  restore_confirm_note: "Las fuentes también se reconstruyen: se vuelven a renderizar con la versión del paquete en el registro de instalación y los valores de esta instalación, y la restauración solo se rechaza (409) cuando eso no es posible."
+  restore_confirm_ok: Restaurar desde el registro de instalación
   restore_list_sep: ", "
   restore_more: "…{n} en total"
-  restore_no_snapshot: Esta instalación no dejó instantánea, así que no se puede restaurar desde ella.
+  restore_no_snapshot: Esta instalación no dejó registro de instalación, así que no se puede restaurar.
   restore_already_installed: Esta instalación sigue vigente, así que no hace falta restaurar.
-  restore_pinned_gone: Se eliminó una versión de capacidad de la instantánea, así que no se puede restaurar.
-  restore_pin_missing_source: Esta fuente no se puede reconstruir con la versión del paquete en la instantánea; cree la fuente y vuelva a restaurar.
-  restore_conflict: Ya existe una capacidad con el mismo nombre y versión pero con otro contenido, así que no se puede restaurar.
-
+  restore_pinned_gone: Se eliminó una versión de capacidad del registro de instalación, así que no se puede restaurar.
+  restore_pin_missing_source: Esta fuente no se puede reconstruir con la versión del paquete en el registro de instalación; cree la fuente y vuelva a restaurar.
+  restore_conflict: Ya existe una capacidad con el mismo nombre y versión pero con contenido distinto del registro de instalación, así que no se puede restaurar.
 site:
   notfound:
     title: Esta página no existe
@@ -2957,39 +3368,43 @@ site:
     docs: Abrir la documentación de integración
     entries: Páginas frecuentes
 orphans:
-  title: Tareas atascadas
-  window: Ventana
-  win_2m: Últimos 2 minutos
-  win_10m: Últimos 10 minutos
-  win_1h: Última hora
-  win_24h: Últimas 24 horas
+  title: Tareas bloqueadas
+  tab_failed: Tareas fallidas
+  failed_count: "{n} tareas fallidas"
+  failed_truncated: "Solo se muestran las primeras {n} tareas fallidas"
+  failed_empty_hint: Las tareas fallidas quedan aquí; abre un ID de tarea para ver los registros y reintentar.
+  failed_open: Abrir tarea
+  window: Tiempo atascado
+  win_2m: Atascada más de 2 minutos
+  win_10m: Atascada más de 10 minutos
+  win_1h: Atascada más de 1 hora
+  win_24h: Atascada más de 24 horas
   refresh: Actualizar
   loading: Cargando…
-  count: "{n} atascadas en la ventana"
-  empty_title: No hay tareas atascadas en esta ventana
-  truncated: Solo se muestran las primeras {n}; reduce la ventana para verlas todas
+  count: "{n} atascadas más de ese tiempo"
+  empty_title: No hay tareas atascadas más de ese tiempo
+  truncated: Solo se muestran las primeras {n}; aumenta el tiempo para verlas todas
+  truncated_all: Algunos espacios de nombres solo muestran las primeras {n}; aumenta el tiempo para verlas todas
   copy_id: Copiar ID de tarea
   empty_hint: Cuando una tarea no sale de pendiente, aquí aparece el motivo exacto del nodo.
   idle_label: Esperando
-  idle_min: hace {n} min
-  idle_hour: hace {n} h
+  idle_min: "{n} min"
+  idle_hour: "{n} h"
   reason_label: No cumple
   node_reason_label: Lado del nodo
   fix_deploy: Desplegar esta versión
   fix_vars: Completar variables
   fix_nodes: Ver nodos en línea
   fix_capability: Abrir lista de capacidades
+  fix_config: Aplicar la configuración en la página del espacio de nombres
   reason:
-    waiting_for_slot: Ningún nodo elegible tiene ranura libre
-    retry_backoff: En espera tras el fallo anterior
-    waiting_for_config: La configuración del nodo no aplicó esta revisión
-    not_deployed: Esta versión no está desplegada en ningún nodo
-    no_eligible_node: Ningún nodo cumple los criterios de despacho
-    waiting_for_predecessor: La tarea anterior con la misma clave sigue en ejecución
+    no_capability: La capacidad ya no existe
+    no_online_node: No hay ningún nodo disponible
   node_reason:
     NotDeployed: Este nodo no tiene la versión
     CommandMissing: Este nodo no tiene el comando de entrada
     ValueMissing: Falta un valor de variable
+    ConfigPending: La configuración del nodo aún no está aplicada
     NodeOffline: El nodo está desconectado
     NoMatchingNode: Ningún nodo coincide
     NamespaceUnauthorized: Este nodo no está autorizado para el espacio de nombres

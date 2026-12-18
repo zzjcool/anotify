@@ -54,21 +54,340 @@
 		condReason: "code.cond_reason.",
 		itemState: "code.item_state.",
 		deployState: "code.deploy_state.",
+		sourceHealth: "code.source_health.",
+		waitingReason: "task.v4.waiting_reason.",
+		reclaimReason: "code.reclaim_reason.",
+		taskReason: "code.task_reason.",
+		routeReason: "code.route_reason.",
 	};
 	function codeLabel(kind, code) {
 		const raw = code == null ? "" : String(code);
+		if (!raw) return raw;
+		if (kind === "reclaimReason") return t("code.reclaim_reason." + raw, raw);
+		if (kind === "taskReason") return t("code.task_reason." + raw, raw);
+		if (kind === "routeReason") return t("code.route_reason." + raw, raw);
+		if (kind === "eventReason") {
+			const direct = t("code.event_reason." + raw, "");
+			return direct || t("code.route_reason." + raw, raw);
+		}
+		if (kind === "prune") {
+			const direct = t("prune." + raw, "");
+			return direct || t("code.route_reason." + raw, raw);
+		}
 		const prefix = CODE_PREFIX[kind];
-		return prefix && raw ? t(prefix + raw, raw) : raw;
+		return prefix ? t(prefix + raw, raw) : raw;
 	}
 	function codeTitle(kind, code) {
 		const raw = code == null ? "" : String(code);
 		const prefix = CODE_PREFIX[kind];
 		const dict = window.AnotifyI18n;
 		if (!raw || !prefix || !dict) return null;
+		if ((kind === "eventReason" || kind === "prune") && !Object.hasOwn(dict, prefix + raw) && Object.hasOwn(dict, "code.route_reason." + raw)) {
+			return null;
+		}
 		return Object.hasOwn(dict, prefix + raw) ? null : "未知状态码：" + raw;
 	}
 	function pruneReason(reason) {
 		return codeLabel("prune", reason);
+	}
+
+	const PRUNE_TARGET = {
+		no_target: "source",
+		event_schema: "source",
+		param_schema: "capability",
+		param_type: "capability",
+		param_missing: "capability",
+		capability_disabled: "capability",
+		no_match: "capability",
+		downstream_missing: "capability",
+		max_hops: "trace",
+		budget: "trace",
+		concurrency_active: "trace",
+		router_failed: "task",
+		outcome_dropped: "task",
+		outcome_error: "task",
+		outcome_not_declared: "task",
+		no_decision: "task",
+		decision_already_taken: "task",
+		target_not_declared: "task",
+	};
+
+	function stateProjection(kind, state, ctx) {
+		if (kind && typeof kind === "object") {
+			ctx = state;
+			state = kind;
+			kind = state.kind || state.stateKind || "";
+		}
+		const s = state && typeof state === "object" ? state : {};
+		const c = ctx && typeof ctx === "object" ? ctx : {};
+		const enc = encodeURIComponent;
+		const str = (v) => (v == null ? "" : String(v));
+		const query = (parts) => parts.filter(Boolean).join("&");
+		const taskHref = (ns, id, hash) =>
+			id ? "task.html?" + query([ns ? "namespace=" + enc(ns) : "", "id=" + enc(id)]) + (hash || "") : "";
+		const traceHref = (ns, uid) =>
+			uid ? "trace.html?" + query([ns ? "namespace=" + enc(ns) : "", "traceId=" + enc(uid)]) : "";
+		const sourceHref = (ns, name) =>
+			name ? "source-detail.html?" + query([ns ? "namespace=" + enc(ns) : "", "name=" + enc(name)]) : "sources.html";
+		const capabilityHref = (ns, name) =>
+			name ? "capability.html?" + query([ns ? "namespace=" + enc(ns) : "", "name=" + enc(name)]) : "capabilities.html";
+		const linkAction = (id, label, href) => ({ id, label, href });
+		const replayAction = (eventId, ns) => ({
+			id: "replay",
+			label: t("events.v4.replay", "重放"),
+			replay: true,
+			eventId,
+			namespace: ns,
+		});
+
+		if (kind === "task") {
+			const phase = str(s.phase).toLowerCase();
+			const taskId = str(s.name || s.id || s.taskId || c.taskId);
+			const ns = str(s.namespace || c.namespace);
+			const traceUID = str(s.traceUID || c.traceUID);
+			const capName = str((s.capability && s.capability.name) || s.capability || c.capability);
+			const self = c.taskPage === true || c.self === true;
+			const taskLink = (hash) => (self ? hash || "" : taskHref(ns, taskId, hash));
+			const capAction = capName
+				? linkAction("capability", t("state.action_deploy", "去能力详情查看并部署"), capabilityHref(ns, capName))
+				: linkAction("capabilities", t("state.action_capability", "查看能力"), ns ? "capabilities.html?namespace=" + enc(ns) : "capabilities.html");
+			if (phase === "failed") {
+				const reasonCode = str(
+					(s.result && s.result.error && s.result.error.reason) || s.failureReason || s.errorReason || c.failureReason,
+				);
+				const reasonLabel = reasonCode ? codeLabel("taskReason", reasonCode) : "";
+				const logs = taskId
+					? linkAction("logs", t("state.action_logs", "看这次日志"), taskLink("#task-logs"))
+					: null;
+				const rerun = { id: "rerun", label: t("state.action_rerun", "重跑") };
+				const actions = [logs, rerun].filter(Boolean);
+				return {
+					kind,
+					conclusion: reasonLabel
+						? t("state.failed", { reason: reasonLabel }, "执行失败：{reason}")
+						: t("state.failed_no_reason", "执行失败"),
+					severity: "error",
+					action: logs || actions[0] || null,
+					actions,
+				};
+			}
+			if (phase === "pending") {
+				const waiting = str(s.waitingReason || c.waitingReason);
+				let action = null;
+				if (waiting === "retry_backoff") {
+					action = taskId
+						? linkAction("logs", t("task.v4.pending_next_logs", "查看上一次执行日志"), taskLink("#task-logs"))
+						: null;
+				} else if (waiting === "waiting_for_slot" || waiting === "no_eligible_node") {
+					action = linkAction("nodes", t("task.v4.pending_next_nodes", "查看在线节点"), "nodes.html");
+				} else if (waiting === "waiting_for_predecessor" && traceUID && ns) {
+					action = linkAction("trace", t("events.v4.trace", "查看链路"), traceHref(ns, traceUID));
+				} else if (waiting === "waiting_for_config" && ns) {
+					action = linkAction("namespace", t("state.action_config", "去应用配置"), "namespace.html?name=" + enc(ns));
+				} else {
+					action = capAction;
+				}
+				return {
+					kind,
+					conclusion: waiting
+						? t("state.pending_waiting", { reason: codeLabel("waitingReason", waiting) }, "待执行：{reason}")
+						: t("state.pending", "待执行 · 还没有派发出去"),
+					severity: "warn",
+					action,
+					actions: action ? [action] : [],
+				};
+			}
+			const phaseLabel = phase ? codeLabel("phase", phase) : t("state.unknown", "状态未知");
+			const severity = phase === "succeeded" ? "success" : phase === "running" ? "info" : "neutral";
+			return { kind, conclusion: phaseLabel, severity, action: null, actions: [] };
+		}
+
+		if (kind === "prune") {
+			const reason = str(s.reason || s.pruneReason || c.reason);
+			const detail = str(s.detail || s.pruneDetail || c.detail);
+			const ns = str(s.namespace || c.namespace);
+			const traceUID = str(s.traceUID || c.traceUID);
+			const rawSource = str(s.source || c.source);
+			const sourceName = rawSource === "route" ? "" : rawSource;
+			const payload = isObj(s.payload) ? s.payload : isObj(c.payload) ? c.payload : {};
+			const capName = str(s.capability || c.capability || payload.to || payload.capability);
+			const taskId = str(s.taskId || payload.taskId || c.taskId);
+			const eventId = str(s.eventId || s.name || c.eventId);
+			const label = reason ? codeLabel("prune", reason) : "—";
+			const target = PRUNE_TARGET[reason] || "";
+			let primary = null;
+			if (target === "source") {
+				primary = sourceName
+					? linkAction(
+						"source",
+						t("state.action_edit_source", "去源详情改配置"),
+						sourceHref(ns, sourceName),
+					)
+					: linkAction("sources", t("state.action_source", "查看源"), ns ? "sources.html?namespace=" + enc(ns) : "sources.html");
+			} else if (target === "capability") {
+				primary = capName
+					? linkAction(
+						"capability",
+						t("state.action_edit_capability", "去能力改参数"),
+						capabilityHref(ns, capName),
+					)
+					: linkAction("capabilities", t("state.action_capability", "查看能力"), ns ? "capabilities.html?namespace=" + enc(ns) : "capabilities.html");
+			} else if (target === "trace") {
+				primary = traceUID && ns ? linkAction("trace", t("state.action_trace", "查看链路"), traceHref(ns, traceUID)) : null;
+			} else if (target === "task") {
+				primary = taskId && ns
+					? linkAction("task", t("state.action_open_task", "打开受影响任务"), taskHref(ns, taskId))
+					: traceUID && ns
+						? linkAction("trace", t("state.action_trace", "查看链路"), traceHref(ns, traceUID))
+						: null;
+			}
+			const replayable = s.replayable === true || c.replayable === true;
+			const actions = [];
+			if (primary) actions.push(primary);
+			if (replayable && eventId && ns) actions.push(replayAction(eventId, ns));
+			return {
+				kind,
+				conclusion: t("state.pruned", { reason: label }, "已剪枝：{reason}"),
+				severity: "warn",
+				detail,
+				action: primary || actions[0] || null,
+				actions,
+			};
+		}
+
+		if (kind === "route" || kind === "observation") {
+			const eventType = str(s.reason || s.eventType || c.reason);
+			const payload = isObj(s.payload) ? s.payload : isObj(c.payload) ? c.payload : {};
+			const ns = str(s.namespace || c.namespace);
+			const traceUID = str(s.traceUID || c.traceUID);
+			const taskId = str(payload.taskId || s.taskId || c.taskId);
+			const resumeTasks = Array.isArray(payload.resumeTasks) ? payload.resumeTasks.map(String).filter(Boolean) : [];
+			const rerunTaskId = str(payload.rerunTaskId || resumeTasks[0] || "");
+			const fallbackTasks = Array.isArray(payload.fallbackTasks)
+				? payload.fallbackTasks.map(String).filter(Boolean)
+				: [];
+			const capName = str(payload.capability || s.capability || c.capability);
+			const openTask = (id) =>
+				id && ns ? linkAction("task", t("state.action_open_task", "打开受影响任务"), taskHref(ns, id)) : null;
+			let conclusion = "";
+			let severity = "warn";
+			let action = null;
+			if (eventType === "task_failed") {
+				const failureReason = str(payload.failureReason);
+				conclusion = failureReason
+					? t("state.route_task_failed", { reason: codeLabel("taskReason", failureReason) }, "任务失败：{reason}")
+					: t("code.route_reason.task_failed", "任务失败");
+				severity = "error";
+				action = openTask(taskId);
+			} else if (eventType === "downstream_missing") {
+				conclusion = t(
+					"state.route_downstream_missing",
+					{ capability: capName || "—" },
+					"下游能力不存在：{capability}",
+				);
+				severity = "error";
+				action = openTask(taskId) || (capName && ns
+					? linkAction("capability", t("state.action_capability", "查看能力"), capabilityHref(ns, capName))
+					: null);
+			} else if (eventType === "auto_resumed") {
+				conclusion = t(
+					"state.route_auto_resumed",
+					{
+						round: payload.round == null ? "—" : String(payload.round),
+						maxRounds: payload.maxRounds == null ? "—" : String(payload.maxRounds),
+					},
+					"已自动续跑（第 {round}/{maxRounds} 轮）",
+				);
+				severity = "info";
+				action = rerunTaskId && ns
+					? linkAction(
+						"task",
+						t("state.action_open_resume_task", "打开续跑任务"),
+						taskHref(ns, rerunTaskId),
+					)
+					: openTask(taskId);
+			} else if (eventType === "outcome_dropped") {
+				conclusion = t(
+					"state.route_outcome_dropped",
+					{ outcome: str(payload.outcome) || "—" },
+					"结局未派发：{outcome}",
+				);
+				action = openTask(taskId);
+			} else if (eventType === "outcome_not_declared") {
+				conclusion = codeLabel("routeReason", "outcome_not_declared");
+				severity = "error";
+				action = openTask(taskId);
+			} else if (eventType === "outcome_error") {
+				const failureReason = str(payload.error);
+				conclusion = failureReason
+					? t("state.route_outcome_error", { reason: failureReason }, "结局派发失败：{reason}")
+					: codeLabel("routeReason", "outcome_error");
+				severity = "error";
+				action = openTask(taskId);
+			} else if (eventType === "no_decision") {
+				conclusion = t("state.route_no_decision", "任务成功但没有判决结局");
+				action = openTask(taskId);
+			} else if (eventType === "router_failed") {
+				conclusion = t("state.route_router_failed", "任务未成功，结局未执行");
+				action = openTask(taskId);
+			} else {
+				const label = codeLabel("routeReason", eventType) || codeLabel("prune", eventType) || eventType;
+				conclusion = t("state.route_observation", { reason: label }, "路由观察：{reason}");
+				action = openTask(taskId);
+				if (!action && capName && ns) {
+					action = linkAction("capability", t("state.action_capability", "查看能力"), capabilityHref(ns, capName));
+				}
+				if (!action && traceUID && ns) {
+					action = linkAction("trace", t("state.action_trace", "查看链路"), traceHref(ns, traceUID));
+				}
+			}
+			const actions = action ? [action] : [];
+			const linkedTasks = [];
+			if (taskId) linkedTasks.push({ id: taskId, role: "failed" });
+			for (const id of fallbackTasks) linkedTasks.push({ id, role: "fallback" });
+			for (const id of resumeTasks) linkedTasks.push({ id, role: "resume" });
+			if (rerunTaskId && !linkedTasks.some((x) => x.id === rerunTaskId)) {
+				linkedTasks.push({ id: rerunTaskId, role: "resume" });
+			}
+			return { kind: "route", conclusion, severity, action, actions, linkedTasks, payload };
+		}
+
+		if (kind === "event") {
+			const ev = s;
+			if (ev.pruned) {
+				const payload = isObj(ev.payload) ? ev.payload : {};
+				const involved = isObj(ev.involvedObject) ? ev.involvedObject : {};
+				return stateProjection("prune", {
+					reason: ev.pruned.reason,
+					detail: ev.pruned.detail,
+					capability: ev.pruned.capability || payload.to || payload.capability || "",
+					source: involved.kind === "Source" && involved.name !== "route" ? involved.name : "",
+					namespace: ev.namespace,
+					traceUID: ev.traceUID,
+					payload,
+					eventId: ev.name,
+					replayable: ev.replayable,
+				});
+			}
+			const label = codeLabel("eventReason", ev.reason || ev.eventType || "");
+			return {
+				kind,
+				conclusion: label || t("state.unknown", "状态未知"),
+				severity: "neutral",
+				action: null,
+				actions: [],
+			};
+		}
+
+		const code = str(s.reason || s.code || s.eventType || "");
+		const label = code ? codeLabel("routeReason", code) : "";
+		return {
+			kind,
+			conclusion: label || t("state.unknown", "状态未知"),
+			severity: str(s.severity) || "neutral",
+			action: null,
+			actions: [],
+		};
 	}
 
 	const REDUCE_MOTION =
@@ -120,6 +439,13 @@
 			"M3 12h.01",
 			"M3 18h.01",
 		],
+		tasks: [
+			"m3 17 2 2 4-4",
+			"m3 7 2 2 4-4",
+			"M13 6h8",
+			"M13 12h8",
+			"M13 18h8",
+		],
 		capabilities: [
 			"M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z",
 		],
@@ -137,6 +463,7 @@
 			"M14 9v6",
 		],
 		api: ["M16 18l6-6-6-6", "M8 6l-6 6 6 6"],
+		search: ["M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z", "m21 21-4.3-4.3"],
 		security: ["M3 11h18v11H3z", "M7 11V7a5 5 0 0 1 10 0v4"],
 		home: ["M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"],
 		sources: ["M13 2L3 14h8l-1 8 10-12h-8z"],
@@ -191,6 +518,13 @@
 					fallback: "事件流",
 					href: "events.html",
 					icon: "events",
+				},
+				{
+					id: "tasks",
+					labelKey: "common.nav.tasks",
+					fallback: "任务",
+					href: "tasks.html",
+					icon: "tasks",
 				},
 				{
 					id: "orphans",
@@ -881,6 +1215,22 @@
 			if (slot) slot.classList.add("scope-slot--empty");
 		};
 		let list = [];
+		const mapList = (j) => {
+			if (!j || !Array.isArray(j.items)) return null;
+			return j.items
+				.map((it) => {
+					const meta = it && it.metadata;
+					if (!meta || typeof meta.name !== "string" || !meta.name) return null;
+					return {
+						name: meta.name,
+						displayName:
+							typeof meta.displayName === "string" && meta.displayName
+								? meta.displayName
+								: meta.name,
+					};
+				})
+				.filter(Boolean);
+		};
 		try {
 			if ((await bootMe()).status === 401) {
 				giveUp();
@@ -896,40 +1246,30 @@
 			 * #scope-switcher 永远 hidden —— 比直接不渲染更难排查。
 			 * 空 `items:[]` 仍是合法列表 → 走 .scope-empty 空态。 */
 			const j = await r.json().catch(() => null);
-			if (!j || !Array.isArray(j.items)) {
+			const mapped = mapList(j);
+			if (mapped === null) {
 				giveUp();
 				return;
 			}
-			list = j.items
-				.map((it) => {
-					const meta = it && it.metadata;
-					if (!meta || typeof meta.name !== "string" || !meta.name) return null;
-					return {
-						name: meta.name,
-						displayName:
-							typeof meta.displayName === "string" && meta.displayName
-								? meta.displayName
-								: meta.name,
-					};
-				})
-				.filter(Boolean);
+			list = mapped;
 		} catch (e) {
 			giveUp();
 			return;
 		}
 
-		// 存着的选择可能已经失效（换了账号、删了这个命名空间），回落到第一个。
+		// 存着的选择可能已经失效（换了账号、删了这个命名空间），回落到第一个；URL 锁定的本页范围保持原值，不假勾选。
 		// 全部模式下**不回落**：视图是「全部命名空间」，没有任何具体 ns 被选中
 		// （回落会把 #prod 画成选中态，与 KPI / 事件流的聚合口径自相矛盾）。
 		const storedNs = allActive ? "" : scopeNamespace();
+		const storedKnown = list.some((n) => n.name === storedNs);
 		let nsId = allActive
 			? ""
-			: list.some((n) => n.name === storedNs)
+			: storedKnown || pageScopeNamespace
 				? storedNs
 				: (list[0] || {}).name || "";
 
 		/* #573 自愈：scope 的 ns 已不在列表里 ⇒ 回落写进 scope + 整页重载（否则控件说 default、主区按已删的 ns 取数 404）。 */
-		if (storedNs && nsId && !list.some((n) => n.name === storedNs)) {
+		if (!pageScopeNamespace && storedNs && nsId && !storedKnown) {
 			saveScope({ namespace: nsId });
 			if (
 				markScopeHeal(storedNs, nsId) &&
@@ -940,7 +1280,9 @@
 			}
 		}
 
-		const nsOf = () => list.find((n) => n.name === nsId) || list[0] || null;
+		const nsOf = () =>
+			list.find((n) => n.name === nsId) ||
+			(nsId && pageScopeNamespace ? { name: nsId, displayName: nsId } : list[0] || null);
 
 		/* 全部模式下 lead 是 `*`（与 URL 的 `?namespace=*` 同形）：写 `#` 会读成
 		 * 「真的有一个叫『全部命名空间』的命名空间」。 */
@@ -984,9 +1326,9 @@
 				checked ? icon(["M20 6L9 17l-5-5"], "h-3.5 w-3.5 scope-check") : null,
 			);
 			b.addEventListener("click", () => {
-				/* 首页（声明了 scopeAll 的页面）选具体 ns：URL 是首页视图的唯一真源，
-				 * 所以跳 `index.html?namespace=<ns>` 整页重载；同时落盘让其他页面跟随
-				 * （与 switchScope 的落盘语义一致，只是目标是首页的显式 URL）。
+				/* 声明了 scopeAll 的页面选具体 ns：URL 是页面视图的唯一真源，
+				 * 所以跳 `?namespace=<ns>` 整页重载；同时落盘让其他页面跟随
+				 * （与 switchScope 的落盘语义一致，只是目标是显式 URL）。
 				 * 其他页面仍走既有 switchScope（内部 reload），一字不改。 */
 				if (showAll) {
 					saveScope({ namespace: ns.name });
@@ -1029,15 +1371,16 @@
 			return b;
 		};
 
-		/* 切到「全部命名空间」：去掉 URL 的 `?namespace=` 再整页重载（URL 是唯一真源，
-		 * 不 reload 的话页面里的数据还是上一个 ns 的）。**不写 localStorage** ——
-		 * 其他页面永远是单 ns，不该被首页的聚合视图带歪（D1/D5）；已在全部模式则保持原 URL（#1085）。 */
+		/* 切到「全部命名空间」：整页重载，不写 localStorage；已在全部模式则保持原 URL（#1085）。 */
 		function goAllNamespaces() {
 			if (allActive) {
 				close();
 				return;
 			}
-			navigateKeepingQuery((url) => url.searchParams.delete("namespace"));
+			navigateKeepingQuery((url) => {
+				if (switcher.scopeAllDropsParam) url.searchParams.delete("namespace");
+				else url.searchParams.set("namespace", "*");
+			});
 		}
 
 		/* 导航到 `url` 改过的同一页（保留 lang / u 等其余 query）：scope 切换必须是
@@ -1095,8 +1438,11 @@
 				nsText.textContent = t("scope.all_namespaces");
 			} else {
 				hashEl.textContent = "#";
+				const known = n && list.some((entry) => entry.name === n.name);
 				nsText.textContent = n
-					? `${n.displayName} · ${n.name}`
+					? known
+						? `${n.displayName} · ${n.name}`
+						: n.name
 					: t("scope.none", "（还没有命名空间）");
 				if (n) nsText.setAttribute("data-raw-content", "");
 			}
@@ -1186,10 +1532,7 @@
 		if (skel) skel.remove();
 		box.classList.remove("hidden");
 		paint();
-		// 纠正落盘的选择：存着的那条可能已不存在，写回真正生效的 namespace name
-		// （空列表时写空串，语义 = "确实没有命名空间"，别留一个不存在的值）。
-		// 全部模式下**跳过**：这里没有「生效的某一个 ns」，写盘只会把别的页面带歪。
-		if (!allActive) saveScope({ namespace: nsId });
+		if (!allActive && !pageScopeNamespace) saveScope({ namespace: nsId });
 
 		/* 页内控件改了范围（namespace.html 的 `#config-namespace`）时，顶栏必须跟着变：
 		 * 「显示 A、实际写 B」不能共存（#455）。只更新顶栏 DOM（触发器文案 + 菜单勾选），
@@ -1201,7 +1544,21 @@
 			nsId = name;
 			paint();
 		}
-		return { syncScope };
+		async function refresh() {
+			try {
+				const r = await apiFetch("/v1/namespaces", null);
+				if (!r.ok) return false;
+				const mapped = mapList(await r.json().catch(() => null));
+				if (mapped === null) return false;
+				list = mapped;
+				if (!allActive && !pageScopeNamespace && !list.some((n) => n.name === nsId)) nsId = (list[0] || {}).name || "";
+				paint();
+				return true;
+			} catch (e) {
+				return false;
+			}
+		}
+		return { syncScope, refresh };
 	}
 
 	async function createNamespace() { // 返回新建的 name（取消/失败返回空串，提示已留在弹层里）；调用方决定建完去哪（切换器 or 详情页）
@@ -1389,7 +1746,7 @@
 		});
 	}
 
-	/* 集群级页面（节点 / 命名空间 / API Keys / 安全 / 管理）的侧栏槽位（#573）——**全站约定就在这一处**：内容不随 ns 变的页面只给静态徽标 + 「新建命名空间」，不给点了只 reload 的切换器。 */
+	/* 全局页面（节点列表 / 命名空间 / API Keys / 安全 / 管理）的侧栏槽位（#573）——**全站约定就在这一处**：内容不随 ns 变的页面只给静态徽标 + 「新建命名空间」，不给点了只 reload 的切换器。 */
 	function mountDeploymentScope(box, slot) {
 		const skel = slot ? slot.querySelector(".scope-skel") : null;
 		if (skel) skel.remove();
@@ -1411,7 +1768,7 @@
 			{
 				class: "scope-trigger scope-trigger--static",
 				"aria-disabled": "true",
-				title: t("scope.no_namespace_here", "这一页不分命名空间"),
+				title: t("scope.no_namespace_here", "此页不随命名空间切换变化"),
 			},
 			el("span", { class: "scope-hash", text: "✦" }), // 折叠态只剩它（.scope-text 折叠时隐藏）⇒ 不能是 #（会读成真的有一个 ns）
 			el(
@@ -1419,7 +1776,7 @@
 				{ class: "scope-text" },
 				el("span", {
 					class: "scope-ns",
-					text: t("scope.deployment_scope", "全部署"),
+					text: t("scope.deployment_scope", "全局"),
 				}),
 			),
 		);
@@ -1447,15 +1804,16 @@
 				title: "",
 				/* #611：首帧不许出现具体人名 —— 账号名只来自 /v1/auth/me。 */
 				username: "",
-				// "deployment" = 这一页确实不随命名空间切换（今天是密钥 / 安全 / 管理
-				// 三页；能力与节点已随命名空间）。页面必须标出来，否则用户切了
-				// 命名空间发现列表没变，只会以为功能坏了。
+				// "deployment" = 这一页不随命名空间切换（节点列表 / 命名空间 / API Keys /
+				// 安全 / 管理）；节点详情的变量、部署与任务按当前命名空间读取，不能用
+				// 这枚全局徽标。页面必须标出来，否则用户切了命名空间发现列表没变，只会以为功能坏了。
 				scopeLevel: "",
 				/* 「全部命名空间」是一等视图，**只有**声明了 scopeAll 的页面（index / events /
 				 * orphans）才有：侧栏选择器多第一项，面包屑写「全部命名空间」。
 				 *   scopeAllActive = 当前就在全部模式（URL 是首页裸链接或 `?namespace=*`）。 */
 				scopeAll: false,
 				scopeAllActive: false,
+				scopeAllDropsParam: false,
 				/* 本页的范围参数：全站默认 `?namespace=`；页面若用**别的** query 表达
 				 * 「本页看/改哪个命名空间」（namespace.html 的 `?name=`）就显式声明。
 				 * 不声明它，顶栏切换只改 localStorage，页面停在旧值 —— 也就是「顶栏显示
@@ -1506,7 +1864,7 @@
 		function paintScopeCrumb() {
 			if (!scopeCrumbEl) return;
 			/* 全部模式：面包屑说「全部命名空间」，**不是** scopeLevel:"deployment"
-			 * 那枚「全部署通用」徽标（那是「本页不随 ns 变化」的另一种语义，
+			 * 那枚「全局」徽标（那是「本页不随 ns 变化」的另一种语义，
 			 * 首页恰恰是随 ns 变化的，只是当前选了「全部」）。 */
 			if (scopeAllMode) {
 				scopeCrumbEl.textContent = t("scope.all_namespaces");
@@ -1602,7 +1960,8 @@
 		for (const group of NAV) {
 			const g = el("div", { class: "side-group" });
 			const links = [];
-			let folded = foldedGroups.has(group.key);
+			const activeInGroup = group.items.some((item) => item.id === o.active);
+			let folded = foldedGroups.has(group.key) && !activeInGroup;
 			let toggle = null;
 			let caret = null;
 			if (group.groupLabelKey) {
@@ -1902,12 +2261,12 @@
 				bellDot.textContent = "";
 				const quiet = t("common.nav.notification", "通知");
 				bellBtn.setAttribute("aria-label", quiet);
-				bellBtn.title = t("common.nav.notification_quiet", "通知：没有新的失败任务");
+				bellBtn.title = t("common.nav.notification_quiet", "通知：没有新的阻塞任务");
 				return;
 			}
 			bellDot.hidden = false;
 			bellDot.textContent = fresh > 9 ? "9+" : String(fresh);
-			const label = t("common.nav.notification_count", { n: String(fresh) }, "通知：{n} 条新异常");
+			const label = t("common.nav.notification_count", { n: String(fresh) }, "通知：{n} 条新阻塞任务");
 			bellBtn.setAttribute("aria-label", label);
 			bellBtn.title = label;
 		}
@@ -1916,7 +2275,10 @@
 			if (bellBtn.dataset.failed != null && Number.isFinite(total)) {
 				writeNotifySeen(notifySeenKey(), total);
 			}
-			location.href = scopeAllMode ? "orphans.html?namespace=*" : "orphans.html";
+			const failedScope = scopeAllMode ? "*" : scopeNamespace();
+			location.href =
+				"orphans.html?view=failed" +
+				(failedScope ? "&namespace=" + encodeURIComponent(failedScope) : "");
 		}
 
 		/* D3 / #1113：抽屉态放大到桌面 = 关抽屉，角色与 body 滚动锁必须一并收口。 */
@@ -1932,6 +2294,24 @@
 		else if (typeof mobileMQ.addListener === "function")
 			mobileMQ.addListener(syncDrawerRole);
 
+		const paletteLabel = t("palette.shortcut.palette", "打开命令面板");
+		const paletteBtn = el(
+			"button",
+			{
+				id: "palette-open",
+				type: "button",
+				class: "app-icon-btn",
+				"aria-label": paletteLabel,
+				"aria-keyshortcuts": "Meta+K Control+K",
+				title: paletteLabel + " (⌘K / Ctrl K)",
+				onclick: () => {
+					if (window.AnotifyPalette && typeof window.AnotifyPalette.open === "function")
+						window.AnotifyPalette.open();
+				},
+			},
+			icon(ICONS.search, "h-5 w-5"),
+		);
+
 		/* 主题三态按钮：图标/文案由 paintThemeToggle 画（依赖当前 mode，不是 resolved） */
 		const themeBtn = el("button", {
 			id: "theme-toggle",
@@ -1940,8 +2320,7 @@
 			onclick: () => window.Anotify.theme.cycle(),
 		});
 
-		/* #601：红点是数据：没有失败任务就不画，点击落到阻塞任务页 `orphans.html`
-		 * （#1063：那里有「怎么修」的下一步，而首页事件流是全量口径、与失败无关）。 */
+		/* #601：红点是数据：没有失败任务就不画，点击落到阻塞任务页的失败任务视图（#1280）。 */
 		const bellDot = el("span", { class: "notify-count", hidden: "", "aria-hidden": "true" });
 		const bellBtn = el(
 			"button",
@@ -2055,9 +2434,9 @@
 									class: "scope-badge",
 									title: t(
 										"scope.deployment_wide_hint",
-										"这一页的内容不随命名空间切换变化",
+										"此页不随命名空间切换变化",
 									),
-									text: t("scope.deployment_wide", "全部署通用"),
+									text: t("scope.deployment_wide", "全局"),
 								}),
 							);
 						} else {
@@ -2078,6 +2457,7 @@
 			el(
 				"div",
 				{ class: "relative flex items-center gap-2" },
+				paletteBtn,
 				themeBtn,
 				bellBtn,
 				avatarBtn,
@@ -2091,6 +2471,7 @@
 		});
 		pageMain.parentNode && pageMain.parentNode.removeChild(pageMain);
 		const main = el("main", { class: "app-main flex-1 px-5 py-8 sm:px-8" });
+		if (pageScopeNamespace && o.scopeLevel !== "deployment") main.appendChild(deepLinkScopeNotice(pageScopeNamespace));
 		main.appendChild(pageMain);
 
 		const appCol = el(
@@ -2127,6 +2508,10 @@
 						switcherApi && typeof switcherApi.syncScope === "function"
 							? switcherApi.syncScope
 							: null;
+					scopeSwitcherRefresh =
+						switcherApi && typeof switcherApi.refresh === "function"
+							? switcherApi.refresh
+							: null;
 					paintScopeCrumb();
 				})
 				.catch(() => {});
@@ -2145,6 +2530,7 @@
 		window.addEventListener("storage", (ev) => {
 			if (!ev || ev.key !== SCOPE_KEY) return;
 			if (scopeParam && scopeParam !== "namespace") return;
+			if (pageScopeNamespace) return;
 			let next = "";
 			try {
 				next = (JSON.parse(ev.newValue || "{}") || {}).namespace || "";
@@ -2310,6 +2696,7 @@
 	//
 	// 选择记在 localStorage：刷新、切页面、深链都保持同一个范围。
 	const SCOPE_KEY = "anotify.scope";
+	let pageScopeNamespace = "";
 	let scope = readScope();
 
 	/* 全部命名空间模式（只有声明了 scopeAll 的页面会置位，见 mountLayout 的 scopeAll/scopeAllActive）：
@@ -2325,13 +2712,16 @@
 	 *   scopeParam           —— 本页用哪个 query 参数表达范围（空串 = 全站约定的 `namespace`） */
 	let scopeCrumbPaint = null;
 	let scopeSwitcherSync = null;
+	let scopeSwitcherRefresh = null;
 	let scopeParam = "";
 
 	function readScope() {
 		try {
-			return JSON.parse(localStorage.getItem(SCOPE_KEY) || "{}") || {};
+			const stored = JSON.parse(localStorage.getItem(SCOPE_KEY) || "{}") || {};
+			if (pageScopeNamespace) return Object.assign({}, stored, { namespace: pageScopeNamespace });
+			return stored;
 		} catch (e) {
-			return {};
+			return pageScopeNamespace ? { namespace: pageScopeNamespace } : {};
 		}
 	}
 	function saveScope(v) {
@@ -2347,6 +2737,7 @@
 		/* 历史脏值（旧版本页把 `*` 写进去过）：这次写盘顺手清掉，不继续带它走。 */
 		if (scope && scope.namespace === "*") scope.namespace = "";
 		scope = Object.assign({}, scope, next);
+		if (typeof next.namespace === "string" && next.namespace.trim()) pageScopeNamespace = "";
 		delete scope.namespaceId;
 		try {
 			localStorage.setItem(SCOPE_KEY, JSON.stringify(scope));
@@ -2402,15 +2793,6 @@
 		}
 	}
 
-	// 深链的显式命名空间（列表/详情链接都带 `?namespace=`）是权威范围。
-	//
-	// 没有这个参数时一律不动持久化 scope（默认行为不变）；带了就在**任何**读取、
-	// 侧栏挂载或写入之前把 scope 对齐到 URL。用持久化的 default 去读/写 prod 的
-	// 资源不会触发 CAS —— 那是另一个 namespace 里的合法资源 —— 只能靠这条前置。
-	//
-	// 只在**页面初始化**时采纳一次（`urlNamespaceAdopted`）：页内切换器 / 页内选择框
-	// （事件页的 namespace filter 等）会把新范围写进 scope，之后每次请求都重新读 URL
-	// 会把它顶回去 —— 深链优先只属于“进场”，不属于“每一条请求”。
 	let urlNamespaceAdopted = false;
 	function adoptUrlNamespace() {
 		if (urlNamespaceAdopted) return scope;
@@ -2419,14 +2801,36 @@
 			explicit = (new URLSearchParams(location.search).get("namespace") || "").trim();
 			urlNamespaceAdopted = true;
 		} catch (e) {
-			return scope; // 畸形 query 不是深链：保持持久化范围（下次还能重试）
+			return scope;
 		}
-		/* `*` 是「全部命名空间」的显式写法（首页 URL 的合法取值），它**不是**一个
-		 * 命名空间名：既能拼出 `/v1/namespaces/<星号>/…` 这种畸形路径，也不许落进
-		 * localStorage 带歪其他页面（D1：其他页面永远单 ns）。所以当成「没给」。 */
 		if (explicit === "*") return scope;
-		if (explicit && explicit !== scopeNamespace()) saveScope({ namespace: explicit });
+		if (explicit && explicit !== scopeNamespace()) pageScopeNamespace = explicit;
 		return scope;
+	}
+
+	function deepLinkScopeNotice(ns) {
+		const box = el("div", {
+			id: "scope-deep-link-notice",
+			class: "card notice-bar mb-3 flex items-center gap-3",
+			role: "status",
+		});
+		box.append(
+			el("span", {
+				class: "notice-bar-text flex-1 min-w-0",
+				text: t("scope.deep_link_notice", { ns }, "本页已切到命名空间 {ns}（全站默认范围未改变）"),
+			}),
+			el(
+				"span",
+				{ class: "notice-bar-actions flex items-center gap-2" },
+				el("a", {
+					id: "scope-deep-link-all",
+					class: "btn btn-ghost btn-sm",
+					href: "index.html?namespace=*",
+					text: t("scope.back_all", "回到全部"),
+				}),
+			),
+		);
+		return box;
 	}
 
 	/* 页面自有的范围参数（mountLayout({scopeParam:"name"})）：namespace.html 的 `?name=`
@@ -2472,6 +2876,10 @@
 		if (scopeCrumbPaint) scopeCrumbPaint();
 	}
 
+	async function refreshNamespaceSwitcher() {
+		if (scopeSwitcherRefresh) await scopeSwitcherRefresh();
+	}
+
 	// 切换范围：持久化 scope 与 URL 一起改，再整页重载。
 	// 只改 localStorage 的话，深链页 reload 时 adoptUrlNamespace() 会把用户刚选的
 	// 范围顶回 URL 里那个旧值 —— 切换器会变成摆设。
@@ -2504,6 +2912,7 @@
 
 	// scope 里的命名空间 name（= Namespace.metadata.name，路径里的 {namespace}）。
 	function scopeNamespace() {
+		if (pageScopeNamespace) return pageScopeNamespace;
 		const ns = scope && typeof scope.namespace === "string" ? scope.namespace : "";
 		return ns.trim();
 	}
@@ -2756,7 +3165,8 @@
 	function apiError(status, body, requestId) {
 		const st = body && typeof body === "object" ? body : null;
 		const isStatus = !!st && (st.kind === "Status" || typeof st.reason === "string");
-		const message = st ? statusText(st.message != null ? st.message : st.error) : "";
+		const rawMessage = st ? statusText(st.message != null ? st.message : st.error) : "";
+		const message = rawMessage.replace(/^auth:\s*/, "");
 		const err = new Error(message || "HTTP " + status);
 		err.status = status;
 		err.detail = message;
@@ -2792,36 +3202,11 @@
 
 	/**
 	 * loginHref 生成登录页链接（#378）：页名走白名单、查询串只允许安全字符，防 open redirect。
-	 * redirectToLogin 与 401 错误态的「去登录」按钮共用它 —— 两边各自的 whitelist
-	 * 迟早漂移，而 401 的落点关系到「登录后回不回得来」。
 	 */
 	function loginHref() {
-		const PAGES = [
-			"index.html",
-			"task.html",
-			"message.html",
-			"keys.html",
-			"events.html",
-			// trace 页 (#107)：同样是带查询串的深层链接
-			"trace.html",
-			"sources.html",
-			// 源只读详情页：页面私有的深层链接（?namespace=&name=），名称链接从列表页
-			// 整页导航到这里 —— 必须留在白名单里，否则 401 后 next= 会回落到
-			// index.html，把参数丢掉。
-			"source-detail.html",
-			"capabilities.html",
-			// 能力详情页：同样是页面私有的深层链接（?namespace=&name=）。
-			"capability.html",
-			"release.html",
-			"nodes.html",
-			"security.html",
-			"admin.html",
-			"docs.html",
-			"cli-auth.html",
-			"passkey-enroll.html",
-		];
+		const known = Array.isArray(window.AnotifyPages) ? window.AnotifyPages : [];
 		const name = location.pathname.split("/").pop();
-		const page = PAGES.includes(name) ? name : "index.html";
+		const page = known.includes(name) ? name : "index.html";
 		// 保留查询串（如推送深链 ?msg=<id>），登录后仍能跳到目标消息。
 		const qs = /^[?][\w\-=&%.]*$/.test(location.search) ? location.search : "";
 		return "login.html?next=" + encodeURIComponent(page + qs);
@@ -4009,12 +4394,40 @@
 				),
 			retry: true,
 		},
+		{
+			id: "local",
+			match: (s, reason) =>
+				!s && (reason === "local" || reason === "invalid_json"),
+			title: () => t("common.err.title.local", "输入有误"),
+			hint: () =>
+				t(
+					"common.err.hint.local",
+					"请检查填写的内容后再试。",
+				),
+			retry: false,
+		},
 	];
 
-	/* errorKind 状态码 + reason + 原文 → 处境；无 status 时只有超时/原文像网络失败才叫「连不上」，其余归「请求失败」。 */
-	function errorKind(status, message, reason) {
+	function localError(message) {
+		const err = new Error(message == null ? "" : String(message));
+		err.local = true;
+		err.reason = "local";
+		return err;
+	}
+
+	function isLocalError(err) {
+		return !!(
+			err &&
+			typeof err === "object" &&
+			(err.local === true || err.name === "SyntaxError")
+		);
+	}
+
+	/* errorKind 状态码 + reason + 原文 → 处境；无 status 时只有超时/原文像网络失败才叫「连不上」，显式本地错走本地分类，其余归「请求失败」。 */
+	function errorKind(status, message, reason, local) {
 		const s = Number(status) || 0;
 		for (const kind of ERROR_KINDS) if (kind.match(s, reason)) return kind;
+		if (!s && local) return ERROR_KINDS.find((k) => k.id === "local");
 		if (
 			!s &&
 			(reason === "Timeout" ||
@@ -4719,6 +5132,37 @@
 		return o.fallback ? String(o.fallback) : "";
 	}
 
+	function crumbBar(host, opts) {
+		if (!host) return null;
+		const o = opts && typeof opts === "object" ? opts : {};
+		host.replaceChildren();
+		host.setAttribute(
+			"aria-label",
+			String(o.label || t("common.crumb_label", "面包屑")),
+		);
+		if (o.href) {
+			host.append(
+				el("a", {
+					class: "page-crumb-link",
+					href: String(o.href),
+					text: String(o.back || ""),
+				}),
+				el("span", {
+					class: "page-crumb-sep",
+					"aria-hidden": "true",
+					text: "›",
+				}),
+			);
+		}
+		host.append(
+			el("span", {
+				class: "page-crumb-current",
+				text: String(o.current == null ? "" : o.current),
+			}),
+		);
+		return host;
+	}
+
 	function actionMenu(items) {
 		const wrap = el("div", { class: "act-menu" });
 		const trigger = el("button", {
@@ -5358,13 +5802,16 @@
 				incomplete: o.incomplete,
 			});
 		}
-		const kind = errorKind(status, msg, reason);
+		const kind = errorKind(status, msg, reason, isLocalError(err));
+		const localKind = kind.id === "local";
 
 		const box = document.createElement("div");
 		box.className = "flex flex-col items-center gap-3 px-6 py-10 text-center";
 		const title = document.createElement("p");
 		title.className = "text-sm tx-meta";
-		title.textContent = t("common.load_failed_prefix", "载入失败：") + kind.title();
+		title.textContent = localKind
+			? kind.title()
+			: t("common.load_failed_prefix", "载入失败：") + kind.title();
 		box.appendChild(title);
 		// 下一步：谁去找谁 / 能不能重试。
 		const hint = document.createElement("p");
@@ -5380,7 +5827,7 @@
 			box.appendChild(detail);
 		}
 		// 报障要对得上日志：服务端/网关给了 request id 就印出来（没有就不占位）。
-		if (requestId) {
+		if (requestId && !localKind) {
 			const rid = document.createElement("p");
 			rid.className = "text-xs tx-meta";
 			rid.setAttribute("data-request-id", String(requestId));
@@ -5440,7 +5887,7 @@
 		const copyText = detailLines(
 			err && typeof err === "object" ? err : { message: msg },
 		).join("\n");
-		if (copyText) {
+		if (copyText && !localKind) {
 			const copyBtn = copyButton(
 				copyText,
 				t("common.err.copy", "复制详情"),
@@ -5478,19 +5925,19 @@
 					: "";
 		const status = (isObj && Number(err.status)) || 0;
 		const reason = (isObj && typeof err.reason === "string" && err.reason) || "";
-		const kind = errorKind(status, message, reason);
+		const kind = errorKind(status, message, reason, isLocalError(err));
 		return {
 			kind: kind.id,
 			status,
 			message,
-			requestId: (isObj && err.requestId) || "",
+			requestId: kind.id === "local" ? "" : (isObj && err.requestId) || "",
 			title: kind.title(),
 			hint: kind.hint(),
 			retry: kind.retry !== false,
 			retryLabel: kind.retryLabel ? kind.retryLabel() : t("common.retry", "重试"),
 			back: !!kind.back,
 			login: !!kind.login,
-			copy: detailLines(isObj ? err : { message }).join("\n"),
+			copy: kind.id === "local" ? message : detailLines(isObj ? err : { message }).join("\n"),
 		};
 	}
 
@@ -5499,6 +5946,7 @@
 		const reason = err && typeof err === "object" ? String(err.reason || "") : "";
 		if (facts.status === 409 && reason === "resource_version_conflict")
 			return t("nodes.v4.stale", "内容已被别处修改，草稿完整保留。请先刷新再重试，不会自动覆盖。");
+		if (facts.kind === "local" && facts.message) return facts.message;
 		if (!facts.status && !reason && facts.kind === "failed" && facts.message)
 			return facts.message;
 		return facts.hint ? facts.title + " · " + facts.hint : facts.title;
@@ -6702,7 +7150,8 @@
 			return JSON.parse(src);
 		} catch (e) {
 			const err = new Error(
-				(label ? label + " " : "") + "不是合法 JSON：" + e.message,
+				(label ? label + " " : "") +
+					t("common.invalid_json", { msg: e.message }, "不是合法 JSON：{msg}"),
 			);
 			err.reason = "invalid_json";
 			err.text = src;
@@ -6734,6 +7183,7 @@
 			enabled: st.enabled !== false,
 			nodes: nodesOf(res),
 			deployCandidates: deployCandidatesOf(res),
+			deployExcluded: arr(st.deployExcluded),
 			resolvedNext: resolvedNext(res),
 			observed: observedOf(res),
 			installedFrom: st.installedFrom == null ? null : st.installedFrom,
@@ -6983,8 +7433,11 @@
 		const meta = metaOf(res);
 		const spec = specOf(res);
 		const st = statusOf(res);
-		const manifest = isObj(spec.files) && typeof spec.files["playbook.yaml"] === "string"
-			? parsePlaybookDocument(spec.files["playbook.yaml"]) : null;
+		let manifest = null;
+		if (isObj(spec.files) && typeof spec.files["playbook.yaml"] === "string") {
+			try { manifest = parsePlaybookDocument(spec.files["playbook.yaml"]); }
+			catch (error) { throw new Error(error && error.message != null ? String(error.message) : String(error)); }
+		}
 		const packageSpec = manifest && isObj(manifest.spec) ? manifest.spec : {};
 		const out = {
 			slug: meta.name == null ? null : meta.name,
@@ -7169,6 +7622,7 @@
 		const configRevision = st.configRevision ?? null, appliedRevision = st.appliedRevision ?? null;
 		const lastSeenAt = st.lastSeenAt ? String(st.lastSeenAt) : null;
 		const agentVersion = st.agentVersion ? String(st.agentVersion) : null;
+		const targetVersion = st.targetVersion ? String(st.targetVersion) : null;
 		const appliedHash = st.appliedHash ? String(st.appliedHash) : null;
 		const appliedNumber = Number(String(appliedRevision ?? ""));
 		const everConnected = st.online === true || agentVersion != null || appliedHash != null || (Number.isFinite(appliedNumber) && appliedNumber > 0);
@@ -7188,7 +7642,7 @@
 				occupancy: busy === null ? "unknown" : busy ? "occupied" : "idle",
 			};
 		}) : null;
-		return {
+		const node = {
 			name: meta.name ?? null, resourceVersion: meta.resourceVersion ?? null,
 			spec: { namespaces: arr(spec.namespaces), vars: obj(spec.vars), limits: nodeLimits, tags: arr(spec.tags) },
 			status: obj(st), machineVars: obj(st.machineVars), localVars: obj(st.localVars), nodeVars: obj(st.nodeVars),
@@ -7197,7 +7651,7 @@
 				perCapability: { ...obj(nodeLimits.perCapability), ...obj(localLimits.perCapability) },
 			},
 			configRevision, appliedRevision, appliedHash,
-			agentVersion,
+			agentVersion, targetVersion,
 			lastSeenAt, pending,
 			drainedAt: st.draining === true && st.drainedAt ? String(st.drainedAt) : null,
 			drainedBy: st.draining === true && st.drainedBy ? String(st.drainedBy) : "",
@@ -7227,6 +7681,38 @@
 			namespaceVars: context ? obj(st.namespaceVars) : null,
 			effectiveVars: context ? obj(st.effectiveVars) : null,
 		};
+		node.configState = nodeConfigState(node);
+		return node;
+	}
+
+	function nodeConfigState(n) {
+		const connect = n && n.connectState;
+		if (connect === "never") return "never";
+		if (connect === "offline") return "offline";
+		if (connect !== "online" && connect !== "applying" && connect !== "draining") return "unknown";
+		const cfg = n && n.configRevision != null ? String(n.configRevision) : "";
+		const applied = n && n.appliedRevision != null ? String(n.appliedRevision) : "";
+		if (cfg === "" && applied === "") return "unknown";
+		if (cfg === applied) return "applied";
+		if (applied === "0" || applied === "") return "pending";
+		if (cfg === "") return "unknown";
+		return "applying";
+	}
+
+	const CONFIG_TONE = { applied: "badge-success", applying: "badge-warn", pending: "badge-warn" };
+	function nodeConfigTone(n) {
+		return CONFIG_TONE[nodeConfigState(n)] || "badge-neutral";
+	}
+	function nodeConfigLabel(n) {
+		const state = nodeConfigState(n);
+		if (state === "never") return t("res.common.never_connected");
+		if (state === "offline") {
+			return n && n.lastSeenAt ? t("res.common.offline_since", { ago: timeAgo(n.lastSeenAt) }) : t("res.common.offline");
+		}
+		if (state === "pending") return t("namespace.v4.node_status_pending");
+		if (state === "applying") return t("res.common.applying_config");
+		if (state === "unknown") return t("nodes.v4.unknown");
+		return t("namespace.v4.node_status_applied");
 	}
 
 	const CONNECT_TONE = { online: "badge-success", applying: "badge-warn", draining: "badge-warn" };
@@ -7235,6 +7721,12 @@
 	}
 	function nodeDrainActive(n) {
 		return Boolean(n && n.draining === true && n.connectState !== "draining");
+	}
+	function nodeUpgradeState(n) {
+		const target = n && n.targetVersion ? String(n.targetVersion) : "";
+		if (!target) return "";
+		if (target === "dev" || target.includes("dirty")) return "available";
+		return n.agentVersion === target ? "latest" : "available";
 	}
 	function nodeConnectLabel(n) {
 		const state = n && n.connectState;
@@ -7294,6 +7786,7 @@
 			/* EventSpec 没有 signature（events.yaml）：签名事实不在事件信封里。
 			 * 之前页面把它印进「查看原始 JSON」的 `"signature": null`，删掉。 */
 			dispatched: Number.isFinite(Number(st.dispatched)) ? Number(st.dispatched) : 0,
+			failedCount: Number.isFinite(Number(st.failedCount)) ? Number(st.failedCount) : 0,
 			prunedCount: Number.isFinite(Number(st.prunedCount)) ? Number(st.prunedCount) : 0,
 			// pruned 原样透传（对象 `{reason,detail}` 或 null）：不转计数、不转数组。
 			pruned: st.pruned == null ? null : deepCopy(st.pruned),
@@ -7613,6 +8106,8 @@
 		errorBar,
 		errorFacts,
 		errorLine,
+		localError,
+		isLocalError,
 		confirmDanger,
 		promptInput,
 		guardDirty,
@@ -7624,6 +8119,7 @@
 		listState, // #585：列表状态 ⇄ URL + 详情页「返回列表」带回筛选
 		tabs, // #1116/#1107：tablist 的 roving tabindex + 方向键，选中页签写 #tab=
 		listBackHref,
+		crumbBar,
 		actionMenu,
 		closeActionMenus,
 		reflowActionMenus,
@@ -7663,6 +8159,7 @@
 		codeLabel,
 		codeTitle,
 		pruneReason,
+		stateProjection,
 		upgradeErrorCode,
 		upgradeErrorText,
 		upgradeAckStale,
@@ -7671,9 +8168,13 @@
 		PLATFORM_META,
 		detectPlatform,
 		timeAgo,
+		nodeConfigLabel,
+		nodeConfigState,
+		nodeConfigTone,
 		nodeConnectLabel,
 		nodeConnectTone,
 		nodeDrainActive,
+		nodeUpgradeState,
 		fmt,
 		loadMe,
 		logout,
@@ -7691,6 +8192,7 @@
 		adoptUrlNamespace,
 		switchScope,
 		setScope,
+		refreshNamespaceSwitcher,
 		ensureScope,
 		createNamespace,
 		ready,

@@ -3,6 +3,7 @@ package source
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/zzjcool/anotify/internal/sourcespec"
@@ -71,6 +72,9 @@ func TestReplayReingestsOriginalEvent(t *testing.T) {
 	}
 	if res.Receipt.EventID == origin.EventID || res.Receipt.TraceID == origin.TraceID {
 		t.Fatalf("重放必须产生新 event/trace，得到 %+v", res.Receipt)
+	}
+	if !strings.HasPrefix(res.Receipt.EventID, "evt_") || !strings.HasPrefix(res.Receipt.TraceID, "trc_") {
+		t.Fatalf("重放 receipt 前缀必须可区分（evt_ / trc_）: %+v", res.Receipt)
 	}
 	if res.Receipt.Duplicate || len(res.Receipt.Tasks) != 1 {
 		t.Fatalf("重放回执 = %+v，want 非重复 + 1 条任务", res.Receipt)

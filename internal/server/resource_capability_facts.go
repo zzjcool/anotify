@@ -18,8 +18,9 @@ type capabilityFacts struct {
 	eligible    map[string]store.NodeEligibility
 	eligibleErr error
 
-	deployed   map[string][]*store.Deployment
-	candidates []capabilityDeployCandidate
+	deployed       map[string][]*store.Deployment
+	candidates     []capabilityDeployCandidate
+	candidatesExcl []capabilityDeployExcluded
 
 	resolved    map[string]*store.CapabilityVersion
 	resolvedErr error
@@ -56,13 +57,14 @@ func (a *capabilityAPI) pageFacts(ctx context.Context, nsID string, rows []*stor
 	if len(names) == 0 {
 		return &capabilityFacts{
 			d: a.d, nsID: nsID,
-			switches:   map[string]*store.CapabilitySwitch{},
-			eligible:   map[string]store.NodeEligibility{},
-			deployed:   map[string][]*store.Deployment{},
-			candidates: []capabilityDeployCandidate{},
-			resolved:   map[string]*store.CapabilityVersion{},
-			observed:   map[string]store.CapabilityObserved{},
-			nodeNames:  map[string]string{},
+			switches:       map[string]*store.CapabilitySwitch{},
+			eligible:       map[string]store.NodeEligibility{},
+			deployed:       map[string][]*store.Deployment{},
+			candidates:     []capabilityDeployCandidate{},
+			candidatesExcl: []capabilityDeployExcluded{},
+			resolved:       map[string]*store.CapabilityVersion{},
+			observed:       map[string]store.CapabilityObserved{},
+			nodeNames:      map[string]string{},
 		}, nil
 	}
 
@@ -88,15 +90,20 @@ func (a *capabilityAPI) pageFacts(ctx context.Context, nsID string, rows []*stor
 		return nil, err
 	}
 	f.deployed = deployed
-	if f.candidates, err = a.deployCandidateStates(ctx, nsID); err != nil {
-		return nil, err
-	}
-
 	if f.nodeNames, err = a.d.DB.NodeNames(ctx); err != nil {
 		a.d.logger().Warn("capability status: node names degraded to ids",
 			"event", "api.capabilities.status.node_names_failed",
 			"namespace_id", nsID, "error", err.Error())
 		f.nodeNames = map[string]string{}
+	}
+	nameOf := func(nodeID string) string {
+		if name, ok := f.nodeNames[nodeID]; ok {
+			return name
+		}
+		return nodeID
+	}
+	if f.candidates, f.candidatesExcl, err = a.deployCandidateStates(ctx, nsID, nameOf); err != nil {
+		return nil, err
 	}
 	return f, nil
 }
@@ -176,11 +183,13 @@ func (f *capabilityFacts) observedFor(ctx context.Context, row *store.Capability
 	return f.d.DB.ObservedForCapability(ctx, row.NamespaceID, row.Name)
 }
 
-func (f *capabilityFacts) candidatesFor(ctx context.Context) ([]capabilityDeployCandidate, error) {
+func (f *capabilityFacts) candidatesFor(ctx context.Context) ([]capabilityDeployCandidate, []capabilityDeployExcluded, error) {
 	if f.candidates != nil {
-		return f.candidates, nil
+		return f.candidates, f.candidatesExcl, nil
 	}
-	return (&capabilityAPI{d: f.d}).deployCandidateStates(ctx, f.nsID)
+	return (&capabilityAPI{d: f.d}).deployCandidateStates(ctx, f.nsID, func(nodeID string) string {
+		return f.nodeNameFor(ctx, nodeID)
+	})
 }
 
 func (f *capabilityFacts) nodeNameFor(ctx context.Context, nodeID string) string {

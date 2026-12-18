@@ -18,6 +18,20 @@ let server, browser;
 
 // 拆成两段字面量：秘密扫描会把「password = 高熵串」当泄漏，这里它只是显式假值。
 const REAUTH_PASSWORD = "test-only" + "-not-secret";
+const NEXT_DEEP_LINKS = [
+	{ page: "admin.html", search: "?section=users", via: "password" },
+	{ page: "trace.html", search: "?traceId=trc_probe&from=events", via: "password" },
+	{ page: "sources.html", search: "?namespace=default&q=probe", via: "password" },
+	{ page: "source-detail.html", search: "?namespace=default&name=src_probe", via: "password" },
+	{ page: "capability.html", search: "?namespace=default&name=cap_probe", via: "password" },
+	{ page: "release.html", search: "?namespace=default&id=pb_probe&release=rel_probe", via: "password" },
+	{ page: "namespaces.html", search: "?from=issue-1267", via: "password" },
+	{ page: "namespace.html", search: "?name=default&namespace=default", via: "password" },
+	{ page: "node.html", search: "?namespace=default&id=node_probe", via: "recovery" },
+	{ page: "orphans.html", search: "?namespace=default&age=600", via: "recovery" },
+	{ page: "playbook.html", search: "?id=issue-fix", via: "recovery" },
+	{ page: "playbooks.html", search: "?q=probe", via: "recovery" },
+];
 
 async function passPasswordStepUp(page, password) {
 	const field = page.locator("#anotify-input-dialog #anotify-input-field");
@@ -46,8 +60,8 @@ async function issueCodes(base, session) {
 		);
 	}
 	const codes = r.json?.recoveryCodes;
-	if (!Array.isArray(codes) || codes.length < 2) {
-		throw new Error(`need ≥2 recovery codes, got ${JSON.stringify(codes)}`);
+	if (!Array.isArray(codes) || codes.length < 6) {
+		throw new Error(`need ≥6 recovery codes, got ${JSON.stringify(codes)}`);
 	}
 	return codes;
 }
@@ -64,6 +78,32 @@ async function recoveryLoginOnPage(page, base, { username, code, loginPath }) {
 	await page.fill("#recovery-username", username);
 	await page.fill("#recovery-code", code);
 	await page.click("#recovery-btn");
+}
+
+async function passwordLoginOnPage(page, base, { username, password, loginPath }) {
+	await page.goto(base + loginPath, { waitUntil: "load", timeout: 15000 });
+	await H.waitForAppReady(page, "login");
+	await page.click("#tab-login");
+	await page.waitForSelector("#login-panel:not(.hidden)", { timeout: 5000 });
+	await page.click("#password-login-toggle");
+	await page.waitForSelector("#password-panel:not(.hidden)", { timeout: 5000 });
+	await page.fill("#password-username", username);
+	await page.fill("#password-password", password);
+	await page.click("#password-login-btn");
+}
+
+async function waitForDeepLanding(page, pageName, search, timeout = 15000) {
+	const deadline = Date.now() + timeout;
+	let landed = page.url();
+	while (Date.now() < deadline) {
+		landed = page.url();
+		try {
+			const u = new URL(landed);
+			if (u.pathname.endsWith("/" + pageName) && u.search === search) return landed;
+		} catch {}
+		await new Promise((resolve) => setTimeout(resolve, 80));
+	}
+	return landed;
 }
 
 async function main() {
@@ -153,6 +193,49 @@ async function main() {
 		);
 		await page.close();
 		await ctx.close();
+	}
+
+	console.log("--- #1267 带查询串的深层页 401 → 登录 → 回到原页 ---");
+	{
+		let recoveryCode = 2;
+		for (const link of NEXT_DEEP_LINKS) {
+			const ctx = await browser.newContext();
+			await H.mockExternalCdn(ctx);
+			const page = await ctx.newPage();
+			const loginUrl = await H.gotoStable(page, server.base + "/" + link.page + link.search, {
+				expect: /\/login\.html\?next=/,
+			});
+			const loginPage = new URL(loginUrl);
+			const nextParam = loginPage.searchParams.get("next") || "";
+			H.check(
+				`#1267 ${link.page} 401 带完整 next=${link.page}${link.search}`,
+				loginPage.pathname.endsWith("/login.html") && nextParam === link.page + link.search,
+				`url=${loginUrl} next=${nextParam}`,
+			);
+			const loginPath = loginPage.pathname + loginPage.search;
+			if (link.via === "recovery") {
+				await recoveryLoginOnPage(page, server.base, {
+					username,
+					code: codes[recoveryCode++],
+					loginPath,
+				});
+			} else {
+				await passwordLoginOnPage(page, server.base, {
+					username,
+					password: REAUTH_PASSWORD,
+					loginPath,
+				});
+			}
+			const landed = await waitForDeepLanding(page, link.page, link.search);
+			const u = new URL(landed);
+			H.check(
+				`#1267 ${link.page} 登录后回到原页并保留查询串`,
+				u.pathname.endsWith("/" + link.page) && u.search === link.search,
+				`url=${landed}`,
+			);
+			await page.close();
+			await ctx.close();
+		}
 	}
 
 	// ---------- 3. #453 状态接口 500 → 页面不出现任何码 ----------
@@ -509,30 +592,62 @@ async function main() {
 		});
 		const shown = await page.evaluate(() => {
 			const box = document.getElementById("recovery-lost");
-			const link = box && box.querySelector("a");
+			const ack = document.getElementById("recovery-lost-ack");
+			const status = document.getElementById("recovery-lost-status");
+			const regen = document.getElementById("recovery-lost-regen");
 			return {
 				visible: !!box && !box.classList.contains("hidden"),
+				gentle: !!box && box.classList.contains("is-gentle"),
+				title: (
+					document.getElementById("recovery-lost-title")?.textContent || ""
+				).trim(),
 				text: (box?.textContent || "").trim(),
-				href: link ? link.getAttribute("href") : "",
+				ackText: (ack?.textContent || "").trim(),
+				ackHidden: !!ack?.classList.contains("hidden"),
+				ackClass: ack?.className || "",
+				statusHref: status?.getAttribute("href") || "",
+				statusHidden: !!status?.classList.contains("hidden"),
+				regenText: (regen?.textContent || "").trim(),
+				regenHref: regen?.getAttribute("href") || "",
+				regenHidden: !!regen?.classList.contains("hidden"),
+				regenClass: regen?.className || "",
 			};
 		});
 		H.check(
-			"#715 没确认过保存 → 首页出现提醒条",
-			shown.visible,
+			"#1306 服务端有码但本机未确认 → 首页显示温和提示，不声称从未保存",
+			shown.visible &&
+				shown.gentle &&
+				/这台设备还没有确认保存过恢复码/.test(shown.title) &&
+				!/你还没有保存恢复码/.test(shown.title),
 			JSON.stringify(shown),
 		);
 		H.check(
-			"#715 提醒写明重新生成会让旧码失效",
+			"#1306 提醒写明重新生成会让旧码失效",
 			/旧码/.test(shown.text) && /失效/.test(shown.text),
 			shown.text,
 		);
+		H.check(
+			"#1306 主按钮是「我已保存（本机确认）」",
+			!shown.ackHidden &&
+				/我已保存（本机确认）/.test(shown.ackText) &&
+				/btn-primary/.test(shown.ackClass),
+			JSON.stringify(shown),
+		);
 		H.eq(
-			"#715 提醒指向 security.html#recovery-regen-btn",
-			shown.href,
-			"security.html#recovery-regen-btn",
+			"#1306 次要入口查看恢复码状态指向安全页恢复码区块",
+			!shown.statusHidden && shown.statusHref === "security.html#recovery",
+			true,
+		);
+		H.check(
+			"#1306 重新生成降为危险次要动作并标明作废旧码",
+			!shown.regenHidden &&
+				/会作废旧码/.test(shown.regenText) &&
+				/btn-danger/.test(shown.regenClass) &&
+				shown.regenHref === "security.html#recovery-regen-btn",
+			JSON.stringify(shown),
 		);
 
-		await page.click("#recovery-lost a");
+		await page.click("#recovery-lost-regen");
 		await page.waitForURL(/\/security\.html#recovery-regen-btn$/, {
 			timeout: 10000,
 		});
@@ -626,12 +741,56 @@ async function main() {
 			}),
 			"重新生成后提醒条没有再出现",
 		);
+		await page.route("**/v1/auth/recovery/status", (route) =>
+			route.fulfill({
+				status: 200,
+				contentType: "application/json",
+				body: JSON.stringify({ unusedCount: 0, hasCodes: false }),
+			}),
+		);
+		await page.reload({ waitUntil: "load", timeout: 15000 });
+		await H.waitForAppReady(page, "workspace", {
+			dataAnchor: "#sidebar-username",
+		});
+		await page.waitForSelector("#recovery-lost:not(.hidden)", {
+			timeout: 10000,
+		});
+		const missing = await page.evaluate(() => {
+			const box = document.getElementById("recovery-lost");
+			const title = document.getElementById("recovery-lost-title");
+			const action = document.getElementById("recovery-lost-action");
+			const ack = document.getElementById("recovery-lost-ack");
+			return {
+				visible: !!box && !box.classList.contains("hidden"),
+				gentle: !!box && box.classList.contains("is-gentle"),
+				kind: box?.dataset.kind || "",
+				title: (title?.textContent || "").trim(),
+				actionHidden: !!action?.classList.contains("hidden"),
+				actionHref: action?.getAttribute("href") || "",
+				ackHidden: !!ack?.classList.contains("hidden"),
+			};
+		});
+		H.check(
+			"#1306 服务端无可用恢复码 → 首页告警且不要求本机确认",
+			missing.visible &&
+				!missing.gentle &&
+				missing.kind === "missing" &&
+				/没有可用恢复码/.test(missing.title) &&
+				missing.ackHidden,
+			JSON.stringify(missing),
+		);
+		H.check(
+			"#1306 无可用码时主入口去安全页生成恢复码",
+			!missing.actionHidden &&
+				missing.actionHref === "security.html#recovery-regen-btn",
+			JSON.stringify(missing),
+		);
 		await page.close();
 		await ctx.close();
 	}
 
 	// ---------- 6. #890 自举标记：安全页第三态 ----------
-	console.log("--- #890 自举标记：安全页显示第三态并锁住三个入口 ---");
+	console.log("--- #890 锁定态：安全页显示第三态并锁住三个入口 ---");
 	{
 		const ctx = await browser.newContext();
 		await H.mockExternalCdn(ctx);
@@ -672,7 +831,7 @@ async function main() {
 			() =>
 				(
 					document.getElementById("recovery-stepup-hint")?.textContent || ""
-				).includes("自举"),
+				).includes("不能重新生成恢复码"),
 			null,
 			{ timeout: 10000 },
 		);
@@ -684,17 +843,21 @@ async function main() {
 		const state = await page.evaluate(() => ({
 			hint:
 				document.getElementById("recovery-stepup-hint")?.textContent || "",
+			hintHidden:
+				!!document
+					.getElementById("recovery-stepup-hint")
+					?.classList.contains("hidden"),
 			regen: document.getElementById("recovery-regen-btn")?.disabled,
 			add: document.getElementById("passkey-add-btn")?.disabled,
 			addEmpty: document.getElementById("passkey-add-empty")?.disabled,
 			enroll: document.getElementById("enroll-entry-btn")?.disabled,
 		}));
 		H.check(
-			"#890 第三态写明重签不可用、不随重新登录恢复、由运维清标记",
-			state.hint.includes("自举") &&
-				state.hint.includes("不会恢复") &&
-				state.hint.includes("运维") &&
-				state.hint.includes("users.bootstrap_only"),
+			"#890 第三态只用平实说明，不暴露重签/自举/运维/bootstrap_only",
+			state.hintHidden === false &&
+				state.hint.includes("不能重新生成恢复码") &&
+				state.hint.includes("妥善保存现有恢复码") &&
+				!/重签|自举|运维|bootstrap_only/.test(state.hint),
 			state.hint,
 		);
 		H.check(
@@ -703,7 +866,7 @@ async function main() {
 			state.hint,
 		);
 		H.check(
-			"#890 第三态锁住重签 / 补建 Passkey（页头与空态两面）/ 批准新设备",
+			"#890 第三态锁住重新生成 / 补建 Passkey（页头与空态两面）/ 批准新设备",
 			state.regen === true &&
 				state.add === true &&
 				state.addEmpty === true &&

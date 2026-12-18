@@ -30,7 +30,7 @@ export function withDeadline(label, promise, ms = WAIT_DEADLINE_MS) {
   });
 }
 export const LANGS = ['zh-CN', 'en', 'ja', 'es'];
-export const PAGES = ['404','admin','capabilities','capability','cli-auth','docs','events','index','keys','login','task','namespace','namespaces','node','nodes','orphans','passkey-enroll','playbook','playbooks','release','security','source-detail','sources','trace'];
+export const PAGES = ['404','admin','capabilities','capability','cli-auth','docs','events','index','keys','login','task','namespace','namespaces','node','nodes','orphans','passkey-enroll','playbook','playbooks','release','security','source-detail','sources','tasks','trace'];
 export const GUARDED = ['index','keys','security','task','events','sources','capabilities','capability','nodes'];
 export const isMock = () => process.env.E2E_MOCK_ONLY === '1';
 export function chromePath() {
@@ -364,11 +364,24 @@ SCENARIOS.set('capability-actions', async (server, fixtures) => {
 });
 
 SCENARIOS.set('observe-events', async (server, fixtures) => {
-  // 分页要真的有两页：默认 ns 再投 3 条（连同基础夹具的 1 条 = 4），prod 再投 1 条
+  // 分页要真的有两页：默认 ns 投 12 条（含基础夹具与失败任务），prod 再投 1 条
   // （连同基础夹具 = 2）。事件/任务全部由真实入口产生，不插行。
-  const extra = await fireMany(server, fixtures.sendKey, DEFAULT_NS, MOCK_FIXTURES.source, 3);
+  const s = fixtures.adminSession;
+  const cap = await ensureCapability(server, s, DEFAULT_NS, MOCK_FIXTURES.capability);
+  const node = await bringUpFixtureNode({
+    base: server.base, session: s, name: 'f3-events-node', namespaces: [DEFAULT_NS], slots: 2,
+  });
+  await deployApplied(server.base, s, node, capRef(cap));
+  const failed = await fireFixture(server, fixtures.sendKey, DEFAULT_NS, MOCK_FIXTURES.source);
+  const grant = await node.lease(failed.taskId);
+  const ack = await node.result(grant, {
+    phase: 'failed', summary: '脚本失败',
+    error: { reason: 'script_failed', message: 'exit 1' }, exitCode: 1,
+  });
+  assert.ok(ack, '失败结果必须被 ack');
+  const extra = await fireMany(server, fixtures.sendKey, DEFAULT_NS, MOCK_FIXTURES.source, 10);
   await fireMany(server, fixtures.sendKey, PROD, MOCK_FIXTURES.source, 1);
-  return { eventTasks: extra.map((x) => x.taskId) };
+  return { __holdNodes: [node], eventTasks: [failed.taskId, ...extra.map((x) => x.taskId)] };
 });
 SCENARIOS.set('observe-index', async (server, fx) => chainScenario(server, fx));
 SCENARIOS.set('observe-trace', async (server, fx) => chainScenario(server, fx));
@@ -453,7 +466,7 @@ async function chainScenario(server, fixtures) {
 
 // messageScenario 造“任务详情页”的全部真实事实：
 //
-//   1. 成功任务：2 条下游 emit + 1 条被剪枝的 emit（共 3 条 emission，分页 2+1）
+//   1. 成功任务：2 条下游 emit + 1 条被剪枝的 emit（共 3 条 emission，每页 20 首屏全部展示）
 //      + 一条**真实上传**的产物（下载字节的 sha256 就是路径里的 sha256）
 //   2. 在跑任务：持有真实 lease（页面显示真 leaseExpiresAt/attempt），日志档案由
 //      节点回答 logs_request（truncated=true）
@@ -574,7 +587,7 @@ SCENARIOS.set('node-config', async (server, fixtures) => {
       metadata: current.body.metadata,
       vars: { SOURCE_ROOT: '/node-default', NODE_ONLY: 'node-visible' },
       limits: { total: 8, perCapability: { '*': 3, fixer: 2 } },
-      namespaces: [DEFAULT_NS],
+      namespaces: [DEFAULT_NS, PROD],
     }),
   });
   assert.equal(saved.status, 200, 'T1 seam: PUT node config must be 200, got ' + saved.status + ' ' + JSON.stringify(saved.body));
@@ -586,7 +599,7 @@ SCENARIOS.set('node-config', async (server, fixtures) => {
     base: server.base,
     session: s,
     name: MOCK_FIXTURES.node,
-    namespaces: [DEFAULT_NS],
+    namespaces: [DEFAULT_NS, PROD],
     vars: { SOURCE_ROOT: '/node-default', NODE_ONLY: 'node-visible' },
     limits: { total: 8, perCapability: { '*': 3, fixer: 2 } },
     localVars: { SOURCE_ROOT: '/local-src' },
@@ -600,6 +613,13 @@ SCENARIOS.set('node-config', async (server, fixtures) => {
     nodeLocalVars: { SOURCE_ROOT: '/local-src' },
     nodeLocalLimits: { total: 4, fixer: 1 },
   };
+});
+
+SCENARIOS.set('namespace-detail', async (server, fixtures) => {
+  const s = fixtures.adminSession;
+  const first = await bringUpFixtureNode({ base: server.base, session: s, name: MOCK_FIXTURES.node, namespaces: [DEFAULT_NS] });
+  const second = await bringUpFixtureNode({ base: server.base, session: s, name: 'anode-2', namespaces: [DEFAULT_NS] });
+  return { __holdNodes: [first, second] };
 });
 
 // nodeDeploymentsScenario：节点页「已部署能力的实际状态」要**真有一条部署行**才验得到

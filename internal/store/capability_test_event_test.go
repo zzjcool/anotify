@@ -205,8 +205,8 @@ func TestAcceptTestEventCreatesRealTask(t *testing.T) {
 	if err != nil {
 		t.Fatalf("accept test event: %v", err)
 	}
-	if receipt.TraceID == "" || receipt.EventID == "" {
-		t.Fatalf("回执必须带 traceId/eventId：%+v", receipt)
+	if !strings.HasPrefix(receipt.TraceID, "trc_") || !strings.HasPrefix(receipt.EventID, "evt_") {
+		t.Fatalf("回执必须有可区分的 traceId(trc_)/eventId(evt_) 前缀：%+v", receipt)
 	}
 	if receipt.Origin != EventOriginTest {
 		t.Fatalf("回执 origin 必须是 test，得到 %q", receipt.Origin)

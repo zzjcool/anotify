@@ -120,7 +120,7 @@ export async function nodeRetained(d,mode){
       await page.waitForFunction(() => document.querySelector('#node-applied [data-apply-state]')?.getAttribute('data-apply-state') === 'never', null, { timeout: 15000 });
       const box = page.locator('#node-applied [data-apply-state]');
       assert.equal(await box.getAttribute('data-apply-state'), 'never');
-      assert.equal((await box.innerText()).trim(), (await dict())['res.node.apply_never']);
+      assert.equal((await box.innerText()).trim(), (await dict())['res.common.never_connected']);
       assert.equal(await page.locator('#node-ns-never').isVisible(), true, '没连过的节点要说明「连上后才有申报」');
       assert.ok((await page.locator('#node-effective-namespaces').innerText()).includes((await dict())['res.common.after_connect']), '生效命名空间写「连上后显示」，不是「无」');
       assert.equal(await page.locator('#node-facts [data-connect-state="never"]').count(), 1, '事实条徽章仍是 never');
@@ -152,9 +152,10 @@ export async function nodeRetained(d,mode){
       const probeRow = page.locator('[data-node="' + probe + '"]');
       await probeRow.waitFor();
       const applied = probeRow.locator('[data-connect-state="applying"]');
-      assert.equal(await applied.count(), 1, 'online + 没回报 applied 必须是「生效中」，不是「从未连接」');
+      assert.equal(await applied.count(), 1, 'online + 没回报 applied 连接态仍是 applying，不是「从未连接」');
+      assert.equal(await applied.getAttribute('data-config-state'), 'pending', 'online + appliedRevision=0 的统一配置态是「尚未生效」');
       assert.equal(await probeRow.locator('[data-connect-state="never"]').count(), 0, '它此刻明明在线，不能写「从未连接」');
-      assert.equal((await applied.innerText()).trim(), (await dict())['res.common.applying_config']);
+      assert.equal((await applied.innerText()).trim(), (await dict())['namespace.v4.node_status_pending']);
       probeConn.close();
       await poll('probe 节点断开后 online=false', async () => (await d.api('/v1/nodes/' + probe)).body.status.online === false, { timeoutMs: 8000 });
       await goto('node', 'en', '?id=' + probe);
@@ -202,9 +203,10 @@ export async function nodeRetained(d,mode){
     assert.ok(!yamlDoc.includes('status:'), 'YAML 不含派生只读面 status');
     assert.ok((await calls()).some(c => c.method === 'GET' && /\/yaml$/.test(c.url)), '编辑面由 GET …/yaml 预热（不是本地拼的）');
     if (d.mock) {
+      const tr = await dict();
       assert.equal(await page.locator('#node-machine-limits [data-key="total"] td').nth(1).innerText(), '4');
-      assert.equal(await page.locator('#node-machine-limits [data-key="perCapability.fixer"] td').nth(2).innerText(), 'local');
-      assert.equal(await page.locator('#node-machine-limits [data-key="perCapability.*"] td').nth(2).innerText(), 'node');
+      assert.equal(await page.locator('#node-machine-limits [data-key="perCapability.fixer"] td').nth(2).innerText(), tr['nodes.v4.vars_source_local']);
+      assert.equal(await page.locator('#node-machine-limits [data-key="perCapability.*"] td').nth(2).innerText(), tr['nodes.v4.vars_source_node']);
     } else {
       /* 真实权威下**预算只有节点层**这一份可读事实：NodeStatus（resource.yaml·NodeStatus）
        * 没有 machineLimits / localLimits 两个字段，hello 的 localLimits 只进
@@ -217,7 +219,8 @@ export async function nodeRetained(d,mode){
       assert.equal(await page.locator('#node-machine-limits [data-key="total"] td').nth(1).innerText(), String(cfg.limits.total));
       assert.equal(await page.locator('#node-machine-limits [data-key="perCapability.*"] td').nth(1).innerText(), String(cfg.limits.perCapability['*']));
       assert.equal(await page.locator('#node-machine-limits [data-key="perCapability.fixer"] td').nth(1).innerText(), String(cfg.limits.perCapability.fixer));
-      assert.equal(await page.locator('#node-machine-limits [data-key="total"] td').nth(2).innerText(), 'node');
+      const tr = await dict();
+      assert.equal(await page.locator('#node-machine-limits [data-key="total"] td').nth(2).innerText(), tr['nodes.v4.vars_source_node']);
     }
     assert.equal(await page.locator('#node-machine-vars [data-key="NS_ONLY"]').count(), 0);
     const config = (await req(configPath)).body;
@@ -258,7 +261,7 @@ export async function nodeRetained(d,mode){
       await page.waitForFunction((rev) => {
         const box = document.querySelector('#node-applied [data-apply-state]');
         const shown = document.querySelector('#node-dev [data-key="configRevision"] .devf-v');
-        return !!box && box.getAttribute('data-apply-state') === 'online' && (shown?.textContent || '').trim() === rev;
+        return !!box && box.getAttribute('data-apply-state') === 'applied' && (shown?.textContent || '').trim() === rev;
       }, String(saved.configRevision), { timeout: 15000 });
     }
 
@@ -333,7 +336,7 @@ export async function nodeRetained(d,mode){
        namespace.html（选节点，而不是在节点页选 ns）。这里继续断言同一份事实：
        切到 prod 之后 NS_ONLY 显示 prod 的值，来源层仍然逐键由服务端给出。 */
     await goto('namespace', 'en', '?namespace=default&name=default');
-    await page.locator('#namespace-vars:not([disabled])').waitFor({ state: 'attached' });
+    await page.locator('#namespace-yaml-editor:not([disabled])').waitFor({ state: 'attached' });
     await page.selectOption('#namespace-node', 'anode-1');
     await page.locator('#namespace-effective-vars [data-key="SOURCE_ROOT"]').waitFor();
     const sourceRootValue = page.locator('#namespace-effective-vars [data-key="SOURCE_ROOT"] td.vars-value');
@@ -405,9 +408,16 @@ export async function nodeRetained(d,mode){
     await goto('namespace', 'en', '?namespace=default&name=default'); await expandDetails(page, '#ns-advanced'); await page.locator('#namespace-save:not([disabled])').waitFor();
     const namespacePath = '/v1/namespaces/default/config'; const ns = (await req(namespacePath)).body;
     const nsRemote = await req(namespacePath, { metadata: ns.metadata, vars: { NS_ONLY: 'remote-ns' } }, 'PUT'); assert.equal(nsRemote.status, 200);
-    await page.locator('#namespace-vars').fill('{"NS_ONLY":"draft-ns"}'); await page.locator('#namespace-save').click(); await waitStateKey('namespace-state', 'nodes.v4.stale'); assert.equal(await page.locator('#namespace-vars').inputValue(), '{"NS_ONLY":"draft-ns"}');
+    const nsYamlEditor = page.locator('#namespace-yaml-editor');
+    const nsDraftWith = vars => page.evaluate(vars => { const res = window.AnotifyYamlDoc.edit('Namespace', document.getElementById('namespace-yaml-editor').value, { spec: { vars } }); if (res.problems.length) throw new Error('namespace YAML draft must parse'); return res.text; }, vars);
+    const nsConflictDraft = await nsDraftWith({ NS_ONLY: 'draft-ns' });
+    await nsYamlEditor.fill(nsConflictDraft); await page.locator('#namespace-save').click(); await waitStateKey('namespace-state', 'nodes.v4.stale'); assert.equal(await nsYamlEditor.inputValue(), nsConflictDraft);
+    await page.waitForFunction(() => (document.getElementById('namespace-vars')?.value || '').includes('remote-ns'));
+    await page.waitForFunction(() => (document.getElementById('namespace-yaml-text')?.textContent || '').includes('remote-ns'));
+    await page.waitForLoadState('networkidle');
     await acceptDialog(page, () => page.locator('#namespace-reload').click()); await waitStateKey('namespace-state', 'nodes.v4.loaded');
-    await page.locator('#namespace-vars').fill('{"NS_ONLY":"ui-ns-saved"}'); await page.locator('#namespace-save').click(); await waitStateKey('namespace-state', 'nodes.v4.saved');
+    await page.waitForFunction(() => (document.getElementById('namespace-yaml-editor')?.value || '').includes('remote-ns'));
+    await nsYamlEditor.fill(await nsDraftWith({ NS_ONLY: 'ui-ns-saved' })); await page.locator('#namespace-save').click(); await waitStateKey('namespace-state', 'namespace.v4.saved');
     // #476：命名空间页的保存同样序列化进 YAML → PUT …/yaml（/config 只剩 GET 读投影）。
     const nsYAMLPath = '/v1/namespaces/default/yaml';
     const nsPut = (await calls()).filter(c => c.url === nsYAMLPath && c.method === 'PUT').at(-1);
@@ -450,6 +460,9 @@ export async function nodeRetained(d,mode){
     assert.match(await page.locator('#node-slots').innerText(), /Unknown/i);
     }
     if(d.mock){
+    await page.evaluate(() => { MockApi.state.nodes.find(n => n.name === 'anode-1').facts.agentVersion = '1.4.9'; });
+    await page.locator('#node-refresh').click();
+    await page.waitForFunction(() => !document.getElementById('node-upgrade').disabled);
     await page.evaluate(() => { MockApi.noAgentBinary(); });
     await acceptDialog(page, () => page.locator('#node-upgrade').click()); await actionStateIs('upgrade_no_binary');
     await page.evaluate(() => { MockApi.noAgentBinary(false); MockApi.failUpgrade('checksum_mismatch'); });
@@ -477,25 +490,34 @@ export async function nodeRetained(d,mode){
     await shot('missing-instances-unknown'); check('A3 slot0 presence; missing busy/instances are unknown, explicit false idle, terminal Task and pending reservation still occupied; real unavailable/checksum failure, drain without confirm does not reap and undo undrains');
   }
   if (mode === 'retained') {
+    let bootstrapOnly = false;
     if (!d.mock) {
-      // devseed 的账号**本来没有密码**：移除密码的按钮在「未设置密码」时是禁用的
-      // （security.html 按 GET /v1/auth/password 的 hasPassword 决定）。先走真实的
-      // POST /v1/auth/password 设一个密码，再断言按钮可用 —— 不是把"按钮不存在"当通过。
       const before = await d.api('/v1/auth/password');
       assert.equal(before.status, 200);
       if (!before.body.hasPassword) {
         const set = await d.api('/v1/auth/password', { method: 'POST', body: JSON.stringify({ newPassword: '{{SECRET_tnvqj0zz}}' }) });
         assert.equal(set.status, 200);
       }
-      assert.equal((await d.api('/v1/auth/password')).body.hasPassword, true);
+      const after = await d.api('/v1/auth/password');
+      assert.equal(after.body.hasPassword, true);
+      bootstrapOnly = after.body.bootstrapOnly === true;
     }
     await goto('security'); await page.locator('#password-edit-btn:not([disabled])').waitFor();
     assert.ok((await page.locator('#passkey-list').innerText()).includes('No Passkeys'));
-    await page.locator('#password-remove-btn').click(); await page.locator('#pwd-current').fill('wrong-current'); await page.locator('#password-modal-submit').click();
+    assert.equal(await page.locator('#password-remove-btn').isDisabled(), true, '0 Passkeys disables remove password');
+    if (bootstrapOnly) {
+      assert.equal(await page.locator('#password-remove-btn').isVisible(), false, 'bootstrapOnly hides remove password');
+      const hintState = await page.locator('#password-remove-hint').evaluate(el => ({ text: (el.textContent || '').trim(), hidden: el.classList.contains('hidden') }));
+      assert.deepEqual(hintState, { text: '', hidden: true }, 'bootstrapOnly clears remove hint');
+    } else {
+      const removeHintText = ((await page.locator('#password-remove-hint').textContent()) || '').trim();
+      assert.match(removeHintText, /先添加 Passkey|Add a Passkey|Passkey を追加|Añade un Passkey/i, 'inline reason: ' + removeHintText);
+    }
+    await page.locator('#password-edit-btn').click(); await page.locator('#pwd-current').fill('wrong-current'); await page.locator('#pwd-new').fill('ValidPass!123'); await page.locator('#pwd-confirm').fill('ValidPass!123'); await page.locator('#password-modal-submit').click();
     if (d.mock) {
       await page.waitForFunction(() => document.getElementById('password-modal').textContent.includes('Current password is incorrect'));
     } else {
-      // 真实的 DELETE /v1/auth/password 带错当前密码必须 400；#587 之后页面展示的是
+      // 真实的 POST /v1/auth/password 带错当前密码必须 400；#587 之后页面展示的是
       // 服务端可读文案（认证域回 {error}），不再只剩「HTTP 400」。
       await page.waitForFunction(() => {
         const modal = document.getElementById('password-modal');
@@ -503,7 +525,8 @@ export async function nodeRetained(d,mode){
       });
       const modalText = await page.locator('#password-modal').innerText();
       assert.ok(!/HTTP 400/.test(modalText), "错误弹层不该只剩状态码（#587 已改成展示服务端文案）");
-      const rejected = (await calls()).findLast(c => c.url === '/v1/auth/password' && c.method === 'DELETE');
+      assert.ok(!/auth:/.test(modalText), "错误弹层不得显示内部包前缀 auth:");
+      const rejected = (await calls()).findLast(c => c.url === '/v1/auth/password' && c.method === 'POST');
       assert.equal(rejected.status, 400);
       assert.equal((await d.api('/v1/auth/password')).body.hasPassword, true, '错误的当前密码不得改动密码');
     }
@@ -550,7 +573,7 @@ export async function nodeRetained(d,mode){
     if(d.mock) await waitState('status-box', 'Actual retained rejection sentinel');
     else { await page.waitForFunction(()=>__f3Calls.some(c=>c.url==='/v1/auth/password/login'&&c.httpStatus>=400)); const rejected=(await calls()).findLast(c=>c.url==='/v1/auth/password/login'); assert.deepEqual(Object.keys(rejected.result),['error']); await waitState('status-box',rejected.result.error); }
     await shot('login-actual400-status-message');
-    check('Retained password/passkey empty anchor + real400; API-key error preserves draft and CLI/docs anchors; actual delivery-rate admin facts; CLI/passkey-enroll DOM retained; login AUTH1 identity.error is not swallowed');
+    check('Retained password/passkey empty anchor + disabled remove + real400; API-key error preserves draft and CLI/docs anchors; actual delivery-rate admin facts; CLI/passkey-enroll DOM retained; login AUTH1 identity.error is not swallowed');
   }
   if (mode === 'namespace-detail') {
     /* IA ③④：列表 → 详情这条路必须真的通（导航入口在共享侧栏 web/partials.js 的 NAV，
@@ -567,7 +590,7 @@ export async function nodeRetained(d,mode){
     // 列表点一行 → 详情页（URL 带 name，页头显示那一个 ns）。
     await page.locator('#ns-list [data-ns="default"]').click();
     await page.waitForURL(/namespace\.html\?name=default/);
-    await page.locator('#namespace-vars:not([disabled])').waitFor({ state: 'attached' });
+    await page.locator('#namespace-yaml-editor:not([disabled])').waitFor({ state: 'attached' });
     await expandDetails(page, '#ns-advanced');
     assert.ok((await page.locator('#ns-name').innerText()).includes('default'), '详情页标题是该命名空间');
     assert.ok((await page.locator('a[href="namespaces.html"]').count()) >= 1, '详情页有返回列表');
@@ -591,7 +614,7 @@ export async function nodeRetained(d,mode){
     await page.locator('#namespace-nodes [data-node="anode-1"]').click();
     await page.waitForFunction(() => document.getElementById('namespace-node').value === 'anode-1');
 
-    // 只读 Namespace YAML：kind: Namespace + spec.vars，**没有**编辑框（在「高级：以文档方式编辑」里）。
+    // Namespace 文档面：当前文档只读预览 +「高级：以文档方式编辑」里的可编辑 YAML 是唯一写入口。
     await page.waitForFunction(() => (document.getElementById('namespace-yaml-text')?.textContent || '').includes('kind: Namespace'));
     const nsYaml = await page.locator('#namespace-yaml-text').innerText();
     assert.ok(nsYaml.includes('apiVersion: anotify/v1'), 'YAML 有 apiVersion');
@@ -602,7 +625,8 @@ export async function nodeRetained(d,mode){
     // 正向钉住「文档从 apiVersion 开始」，反向钉住那段英文提示不再回来。
     assert.equal(nsYaml.trim().split('\n')[0].trim(), 'apiVersion: anotify/v1', 'YAML 首行必须是 apiVersion（不再有英文前导注释）');
     assert.ok(!nsYaml.includes('PUT /v1/namespaces/{name}/yaml'), 'YAML 不得再自带写入口说明（实现叙述已删）');
-    assert.equal(await page.locator('#namespace-yaml-input').count(), 0, '只读：没有 YAML 编辑框（写入口是 vars 表与原始 JSON，都走 PUT …/yaml）');
+    assert.equal(await page.locator('#namespace-yaml-editor').count(), 1, '高级编辑区必须提供可编辑 YAML 文档框');
+    assert.equal(await page.locator('#namespace-yaml-editor').isDisabled(), false, '命名空间 YAML 编辑框已加载可用');
     // 机械证据：写入口收下一份合法文档；坏文档（缺 spec.vars / CAS）仍然 400。
     const putYaml = await req('/v1/namespaces/default/yaml', { yaml: 'kind: Namespace' }, 'PUT');
     assert.equal(putYaml.status, 400, '缺 metadata.resourceVersion 的文档必须 400，实际 ' + putYaml.status);
@@ -645,7 +669,7 @@ export async function nodeRetained(d,mode){
     }
     await shot('namespace-detail-list-to-yaml-and-member-403');
     await clean('namespace detail: list → detail → yaml / per-node table / member 403');
-    check('Sidebar nav (partials.js NAV) → namespaces list → row → namespace.html; Namespace YAML document (kind: Namespace, no second editor - writes go through the vars table → PUT …/yaml); per-node vars table rows + effective values with server-provided source; node pages carry none of it; member sees real 403 (page + /v1/system/yaml).');
+    check('Sidebar nav (partials.js NAV) → namespaces list → row → namespace.html; Namespace YAML document (kind: Namespace, editable YAML is the sole write surface → PUT …/yaml, vars table shares the same document); per-node vars table rows + effective values with server-provided source; node pages carry none of it; member sees real 403 (page + /v1/system/yaml).');
   }
   if (mode === 'errors') {
     await goto('nodes'); await page.evaluate(() => window.__f3Fault = '/v1/nodes'); await page.locator('#nodes-refresh').click();

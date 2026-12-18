@@ -83,19 +83,27 @@ func encodeCursor(binding, id string, at int64) string {
 	return base64.RawURLEncoding.EncodeToString(raw)
 }
 
+func decodeCursorRaw(raw string) (cursorEnvelope, error) {
+	decoded, decErr := base64.RawURLEncoding.DecodeString(raw)
+	if decErr != nil {
+		return cursorEnvelope{}, errStatus(http.StatusBadRequest, reasonBadRequest, "continue token is malformed")
+	}
+	var env cursorEnvelope
+	if err := json.Unmarshal(decoded, &env); err != nil {
+		return cursorEnvelope{}, errStatus(http.StatusBadRequest, reasonBadRequest, "continue token is malformed")
+	}
+	return env, nil
+}
+
 // decodeCursor 解码并校验 binding（ns + 筛选条件）。
 func decodeCursor(raw, binding string) (id string, at int64, err error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return "", 0, nil
 	}
-	decoded, decErr := base64.RawURLEncoding.DecodeString(raw)
-	if decErr != nil {
-		return "", 0, errStatus(http.StatusBadRequest, reasonBadRequest, "continue token is malformed")
-	}
-	var env cursorEnvelope
-	if err := json.Unmarshal(decoded, &env); err != nil {
-		return "", 0, errStatus(http.StatusBadRequest, reasonBadRequest, "continue token is malformed")
+	env, err := decodeCursorRaw(raw)
+	if err != nil {
+		return "", 0, err
 	}
 	if env.B != binding {
 		return "", 0, errStatus(http.StatusBadRequest, reasonBadRequest, "continue token does not belong to this query")

@@ -9,7 +9,7 @@ import { openDriver } from "./f3-driver.mjs";
 export const LANGS = Object.freeze(["zh-CN", "en", "ja", "es"]);
 // 旧的 source 页已删除（B-4）：它与 source-detail 是同一件事的两页，只留后者；
 // `/source.html` 现在是 404，所以矩阵里不能再有它（否则整格 404 判红）。
-export const PAGES = Object.freeze(["404","admin","capabilities","capability","cli-auth","docs","events","index","keys","login","task","namespace","namespaces","node","nodes","orphans","passkey-enroll","playbook","playbooks","release","security","source-detail","sources","trace"]);
+export const PAGES = Object.freeze(["404","admin","capabilities","capability","cli-auth","docs","events","index","keys","login","task","namespace","namespaces","node","nodes","orphans","passkey-enroll","playbook","playbooks","release","security","source-detail","sources","tasks","trace"]);
 export const THEMES = Object.freeze(["light", "dark"]);
 export const VIEWPORTS = Object.freeze({ desktop: Object.freeze({ width: 1440, height: 900 }), mobile: Object.freeze({ width: 390, height: 844 }) });
 // #384：「内容档」768×1024（竖屏平板）。**不进 VIEWPORTS** —— 那份是 PAGES × 4 语言 ×
@@ -37,7 +37,7 @@ export const ANCHORS = Object.freeze({
   release: "#rd-gone-panel",
   security: "#passkey-list",
   // 源只读详情页：根元素渲染成功后才有 data-source（深链成立 = 真的读到了那个源）。
-  "source-detail": "#src-detail[data-source]", sources: "#src-list [data-name]", trace: "#trace-tasks",
+  "source-detail": "#src-detail[data-source]", sources: "#src-list [data-name]", tasks: "#tasks-list [data-task]", trace: "#trace-tasks",
 });
 // Pages whose controller must show real data facts, not just an empty shell.
 // capability（能力详情页）是**有真实数据的事实页**：它按 ?namespace/&name 读一个真实
@@ -99,7 +99,7 @@ export function query(page, f = {}, guest) {
   if (page !== "login") p.set("namespace", "default");
   if (!guest) {
     if (page === "task" && f.task) p.set("id", f.task);
-    if (page === "trace" && f.traceUID) p.set("traceUID", f.traceUID);
+    if (page === "trace" && f.traceUID) p.set("traceId", f.traceUID);
     // 源只读详情页的深链形状与列表名称链接一致：?namespace=<ns>&name=<source>。
     if (page === "source-detail" && f.source) p.set("name", f.source);
     if (page === "node" && f.node) p.set("id", f.node);

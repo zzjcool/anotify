@@ -1,6 +1,7 @@
 common:
   skip_to_content: Skip to content
   close: Close
+  crumb_label: Breadcrumb
   omitted: 'Empty (use the default)'
   origin_test: 'Manual test run'
   action:
@@ -11,6 +12,7 @@ common:
   server_error: 'server error HTTP {code}'
   request_rejected: 'request rejected HTTP {code}'
   request_failed: 'request failed'
+  invalid_json: 'Not valid JSON: {msg}'
   truncated: Showing the first {n} only; the total is larger
   aux_failed: 'Couldn''t load ({reason})'
   save_failed_fields: 'Couldn''t save: {n} fields need attention'
@@ -31,6 +33,7 @@ common:
       server: Server error
       offline: Cannot reach the server
       failed: Request failed
+      local: Invalid input
     hint:
       unauthorized: The session is gone. Sign in again and you come back to this page.
       forbidden: This is permissions, not a bug. Ask the namespace owner for resources inside a namespace, or the admin for hub-wide settings.
@@ -43,6 +46,7 @@ common:
       server: Not caused by what you did. Retry in a few seconds; if it keeps failing, send the details to your admin.
       offline: Check the network, or whether the server process is running, then retry.
       failed: Try again later; if it keeps failing, send the details to your admin.
+      local: Check the input and try again.
     go_login: Sign in
     back_to_list: Back to list
     reload: Reload
@@ -102,6 +106,7 @@ common:
     overview: Overview
     orphans: Blocked tasks
     events: Event Stream
+    tasks: Tasks
     capabilities: Capabilities
     playbooks: "Playbooks"
     nodes: Nodes
@@ -113,8 +118,8 @@ common:
     logout: Log out
     menu: Menu
     notification: Notifications
-    notification_count: 'Notifications: {n} new issues'
-    notification_quiet: 'Notifications: no new failed tasks'
+    notification_count: 'Notifications: {n} new blocked tasks'
+    notification_quiet: 'Notifications: no new blocked tasks'
     notification_unavailable: Notifications unavailable right now
     admin_section: Admin
     admin: Admin Console
@@ -219,10 +224,15 @@ common:
 index:
   title: Overview
   recovery_lost:
-    title: You haven't saved your recovery codes
-    body: Recovery codes are shown in plain text only once, and this browser has no record that you saved them. If you generated codes before, regenerating makes the old ones stop working immediately.
-    action: Regenerate now
-    ack: I've saved them
+    title: This device hasn't confirmed saving your recovery codes
+    body: 'Recovery codes are shown in plain text only once. If you already saved them on another device, click "I''ve saved them" — no need to regenerate.'
+    body_has_codes: 'Your account still has {n} unused recovery codes. If you already saved them on another device, click "I''ve saved them"; regenerating voids the old codes immediately.'
+    title_missing: Your account has no unused recovery codes
+    body_missing: You need a recovery code to sign in if you lose all your devices. Generate and save a set on the Security page.
+    action_missing: Generate recovery codes on Security
+    status: View recovery code status
+    ack: 'I''ve saved them (confirm on this device)'
+    regenerate: Regenerate (voids old codes)
   kpi:
     total: Total events
     today: Events today
@@ -230,7 +240,7 @@ index:
     running: In progress
     running_sub: "Queued + running in this namespace"
     running_sub_all: "Queued + running across all namespaces"
-    failed: Failed tasks
+    failed: Blocked tasks
     failed_sub: "Failed runs in this namespace"
     failed_sub_all: "Failed runs across all namespaces"
     failed_none: No failed tasks
@@ -270,20 +280,23 @@ index:
       title: "Connect an Agent (sign in)"
       desc: "Run one command on this machine to sign in; the key it writes is what reports events later."
       state: "Step 1 · the command is under “More ways to connect” below"
-    source:
-      title: "Create a source"
-      desc: "The entry point for events: schedule, webhook or manual trigger."
     capability:
       title: "Create a capability"
       desc: "What runs when an event arrives (script and parameters)."
     node:
-      title: "Register a node"
-      desc: "Where capabilities actually run; registering gives you a token to install with."
+      title: "Register a node and bring it online"
+      desc: "Where capabilities actually run; install with the token after registering — this step is done once the node is online."
+    deploy:
+      title: "Deploy the capability to the node"
+      desc: "Deploy the current version to an online node from the capability page; new tasks wait until it is deployed."
+    source:
+      title: "Create a source"
+      desc: "The entry point for events: schedule, webhook or manual trigger, pointing at the deployed capability."
     state_done: "Done"
     state_current: "Do this now"
     state_todo: "Waiting for the previous step"
     state_unknown: "Couldn''t check — unknown"
-    all_done: "All three are in place — open a source and hit “Run now” to write your first event."
+    all_done: "All five steps are in place — open a source and hit “Run now” to write your first event. Events are stored first; tasks run only after the capability is deployed to an online node."
     all_done_link: "Go to sources →"
   quickstart:
     cta: Connect a new Agent
@@ -301,9 +314,13 @@ index:
 
       1. Run curl -fsSL {base}/agent-login.sh | ANOTIFY_BASE_URL={base} sh, approve it in the browser when prompted, and the credential is written on this machine
 
-      2. Create a Manual source named agent on sources.html
+      2. Create a capability (script and parameters) on capabilities.html
 
-      3. Follow the example on docs.html#agent to report an event when the Agent finishes
+      3. Register a node on nodes.html and install it with the token, then wait until it is online
+
+      4. Deploy the capability current version to the online node from the capability page
+
+      5. Create a Manual source named agent on sources.html pointing at the deployed capability, then follow the example on docs.html#agent to report an event when the Agent finishes
 
       '
   flow:
@@ -340,15 +357,17 @@ scope:
   new_ns_create: "Create"
   new_ns_taken: "A namespace named {name} already exists."
   new_ns_created: "Namespace {name} created"
-  deployment_wide: "Deployment-wide"
+  deployment_wide: "Global"
   all_namespaces: "All namespaces"
   all_sub: "Summed over every namespace"
-  deployment_scope: "Deployment-wide"
-  no_namespace_here: "This page isn't scoped to a namespace"
+  deployment_scope: "Global"
+  no_namespace_here: "This page does not change when you switch namespaces"
+  deep_link_notice: "This page is showing namespace {ns} (your site-wide scope is unchanged)"
+  back_all: "Back to all"
   healed: "The namespace you were in was deleted; switched to {ns}"
   shared_note: "Namespaces in this deployment are shared by all members"
   sync_deferred: "Another tab switched namespace. This page has unsaved changes — save or discard them, then reload to sync."
-  deployment_wide_hint: "This page is the same across the whole deployment — it does not change with the namespace"
+  deployment_wide_hint: "This page does not change when you switch namespaces"
 graph:
   zoom_in: Zoom in
   replay: Replay the animation
@@ -389,7 +408,12 @@ task:
   task_title: Task Detail
   chain_title: Trace
   back_events: 'Back to events'
-  back_orphans: 'Back to stuck tasks'
+  back_orphans: 'Back to blocked tasks'
+  back_capability: 'Back to capability'
+  back_node: 'Back to node'
+  back_source: 'Back to source'
+  back_trace: 'Back to trace'
+  back_overview: 'Back to overview'
   missing_id_hint: Deep links must carry a task id, for example task.html?id=tsk_xxx.
   not_found_hint: This task does not exist — it may have been cleaned up, or it belongs to another namespace.
   node:
@@ -400,12 +424,33 @@ task:
     current: Current
   v4:
     diagnostics: "Execution diagnostics"
+    conclusion_failed: "Task failed"
+    conclusion_failed_reason: "Task failed: {reason}"
     pending_title: "Pending · not dispatched yet"
     pending_checking: "Checking the reason…"
     pending_reason_label: "Reason: "
     pending_unknown: "No node can run this version right now."
     pending_next: "Open the capability to deploy"
     pending_hint: "Once this version is deployed, the task is dispatched on the next round."
+    pending_waiting_title: "Pending · waiting"
+    pending_next_nodes: "See online nodes"
+    pending_next_logs: "See the previous attempt's logs"
+    pending_next_config: "Open the namespace to apply config"
+    pending_waiting_hint: "It is dispatched automatically once the condition clears; no manual retry is needed."
+    waiting_reason_label: "Waiting reason"
+    next_attempt_label: "Next attempt"
+    lease_expires_label: "Lease expires"
+    node_label: "Node"
+    parent_task_label: "Parent task"
+    tail_lines_label: "Tail lines"
+    since_seconds_label: "Since (seconds)"
+    waiting_reason:
+      waiting_for_slot: No free slot on any eligible node
+      retry_backoff: Backing off after the previous failure
+      waiting_for_config: The node config is not up to date for this revision
+      not_deployed: This version is not deployed to any node
+      no_eligible_node: No node matches the dispatch criteria
+      waiting_for_predecessor: The previous task with the same key is still running
     elapsed_ms: "Took {ms} ms"
     attempt: "Attempt / maximum"
     facts_stale: "Connection lost — showing the last state fetched"
@@ -473,12 +518,16 @@ task:
     logs_stream_replaced: "A newer attempt replaced this one — following the latest"
     logs_snapshot_at: "From the hub tail snapshot (written at {at}), not a live read"
     logs_follow_previous: "Live follow is not available for the previous attempt: switch back to current"
+    logs_follow_other: "Live follow is only available for the current attempt: switch back to latest logs or the current attempt"
     logs_offline: "The node is offline, so this attempt's log archive cannot be read"
     logs_timeout: "The node did not answer within the time limit"
     logs_unreadable: "The log archive on the node cannot be read"
     logs_internal: "Internal hub error; try again shortly"
     logs_stream_failed: "The log stream stopped: {reason}"
     logs_stream_refused: "The server refused the live stream (concurrency limit or expired session); stop and retry"
+    logs_tail_label: "Last N lines (0–5000)"
+    logs_since_label: "Last N seconds (empty = all)"
+    logs_reload: "Reload logs"
     emissions: "Emit facts (rejections included)"
     missing: "URL is missing task id."
     not_found: "Task not found, cleaned up, or outside this namespace."
@@ -495,6 +544,32 @@ task:
       abandoned: "Abandoned"
       requeued: "Requeued"
   unset: "Not set"
+
+tasks:
+  title: Tasks
+  status_label: Status
+  status_all: All statuses
+  capability_label: Capability
+  capability_ph: Filter by capability name
+  node_label: Node
+  node_ph: Node name or ID
+  trace_label: Trace ID
+  trace_ph: Trace ID
+  limit_label: Per page
+  clear: Clear filters
+  refresh: Refresh
+  loading: Loading tasks…
+  copy_id: Copy task ID
+  count: "{n} tasks"
+  truncated: "Showing the first {n} tasks; narrow the filters to see more"
+  truncated_all: "Some namespaces show only the first {n} tasks; narrow the filters to see more"
+  empty_title: No tasks yet
+  empty_hint: Dispatched tasks will appear here.
+  pager_prev: Previous
+  pager_next: Next
+  page_of: "Page {page} of {pages}"
+  attempt_label: Attempt
+  created_label: Created
 
 login:
   title: Sign in
@@ -582,18 +657,19 @@ login:
     login_success: Signed in — entering workspace…
     signup_success: Account created — entering workspace…
     unsupported: This browser doesn't support Passkey (WebAuthn). Please use the latest Safari / Chrome.
-    cancelled_login: Cancelled. Try again and pick this device's Passkey in the system prompt, or sign up if this device doesn't have one yet.
+    cancelled_login: Cancelled. Try again and pick this device's Passkey in the system prompt, or sign up if this device doesn't have one yet. If you have set a password, you can also click "Sign in with a password" below.
     cancelled_signup: Cancelled. Try again and allow Passkey creation in the prompt that appeared.
-    timeout_login: Sign-in timed out and the prompt closed. Try again. If no prompt ever appears, this environment has no usable authenticator.
+    timeout_login: Sign-in timed out and the prompt closed. Try again. If no prompt ever appears, this environment has no usable authenticator. If you have set a password, you can also click "Sign in with a password" below.
     timeout_signup: Passkey creation timed out and the prompt closed. Try again. If no system prompt appears, use a device with fingerprint, Face ID, or Windows Hello. You can also sign in with a recovery code below.
-    no_authenticator_login: This environment has no platform authenticator, so the browser never showed a Passkey prompt. Use a device that already has your Passkey, or sign in with a recovery code below.
+    no_authenticator_login: This environment has no platform authenticator, so the browser never showed a Passkey prompt. Use a device that already has your Passkey; if you have set a password, click "Sign in with a password" below, or sign in with a recovery code.
     no_authenticator_signup: This environment has no platform authenticator, so the browser never showed a prompt you could allow. Use a device with fingerprint, Face ID, or Windows Hello. If you already have an account, you can also sign in with a recovery code below.
-    uncertain_login: Passkey sign-in didn't finish. If you never saw a system prompt, use a device that already has your Passkey, or sign in with a recovery code below. If you dismissed a prompt, try again and pick the Passkey.
+    uncertain_login: Passkey sign-in didn't finish. If you never saw a system prompt, use a device that already has your Passkey. If you have set a password, click "Sign in with a password" below, or sign in with a recovery code. If you dismissed a prompt, try again and pick the Passkey.
     uncertain_signup: Passkey creation didn't finish. If you never saw a system prompt, use a device with fingerprint, Face ID, or Windows Hello. If you dismissed a prompt, try again and allow creation there.
     security: The browser blocked Passkey (the page is not a secure origin, or the domain doesn't match the site configuration). Open it over https or localhost.
     need_username: Please pick a username first.
     login_failed: '{msg}'
     signup_failed: '{msg}'
+    registration_closed: "Self-service registration is closed on this instance. Contact your administrator."
     login_success_short: Signed in — entering workspace…
     signup_success_short: Account created — entering workspace…
     need_username_short: Please pick a username first.
@@ -616,12 +692,13 @@ keys:
     my_keys: My API keys
   create:
     title: New API Key
-    subtitle: Give it a name and choose its scopes
+    subtitle: Give it a name; the scope is fixed to Send.
     name_label: Name
     name_placeholder: e.g. Local dev / CI pipeline / Production Agent
     scope_label: Scope
     scope_send_label: Send
     scope_send_desc: For Agents / CI to POST events. Prefix ant_send_
+    scope_fixed: This key always has the Send scope; no selection is needed.
     scope_hint: 'This Key can only report events; it cannot read anything in the console.'
     cancel: Cancel
     generate: Generate Key
@@ -635,14 +712,19 @@ keys:
     done: I've saved it
   scope:
     send: Send
+    receive_retired: Node receive (retired)
+    retired_hint: 'This scope is retired and the key no longer works. Revoke it and create a new key with notify:send.'
+    retired_mixed_hint: 'This scope is retired; the key can still be used through its other scopes.'
   unnamed: Unnamed
   unnamed_key: Unnamed Key
   summary: '{total} Keys · {active} active'
+  summary_filtered: '{total} Keys · {active} active · filtering the {loaded} loaded, {matched} match'
   empty: Create a key so Agents can start reporting.
   created_at: Created {date}
   status:
     enabled: Enabled
     disabled: Revoked
+    retired: Retired
   action:
     revoke: Revoke
   confirm:
@@ -656,7 +738,6 @@ keys:
     revoke_failed: 'Revoke failed: {msg}'
     created: Key created
   error:
-    no_scope: Please select at least one scope
     name_required: 'Name this key so you can find and revoke it later'
     name_too_long: 'Name is limited to 64 characters (currently {n})'
     no_plaintext: Server did not return the Key plaintext
@@ -685,6 +766,7 @@ security:
     set_button: Set password
     change_button: Change password
     remove_button: Remove password
+    remove_needs_passkey: Add a Passkey before removing the password
     modal:
       set_title: Set a password
       change_title: Change password
@@ -705,7 +787,7 @@ security:
       removed: Password removed
       failed: 'Action failed: {msg}'
     confirm:
-      remove: After removing it you can only sign in with Passkey or a recovery code. Continue?
+      remove: After removing it you can only sign in with Passkey. Continue?
   session:
     title: Login sessions
     count: ' active sessions'
@@ -722,15 +804,13 @@ security:
     hint_plaintext: Copy and save now · after you leave or refresh, only the remaining count is shown
     confirm_regen: Regenerating voids all old recovery codes immediately. Continue?
     stepup_password_title: 'Confirm it''s you'
-    stepup_password_body: 'Regenerating invalidates every old code. Enter your current password to continue.'
+    stepup_password_body: 'Regenerating requires verifying your identity first. Enter your current password; all old recovery codes will stop working.'
     stepup_continue: 'Continue'
     stepup_no_passkey: 'This browser has no Passkey support, so identity can''t be verified again. Set a password first.'
     stepup_no_passkey_setting: 'This browser has no Passkey support, and the account already has a Passkey, so identity can''t be verified to set a password. Use a browser that supports Passkeys, or a device where the Passkey is registered.'
     stepup_failed: 'Could not verify your identity: {msg}'
-    stepup_requirement: 'Regenerating asks you to verify again (current password or Passkey), and that credential must predate this sign-in: a password set or a Passkey added during this session does not count, so sign out and back in first. An account with neither cannot regenerate: setting a password now only keeps you able to sign in later, it does not restore regeneration (that bootstrap marks the account). Save your current recovery codes somewhere safe right away — once they run out you can never sign in again.'
-    stepup_requirement_have: 'Regenerating asks you to verify again (current password or Passkey). That credential must predate this sign-in, so a password set or a Passkey added in this session means signing out and back in first.'
-    stepup_requirement_bootstrapped: 'The sign-in credential of this account was bootstrapped from the session alone (it had neither a password nor a Passkey): recovery codes cannot be regenerated, and adding a Passkey or approving a new device is refused as well — signing in again does not lift this. Keep the recovery codes you have; restoring these actions requires an operator to clear the bootstrap flag of the account (users.bootstrap_only).'
-    stepup_no_credential: 'This account has no password and no Passkey, so the codes cannot be regenerated. Sign in with an existing recovery code and set a password so you can still sign in after the codes run out; this does not restore regeneration — an operator has to clear the bootstrap flag.'
+    stepup_requirement_bootstrapped: 'This account cannot regenerate recovery codes, add a Passkey, or approve a new device right now. Keep your existing recovery codes safe.'
+    stepup_no_credential: 'This account has no password and no Passkey, so recovery codes cannot be regenerated. Sign in with an existing recovery code and set a password so you can still sign in after the codes run out.'
     toast_regen: New recovery codes generated — save them now
     toast_regen_failed: Generation failed. Please try again.
     toast_status_failed: Could not load recovery-code status
@@ -745,8 +825,12 @@ security:
     nudge_dismiss: Got it
   unnamed_passkey: Unnamed Passkey
   unknown_device: Unknown device
-  credential: Credential
   current_session: Current session
+  revoke_others: Sign out other devices
+  revoking_others: Signing out…
+  device:
+    browser: Browser
+    unknown_os: Unknown OS
   empty_passkeys: Add a Passkey to sign in on this device with fingerprint or Face ID instead of typing a password.
   empty_sessions: No active sessions.
   in_use: In use
@@ -766,6 +850,7 @@ security:
 
       Devices using it will no longer be able to sign in (recovery codes can be used as fallback).'
     revoke: Revoke the session for "{name}"? That device will need to sign in again.
+    revoke_others: 'Sign out other devices? This revokes the remaining {n} sessions; those devices will need to sign in again.'
   alert:
     add_requirement: 'Adding a Passkey requires:
 
@@ -785,6 +870,8 @@ security:
     add_failed: 'Add failed: {msg}'
     revoked: Revoked session for "{name}"
     revoke_failed: 'Revoke failed: {msg}'
+    revoked_others: 'Signed out {n} other devices'
+    revoke_others_failed: 'Failed: {msg}'
 docs:
   title: Integration docs
   toc_heading: On this page
@@ -798,12 +885,14 @@ docs:
     params: Parameters
   back_top: Back to top
   toc:
+    object_model: Object model and event journey
     agent: Connect Agent
     api: API overview
     auth: Authentication
     stream: WebSocket receiving
     events: POST /v1/namespaces/{namespace}/events
-    node: Node protocol
+    node: "anode: local execution & configuration"
+    playbooks: Write playbooks
     endpoints: All endpoints
     design: "Behavior and limits"
   design:
@@ -812,6 +901,32 @@ docs:
     sources: 'Sources produce events; target capabilities receive params. The downstream graph on a source page mirrors references — it is not proof of execution success: check the event stream for ingestion and the task detail for execution. A deliveryId is de-duplicated for 30 days by default; the same id only means "already received".'
     playbooks: "playbook.yaml is the only root manifest, and every capability/source file it references must be inside the playbook. The playbooks page only stores that playbook: installing is a separate POST …/install and deploying is a capability POST …/deploy."
     nodes: 'Node configuration is edited per node. The batch API is atomic per node and permits partial success. Retention is in seconds and 0 means forever; defaults are 604800 s for logs/artifacts and 2592000 s for events and terminal tasks, active tasks and reference protection still apply, and a user workDir is never deleted. Config revision and the revision in effect on the node show the server''s current values; when unreadable they show unknown rather than an assumed default.'
+  object_model:
+    title: Object model and the journey of an event
+    lede: 'Start with the objects, then follow the flow: one relationship map links the objects in a namespace, and five definitions show what references what and how an event travels.'
+    glossary: Glossary
+    diagram_title: 'Object relationships and event path'
+    defs:
+      namespace: '<b class="doc-em">Namespace</b>: the isolation boundary; capabilities, sources, playbooks, tasks and events all belong to it.'
+      node: '<b class="doc-em">Node</b>: the machine that runs tasks (anode); it connects to the hub, declares the capabilities it can run, and receives deployed capabilities for execution.'
+      capability: '<b class="doc-em">Capability</b>: the definition of an executable script; tasks run only after it is deployed to a node.'
+      source: '<b class="doc-em">Source</b>: the event entrance; it dispatches events to downstream capabilities by event type.'
+      playbook: '<b class="doc-em">Playbook → Install → Deploy</b>: a playbook is an installable manifest; install writes its capabilities and sources into a namespace, and deploy puts capabilities on nodes.'
+    vars: '<b class="doc-em">Vars (three layers)</b>: resolved per key as <b class="doc-em">local value &gt; node default &gt; namespace default</b>, where local overrides node and node overrides namespace; the local value comes from anode.yaml on the node.'
+  playbooks:
+    title: Writing a playbook (playbook.yaml)
+    intro: 'A playbook is one directory: its single entry playbook.yaml lists the capability and source files inside the package, and install-time values fill the parameters. Below is the smallest saveable example; every referenced file must live in the same playbook.'
+    minimal:
+      title: 'Minimal example · playbook.yaml'
+    fields:
+      title: Field reference
+      name: '<code class="doc-code">metadata.name</code>: playbook name (slug), lowercase letters, digits and single hyphens only, at most 64 characters.'
+      values: '<code class="doc-code">spec.values</code>: optional install parameter definition (an object type with properties) used for validation, defaults and form fields.'
+      capabilities: '<code class="doc-code">spec.capabilities</code>: relative paths of capability files in the package (up to 32); each referenced file must exist, and every <code class="doc-code">.yaml</code> / <code class="doc-code">.yml</code> file in the package except <code class="doc-code">playbook.yaml</code> must be referenced.'
+      sources: '<code class="doc-code">spec.sources</code>: relative paths of source files in the package (up to 32); each referenced file must exist and declare <code class="doc-code">spec.kind</code>.'
+      requires: '<code class="doc-code">spec.requires</code>: optional list of capabilities that must already exist in the namespace before install.'
+      files: 'Do not set <code class="doc-code">metadata.namespace</code>: the namespace comes from where the playbook is installed; every <code class="doc-code">.yaml</code> / <code class="doc-code">.yml</code> file in the package except <code class="doc-code">playbook.yaml</code> must be referenced by <code class="doc-code">spec.capabilities</code> or <code class="doc-code">spec.sources</code>.'
+    open: 'Save the template, then open the Playbooks page and import a file set or directory; preview, dry-run and install happen afterwards.'
   endpoints:
     title: All endpoints
   openapi:
@@ -856,7 +971,7 @@ docs:
     note: A 200 is returned as soon as the event is stored. Dispatch failures still return 200 — events are never lost because a downstream step failed; you can replay later.
     curl:
       title: curl example
-      prereq: 'The <code class="doc-code">agent</code> source in the example must exist first (step 1 of Connect Agent); otherwise the copied command returns 404 source not found.'
+      prereq: 'The <code class="doc-code">agent</code> source in the example must exist first (step 5 of Connect Agent); otherwise the copied command returns 404 source not found.'
   node:
     intro: 'Nodes run code. A node connects to the hub, declares which capabilities it can run, then takes assign frames.'
     connect:
@@ -869,16 +984,25 @@ docs:
       comment: '# welcome, assign, cancel, error'
     note: The hub only ever says WHAT to do (capability + params), never HOW — no argv, no shell, no command line.
   copy: Copy
-  your_domain: your-domain
+  your_domain: hub.example.com
   agent:
     title: Connect Agent
-    intro: 'Anotify''s core scenario: <b class="doc-em">when an Agent finishes a task, that completion becomes an event in the event stream</b>, dispatched to capabilities along the source''s downstream table. Setup is two steps — create a source and a reporting Key, then send a POST request when the task ends.'
+    intro: 'Anotify''s core scenario: <b class="doc-em">when an Agent finishes a task, that completion becomes an event in the event stream</b>, dispatched to capabilities along the source''s downstream table. The full path has five steps — connect the Agent, create a capability, register and bring a node online, deploy the capability to the node, and create a source to report events; tasks run only after the capability is deployed to an online node.'
     step1:
-      title: Create a source and a reporting Key
-      desc: Go to <a href="sources.html" class="doc-link">Sources</a> and create a Manual source (the example uses <code class="doc-code">agent</code>); then go to the <a href="keys.html" class="doc-link">API Keys</a> page and create a Key with <code class="doc-code">notify:send</code> scope. Save it immediately.
+      title: Connect an Agent (sign in)
+      desc: Run the login command below on this machine and approve it in the browser; the credential is written to <code class="doc-code">~/.config/anotify/credentials.json</code> and is used for reporting events and for creating Keys.
     step2:
-      title: Report when the task ends
-      desc: On an Agent completion event (e.g. pi's <code class="doc-code">agent_settled</code>) or at the end of a script, include the Key and <code class="doc-code">POST /v1/namespaces/{namespace}/events</code> (namespace = your namespace).
+      title: Create a capability
+      desc: Go to <a href="capabilities.html" class="doc-link">Capabilities</a> and create a capability with the script and parameters to run.
+    step3:
+      title: Register a node and bring it online
+      desc: Go to <a href="nodes.html" class="doc-link">Nodes</a>, register a node, install it with the token shown, and wait until its status is online.
+    step4:
+      title: Deploy the capability to the node
+      desc: Open the capability detail page and deploy the current version to an online node; new tasks wait until it is deployed.
+    step5:
+      title: Create a source and report events
+      desc: Go to <a href="sources.html" class="doc-link">Sources</a> and create a Manual source (the example uses <code class="doc-code">agent</code>) pointing at the deployed capability; then go to the <a href="keys.html" class="doc-link">API Keys</a> page and create a Key with <code class="doc-code">notify:send</code> scope. Save it immediately. On an Agent completion event (e.g. pi''s <code class="doc-code">agent_settled</code>) or at the end of a script, include the Key and <code class="doc-code">POST /v1/namespaces/{namespace}/events</code> (namespace = your namespace).
     login:
       title: Or let the script create the Key
       note: 'Run the command below on your machine and approve it in the browser; the credential is written to <code class="doc-code">~/.config/anotify/credentials.json</code>. Replace <code class="doc-code">ANOTIFY_BASE_URL</code> and the domain in the command with your hub URL (both must match) — the script takes the address from that variable or its first positional argument and exits without one.'
@@ -923,6 +1047,9 @@ docs:
     node_note: "Register a Node, then issue a long-lived identity token. Declared namespaces intersect central authorization; install never auto-registers."
     resource: 'Namespaced resources (save-conflict protection)'
     resource_note: 'Read the resource list; create with apiVersion, kind, metadata and the definition fields. Edits send only writable fields plus the version token: a missing token returns 400, a stale one returns 409 and keeps the draft; DELETE uses the version token in the query.'
+    config_read_only: 'In the endpoint list, the <code class="doc-code">/config</code> endpoints are only read projections of the currently effective configuration; configuration writes for nodes and namespaces all go through the matching <code class="doc-code">/yaml</code> endpoint with a complete YAML document. <code class="doc-code">GET /v1/system/config</code> reads system retention; the admin write surface is <code class="doc-code">PUT /v1/system/config</code>, and the system YAML is read-only.'
+    config_read_only_tag: '← read-only projection'
+    yaml_write_tag: '← write surface (YAML)'
 
 cliauth:
   title: CLI Device Authorization
@@ -932,6 +1059,8 @@ cliauth:
     code_label: 10-character code shown in your terminal
     placeholder: XXXXX-XXXXX
     hint: Valid for 10 minutes · Case-insensitive · No ambiguous characters like 0/O or 1/I
+    login_first: 'No code yet? Run this login command in your terminal first:'
+    already_ran: Already ran the script in your terminal? Enter the code it shows below
     continue: Continue
     busy: Looking up session…
     not_found: No authorization session matches this code. Check it and try again.
@@ -961,11 +1090,11 @@ cliauth:
     denied_desc: The terminal will be notified. If this wasn't you, check whether someone is trying to sign in to your account.
     expired_badge: Expired
     expired_title: Session expired
-    expired_desc: Authorization sessions are valid for 10 minutes. Run the login script again in your terminal to get a new link or code.
+    expired_desc: Authorization sessions are valid for 10 minutes. Run the login command below again in your terminal to get a new link or code.
     expired_action: Enter a new code
     notfound_badge: Not found
     notfound_title: Session not found or incorrect code
-    notfound_desc: Check the code shown in your terminal and try again, or re-run the login script.
+    notfound_desc: Check the code shown in your terminal and try again, or run the login command below again.
     notfound_action: Try again
     consumed_badge: Already used
     consumed_title: This session was already authorized
@@ -1136,10 +1265,10 @@ admin:
     load_messages: Failed to load events
     load_sessions: Failed to load sessions
     network: Network error
-  scopeChip: 'Deployment'
-  usersEmptySub: 'Users show up here once they sign up'
+  scopeChip: 'Global'
+  usersEmptySub: 'No users have signed up yet'
   messagesEmptySub: 'Events from your sources appear here, newest first'
-  sessionsEmptySub: 'Live device connections appear here'
+  sessionsEmptySub: 'No active login sessions'
 events:
   load_failed_hint: 'Failed to load: cannot reach the server, please retry.'
   load_failed: 'Failed to load: cannot reach the server, please retry'
@@ -1192,6 +1321,39 @@ events:
     dispatched: "Dispatched tasks"
     outcome_dispatched: 'Dispatched {n}'
     outcome_pruned: 'Pruned'
+    outcome_failed: "{n} failed"
+    outcome_failed_hint: "View failed tasks in this trace"
+    category: "Source category"
+    category_all: "All events"
+    category_source: "External delivery"
+    category_test: "Test run"
+    category_route: "Prune / observation"
+    range: "Time range"
+    range_all: "All time"
+    range_1h: "Last hour"
+    range_24h: "Last 24 hours"
+    range_7d: "Last 7 days"
+    range_30d: "Last 30 days"
+    status: "Failure status"
+    status_all: "All events"
+    status_failed: "Has failed tasks"
+    trace_id: "Trace ID"
+    copy_trace: "Copy trace ID"
+    filter_hint: "Time filters by received time; page size is 10–100 per page, API cap is 500 per request."
+    default_note: "By default only external delivery events are shown; test runs and prune/observation rows are hidden."
+    show_all: "Show all"
+    status_filtered_title: "Showing events with failed tasks"
+    status_filtered: "Only events whose trace has at least one failed task are shown; switch the failure status filter to view all events."
+    replay: "Replay"
+    replay_dry: "Dry run"
+    replay_dry_hint: "Preview matches and prunes without writing anything"
+    replay_confirm_title: "Replay this event?"
+    replay_confirm_body: "Accepts the original event again with the current source configuration and may create new tasks; the original event stays unchanged."
+    replay_dry_result: "Dry run: {targets} target(s) matched, {pruned} pruned"
+    replay_done: "Replayed: new event {event}, {tasks} new task(s)"
+    replay_failed: "Replay failed: {msg}"
+    replay_bad_response: "Unexpected replay response shape"
+    prune_next: "Next step"
     status_unsupported_title: "This page is not filtered by failure"
     status_unsupported: "The event stream lists events, not task status, so the status parameter in this link has no effect; failed tasks are marked red inside each trace."
     details: "Dispatch / pruning / payload details"
@@ -1220,31 +1382,44 @@ caps:
   act:
     enable: 'Enable'
     disable: 'Disable'
-    test: 'Test run'
+    test: 'Run for real'
     disable_title: 'Disable capability {name}'
-    disable_body: 'After disabling "{name}", source events and upstream emits no longer create tasks for it (a capability_disabled prune fact is recorded). Queued and running tasks are unaffected; deploy, new versions and test runs keep working.'
+    disable_body: 'After disabling "{name}", source events and upstream emits no longer create tasks for it (a capability_disabled prune fact is recorded). Queued and running tasks are unaffected; deploying new versions, creating versions and running for real keep working.'
   audit:
     title: 'Recent actions'
     loading: 'Loading recent actions…'
-    empty: 'No manual actions yet: enable / disable / test run will show up here.'
+    empty: 'No manual actions yet: enable / disable / run for real will show up here.'
     actor_none: 'No session principal (CLI / system)'
     act_enable: 'Enable'
     act_disable: 'Disable'
-    act_test: 'Test run'
+    act_test: 'Run for real'
     reason_label: 'Reason: '
     version: 'Version v{version}'
+  candidates:
+    excluded: 'Not candidates: {list}'
+    item: '{name} ({reason})'
+    reason:
+      draining: 'draining'
+      namespace_unauthorized: 'not authorized for this namespace'
+      namespace_not_declared: 'not declaring this namespace'
   cond:
-    Deployed: 'Deployed'
+    Deployed: 'Current version deployed'
     DownstreamResolved: 'Downstream resolved'
     Implemented: 'Implemented'
     NodesAvailable: 'Nodes available'
     none: 'The server returned no conditions'
     title: 'Can it run'
     hint:
-      Deployed: 'At least one node holds this version'
+      Deployed: 'At least one node has the current version deployed (other nodes may still run an older version)'
       DownstreamResolved: 'Every downstream capability it sends to resolves'
       Implemented: 'Script uploaded and an entrypoint is declared'
-      NodesAvailable: 'At least one node declares it'
+      NodesAvailable: 'At least one node is online, authorized and declaring this namespace, has up-to-date machine config, has the current version deployed, and satisfies requires.commands and requires.values'
+    fix:
+      authorize: 'Authorize on the node page'
+      config: 'Apply config on the node page'
+      deploy: 'Deploy'
+      vars: 'Fill in values'
+      nodes: 'Open nodes'
   conflict:
     body: 'The server''s current version token is {rv}; your local input is still here. Reloading the latest discards local changes.'
     reload: 'Reload latest (discard local changes)'
@@ -1267,26 +1442,38 @@ caps:
     deploy_none: 'Nothing deployed (0 nodes): make sure a node is authorized for this namespace and online.'
     pushed: 'Deployed'
     result_title: 'Deployment result'
-    submit: 'Confirm deploy'
+    submit: 'Deploy new version'
     submitting: 'Deploying…'
-    title: 'Manual deploy of {name}'
-    version: 'Target version'
+    title: 'Deploy new version of {name}'
+    version: 'Version to deploy'
+    version_hint: 'Deploys new version v{v}: new tasks on the selected nodes will use v{v}; existing tasks are unaffected.'
+    rollback_option: 'v{v} · Rollback'
+    rollback_hint: 'Rollback to v{v}: selected nodes switch to the older version v{v}; the capability page stays based on the latest version v{current}, so these nodes keep showing "Running an older version".'
+    submit_rollback: 'Roll back to v{v}'
     banner_title: "v{v} isn't deployed to any node yet"
-    banner_body: 'Sources and upstream capabilities that reference it by bare name always resolve to the newest version: their new tasks keep waiting until this version is deployed.'
-    banner_deploy: 'Deploy v{v}'
+    banner_body: 'Sources and upstream capabilities that reference it by bare name always resolve to the newest version: their new tasks keep waiting until the new version is deployed to a node.'
+    banner_deploy: 'Deploy new version v{v}'
     pick_nodes: 'Pick nodes…'
+    stale_body: 'The current version is deployed on at least one online node; nodes behind still run an older version. Deploying the new version leaves nodes already on the current version untouched.'
+    update_failed_body: 'The nodes behind have not received the current version yet. Try again.'
   save:
-    and_deploy: 'Save and deploy to {n} node(s)'
-    only: "Save only (don't deploy)"
+    and_deploy: 'Save and deploy the new version to {n} node(s)'
+    only: "Save new version only (don't deploy)"
     warn_title: 'Saving creates a new version: nodes still run the old one'
     warn_text: '{nodes} run v{old}. Sources and upstream capabilities that reference it by bare name always dispatch the newest version: their new tasks wait until it is deployed.'
     warn_no_online: 'No deploy candidate is online right now: after saving, referencing tasks will wait too.'
     deploy_failed_title: 'Deploy failed: {reason}'
+  vars_missing:
+    title: 'Saved, but some variable values are still unset'
+    body: 'These values are missing from all three layers: {values}. Local values, node defaults, and namespace defaults all live in the hub; tasks will report a missing value until one layer provides it.'
+    namespace_link: 'Set namespace default'
+    node_link: 'Set node default'
+    local_link: 'About local values'
   detail:
     back: 'Back to capabilities'
     btn: 'Details'
     delete: 'Delete'
-    deploy: 'Deploy'
+    deploy: 'Deploy new version'
     edit: 'Edit'
     gone: 'This capability was deleted'
     gone_hint: 'Use the undo bar at the bottom to restore it, or go back to the list to look at the others.'
@@ -1334,7 +1521,7 @@ caps:
     env_add: 'Add row'
     env_del: 'Delete'
     env_empty: 'No environment variables'
-    env_hint: 'vars.* must also be declared in requires.values; values stay on the node, the hub does not store them.'
+    env_hint: 'Fields taken from vars.* are added to requires.values automatically; values resolve through local value -> node default -> namespace default (all three layers live in the hub).'
     env_key: 'Name'
     env_literal: 'Literal'
     env_value: 'Value (empty string is empty string)'
@@ -1380,8 +1567,10 @@ caps:
     params_hint: 'JSON Schema object; it is part of the content fingerprint, so changing it creates a new version.'
     requires_commands: 'Node commands (one per line)'
     requires_hint: 'Nodes must have these commands installed (checked with LookPath).'
-    requires_values: 'Node values (vars.NAME per line)'
-    requires_values_hint: 'Nodes must resolve these values (local -> node default -> namespace default).'
+    requires_values: 'Extra requirements (vars.NAME per line)'
+    requires_values_hint: 'Nodes must resolve these values (local value -> node default -> namespace default; all three layers live in the hub). vars.* references in run.env / workDir / concurrency.locks are derived automatically, so only add extra requirements here.'
+    derived_values: 'Derived automatically: {values}'
+    derived_values_none: 'Derived automatically: none yet'
     result_ttl: 'Result retention (s)'
     result_ttl_hint: '0 = never cleaned up.'
     save: 'Save'
@@ -1414,27 +1603,42 @@ caps:
     nodes: 'Nodes {total}'
   next:
     title: 'Next step'
-    deploy: 'Deploy to a node so the script actually runs locally'
+    deploy: 'Deploy the new version to a node so the script actually runs locally'
     edit: 'Fill in the script and its entrypoint'
-    nodes: 'Have an online node declare this capability'
+    nodes: 'A node must be online, authorized for and declaring this namespace, with up-to-date config, the current version deployed, requires.commands found and requires.values resolved'
+    vars: 'Fill in the values required by requires.values (namespace default, node default or local value)'
     capabilities: 'Create the downstream capabilities it hands work to'
-    test: 'Run a test to confirm it works in your namespace'
+    test: 'Run it for real to confirm it works in your namespace'
     enable: 'Enable it so tasks are created again'
     none: 'Nothing to do right now; check again after the next run'
     nodes_btn: 'Open nodes'
     caps_btn: 'Open capabilities'
+  node_reason:
+    NotDeployed: 'This node does not have the current version deployed'
+    CommandMissing: 'This node is missing a command required by requires.commands'
+    ValueMissing: 'This node is missing a value required by requires.values'
+    ConfigPending: 'This node machine-level config is not in effect yet'
+    NodeOffline: 'This node is offline'
+    NamespaceUnauthorized: 'This node is not authorized for or does not declare this namespace'
   nodes:
-    deployed: 'Synced'
-    held_empty: 'No node holds this capability yet (click Deploy)'
-    missing: 'not deployed'
-    stale: 'Out of date'
-    title: 'State on nodes'
+    deployed: 'Current version deployed'
+    held_empty: 'No node holds this capability yet (click "Deploy new version" to start)'
+    missing: 'Current version not deployed'
+    stale: 'Running an older version'
+    title: 'Deployment state on nodes'
+    rollout: '{updated}/{total} online nodes on the current version v{v}'
+    rollout_behind: ', {n} not on the current version'
+    update_stale: 'Deploy new version to outdated nodes'
   observed:
     emits: 'Emits'
     empty: 'No retained history (observed is empty after cleanup; no timestamps are invented)'
     fields: 'Fields: {f}'
     no_fields: 'No fields'
     pruned: 'Pruned'
+    recent_empty: 'This capability has no tasks yet'
+    recent_error: 'Failed to load recent tasks'
+    recent_loading: 'Loading recent tasks…'
+    recent_title: 'Recent tasks (up to {n})'
     task: 'Latest task'
     tasks: 'Tasks in last 24h'
     tasks_failed: 'Failed in last 24h'
@@ -1442,6 +1646,13 @@ caps:
     truncated: 'Only the latest {n} are listed; earlier ones are not shown'
     unavailable: 'This capability has no run history yet (it appears after the first run)'
     window: 'Counts cover the last 24 hours'
+  referenced:
+    title: 'Referenced by'
+    loading: 'Loading referrers…'
+    error: 'Could not load referrers'
+    empty: 'No source or upstream capability references it yet'
+    sources: 'From sources'
+    capabilities: 'From upstream capabilities'
   resolved:
     empty: 'Terminal capability: it ends when done and hands off to nothing'
     missing: 'Does not resolve'
@@ -1481,10 +1692,10 @@ caps:
     enabled: 'Enabled'
     disabled: 'Disabled'
   test:
-    title: 'Test run'
-    title_named: 'Test capability {name}'
+    title: 'Run for real'
+    title_named: 'Run for real: {name}'
     rerun_from: "Loaded the parameters of task {task}; the version defaults to the current one."
-    hint: 'A test run really creates and dispatches a task (it is not a preview): the event is marked origin=test and excluded from statistics.'
+    hint: 'Run for real writes and dispatches (it is not a preview): it really creates and dispatches a task and writes an audit entry; the event is marked origin=test and excluded from statistics.'
     version: 'Version'
     version_hint: 'Defaults to the current live version; an explicit version must already exist.'
     params: 'Params (rendered from the definition)'
@@ -1493,28 +1704,30 @@ caps:
     params_degraded: 'This params contract (oneOf / allOf / $ref …) cannot be rendered as a form — fill in JSON directly.'
     params_empty: 'This capability takes no params.'
     params_invalid: 'params must be a JSON object'
-    nodes: 'Limit to nodes'
-    nodes_hint: 'Empty = every online node holding this version; candidates come from the deploy candidates.'
-    nodes_none: 'No deploy candidate nodes (leave empty and the server picks).'
-    submit: 'Test run'
+    nodes: 'Diagnostic nodes (warnings only, not dispatch)'
+    nodes_hint: 'Empty = no diagnostic scope; when set, only these nodes are used for the receipt “no machine can run it” warning (candidates come from the deploy candidates). Which machine actually gets the task is decided by dispatch and is not changed by this.'
+    nodes_none: 'No deploy candidate nodes (empty = no diagnostic scope).'
+    submit: 'Run for real'
     submitting: 'Submitting…'
     trace: 'Trace ID: '
     tasks: 'Tasks'
     tasks_none: 'No tasks were created this time (see warnings and prunes below).'
     pruned: 'Pruned'
     warnings: 'Warnings'
-    failed: 'Test run failed'
+    failed: 'Run for real failed'
     err_version: 'Version must be an integer ≥ 1'
   toast:
     enabled: 'Enabled capability {name}'
     disabled: 'Disabled capability {name}'
-    test_sent: 'Test run submitted'
+    test_sent: 'Run for real submitted'
     created: 'Created capability {name}'
     deleted: 'Deleted capability {name}'
-    deployed: 'Deployed ({n} nodes)'
+    deployed: 'New version deployed ({n} nodes)'
+    rolled_back: 'Rolled back to v{v} ({n} nodes)'
     saved: 'Saved capability {name}'
   verdict:
     ready: 'Can run: all four conditions are met'
+    ready_behind: 'Can run: {updated}/{total} online nodes on the current version v{v}, {n} not on it'
     blocked: "Can't run yet: {cond} is not met ({reason})"
     disabled: 'Conditions are met, but it is disabled: no tasks will be created'
     unknown: 'The server returned no conditions, so it cannot be judged yet'
@@ -1529,7 +1742,9 @@ caps:
   yaml:
     open: 'Create from YAML'
     title: 'Create capability from YAML'
-    hint: 'Paste a capability document; the server manages status and the version token — do not write them.'
+    hint: 'Paste a capability document; the server manages status and the version token — do not write them. <code>spec.run.entrypoint</code> and <code>spec.run.files</code> are required.'
+    example: 'Minimal capability example'
+    example_fill: 'Insert example'
     submit: 'Create'
     cancel: 'Cancel'
     created: 'Capability created from YAML'
@@ -1546,9 +1761,9 @@ code:
     Valid: OK
     Invalid: Invalid definition
     NoMatchingNode: No node declares this capability
-    CommandMissing: No start command configured
+    CommandMissing: A node is missing a command required by requires.commands
     ValueMissing: A required value is missing
-    ConfigPending: Config not yet pushed to the node
+    ConfigPending: A node's machine-level config is not in effect yet
     NodeOffline: No online node can run it
     NamespaceUnauthorized: The node is not authorized for this namespace
     NotFound: The downstream capability does not exist
@@ -1561,6 +1776,51 @@ code:
     applied: Deployed
     pending: Deploying
     failed: Deploy failed
+  source_health:
+    ok: Normal
+    blocked: Blocked
+    disabled: Disabled
+  reclaim_reason:
+    result: Result reported by the task
+    cancel_ack: Cancellation confirmed the process was reaped
+    node_instance_idle: Node instance reported idle
+    node_report: Node reported the attempt reaped
+    lease_abandon: Reclaimed after the lease expired
+    sweep_converge: Reclaimed by ledger convergence sweep
+    node_lost_execution: Node no longer holds this execution
+    node_slot_accept: Node accepted the slot for a new execution
+    superseded_result: Superseded by a newer attempt's result
+    manual_reclaim: Manually reclaimed by an operator
+  task_reason:
+    timeout: Execution timed out
+    no_progress: No progress for too long
+    script_failed: Script exited with a failure
+    files_escape: Files escaped the working directory
+    workdir_unavailable: Working directory unavailable
+    home_unavailable: Home directory unavailable
+    missing_requirement: A runtime requirement is missing
+    artifact_export_invalid: Artifact export directory is invalid
+    max_attempts_exceeded: Retry attempts exhausted
+    lease_expired: Lease expired
+    infra_transient: Transient infrastructure failure
+    downstream_missing: Downstream capability is missing
+    cancelled_by_user: Cancelled by the user
+    abandoned_by_user: Abandoned by the user
+    stale_config: Node configuration is stale
+    slot_unavailable: Node slot unavailable
+    dispatch_unreachable: Could not dispatch to a node
+    resume_precheck_failed: Resume pre-check failed
+    artifact_upload_failed: Artifact upload failed
+  route_reason:
+    task_failed: Task failed
+    downstream_missing: Downstream capability does not exist
+    auto_resumed: Resumed automatically
+    outcome_not_declared: Outcome is not declared
+    decision_already_taken: A decision was already recorded
+    no_decision: No outcome was decided
+    router_failed: Routing failed
+    outcome_dropped: Outcome has no downstream action
+    outcome_error: Outcome dispatch failed
 prune:
   no_target: 'The source has no targets'
   event_schema: 'The event payload does not match the payload contract the source declares'
@@ -1569,8 +1829,38 @@ prune:
   param_missing: missing required param
   capability_disabled: the target capability is disabled
   no_match: the event type is not in the target's match.types
+  concurrency_active: another task with the same concurrency key is already running
+  downstream_missing: the downstream capability does not exist
   max_hops: hop budget exhausted (chain too deep)
   budget: this trace hits its task budget
+  target_not_declared: the target is not declared in the parent capability's next
+state:
+  unknown: Unknown state
+  failed: 'Execution failed: {reason}'
+  failed_no_reason: Execution failed
+  pending: 'Pending · not dispatched yet'
+  pending_waiting: 'Pending: {reason}'
+  pruned: 'Pruned: {reason}'
+  action_logs: View this run's logs
+  action_nodes: View online nodes
+  action_config: Apply configuration
+  action_deploy: Open capability details to deploy
+  action_capability: View capability
+  action_source: View source
+  action_edit_source: Edit source configuration
+  action_edit_capability: Edit capability parameters
+  action_trace: View trace
+  action_open_task: Open affected task
+  action_open_resume_task: Open resumed task
+  action_rerun: Run again
+  route_task_failed: 'Task failed: {reason}'
+  route_downstream_missing: 'Downstream capability does not exist: {capability}'
+  route_auto_resumed: 'Resumed automatically (round {round}/{maxRounds})'
+  route_outcome_dropped: 'Outcome not dispatched: {outcome}'
+  route_outcome_error: 'Outcome dispatch failed: {reason}'
+  route_no_decision: Task succeeded without deciding an outcome
+  route_router_failed: Task did not succeed; outcome was not executed
+  route_observation: 'Route observation: {reason}'
 nodes:
   title: Nodes
   refresh: Refresh
@@ -1593,14 +1883,14 @@ nodes:
     version_unknown: Unknown (older agent)
     stale_hint: Update available
     latest: Up to date
-    btn: Upgrade
-    sending: Upgrading…
-    confirm: 'Upgrade the agent on {name}? This replaces the binary on the node and restarts the agent; running tasks finish first (grace 20s).'
-    sent: 'Upgrade started — it takes effect when the node restarts (refresh later to see the new version)'
-    failed: 'Upgrade failed: '
-    ack_failed: 'The upgrade on the node failed: '
+    btn: Update node program
+    sending: Updating node program…
+    confirm: 'Update the node program on {name}? This replaces the binary on the node and restarts the agent; running tasks finish first (grace 20s).'
+    sent: 'Node program update started — it takes effect when the node restarts (refresh later to see the new version)'
+    failed: 'Node program update failed: '
+    ack_failed: 'The node program update on the node failed: '
     ack_stale: The node has not replied (it may have gone offline)
-    no_binary_hint: 'The hub is not shipping an agent binary (ANOTIFY_AGENT_BIN), so self-upgrade is unavailable — run anotify-agent upgrade on the node, or rerun the install script'
+    no_binary_hint: 'The hub is not shipping a node program (ANOTIFY_AGENT_BIN), so remote updates are unavailable — run anotify-agent upgrade on the node, or rerun the install script'
     err:
       need_root: 'Root required — on the node run: sudo anotify-agent upgrade'
       bad_sha: The hub binary may have been tampered with — refused
@@ -1644,8 +1934,8 @@ nodes:
     name: 'Node name'
     name_ph: 'e.g. my-mbp'
     name_hint: 'Lowercase letters, digits, dot (.), underscore (_) or hyphen (-) — 1–63 characters, starting with a letter or digit'
-    instances: "Installations (release)"
-    instances_hint: "One row per installation: the list aggregates by release (a release installed with several value sets shows \"N groups\"), and opening a row shows its objects, receipt, YAML and uninstall."
+    instances: "Installations"
+    instances_hint: "One row per installation: an installation installed with several value sets is merged into one row showing how many parameter sets it has; open it for objects, receipt, YAML and uninstall."
     submit: 'Register'
     cancel: 'Cancel'
     submitting: 'Registering…'
@@ -1768,18 +2058,19 @@ nodes:
     revision: 'Configuration and version facts'
     override_stale: 'The lower default changed; your local override still applies'
     context: 'Namespace context of the effective values'
-    effective_vars: 'Effective vars (local override > node default, source per key)'
-    machine_vars: 'vars in effect on this node (namespace defaults excluded)'
-    vars_table_title: "Variables at a glance (value / source / who needs it)"
+    effective_vars: 'Effective values (local value overrides node default, source per key)'
+    machine_vars: 'Local value and node default (in effect on this node; namespace default excluded)'
+    vars_table_title: "Node default and namespace default effective values (value / source / who needs it)"
+    vars_ns: "{ns}: node default and namespace default effective values (value / source / who needs it)"
     vars_truncated_basis: "Required/optional is judged on the first {n} capabilities only; any beyond that are not counted"
     vars_col_name: "Name"
     vars_col_value: "Value"
     vars_col_source: "Source"
     vars_col_used: "Used by"
     vars_col_ops: "Actions"
-    vars_source_local: "Machine snapshot"
+    vars_source_local: "Local value"
     vars_source_node: "Node default"
-    vars_source_namespace: "Namespace"
+    vars_source_namespace: "Namespace default"
     vars_overridden_namespace: "The namespace default is overridden by {source} (changing it here has no effect)"
     vars_overridden_node: "The node default is overridden by {source} (changing it here has no effect)"
     vars_missing_value: "(missing)"
@@ -1798,7 +2089,8 @@ nodes:
     vars_reset: "Discard changes"
     vars_reset_confirm: "Discard unsaved table changes and redraw from the server?"
     vars_refresh_paused: "Unsaved changes: refresh paused"
-    vars_refresh_confirm: "Refreshing redraws the table from the server and drops the unsaved changes. Refresh anyway?"
+    vars_refresh_confirm: "Refreshing redraws the table and YAML from the server and drops the unsaved changes. Refresh anyway?"
+    vars_save_yaml_confirm: "Saving the table overwrites the unsaved YAML draft. Save anyway?"
     vars_saved: "Saved: table changes were written into the same YAML document."
     vars_no_changes: "No changes."
     vars_finish_edit: "Apply or cancel the row you are editing first."
@@ -1808,12 +2100,15 @@ nodes:
     vars_err_value: "Value cannot be empty; delete the entry instead."
     vars_err_dup: "That name is already in the table."
     vars_rename_impact: "{n} capabilities reference {name}; after a rename they will not resolve this value."
-    vars_locked_local: "The machine snapshot (anode.yaml) comes from the node itself; the hub cannot change it."
+    vars_locked_local: "Local values come from anode.yaml on the node; the hub cannot change them. Open the node page to view them."
     vars_shadowed: "The effective value comes from {source}; a namespace default will not change it."
     vars_other_layer: "The effective value comes from {source}; editing adds a node default instead of changing that layer."
-    vars_no_context: "No namespace context: pick a namespace to evaluate capability requirements and gaps."
+    vars_no_context: "No namespace context: pick a namespace in the sidebar to evaluate capability requirements and gaps."
     vars_missing_summary: "{n} required variables have no effective value."
     vars_name_hint: "Name: start with a letter or underscore, then letters / digits / underscores; the server requires an uppercase first letter and at most 64 characters."
+    vars_local_note: "Local values come from anode.yaml on the node (written when the node is installed or reinstalled); the hub shows them read-only."
+    vars_local_link: "Go to the Nodes page"
+    vars_layers_line: "Local value {local} · Node default {node} · Namespace default {namespace}"
     source: "Source"
     key: "Name / leaf field"
     value: "Value"
@@ -1833,35 +2128,36 @@ nodes:
     not_draining: "This node is no longer draining."
     drained_by: "by {actor}"
     drained_at: "drained {time}"
-    upgrade: "Request upgrade"
-    upgrade_title: "Upgrade {name}?"
-    upgrade_confirm: "The node downloads the version bundled with the hub and restarts on its own. It takes no new tasks while restarting (usually under 10 seconds); running tasks are not affected."
+    upgrade: "Update node program"
+    upgrade_title: "Update the node program on {name}?"
+    upgrade_confirm: "The node downloads the node program bundled with the hub and restarts the agent; running tasks finish first, and it takes no new tasks while restarting (usually under 10 seconds)."
     upgrade_latest: "Up to date"
-    latest_hint: "This node already runs the latest version {version}."
-    upgrade_offline_hint: "{name} is offline. Upgrade it once it reconnects."
-    upgrade_up_to_date: "Already on the latest version {version}."
-    upgrade_sent: "Told {name} to upgrade to {version}; it will restart on its own."
-    upgrade_no_binary: "This hub does not ship the node binary, so remote upgrade is unavailable."
-    upgrade_failed: "The upgrade did not complete; the node still runs the old version ({error})."
-    upgrading: "Upgrading…"
-    upgrade_timeout: "The upgrade did not finish within 2 minutes: the node may still be downloading, or it failed. You can retry."
-    upgrade_timeline: "Upgrade progress"
+    upgrade_available: "Update available: v{version}"
+    latest_hint: "This node's program already runs the latest version {version}."
+    upgrade_offline_hint: "{name} is offline. Update the node program once it reconnects."
+    upgrade_up_to_date: "The node program is already on the latest version {version}."
+    upgrade_sent: "Told {name} to update the node program to {version}; it will restart on its own."
+    upgrade_no_binary: "This hub does not ship a node program, so remote updates are unavailable."
+    upgrade_failed: "The node program update did not complete; the node still runs the old version ({error})."
+    upgrading: "Updating node program…"
+    upgrade_timeout: "The node program update did not finish within 2 minutes: the node may still be downloading, or it failed. You can retry."
+    upgrade_timeline: "Node program update progress"
     upgrade_phase_downloaded: "Downloaded"
     upgrade_phase_verified: "Verified"
     upgrade_phase_drained: "Stopped taking tasks"
     upgrade_phase_replaced: "Binary replaced"
     upgrade_phase_restarting: "Restarting"
     upgrade_phase_reconnected: "Reconnected on the new version"
-    upgrade_status_sent: "Upgrade in progress"
-    upgrade_status_ok: "Upgrade complete"
-    upgrade_status_failed: "Upgrade failed"
+    upgrade_status_sent: "Node program update in progress"
+    upgrade_status_ok: "Node program update complete"
+    upgrade_status_failed: "Node program update failed"
     upgrade_status_stuck: "Needs a manual restart"
     upgrade_failed_reason: "Stopped at {phase}: {reason}"
     upgrade_failed_only_reason: "Reason: {reason}"
     upgrade_stuck_hint: "The binary was replaced but the process did not restart on the new version. Restart anode on the node (systemctl restart anode, or start the process again)."
     upgrade_from_to: "{from} → {to}"
     upgrade_supervisor_none: "No process supervisor"
-    upgrade_supervisor_none_hint: "This node has no process supervisor (container or bare process): the upgrade relies on self-restart, and a failure needs a manual restart."
+    upgrade_supervisor_none_hint: "This node has no process supervisor (container or bare process): the node program update relies on self-restart, and a failure needs a manual restart."
     failed_unknown: "Try again; if it keeps failing, send the details to your administrator."
     retry: "Retry"
     rotate_failed: "Rotation did not complete: {error}"
@@ -1876,7 +2172,7 @@ nodes:
     back: "Back to Nodes"
     tasks: 'Recent tasks in the current namespace'
     tasks_all: 'Show all {n}'
-    artifacts: "Reported capability deployments"
+    artifacts: "Capability deployments in the current namespace"
     deployments_ns: "{ns}: deployments reported by this node"
     tasks_ns: "{ns}: tasks that ran on this node"
     batch_hint: "Edit configurations individually. The batch API is atomic per node and permits partial success."
@@ -1913,14 +2209,17 @@ sources:
     display: "Display name (optional)"
     kind: 'Source kind'
     immutable: "Name and kind are immutable after creation; delete and recreate to change them."
-    kept_config: 'Also set: {keys}. These are managed in YAML and kept as they are when you save.'
-    kept_target: 'This row also has {keys}. Managed in YAML, kept as they are when you save.'
+    kept_config: 'Also set: {keys}. They are not editable in this form and are kept as they are when you save.'
+    kept_target: 'This row also has {keys}. They are not editable in this form and are kept as they are when you save.'
     expr: "Cron expression (five fields)"
     tz: "IANA timezone (default Local)"
     token: "New token (write-only)"
     secret: "New HMAC secret (write-only)"
     sample: 'Hint sample (not dispatched)'
     blank_credentials: 'Leaving token/secret blank on edit changes nothing and keeps the existing credentials; the page only ever shows the hook URL and whether a signature is set.'
+    new_credentials_github: 'New source: leaving token blank generates one; a GitHub webhook requires a secret (put the same one into GitHub).'
+    new_credentials_custom: 'New source: leaving token blank generates one; the secret is optional (when set, the signature header is verified).'
+    token_new_hint: 'Leave blank to generate one; afterwards only the hook URL is shown and the token is not echoed.'
     hmac: "External POST uses {type?, id?, payload?}. With a secret, sign the raw body bytes using HMAC-SHA256 and X-Anotify-Signature: sha256=<hex>. Missing/invalid signatures return 401 without events."
     payload: 'Static payload (JSON object)'
     schema: 'Payload contract (optional)'
@@ -1938,24 +2237,25 @@ sources:
     override: "Payload override (JSON object, optional)"
     omitted: "Blank omits payload. Cron/manual use configured payload with shallow overrides. Webhook defaults to {}; sample is hints only."
     suggestions: "Payload suggestions (click to copy reference)"
-    suggest_dry: "From this preview payload"
+    suggest_dry: "From this dry-run input"
     suggest_event: "From the latest real event"
     suggest_sample: 'Taken from the sample payload (hints only)'
     suggest_schema: 'Taken from the contract''s fields'
     suggest_payload: 'Taken from the static payload'
-    preview: "Preview results (zero persistent writes)"
-    receipt: "Acceptance receipt"
+    preview: "Dry run result (no writes)"
+    receipt: "Acceptance receipt (event written)"
     accepted: "Event accepted; this does not mean tasks succeeded."
     duplicate: 'Duplicate dedup key: the original event and trace come back, nothing is re-dispatched, and task success is not guaranteed.'
     dedup: 'The dedup key is kept for 30 days by default: the same key from the same source only means accepted, not that the downstream work succeeded. Changed content or a rerun needs a new key. After the window the same key is accepted again; replaying is not supported.'
     no_target: "No targets is legal: keep event/trace with no_target prune and no tasks."
     event_id: "Event ID"
     fire: "Run now"
-    saved_dry: "Saved source preview"
+    fire_submit: "Run now (write event and dispatch)"
+    saved_dry: "Dry run (no writes)"
     more: "More actions"
-    saved_dry_hint: "Preview only — no event written; “Run now” writes an event and dispatches"
+    saved_dry_hint: "“Dry run” only resolves targets and params — it writes no event and dispatches no tasks; “Run now” writes an event and dispatches tasks."
     yaml: "Raw YAML"
-    yaml_hint: 'Rebuilt from the stored definition; credentials are write-only; includes the sanitized config'
+    yaml_hint: 'Read-only: rebuilt from the stored definition; credentials are write-only; includes the sanitized config'
     yaml_loading: "Generating YAML…"
     yaml_error: "Could not load the raw YAML"
     yaml_create:
@@ -1992,13 +2292,17 @@ sources:
     poll_secret_set: 'Write-only: leaving it empty keeps the stored value, an empty box never overwrites it'
     poll_cred_pair: 'Fill in both the credential name and the header, or leave both empty'
     poll_env_whole: 'Use the whole item as the payload'
-    draft_dry: "Draft preview (no save needed)"
+    draft_dry: "Dry run draft (no writes)"
+    draft_label: "Draft (unsaved)"
     sender: "Sender"
     sender_hint: "How the external system sends and how this side reads it"
-    sender_github: "GitHub"
-    sender_envelope: "Anotify envelope (scripts, curl)"
-    sender_custom: "Other (advanced: keep the current envelope)"
-    sender_custom_hint: "Keeps this source's existing envelope / signature untouched; edit them in the raw YAML instead."
+    sender_github: "GitHub webhook"
+    sender_envelope: "Custom HTTP request (scripts, curl)"
+    sender_custom_hint: "Accepts JSON requests using the Anotify envelope; optional HMAC signature."
+    advanced_title: "Advanced: envelope and signature (JSON)"
+    advanced_hint: "This source already has a custom envelope / signature. Edit them here; saving them empty falls back to the default Anotify envelope."
+    advanced_envelope: "envelope (JSON object)"
+    advanced_signature: "signature (JSON object)"
     gh_events: "Only handle these events"
     gh_events_hint: "Written to each target's match.types; other events are still recorded but not dispatched."
     gh_ev_opened: "PR opened"
@@ -2036,7 +2340,6 @@ sources:
     last_fire: "Last fired"
     next_fire: "Next fire"
     last_error: "Last error"
-    installed: 'Installed from'
     config: "Config and status"
     edges: "Read-only target references"
     graph: "Downstream configuration"
@@ -2050,6 +2353,8 @@ sources:
     capability_required: "Each target needs a capability reference."
     delete: "Delete source"
     delete_confirm: "Delete source “{name}”? Existing events and tasks are retained."
+    delete_confirm_credentials: "Delete source “{name}”? Existing events and tasks are retained. Credentials cannot be recovered; recreate the source after deleting."
+    undo_failed_recreate: "Source “{name}” was deleted and could not be restored; credentials cannot be recovered — recreate it."
     confirm_again: "Reloaded. Check the latest state; deleting requires another confirmation."
     reload_draft: "Discard draft and reload latest"
     draft_preserved: 'Version conflict: draft preserved; no automatic retry with a new token. Reload the latest resource explicitly.'
@@ -2221,9 +2526,13 @@ trace:
   subtitle: 'One trace end to end — what triggered it, which path it took, how long each task ran'
   back: Back to events
   back_source: Back to source
+  back_capability: Back to capability
+  back_node: Back to node
+  back_trace: Back to previous trace
+  back_overview: Back to overview
   refresh: Refresh
   loading: Loading trace…
-  no_id: 'Open it from "Open trace" in the event stream, or add ?traceUID=evt_… (the trace ID shown on each event).'
+  no_id: "Open it from \"Open trace\" in the event stream, or add ?traceId=trc_… (the trace ID shown on each event)."
   no_id_title: The link is missing a trace ID
   copy: Copy
   copied: Copied
@@ -2264,6 +2573,39 @@ trace:
     slowest: 'Slowest task'
     failed: Failed
 
+  task_failure_label: Failure reason
+  task_actions:
+    logs: View logs
+    rerun: Rerun
+    capability: Open capability
+  observation:
+    fallback_label: Fallback task
+    resume_label: Resumed task
+    detail_label: Details
+    not_prune: "Task failures and automatic resumes are real task facts, not pruning, so they are not listed under Pruning reasons above."
+    label:
+      task_failed: Task failed
+      downstream_missing: Downstream capability missing
+      auto_resumed: Auto-resumed
+      no_decision: No decision submitted
+      router_failed: Routing dispatch failed
+      outcome_dropped: Outcome has no actions
+      outcome_not_declared: Outcome not declared
+      outcome_error: Outcome dispatch failed
+      target_not_declared: Target not declared
+    sentence:
+      task_failed: "Task {task} failed: {reason}"
+      downstream_missing: "Downstream capability {capability} does not exist; task {task} was not dispatched"
+      auto_resumed: "Task {task} failed ({reason}); the platform resumed it as {rerun} (round {round}/{max})"
+      auto_resumed_plain: "Task {task} failed ({reason}); the platform resumed it as {rerun}"
+      no_decision: "Task {task} submitted no decision, so no outcome was dispatched"
+      router_failed: "Routing dispatch for task {task} failed: {error}"
+      router_failed_no_task: "Routing dispatch for capability {capability} failed: {error}"
+      outcome_dropped: "Task {task} chose outcome {outcome}, which has no actions; nothing was dispatched"
+      outcome_not_declared: "Task {task} chose undeclared outcome {outcome}"
+      outcome_error: "Outcome {outcome} for task {task} failed to dispatch: {error}"
+      outcome_error_plain: "Outcome dispatch for task {task} failed: {error}"
+      target_not_declared: "Target {capability} was not declared by task {task}; the submission was rejected"
   v4:
     graph: "Actual business task chain"
     tasks: "Tasks / attempts / waiting diagnostics"
@@ -2273,7 +2615,7 @@ trace:
     empty: "This trace dispatched no tasks."
     no_pruned: "No retained pruning facts."
     autorefresh: "Auto-refreshing (every {n}s)"
-    missing: "The URL is missing the Trace ID (?traceId=trace_xxx)."
+    missing: "The URL is missing the Trace ID (?traceId=trc_…)."
 
 srcpage:
   vars: "Variables"
@@ -2349,7 +2691,7 @@ pb:
   install_failed: 'Complete failed: '
   installed_n: Completed {n} item(s)
   installed_none: Nothing left to complete automatically
-  empty: No playbooks in this namespace yet.
+  empty: 'No playbooks in this namespace yet. Import existing playbook files, or start from the minimal example and then add capabilities and sources.'
   empty_title: No playbooks yet
   load_failed: Failed to load. Please refresh.
   meta: '{c} capabilities · {e} downstream · {tr} sources'
@@ -2420,10 +2762,16 @@ pb:
     files: "Raw files"
     oci: "OCI source"
     slug: "Playbook name (slug)"
+    slug_hint: "Lowercase letters, digits and single hyphens only; cannot start or end with a hyphen; up to 64 characters, e.g. my-playbook."
+    docs_link: "Writing docs"
+    sample_title: "Minimal example (playbook.yaml)"
+    sample_fill: "Fill example"
     upload_files: "Choose files / exported JSON file map"
     upload_directory: "Choose self-contained playbook directory"
-    upload_hint: "Use a directory for nested capabilities/ and sources/ paths, or paste the complete file-map JSON."
-    file_map: "Complete file-map JSON (path → unrendered text)"
+    upload_hint: "Use a directory for nested capabilities/ and sources/ paths, or edit the complete file-set JSON under Advanced below."
+    file_map: "Complete file-set JSON"
+    file_map_summary: "Advanced: edit the file-set JSON directly"
+    invalid_json: "Not valid JSON: {msg}"
     oci_hint: 'The hub pulls once and stores the content fingerprint. Choose OCI OR files; private registry credentials stay on the hub.'
     store: "Store playbook"
     saving: "Saving…"
@@ -2444,31 +2792,33 @@ pb:
     search_scope: "Search only matches the {n} loaded items"
     duplicate_files: "Duplicate paths; choose a directory that preserves relative paths."
     checkup: "Checkup: conditions / items"
-    values: "Install values"
-    release: "Installation name (release)"
-    release_hint: "One playbook can be installed several times; each name keeps its own values. Leave empty to use the playbook name."
-    values_json: "Complete values JSON input"
-    values_json_hint: "Sends the same values object as the form (not a second protocol); used only after selecting Apply."
+    values: "Install parameters"
+    release: "Installation name"
+    release_hint: "One playbook can be installed several times; each name keeps its own parameters. Leave empty to use the playbook name."
+    values_json: "Complete parameters JSON input"
+    values_json_hint: "Sends the same parameters object as the form; used only after selecting Apply."
     use_json: "Apply JSON values"
-    render: "Render (pure preview)"
-    dry_run: "Dry-run (conflict check, zero writes)"
+    dry_run: "Dry run (no writes, includes conflict check)"
     install: "Install (add only)"
     install_new: "Install (add only)"
-    install_upgrade: "Upgrade to v{n}"
-    install_upgrade_hint: "This release name is already installed: installing again replaces its values with this version"
-    actions_hint: "Render does not read conflict state. Dry-run stores no receipt. Every normal install creates a new receipt. None auto-deploys."
-    open_install: "Install / upgrade"
+    install_upgrade: "Upgrade installation to v{n}"
+    install_upgrade_hint: "This installation name is already active: installing again is an upgrade installation, not a rollback. It adds another receipt; changed content creates new resource versions, changed parameters add another parameter set, and earlier sets and receipts stay active."
+    install_reinstall: "Reinstall"
+    install_reinstall_hint: "This installation name was used before and is currently uninstalled: installing again recreates it from this version."
+    release_installed_version: "Installed version v{n}"
+    actions_hint: "Dry run reads the current conflict state and performs a conflict check on the whole playbook without writing resources or saving a receipt; Install writes and creates a new receipt. Neither deploys automatically."
+    open_install: "Install / upgrade installation"
     drawer_title: "Install this playbook"
     version_pick: "Version to install"
-    advanced: "Advanced: preview and dry run"
+    version_pick_hint: "Installing an older version is not a rollback: capabilities with identical content reuse the existing version, and different content gets a new version number."
     checkup_ok: "Checkup passed"
     checkup_incomplete: "Not everything is in place yet"
     checkup_attention: "{n} item(s) need attention"
     status_version: "Version v{n}"
-    status_instances: "{n} installation(s)"
+    status_instances: "{n} active installation(s)"
     versions_brief: "{n} version(s)"
-    instances: "Installations (release)"
-    instances_hint: "One row per installation: the list aggregates by release (a release installed with several value sets shows \"N groups\"), and opening a row shows its objects, receipt, YAML and uninstall."
+    instances: "Installations"
+    instances_hint: "One row per installation: an installation installed with several value sets is merged into one row showing how many parameter sets it has; open it for objects, receipt, YAML and uninstall."
     attempts_n: "{n} attempts"
     template: "Edit / export the original playbook"
     file_path: "Relative playbook path"
@@ -2484,34 +2834,48 @@ pb:
     delete_section: 'Delete this playbook'
     delete_hint: 'Not an uninstall: capabilities, sources and receipts remain. Deletion requires the current version token and confirmation.'
     unapplied: "Unapplied differences — NOT ready"
-    unapplied_hint: "Existing definitions are reused, not edited. Compare declared vs actual next / targets.params, then edit manually."
+    unapplied_hint: "Existing definitions are reused without changing their routing or parameters. Compare declared and actual settings, then edit manually."
     declared: "Declared by playbook"
     actual: "Actual stored value"
     omitted: 'Omitted (default)'
     schema_loaded: 'Values definition loaded from the raw root manifest.'
-    dry_receipt: "Dry-run receipt (not persisted)"
+    dry_receipt: "Dry-run result (conflict check done, not saved)"
     receipt: "Single install receipt"
     created: "Created"
-    skipped: "Reused (skipped)"
+    skipped: "Reused"
     none: "None"
     upgraded: "Content upgrades and impact"
     external: "Existing external references"
     pending: "Pending references"
-    notes: "Notes (stable codes)"
+    notes: "Notes"
     manual_deploy_hint: "Install does not deploy. Choose versions/nodes on the capabilities page and deploy manually."
     manual_deploy: "Open capabilities for manual deployment"
-    rendered: "Rendered playbook (not dry-run)"
-    rendered_hint: "Playbook + values only; no conflict checks, resource writes or receipt."
-    dry_hint: "Dry-run complete: zero persistent writes, no stored install record."
-    dry_conclusion: "Dry run: {a} objects added, {r} reused, nothing written"
+    deploy_hint: "Install does not deploy automatically; Deploy all sends each capability to all candidate nodes in sequence."
+    deploy_all: "Deploy all {n} capabilities"
+    deploying: "Deploying…"
+    deploy_retry: "Retry {n} failed capabilities"
+    deploy_state_pending: "Waiting to deploy"
+    deploy_state_running: "Deploying…"
+    deploy_state_ok: "Deployed ({n} nodes)"
+    deploy_state_failed: "Deployment failed"
+    deploy_no_nodes: "No nodes available to deploy (0 nodes). Make sure nodes are authorized for this namespace and online."
+    deploy_refresh_failed: "Deployment finished, but refreshing details failed: {msg}"
+    next_title: "Next step"
+    next_deploy_hint: "Capabilities are installed but not deployed to nodes yet. Deploy them before testing or waiting for events."
+    next_deployed_hint: "All capabilities are deployed. You can run a test, create a source, or view traces."
+    next_test: "Run a test"
+    next_source: "Create a source"
+    next_trace: "View traces"
+    dry_hint: "Dry run complete: conflict check done; no state was written and no install record was saved."
+    dry_conclusion: "Dry run (conflict check done): {a} objects added, {r} reused, nothing written"
     installed_hint: "Resources added/reused and a new receipt stored; not auto-deployed. Review unapplied and pending details."
-    atomic_conflict: "Atomic playbook conflict: zero resource or receipt writes."
-    release_conflict: "Installation name conflict: the names to reuse belong to another installation. Nothing was written."
+    atomic_conflict: "Conflict check failed: atomic playbook conflict; zero resource or receipt writes."
+    release_conflict: "Conflict check failed: installation name conflict; the names to reuse belong to another installation. Nothing was written."
     release_conflict_owner: "Owned by {release} (install receipt {id})"
     dependency_missing: "Dependencies not satisfied: install these capabilities in this namespace first."
     invalid_installs: "Server did not return a valid grouped installs view."
-    group_count: "{n} install groups"
-    release_group: "{release} · {n} groups"
+    group_count: "{n} param sets"
+    release_group: "{release} · {n} param sets"
     single_receipt: "Read full single receipt"
     no_installs: "No installations yet. The first install creates one."
     no_active_installs: "Nothing is active right now; the history is below."
@@ -2522,12 +2886,18 @@ pb:
     release_uninstalled: "Uninstalled"
     release_uninstalled_at: "Uninstalled {at}"
     release_objects: "{c} capabilities / {s} sources"
-    release_last_install: "installed {at}"
-    restore_highlight: "New installation created by restoring from a snapshot"
+    release_last_install: "Last installed {at}"
+    restore_highlight: "New installation created by restoring from its install record"
     yaml_title: "Installation YAML"
     yaml_empty: "This installation has no objects to show"
     yaml_load_failed: "Failed to load YAML"
-    raw_missing: 'Raw <code>spec.files</code> / <code>playbook.yaml</code> missing; a summary cannot be saved as a template.'
+    raw_missing: 'Raw playbook files missing (playbook.yaml required); a summary cannot be saved as a template.'
+    file_map_invalid: "The file map must be a JSON object mapping paths to raw text."
+    file_map_values: "Every file value in the map must be a string."
+    playbook_yaml_required: "The file map is missing playbook.yaml."
+    playbook_yaml_empty: "playbook.yaml must not be empty."
+    import_file_missing: "Choose a complete file-map JSON file to import."
+    import_file_read_failed: "Could not read the selected file; choose it again and retry."
     missing_id: "Missing playbook slug."
     invalid_path: "Invalid or duplicate file path; use a relative playbook path."
     entry_required: "playbook.yaml is the required entry and cannot be removed."
@@ -2535,10 +2905,10 @@ pb:
     replace_draft: "Replace the unsaved draft with the imported whole file map?"
     template_saved: "Whole template saved; existing resources unchanged and no install triggered."
     draft_kept: "400 / 409: draft retained exactly. Inspect the error or explicitly reload; no automatic overwrite retry."
-    reload_confirm: "Reloading discards unsaved files and values input. Continue?"
+    reload_confirm: "Reload the whole playbook and discard unsaved files and parameter input?"
     reloaded: 'Latest raw playbook and version token loaded.'
-    values_object: "values must be a JSON object."
-    json_selected: "The next action uses this complete values JSON."
+    values_object: "Parameters must be a JSON object."
+    json_selected: "The next action uses this complete parameters JSON."
     delete_confirm: "Delete only the manifest? Capabilities, sources, receipts and provenance remain. This is not an uninstall."
     deleted: "Manifest deleted; retained contents below."
     delete_stale: 'Version is stale. Refresh to get the current version; a second delete still requires confirmation.'
@@ -2550,7 +2920,7 @@ pb:
     uninstall_already: "This installation was already uninstalled; nothing changed now."
     uninstall_reason: "Reasons in the details: created by hand, owned by another installation, or still reused by another installation."
     versions: "Version history"
-    versions_hint: "Every save that changes the playbook keeps a version; saving identical content adds nothing. You can install any of them."
+    versions_hint: "Every save that changes the playbook keeps a version; saving identical content adds nothing. You can install any version, but installing an older version is not a rollback: capabilities with identical content reuse the existing version, different content gets a new version number, and existing versions stay as they are."
     current_version: "Current version {n}"
     version_n: "Version {n}"
     version_current_badge: "Current"
@@ -2561,6 +2931,19 @@ pb:
     version_empty: "No versions yet (the first save creates one)."
     version_load_failed: "Version history failed to load"
     version_unknown: "That version does not exist or is no longer current. Refresh and try again."
+    receipt_summary: "Added {a} · Reused {b} · Upgraded {c}"
+    developer_details: "Details (raw data)"
+    unapplied_routing: "Declared routing is not in effect"
+    unapplied_targets: "Declared targets and params are not in effect"
+    uninstalled_done: "Uninstalled \"{release}\""
+    uninstalled_no_undo: "Uninstalled \"{release}\"; this installation kept no restorable record"
+    undo_restored: "Restored \"{release}\" from its install record"
+    undo_restore_failed: "Restore failed: {msg}"
+    restore_already_installed: "This installation is already active; nothing to restore"
+    restore_no_snapshot: "This installation kept no restorable install record"
+    restore_pinned_gone: "A capability version in the install record was deleted; cannot restore"
+    restore_pin_missing_source: "A source in the install record cannot be rebuilt; create it first, then restore"
+    restore_conflict: "A capability with the same name and version exists with different content; cannot restore"
 
 node:
   artifacts:
@@ -2620,7 +3003,7 @@ res:
     offline_since: 'Offline · last seen {ago}'
     online: 'Online'
     offline: 'Offline'
-    applying_config: 'Online · applying config…'
+    applying_config: 'Applying'
     draining_online: 'Online · draining (manual)'
     draining: 'Draining (manual)'
     pending_apply: 'New config waiting for the node'
@@ -2703,11 +3086,9 @@ work:
   checkup_title: Checkup
   note: Details
   copy: Copy
-  render_short: Render preview
-  dry_run_short: Dry run
+  dry_run_short: Dry run (no writes)
   install_short: Install
   code_json: Raw JSON
-  code_rendered: Rendered output
   code_receipt: Install receipt
 
 shell:
@@ -2720,6 +3101,7 @@ shell:
 
 dev:
   summary: 'Developer info'
+  revisions_hint: "The write token guards concurrent edits; the config version is the hub current version; the effective version is the last one the node reported; the namespace defaults version advances separately."
   instance: 'Slot {n}'
   copy: 'Copy'
   raw: 'View raw JSON'
@@ -2756,7 +3138,6 @@ source_detail:
   resolved_yes: 'targets resolved'
   resolved_no: 'targets unresolved'
   created: 'Created'
-  updated: 'Updated'
   last_poll: 'Last poll'
   consecutive_failures: 'Consecutive failures'
   poll_config: 'Fetch config'
@@ -2806,6 +3187,12 @@ source_detail:
   recent_loading: 'Loading recent receipts…'
   recent_empty: 'This source has no receipt events yet.'
   recent_error: 'Recent receipts failed to load'
+  referenced_title: 'Referenced by'
+  referenced_hint: 'Other sources or upstream capabilities that reference the target capabilities of this source (excluding this source itself)'
+  referenced_loading: 'Loading referrers…'
+  referenced_error: 'Could not load referrers'
+  referenced_empty: 'This source has no target capabilities to reverse-lookup'
+  referenced_none: 'No other referrers'
   view_trace: 'View trace'
   no_name_hint: 'Open a source from the source list, or put ?namespace=<ns>&name=<name> in the address.'
   audit_title: 'Recent activity'
@@ -2842,6 +3229,12 @@ namespaces:
     col_deployments: "Deployments"
     col_created: "Created"
     create: "New namespace"
+    rename: "Rename"
+    rename_title: "Rename namespace {name}"
+    rename_label: "Display name"
+    rename_empty: "Display name cannot be empty."
+    rename_save: "Save"
+    renamed: "Display name updated: {name}"
     delete: "Delete"
     delete_title: "Delete namespace {name}?"
     delete_body: "This cannot be undone; anything inside the namespace goes with it."
@@ -2863,34 +3256,46 @@ namespace:
   v4:
     title: "Namespace"
     back: "Back to namespaces"
+    rename: "Rename"
+    display_name: "Display name"
+    rename_title: "Rename namespace {name}"
+    rename_label: "Display name"
+    rename_empty: "Display name cannot be empty."
+    rename_save: "Save"
+    renamed: "Display name updated: {name}"
     scope_label: "Namespace"
     count_capabilities: "Capabilities"
     count_nodes: "Nodes"
     count_sources: "Sources"
     count_tasks: "Tasks"
     count_tasks_hint: "Tasks are listed on a node's detail page (pick a node first)"
-    effective: "Effective vars on one node"
+    effective: "Effective values for a node"
     node: "Node"
-    effective_hint: 'Local > node > namespace, resolved one variable at a time; the server reports where each value comes from.'
+    effective_hint: 'Local value > Node default > Namespace default, resolved one variable at a time; the server reports where each value comes from.'
     col_node: "Node"
     col_status: "Status"
     node_online: "Online"
     node_offline: "Offline"
     node_draining: "Draining"
     node_online_draining: "Online (draining)"
-    node_status_applied: "config in effect"
-    node_status_applying: "applying config…"
-    node_status_pending: "not in effect yet"
+    node_status_applied: "In effect"
+    node_status_applying: "Applying"
+    node_status_pending: "Not in effect yet"
     revisions: "Config revision {config} · in effect {effect}"
     revisions_pending: "Config revision {config} · not in effect yet"
     advanced: "Advanced: edit as document"
-    vars_table_title: "Default variables"
-    vars_raw_title: "Raw JSON"
-    yaml_title: "Namespace YAML (read-only)"
+    vars_table_title: "Namespace defaults"
+    vars_table_scope: "The fold below shows effective values resolved for the selected node; saving the table writes the namespace default layer."
+    vars_raw_title: "Raw JSON (read-only)"
+    yaml_title: "Namespace YAML"
     yaml_view: "Current document"
+    saved: "Saved: new tasks will use this namespace default immediately; tasks already accepted are unaffected."
+    vars_saved: "Saved: variable changes were written into this YAML document; new tasks use them immediately, and already accepted tasks are unaffected."
     context_namespace: "Namespace context"
-    pick_node: "Pick a node to see its effective vars in this namespace."
+    pick_node: "Pick a node to see its effective values in this namespace."
     no_nodes: "No nodes yet."
+    no_serving_nodes: "No node serves this namespace yet."
+    no_serving_nodes_link: "Configure authorization on the Nodes page"
     no_param: "Missing the name parameter: enter from the namespace list."
     not_found: "Namespace not found (or deleted)."
 release:
@@ -2898,35 +3303,42 @@ release:
   back: Back to playbook
   loading: Loading…
   release_word: installation
-  params_full: Params
-  copy_digest: Copy full params
-  copy_install_id: Copy install ID
+  params_full: Content fingerprint
+  copy_digest: Copy content fingerprint
+  copy_install_id: Copy installation ID
   installed_at: Last installed
+  current_badge: "Current"
+  installed_version: "Installed version v{n}"
+  receipt_playbook: "Installed version"
+  upgrade: "Upgrade installation"
   objects: Installed objects
   capabilities: Capabilities
   sources: Sources
   no_objects: This installation has not installed any objects yet.
   receipt: Latest install receipt
   no_receipt: No install receipt to show.
+  receipt_summary: "This install: {created} new objects · {reused} reused · {upgraded} upgraded"
+  receipt_details: "Details (raw data)"
   dependencies: Dependencies
   no_dependencies: No external dependencies.
-  group_current: 'Param set {n}'
-  attempts: 'installed {n} times'
+  group_current: 'Parameter set {n}'
+  attempts: 'Installed {n} times'
   yaml_title: Installation YAML
   yaml_empty: This installation has no objects to export.
   yaml_failed: Export failed
   as_current: Current
   as_installed: At install
-  as_no_snapshot: This install kept no snapshot, so only the version in effect now can be shown.
+  as_no_snapshot: This install kept no installation record, so only the version in effect now can be shown.
   as_current_gone: "The installation is uninstalled, so there is no version in effect to show."
   uninstall: Uninstall this installation
-  uninstall_confirm: 'Uninstall “{release}”: delete the capabilities and sources it installed; receipts are kept.'
+  uninstall_confirm: 'Uninstall “{release}”: delete the capabilities and sources it installed; the installation receipt is kept.'
   uninstalled_done: 'Uninstalled “{release}”'
-  undo_restored: 'Restored “{release}” from its snapshot'
+  uninstalled_no_record: 'Uninstalled “{release}”; there is no installation record to restore from.'
+  undo_restored: 'Restored “{release}” from its installation record'
   undo_restore_failed: 'Restore failed: {msg}'
   uninstalled: Uninstalled
-  uninstalled_notice: "This installation was uninstalled at {at}; its objects are gone, and what follows is the snapshot taken at install time."
-  objects_gone: 'Objects are gone (this installation was uninstalled at {at}). The “At install” view of YAML exports the snapshot from that time.'
+  uninstalled_notice: "This installation was uninstalled at {at}; its objects are gone, and what follows is its installation record."
+  objects_gone: 'Objects are gone (this installation was uninstalled at {at}). The “At install” view of YAML exports the installation record from that time.'
   gone_title: This installation does not exist
   gone_hint: 'It was never installed, or its playbook has been deleted.'
   gone_back: Back to playbook
@@ -2935,19 +3347,18 @@ release:
   missing_back: Back to playbooks
   missing_target: The link is missing the playbook or installation name.
   invalid_detail: The server did not return a valid installation detail.
-  restore: Restore from snapshot
-  restore_confirm_title: Restore this installation from its snapshot
-  restore_confirm_body: "Rebuild these capabilities from the snapshot: {caps}. Sources involved: {sources}."
-  restore_confirm_note: "Sources are rebuilt too: they are re-rendered from the snapshot package version and the values of this install, and the restore is rejected (409) only when that is not possible."
-  restore_confirm_ok: Restore from snapshot
+  restore: Restore from installation record
+  restore_confirm_title: Restore this installation from its installation record
+  restore_confirm_body: "Rebuild these capabilities from the installation record: {caps}. Sources involved: {sources}."
+  restore_confirm_note: "Sources are rebuilt too: they are re-rendered from the package version in the installation record and the values of this install, and the restore is rejected (409) only when that is not possible."
+  restore_confirm_ok: Restore from installation record
   restore_list_sep: ", "
   restore_more: "…and {n} in total"
-  restore_no_snapshot: This install left no snapshot, so it cannot be restored from one.
+  restore_no_snapshot: This install left no installation record, so it cannot be restored.
   restore_already_installed: This installation is still in effect, so no restore is needed.
-  restore_pinned_gone: A capability version from the snapshot has been deleted, so the restore cannot proceed.
-  restore_pin_missing_source: This source cannot be rebuilt from the snapshot package version; create the source first, then restore.
-  restore_conflict: A capability with the same name and version already exists with different content, so the restore cannot proceed.
-
+  restore_pinned_gone: A capability version from the installation record has been deleted, so the restore cannot proceed.
+  restore_pin_missing_source: This source cannot be rebuilt from the package version in the installation record; create the source first, then restore.
+  restore_conflict: A capability with the same name and version already exists but its content differs from the installation record, so the restore cannot proceed.
 site:
   notfound:
     title: This page doesn't exist
@@ -2957,39 +3368,43 @@ site:
     docs: Open the integration docs
     entries: Common pages
 orphans:
-  title: Stuck tasks
-  window: Window
-  win_2m: Last 2 minutes
-  win_10m: Last 10 minutes
-  win_1h: Last hour
-  win_24h: Last 24 hours
+  title: Blocked tasks
+  tab_failed: Failed tasks
+  failed_count: "{n} failed tasks"
+  failed_truncated: "Showing the first {n} failed tasks"
+  failed_empty_hint: Failed tasks stay here; open a task ID to see its logs and retry.
+  failed_open: Open task
+  window: Stuck for
+  win_2m: Stuck for over 2 minutes
+  win_10m: Stuck for over 10 minutes
+  win_1h: Stuck for over 1 hour
+  win_24h: Stuck for over 24 hours
   refresh: Refresh
   loading: Loading…
-  count: "{n} stuck in the window"
-  empty_title: No stuck tasks in this window
-  truncated: Showing the first {n} only — narrow the window to see them all
+  count: "{n} stuck longer than that"
+  empty_title: No tasks stuck longer than that
+  truncated: Showing the first {n} only — raise the duration to see them all
+  truncated_all: Some namespaces show the first {n} only — raise the duration to see them all
   copy_id: Copy task ID
   empty_hint: When a task cannot leave pending, its exact node-level reason shows up here.
   idle_label: Waiting
-  idle_min: "{n} min ago"
-  idle_hour: "{n} h ago"
+  idle_min: "{n} min"
+  idle_hour: "{n} h"
   reason_label: Not satisfied
   node_reason_label: Node side
   fix_deploy: Deploy this version
   fix_vars: Fill in variables
   fix_nodes: See online nodes
   fix_capability: Open capability list
+  fix_config: Apply config on the namespace page
   reason:
-    waiting_for_slot: No free slot on any eligible node
-    retry_backoff: Backing off after the previous failure
-    waiting_for_config: The node config is not up to date for this revision
-    not_deployed: This version is not deployed to any node
-    no_eligible_node: No node matches the dispatch criteria
-    waiting_for_predecessor: The previous task with the same key is still running
+    no_capability: Capability no longer exists
+    no_online_node: No node available
   node_reason:
     NotDeployed: This node lacks the version
     CommandMissing: This node lacks the entry command
     ValueMissing: A variable value is missing
+    ConfigPending: Node config is not in effect yet
     NodeOffline: Node is offline
     NoMatchingNode: No matching node
     NamespaceUnauthorized: This node is not authorized for the namespace

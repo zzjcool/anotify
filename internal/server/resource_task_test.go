@@ -1277,12 +1277,18 @@ func TestTaskResourceListFilters(t *testing.T) {
 		return out
 	}
 
-	// 过滤参数按契约命名（v3 console 同款）：status / traceId / nodeId。
+	// 过滤参数按契约命名（v3 console 同款）：status / traceId / nodeId / capability。
 	if got := ids(trWant(t, env.do(http.MethodGet, env.tasksPath()+"?status="+store.TaskRunning, nil), http.StatusOK)); len(got) != 1 || got[0] != runningB {
 		t.Fatalf("status=running 过滤得到 %v, want [%s]", got, runningB)
 	}
 	if got := ids(trWant(t, env.do(http.MethodGet, env.tasksPath()+"?traceId=trace_a", nil), http.StatusOK)); len(got) != 2 {
 		t.Fatalf("traceId=trace_a 过滤得到 %v, want 2 条", got)
+	}
+	if got := ids(trWant(t, env.do(http.MethodGet, env.tasksPath()+"?capability=review", nil), http.StatusOK)); len(got) != 1 || got[0] != pendingA {
+		t.Fatalf("capability=review 过滤得到 %v, want [%s]", got, pendingA)
+	}
+	if got := ids(trWant(t, env.do(http.MethodGet, env.tasksPath()+"?capability=notify", nil), http.StatusOK)); len(got) != 2 {
+		t.Fatalf("capability=notify 过滤得到 %v, want 2 条", got)
 	}
 	// nodeId 需要真实 node_id 事实：给 runningB 钉一个执行节点。
 	if _, err := env.db.Exec(`UPDATE tasks SET node_id = ? WHERE id = ?`, "nd_filter", runningB); err != nil {
@@ -1290,6 +1296,12 @@ func TestTaskResourceListFilters(t *testing.T) {
 	}
 	if got := ids(trWant(t, env.do(http.MethodGet, env.tasksPath()+"?nodeId=nd_filter", nil), http.StatusOK)); len(got) != 1 || got[0] != runningB {
 		t.Fatalf("nodeId=nd_filter 过滤得到 %v, want [%s]", got, runningB)
+	}
+	if got := ids(trWant(t, env.do(http.MethodGet, env.tasksPath()+"?capability=notify&status=running", nil), http.StatusOK)); len(got) != 1 || got[0] != runningB {
+		t.Fatalf("capability=notify&status=running 过滤得到 %v, want [%s]", got, runningB)
+	}
+	if got := ids(trWant(t, env.do(http.MethodGet, env.tasksPath()+"?capability=none", nil), http.StatusOK)); len(got) != 0 {
+		t.Fatalf("capability=none 过滤得到 %v, want 空列表", got)
 	}
 	got := ids(trWant(t, env.do(http.MethodGet, env.tasksPath()+"?limit=1", nil), http.StatusOK))
 	if len(got) != 1 || got[0] != newest {
@@ -1300,8 +1312,8 @@ func TestTaskResourceListFilters(t *testing.T) {
 	}
 	// 非整数 limit 是调用方错误（不静默落回默认值）。
 	trReason(t, env.do(http.MethodGet, env.tasksPath()+"?limit=abc", nil), http.StatusBadRequest, reasonBadRequest)
-	// 契约未定义的过滤参数不得静默忽略返回全量（旧名 phase/trace/node/capability 一律 400）。
-	for _, q := range []string{"?phase=running", "?trace=trace_a", "?node=nd_filter", "?capability=notify"} {
+	// 契约未定义的过滤参数不得静默忽略返回全量（旧名 phase/trace/node 一律 400）。
+	for _, q := range []string{"?phase=running", "?trace=trace_a", "?node=nd_filter"} {
 		rr := env.do(http.MethodGet, env.tasksPath()+q, nil)
 		trReason(t, rr, http.StatusBadRequest, reasonUnknownField)
 	}

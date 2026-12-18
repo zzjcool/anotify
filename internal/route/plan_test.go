@@ -3,6 +3,7 @@ package route
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/zzjcool/anotify/internal/protocol"
@@ -100,6 +101,13 @@ func TestPlanFromSourceNoTargets(t *testing.T) {
 	}
 	if len(plan.Ready()) != 0 {
 		t.Fatalf("no_target 不该建任务: %+v", plan.Targets)
+	}
+	generated, err := New(db).PlanFromSource(testCtx(), src, "", "", map[string]any{})
+	if err != nil {
+		t.Fatalf("PlanFromSource generated trace: %v", err)
+	}
+	if !strings.HasPrefix(generated.TraceID, "trc_") {
+		t.Fatalf("空 traceID 必须由 store.NewTraceID 生成 trc_ 前缀，得到 %q", generated.TraceID)
 	}
 }
 

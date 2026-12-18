@@ -491,7 +491,8 @@ test("#1125 keys/login：字段级错误标记（角色 / aria-invalid / 焦点�
 	assert.match(keys, /id="create-error"[^>]*role="alert"/, "#create-error 必须是 role=alert 才被播报");
 	assert.match(keys, /function markName\(bad\)[\s\S]{0,200}?setAttribute\("aria-invalid", "true"\)/, "名称错误必须落到控件上");
 	assert.equal((keys.match(/markName\(true\)/g) || []).length, 2, "空名与超长名两条路径都要置标记");
-	assert.match(keys, /input\[name="key-scope"\]'\);\n\s+if \(firstScope\) firstScope\.focus/, "没选权限范围时焦点要能落回来");
+	assert.match(keys, /const KEY_SCOPES = \["notify:send"\]/, "单合法 scope 固定为 notify:send");
+	assert.doesNotMatch(keys, /name="key-scope"/, "单一合法 scope 不再渲染复选框");
 
 	const login = readFileSync(path.join(ROOT, "web-src/pages/login.html"), "utf8");
 	assert.match(login, /function markInvalid\(input, bad\)/, "登录页要有统一的字段标记 helper");

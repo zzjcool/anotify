@@ -104,6 +104,8 @@ spec:
         格式（严格）：
         {\"valid\": true 或 false, \"covered\": true 或 false, \"pr\": \"覆盖它的 PR 号（covered=true 时必有）\", \"reason\": \"一句话理由\", \"area\": \"主模块名\", \"areas\": \"逗号分隔的全部模块\", \"touchesShared\": true 或 false, \"scope\": \"single 或 split\", \"split\": [{\"key\": \"a\", \"title\": \"一句话标题\", \"files\": [\"a.html\"], \"why\": \"为什么独立\"}]}
 
+        先把裁决文件写出来再结束回合；不要结束回合等后台/异步任务（-p 模式进程会直接退出，完成通知不会唤醒你）。
+
         不要修改仓库、不要开 PR。写不出裁决就说明原因并结束。"
 
 
@@ -116,6 +118,18 @@ spec:
         log_file="$art_dir/agent.log"
         exit_file="$art_dir/agent.exit"
         rm -f "$verdict" "$exit_file"
+        agent_sid=""
+        case "$(basename "$agent")" in
+          pi) agent_sid="anotify-triage-$issue-$$" ;;
+        esac
+        if [ -n "$agent_sid" ]; then echo "agent 会话 id=$agent_sid（缺裁决会在同一会话里续催）"; fi
+        run_agent() {
+          if [ -n "$agent_sid" ]; then
+            $agent $agent_args --session-id "$agent_sid" "$1"
+          else
+            $agent $agent_args "$1"
+          fi
+        }
 
         emit_event() {
           _id="$1"; _target="$2"; shift 2
@@ -147,6 +161,30 @@ spec:
             --arg findings "triage 失败（$_why）：现场见 artifacts/agent.log 与 trace" \
             '{repo: $repo, issue: $issue, outcome: $outcome, findings: $findings}' || true
           exit 1
+        }
+
+        split_areas="api auth cross e2e edge node playbook routing server store web"
+        resolve_route() {
+          area=$(jq -r '.area // ""' "$verdict")
+          areas=$(jq -r '.areas // ""' "$verdict")
+          touches_shared=$(jq -r '.touchesShared // false' "$verdict")
+          case "$touches_shared" in true) touches_shared=true ;; *) touches_shared=false ;; esac
+          if [ -z "$areas" ]; then areas=$area; fi
+          area_count=$(printf '%s\n' "$areas" | tr ',' '\n' | sed '/^[[:space:]]*$/d' | wc -l | tr -d ' ')
+          if [ "$touches_shared" = "true" ] || [ "$area_count" -gt 1 ]; then area=cross; fi
+          case "$area" in
+            ''|*[!a-z0-9-]*) fail_record "triage 没给可用的 area（得到 \"$area\"）：下游无法注入模块约定" ;;
+          esac
+          case " $split_areas " in
+            *" $area "*) ;;
+            *) fail_record "triage 给的 area \"$area\" 没有对应的 implement 能力（可用：$split_areas）" ;;
+          esac
+          scope=$(jq -r '.scope // "single"' "$verdict")
+          case "$scope" in
+            single|'') scope=single ;;
+            split) ;;
+            *) fail_record "裁决里的 scope 只能是 single 或 split（得到 \"$scope\"）" ;;
+          esac
         }
 
         # gh 失败时 state 为空，不能当成「已关闭」吞掉活儿（#829）。
@@ -203,10 +241,16 @@ spec:
         cd "$wt"
 
         set +e
-        ( $agent $agent_args "$prompt" 2>&1; echo $? > "$exit_file" ) | tee "$log_file"
+        ( run_agent "$prompt" 2>&1; echo $? > "$exit_file" ) | tee "$log_file"
         set -e
         agent_code=$(cat "$exit_file" 2>/dev/null || echo 1)
         echo "agent exit=$agent_code（同时落 artifacts/agent.log，实时输出见本任务 stdout）"
+        if [ ! -f "$verdict" ] && [ "$agent_code" = 0 ] && [ -n "$agent_sid" ]; then
+          echo "agent exit=0 却没写出裁决文件 $verdict：同一会话 $agent_sid 续催一次" >&2
+          set +e
+          ( run_agent "你还没有把裁决写到 $verdict（脚本在等这个文件）。如果还有后台任务没收尾，就在这个回合里等它们收完再写 —— 本模式是一次性 -p：结束回合就退出，完成通知不会唤醒你。写完裁决 JSON 再结束。" 2>&1 ) | tee -a "$log_file"
+          set -e
+        fi
         log_cap=$((4*1024*1024))
         if [ "$(wc -c < "$log_file")" -gt "$log_cap" ]; then
           tail -c "$log_cap" "$log_file" > "$log_file.tmp" && mv "$log_file.tmp" "$log_file"
@@ -271,6 +315,54 @@ spec:
           elif [ "$covered_state" = "CLOSED" ]; then
             fail_record "覆盖 PR $covered_pr 已关闭且未合并：这条覆盖不再成立，交回人"
           else
+            _merge_ok=0
+            _merge_try=0
+            mergeable=""
+            merge_state=""
+            while :; do
+              pr_merge=$(gh pr view "$covered_num" --repo "$repo" --json mergeable,mergeStateStatus 2>/dev/null) || pr_merge=""
+              mergeable=""
+              merge_state=""
+              if [ -n "$pr_merge" ]; then
+                mergeable=$(printf '%s' "$pr_merge" | jq -r 'if type == "object" then (.mergeable // "") else "" end' 2>/dev/null || true)
+                merge_state=$(printf '%s' "$pr_merge" | jq -r 'if type == "object" then (.mergeStateStatus // "") else "" end' 2>/dev/null || true)
+              fi
+              if [ "$mergeable" = "CONFLICTING" ] || [ "$merge_state" = "DIRTY" ]; then
+                _merge_ok=0
+                break
+              fi
+              _merge_ok=1
+              case "$mergeable" in MERGEABLE) ;; *) _merge_ok=0 ;; esac
+              case "$merge_state" in CLEAN|BLOCKED|UNSTABLE|BEHIND|DRAFT|HAS_HOOKS) ;; *) _merge_ok=0 ;; esac
+              if [ "$_merge_ok" = 1 ]; then break; fi
+              _merge_try=$((_merge_try + 1))
+              if [ "$_merge_try" -ge 3 ]; then break; fi
+              sleep $((_merge_try * 2))
+            done
+            if [ "$mergeable" = "CONFLICTING" ] || [ "$merge_state" = "DIRTY" ]; then
+              covered_branch=$(gh pr view "$covered_num" --repo "$repo" --json headRefName --jq '.headRefName' 2>/dev/null || true)
+              if [ -z "$covered_branch" ]; then
+                fail_record "覆盖 PR 与基线冲突但读不到它的 head 分支：不猜分支名"
+              fi
+              covered_findings="覆盖 PR 与 origin/$BASE_BRANCH 合并冲突（mergeable=${mergeable:-未知}，mergeStateStatus=${merge_state:-未知}）：需要 rebase/merge 解冲突后推上去"
+              resolve_route
+              covered_area=$area
+              covered_areas=$areas
+              covered_scope=$scope
+              covered_shared=$touches_shared
+              echo "覆盖 PR 与基线冲突（mergeable=$mergeable mergeStateStatus=$merge_state），重入修复（第 1 轮）：$covered_pr"
+              jq -n --arg repo "$repo" --argjson issue "$issue" --arg pr "$covered_pr" \
+                --arg branch "$covered_branch" --arg area "$covered_area" --arg areas "$covered_areas" \
+                --arg scope "$covered_scope" --argjson touchesShared "$covered_shared" \
+                --argjson round 1 --arg findings "$covered_findings" \
+                '{repo: $repo, issue: $issue, pr: $pr, branch: $branch, area: $area, areas: $areas, scope: $scope, touchesShared: $touchesShared, round: $round, findings: $findings}' \
+                > "$art_dir/emit.json"
+              anode emit '{{values.project}}-fix' --id triage-conflict-fix --data-file "$art_dir/emit.json"
+              exit 0
+            fi
+            if [ "$_merge_ok" != 1 ]; then
+              fail_record "读不到覆盖 PR $covered_pr 的合并状态（mergeable=${mergeable:-未知}，mergeStateStatus=${merge_state:-未知}）：不猜它是否与基线冲突"
+            fi
             covered_ready=$(printf '%s' "$covered_checks" \
               | jq -r '[.[]? | select(.name // "" | startswith("pr-ready"))] | if length > 0 and (map(select(.state != "SUCCESS")) | length) == 0 then 1 else 0 end' 2>/dev/null || echo 0)
             if [ "$covered_ready" = 1 ]; then
@@ -306,26 +398,7 @@ spec:
           exit 0
         fi
 
-        area=$(jq -r '.area // ""' "$verdict")
-        areas=$(jq -r '.areas // ""' "$verdict")
-        touches_shared=$(jq -r '.touchesShared // false' "$verdict")
-        if [ -z "$areas" ]; then areas=$area; fi
-        area_count=$(printf '%s' "$areas" | tr ',' '\n' | sed '/^[[:space:]]*$/d' | wc -l | tr -d ' ')
-        if [ "$touches_shared" = "true" ] || [ "$area_count" -gt 1 ]; then area=cross; fi
-        split_areas="api auth cross e2e edge node playbook routing server store web"
-        case "$area" in
-          ''|*[!a-z0-9-]*) fail_record "triage 没给可用的 area（得到 \"$area\"）：下游无法注入模块约定" ;;
-        esac
-        case " $split_areas " in
-          *" $area "*) ;;
-          *) fail_record "triage 给的 area \"$area\" 没有对应的 implement 能力（可用：$split_areas）" ;;
-        esac
-        scope=$(jq -r '.scope // "single"' "$verdict")
-        case "$scope" in
-          single|'') scope=single ;;
-          split) ;;
-          *) fail_record "裁决里的 scope 只能是 single 或 split（得到 \"$scope\"）" ;;
-        esac
+        resolve_route
         if [ "$scope" = "split" ]; then
           split_n=$(jq -r '(.split // []) | if type == "array" then length else 0 end' "$verdict")
           case "$split_n" in ''|*[!0-9]*) split_n=0 ;; esac

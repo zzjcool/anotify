@@ -800,6 +800,9 @@
           <span class="doc-toc-title">{{t "docs.toc_heading"}}</span>
         </summary>
         <div class="doc-toc-chips">
+          <a class="doc-chip" href="#object-model" data-toc="#object-model"
+            >{{t "docs.toc.object_model"}}</a
+          >
           <a class="doc-chip" href="#agent" data-toc="#agent"
             >{{t "docs.toc.agent"}}</a
           >
@@ -818,6 +821,9 @@
           <a class="doc-chip" href="#node" data-toc="#node"
             >{{t "docs.toc.node"}}</a
           >
+          <a class="doc-chip" href="#playbooks" data-toc="#playbooks"
+            >{{t "docs.toc.playbooks"}}</a
+          >
           <a class="doc-chip" href="#design-notes" data-toc="#design-notes"
             >{{t "docs.toc.design"}}</a
           >
@@ -825,8 +831,46 @@
       </details>
 
       <div class="docs-main" id="docs-content">
+        <section id="object-model" class="doc-anchor reveal visible">
+          <h2 class="doc-h2">{{t "docs.object_model.title"}}</h2>
+          <p class="doc-lede">
+            {{t "docs.object_model.lede"}}
+            <a
+              class="doc-link"
+              href="https://github.com/zzjcool/anotify/blob/main/docs/glossary.md"
+              target="_blank"
+              rel="noopener"
+              >{{t "docs.object_model.glossary"}}</a
+            >
+          </p>
+          <div class="code-block mt-4">
+            <div class="code-head">
+              <span>{{t "docs.object_model.diagram_title"}}</span
+              ><button class="copy-btn" onclick="copyBlock(this)">
+                {{t "docs.copy"}}
+              </button>
+            </div>
+            <pre class="code-body doc-journey">
+Namespace
+ ├─ Capability ◀── Deploy ── Node (anode) runs tasks
+ ├─ Source ── event ──▶ Capability
+ └─ Playbook ── Install ──▶ Capability + Source
+
+Event: Source ──▶ Event ──▶ Task ──▶ Capability on Node ──▶ Trace
+Vars:  local (anode.yaml) &gt; node default &gt; namespace default</pre>
+          </div>
+          <ul class="doc-list" id="object-model-defs">
+            <li>{{tHTML "docs.object_model.defs.namespace"}}</li>
+            <li>{{tHTML "docs.object_model.defs.node"}}</li>
+            <li>{{tHTML "docs.object_model.defs.capability"}}</li>
+            <li>{{tHTML "docs.object_model.defs.source"}}</li>
+            <li>{{tHTML "docs.object_model.defs.playbook"}}</li>
+          </ul>
+          <div class="doc-note">{{tHTML "docs.object_model.vars"}}</div>
+        </section>
+
         <!-- ===== Connect Agent ===== -->
-        <section id="agent" class="doc-anchor reveal visible">
+        <section id="agent" class="doc-anchor doc-sec reveal visible">
           <h2 class="doc-h2">{{t "docs.agent.title"}}</h2>
           <p class="doc-lede">{{tHTML "docs.agent.intro"}}</p>
 
@@ -844,6 +888,27 @@
                 <b class="doc-step-title">{{t "docs.agent.step2.title"}}</b>
               </div>
               <p class="doc-step-desc">{{tHTML "docs.agent.step2.desc"}}</p>
+            </div>
+            <div class="card doc-step">
+              <div class="doc-step-head">
+                <span class="doc-step-num">3</span>
+                <b class="doc-step-title">{{t "docs.agent.step3.title"}}</b>
+              </div>
+              <p class="doc-step-desc">{{tHTML "docs.agent.step3.desc"}}</p>
+            </div>
+            <div class="card doc-step">
+              <div class="doc-step-head">
+                <span class="doc-step-num">4</span>
+                <b class="doc-step-title">{{t "docs.agent.step4.title"}}</b>
+              </div>
+              <p class="doc-step-desc">{{tHTML "docs.agent.step4.desc"}}</p>
+            </div>
+            <div class="card doc-step">
+              <div class="doc-step-head">
+                <span class="doc-step-num">5</span>
+                <b class="doc-step-title">{{t "docs.agent.step5.title"}}</b>
+              </div>
+              <p class="doc-step-desc">{{tHTML "docs.agent.step5.desc"}}</p>
             </div>
           </div>
 
@@ -867,18 +932,13 @@
                 {{t "docs.copy"}}
               </button>
             </div>
-            <div class="code-body">
-              curl -X POST <span data-docs-origin>https://{{t "docs.your_domain"}}</span>/v1/namespaces/<span data-docs-namespace>{namespace}</span>/events \ -H
-              <span class="tk-str"
-                >"Authorization: Bearer ant_send_9f3a2c8e…"</span
-              >
-              \ -H
-              <span class="tk-str">"Content-Type: application/json"</span> \ -d
-              <span class="tk-str">'{"source":"agent","type":"agent_done","id":"delivery-1","payload":{"repo":"a/b"}}'</span>
-            </div>
+            <pre class="code-body">curl -X POST <span data-docs-origin>https://{{t "docs.your_domain"}}</span>/v1/namespaces/<span data-docs-namespace>{namespace}</span>/events \
+  -H <span class="tk-str">"Authorization: Bearer ant_send_9f3a2c8e…"</span> \
+  -H <span class="tk-str">"Content-Type: application/json"</span> \
+  -d <span class="tk-str">'{"source":"agent","type":"agent_done","id":"delivery-1","payload":{"repo":"a/b"}}'</span></pre>
           </div>
 
-          <!-- 旅程图是解释性插图，不是接入步骤 → 默认折叠（首屏与 #agent 两步保持展开） -->
+          <!-- 旅程图是解释性插图，不是接入步骤 → 默认折叠（首屏与 #agent 五步保持展开） -->
           <details class="doc-fold">
             <summary>
               {{t "docs.agent.journey.title"}}
@@ -1138,20 +1198,10 @@
                     {{t "docs.copy"}}
                   </button>
                 </div>
-                <div class="code-body">
-                  curl -X POST <span data-docs-origin>https://{{t "docs.your_domain"}}</span>/v1/namespaces/<span data-docs-namespace>{namespace}</span>/events \ -H
-                  <span class="tk-str"
-                    >"Authorization: Bearer ant_send_9f3a2c8e…"</span
-                  >
-                  \ -H
-                  <span class="tk-str">"Content-Type: application/json"</span> \
-                  -d
-                  <span class="tk-str"
-                    >'{ "source": "github", "type": "pull_request.opened",
-                    "id": "pr-1234-opened", "payload": { "pr": 1234, "repo":
-                    "acme/api" } }'</span
-                  >
-                </div>
+                <pre class="code-body">curl -X POST <span data-docs-origin>https://{{t "docs.your_domain"}}</span>/v1/namespaces/<span data-docs-namespace>{namespace}</span>/events \
+  -H <span class="tk-str">"Authorization: Bearer ant_send_9f3a2c8e…"</span> \
+  -H <span class="tk-str">"Content-Type: application/json"</span> \
+  -d <span class="tk-str">'{ "source": "github", "type": "pull_request.opened", "id": "pr-1234-opened", "payload": { "pr": 1234, "repo": "acme/api" } }'</span></pre>
               </div>
             </div>
           </details>
@@ -1165,7 +1215,14 @@
         <section id="node" class="doc-anchor doc-sec reveal visible">
           <h2 class="doc-h2">{{t "docs.v4.node"}}</h2>
           <p class="doc-lede">{{t "docs.v4.node_note"}}</p>
-          <div class="code-block"><div class="code-head">anode.yaml</div><pre class="code-body">name: node-a
+          <div class="code-block">
+            <div class="code-head">
+              <span>anode.yaml</span
+              ><button class="copy-btn" onclick="copyBlock(this)">
+                {{t "docs.copy"}}
+              </button>
+            </div>
+            <pre class="code-body">name: node-a
 server: wss://{{t "docs.your_domain"}}
 token: &lt;issued-node-identity-token&gt;
 namespaces: [default]
@@ -1174,12 +1231,22 @@ vars:
   SOURCE_ROOT: /srv/src
 limits:
   total: 1
-  perCapability: {}</pre></div>
-          <div class="code-block mt-4"><div class="code-head">{{t "nodes.v4.bootstrap_title"}}</div><pre class="code-body">curl -fsSL https://&lt;your-hub&gt;/install-anode.sh | sh -s -- --name &lt;node&gt; --server https://&lt;your-hub&gt; --token &lt;node-token&gt;</pre></div>
+  perCapability: {}</pre>
+          </div>
+          <div class="code-block mt-4">
+            <div class="code-head">
+              <span>{{t "nodes.v4.bootstrap_title"}}</span
+              ><button class="copy-btn" onclick="copyBlock(this)">
+                {{t "docs.copy"}}
+              </button>
+            </div>
+            <pre class="code-body">curl -fsSL https://&lt;your-hub&gt;/install-anode.sh | sh -s -- --name &lt;node&gt; --server https://&lt;your-hub&gt; --token &lt;node-token&gt;</pre>
+          </div>
           <p class="doc-note">{{t "nodes.v4.setup_hint"}}</p>
           <p class="doc-note">{{t "nodes.v4.slot_note"}}</p>
           <h3 class="doc-h2">{{t "docs.v4.resource"}}</h3>
           <p class="doc-lede">{{t "docs.v4.resource_note"}}</p>
+          <div class="doc-note">{{tHTML "docs.v4.config_read_only"}}</div>
           <div class="code-block mt-4">
             <div class="code-head">
               <span>{{t "docs.v4.resource"}}</span
@@ -1192,11 +1259,50 @@ GET /v1/namespaces/{namespace}/sources
 GET /v1/namespaces/{namespace}/playbooks
 GET /v1/namespaces/{namespace}/tasks
 GET /v1/nodes
-GET /v1/nodes/{name}/config
-PUT /v1/nodes/{name}/config
-GET /v1/namespaces/{namespace}/config
-GET /v1/system/config</pre>
+GET /v1/nodes/{name}/config  {{t "docs.v4.config_read_only_tag"}}
+GET /v1/namespaces/{namespace}/config  {{t "docs.v4.config_read_only_tag"}}
+GET /v1/system/config
+PUT /v1/nodes/{name}/yaml  {{t "docs.v4.yaml_write_tag"}}
+PUT /v1/namespaces/{namespace}/yaml  {{t "docs.v4.yaml_write_tag"}}</pre>
           </div>
+        </section>
+
+        <section id="playbooks" class="doc-anchor doc-sec reveal visible">
+          <h2 class="doc-h2">{{t "docs.playbooks.title"}}</h2>
+          <p class="doc-lede">{{t "docs.playbooks.intro"}}</p>
+          <div class="code-block">
+            <div class="code-head">
+              <span>{{t "docs.playbooks.minimal.title"}}</span
+              ><button class="copy-btn" onclick="copyBlock(this)">
+                {{t "docs.copy"}}
+              </button>
+            </div>
+            <pre class="code-body">apiVersion: anotify/v1
+kind: Playbook
+metadata:
+  name: hello-playbook
+  displayName: Hello playbook
+  version: 1
+spec:
+  values:
+    type: object
+    properties:
+      message:
+        type: string
+        default: hello
+  capabilities: []
+  sources: []</pre>
+          </div>
+          <h3 class="doc-h2">{{t "docs.playbooks.fields.title"}}</h3>
+          <ul class="doc-list">
+            <li>{{tHTML "docs.playbooks.fields.name"}}</li>
+            <li>{{tHTML "docs.playbooks.fields.values"}}</li>
+            <li>{{tHTML "docs.playbooks.fields.capabilities"}}</li>
+            <li>{{tHTML "docs.playbooks.fields.sources"}}</li>
+            <li>{{tHTML "docs.playbooks.fields.requires"}}</li>
+            <li>{{tHTML "docs.playbooks.fields.files"}}</li>
+          </ul>
+          <div class="doc-note">{{t "docs.playbooks.open"}} <a href="playbooks.html" class="doc-link">{{t "pb.title"}}</a></div>
         </section>
 
         <!-- #379：设计取舍说明。四个页面首屏上那些「讲设计」的旁白（源的配置图语义、
@@ -1218,6 +1324,9 @@ GET /v1/system/config</pre>
       <nav id="docs-toc" class="doc-toc" aria-label="{{t "docs.toc_heading"}}">
         <div class="doc-toc-title">{{t "docs.toc_heading"}}</div>
         <div class="doc-toc-list">
+          <a class="toc-link" href="#object-model" data-toc="#object-model"
+            >{{t "docs.toc.object_model"}}</a
+          >
           <a class="toc-link" href="#agent" data-toc="#agent"
             >{{t "docs.toc.agent"}}</a
           >
@@ -1235,6 +1344,9 @@ GET /v1/system/config</pre>
           >
           <a class="toc-link" href="#node" data-toc="#node"
             >{{t "docs.toc.node"}}</a
+          >
+          <a class="toc-link" href="#playbooks" data-toc="#playbooks"
+            >{{t "docs.toc.playbooks"}}</a
           >
           <a class="toc-link" href="#design-notes" data-toc="#design-notes"
             >{{t "docs.toc.design"}}</a

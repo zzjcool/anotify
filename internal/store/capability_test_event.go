@@ -80,7 +80,7 @@ func (d *DB) AcceptTestEvent(ctx context.Context, in CapabilityTestInputs) (*Cap
 
 	traceID := strings.TrimSpace(in.TraceID)
 	if traceID == "" {
-		traceID = NewEventID()
+		traceID = NewTraceID()
 	}
 
 	// 归一任务（全部先校验再写，失败也是 0 写）。

@@ -15,6 +15,14 @@ func seedSummaryTask(t *testing.T, db *DB, nsID, capID, capName, traceID string)
 		NewTaskID(), nsID, traceID, capID, capName, TaskPending, Now())
 }
 
+func seedSummaryTaskPhase(t *testing.T, db *DB, nsID, capID, capName, traceID, phase string) {
+	t.Helper()
+	mustExec(t, db, `INSERT INTO tasks
+		(id, namespace_id, trace_id, capability_id, capability, version, digest, params, phase, created_at)
+		VALUES (?, ?, ?, ?, ?, 1, 'sha256:seed', '{}', ?, ?)`,
+		NewTaskID(), nsID, traceID, capID, capName, phase, Now())
+}
+
 func seedSummaryPrune(t *testing.T, db *DB, nsID, traceID, reason, detail string, createdAt int64) {
 	t.Helper()
 	payload := fmt.Sprintf(`{"capability":"cap","reason":%q,"detail":%q}`, reason, detail)
@@ -34,6 +42,7 @@ func TestSummarizeTraces(t *testing.T) {
 
 	seedSummaryTask(t, db, nsID, capA.ID, capA.Name, "trace-a")
 	seedSummaryTask(t, db, nsID, capA.ID, capA.Name, "trace-a")
+	seedSummaryTaskPhase(t, db, nsID, capA.ID, capA.Name, "trace-a", TaskFailed)
 	seedSummaryPrune(t, db, nsID, "trace-a", "param_missing", "需要 n", 100)
 	seedSummaryPrune(t, db, nsID, "trace-a", "downstream_missing", "目标不存在", 200)
 	seedSummaryTask(t, db, nsID, capA.ID, capA.Name, "trace-b")
@@ -48,8 +57,8 @@ func TestSummarizeTraces(t *testing.T) {
 	if !ok {
 		t.Fatalf("trace-a 不在聚合结果里: %v", got)
 	}
-	if a.Tasks != 2 {
-		t.Fatalf("trace-a.Tasks = %d, want 2", a.Tasks)
+	if a.Tasks != 3 || a.Failed != 1 {
+		t.Fatalf("trace-a = %d tasks / %d failed, want 3 / 1", a.Tasks, a.Failed)
 	}
 	if len(a.RouteEvents) != 2 {
 		t.Fatalf("trace-a.RouteEvents = %d 条, want 2", len(a.RouteEvents))
@@ -63,8 +72,8 @@ func TestSummarizeTraces(t *testing.T) {
 	}
 
 	b := got["trace-b"]
-	if b.Tasks != 1 || len(b.RouteEvents) != 0 {
-		t.Fatalf("trace-b = %+v, want 1 task / 0 prune", b)
+	if b.Tasks != 1 || b.Failed != 0 || len(b.RouteEvents) != 0 {
+		t.Fatalf("trace-b = %+v, want 1 task / 0 failed / 0 prune", b)
 	}
 	if _, ok := got["trace-missing"]; ok {
 		t.Fatalf("没有被引用的 trace 不该出现在 map 里（读零值即可）")
@@ -74,7 +83,7 @@ func TestSummarizeTraces(t *testing.T) {
 	if err != nil {
 		t.Fatalf("summarize other ns: %v", err)
 	}
-	if o := other["trace-a"]; o.Tasks != 1 || len(o.RouteEvents) != 1 || o.RouteEvents[0].Type != "no_target" {
+	if o := other["trace-a"]; o.Tasks != 1 || o.Failed != 0 || len(o.RouteEvents) != 1 || o.RouteEvents[0].Type != "no_target" {
 		t.Fatalf("跨 ns 结果串了：%+v", o)
 	}
 

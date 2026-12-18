@@ -220,7 +220,7 @@
 		};
 	})();
 
-	for (const n of state.namespaces) state.nsConfig[n.name] = { rv: "ns-config-" + n.name, revision: "1" };
+	for (const n of state.namespaces) state.nsConfig[n.name] = { revision: "1" };
 
 	// ---------- 种子：节点（cluster-scoped）----------
 	//
@@ -1383,7 +1383,7 @@
 				id: "key_mock_send",
 				orgId: ORG,
 				name: "webhook 发送",
-				scopes: ["send"],
+				scopes: ["notify:send"],
 				prefix: "ant_send_mock",
 				createdAt: now() - 86400,
 				lastUsedAt: now() - 300,
@@ -1394,7 +1394,7 @@
 				id: "key_mock_recv",
 				orgId: ORG,
 				name: "节点接收",
-				scopes: ["recv"],
+				scopes: ["notify:receive"],
 				prefix: "ant_recv_mock",
 				createdAt: now() - 86400 * 2,
 				lastUsedAt: null,
@@ -1586,6 +1586,7 @@
 			appliedHash: row.appliedRevision ? mockDigest("applied-" + row.name + "-" + row.appliedRevision) : "",
 			effectiveNamespaces: nodeEffectiveNamespaces(row),
 			agentVersion: f.agentVersion || "",
+			...(state.agentBinary ? { targetVersion: AGENT_VERSION } : {}),
 			...(row.supervisor ? { supervisor: String(row.supervisor) } : {}),
 			...(row.upgrade ? { upgrade: clone(row.upgrade) } : {}),
 			...(Array.isArray(f.instances) ? { instances: clone(f.instances) } : {}),
@@ -1682,7 +1683,21 @@
 	//
 	// 全部在**读时**从事实算：capabilities.spec / nodes 上报 / deployments / tasks / events。
 	function capCandidates(ns) {
-		return state.nodes.filter((n) => nodeEffectiveNamespaces(n).indexOf(ns) >= 0);
+		return state.nodes.filter((n) => n.draining !== true && nodeEffectiveNamespaces(n).indexOf(ns) >= 0);
+	}
+
+	function deployExcludedNodes(ns) {
+		const allows = (list, name) => Array.isArray(list) && (list.indexOf("*") >= 0 || list.indexOf(name) >= 0);
+		const out = [];
+		for (const n of state.nodes) {
+			const declared = n.declared || [];
+			const authorized = n.spec && Array.isArray(n.spec.namespaces) ? n.spec.namespaces : ["*"];
+			if (n.draining === true) out.push({ name: n.name, reason: "draining" });
+			else if (!allows(declared, ns)) out.push({ name: n.name, reason: "namespace_not_declared" });
+			else if (!allows(authorized, ns)) out.push({ name: n.name, reason: "namespace_unauthorized" });
+		}
+		out.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+		return out;
 	}
 
 	function nodeHas(node, required) {
@@ -1773,6 +1788,21 @@
 				reason: "ValueMissing",
 				message: "没有节点能解析这些值：" + miss.join("、"),
 			};
+		}
+		const nodeReasonOf = (n) => {
+			if (!nodeOnline(n) || n.draining === true) return "NodeOffline";
+			if (nodeEffectiveNamespaces(n).indexOf(ns) < 0) return "NamespaceUnauthorized";
+			if (!nodeSynced(n)) return "ConfigPending";
+			if (missingCmds(n).length) return "CommandMissing";
+			if (missingVals(n).length) return "ValueMissing";
+			return "";
+		};
+		if (nodesCond.status === "False") {
+			const nodeReasons = state.nodes
+				.map((n) => ({ name: n.name, reason: nodeReasonOf(n) }))
+				.filter((x) => x.reason)
+				.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+			if (nodeReasons.length) nodesCond.nodeReasons = nodeReasons;
 		}
 		conditions.push(
 			Object.assign({ type: "NodesAvailable" }, nodesCond),
@@ -1883,6 +1913,8 @@
 			enabled: row.enabled !== false,
 			conditions: conditions,
 			nodes: nodeStates,
+			deployCandidates: candidates.map((n) => ({ name: n.name, online: nodeOnline(n) })),
+			deployExcluded: deployExcludedNodes(ns),
 			// resolved 的每条都是「解析结果」，不是原始引用：`ref` 只是内部拼装字段
 			resolved: {
 				next: resolvedNext.map((r) => {
@@ -1974,6 +2006,11 @@
 		if (row.kind === "cron") {
 			cfg.expr = c.expr || "";
 			cfg.tz = c.tz || "UTC";
+		}
+		if (row.kind === "poll") {
+			for (const key of ["url", "headers", "secretRef", "schedule", "timeoutMs", "maxItems", "envelope", "allowInsecure"]) {
+				if (c[key] !== undefined) cfg[key] = clone(c[key]);
+			}
 		}
 		if (c.payloadSchema != null) cfg.payloadSchema = clone(c.payloadSchema);
 		if (c.sample != null) cfg.sample = clone(c.sample);
@@ -2130,18 +2167,23 @@
 				 * 把「真实数据里这个 chip 是空的」这个 bug 一路藏到现在。 */
 				involvedObject: clone(ev.involvedObject || {}),
 				traceUID: ev.traceUID || null,
+				origin: ev.origin || "source",
 				eventType: ev.eventType || null,
 				deliveryId: ev.deliveryId || null,
+				replayedFromEventId: ev.replayedFromEventId || null,
 				payload: clone(ev.payload || {}),
 				signature: ev.signature ? clone(ev.signature) : null,
 			},
 			status: (() => {
-				const tasks = state.tasks.filter((t) => t.traceUID === ev.traceUID && t.ns === ev.ns).length;
+				const traceTasks = state.tasks.filter((t) => t.traceUID === ev.traceUID && t.ns === ev.ns);
+				const tasks = traceTasks.length;
+				const failedCount = traceTasks.filter((t) => t.phase === "failed").length;
 				const facts = state.prunes.filter((p) => p.traceUID === ev.traceUID && p.ns === ev.ns);
 				const own = facts.find((p) => p.event === ev.name) || facts[0];
 				const show = facts.length > 0 && (!(opts && opts.ownPruneOnly) || ev.reason === "Pruned");
 				return {
 					dispatched: tasks,
+					failedCount: failedCount,
 					pruned: show ? { reason: own.reason, detail: own.detail } : null,
 					prunedCount: facts.length,
 					deliveredAt: ev.deliveredAt || null,
@@ -3134,6 +3176,7 @@
 		return res;
 	}
 	on("GET", /^\/v1\/auth\/me$/, () => hasSession() ? json(ME) : anonymous());
+	on("GET", /^\/v1\/auth\/registration$/, () => json({ registration: "open" }));
 	on("POST", /^\/v1\/auth\/password\/login$/, ctx => {
 		const ipLimit = loginLimited("preview-ip"); if (ipLimit) return ipLimit;
 		const { username, password } = ctx.body || {};
@@ -3182,6 +3225,24 @@
 		const name = decodeURIComponent(ctx.m[1]);
 		const row = nsRow(name);
 		if (!row) return notFound("命名空间 ");
+		return json(namespaceResource(row));
+	});
+
+	on("PATCH", /^\/v1\/namespaces\/([^/]+)$/, (ctx) => {
+		const name = decodeURIComponent(ctx.m[1]);
+		const row = nsRow(name);
+		if (!row) return notFound("命名空间 ");
+		const body = ctx.body;
+		const derr = validateWriteBody(body, "Namespace", null);
+		if (derr) return derr;
+		const meta = (body && body.metadata) || {};
+		if (meta.name && String(meta.name) !== row.name) return badRequest("name_immutable", "metadata.name is immutable");
+		const displayName = String(meta.displayName == null ? "" : meta.displayName).trim();
+		if (!displayName) return badRequest("BadRequest", "metadata.displayName is required");
+		const cas = checkCas(body, row);
+		if (cas) return cas;
+		row.displayName = displayName;
+		row.rv = nextRV();
 		return json(namespaceResource(row));
 	});
 
@@ -3363,19 +3424,20 @@
 		return json({ items });
 	});
 	function namespaceConfig(name) {
-		const row = state.nsConfig[name] ||= { rv: "ns-config-" + name, revision: "1" };
-		return { metadata: { resourceVersion: row.rv }, vars: clone(state.nsVars[name] || {}), namespaceVarsRevision: row.revision };
+		const ns = nsRow(name);
+		const row = state.nsConfig[name] ||= { revision: "1" };
+		return { metadata: { resourceVersion: String(ns.rv) }, vars: clone(state.nsVars[name] || {}), namespaceVarsRevision: row.revision };
 	}
 	on("GET", /^\/v1\/namespaces\/([^/]+)\/config$/, ctx => {
 		const name = decodeURIComponent(ctx.m[1]); return nsMissing(name) || json(namespaceConfig(name));
 	});
 	on("PUT", /^\/v1\/namespaces\/([^/]+)\/config$/, ctx => {
 		const name = decodeURIComponent(ctx.m[1]); if (nsMissing(name)) return nsMissing(name);
-		namespaceConfig(name); const row = state.nsConfig[name];
-		const invalid = configFields(ctx.body, ["metadata", "vars"]) || checkCas(ctx.body, row) || validateNodeConfig(ctx.body);
+		const ns = nsRow(name); const row = state.nsConfig[name] ||= { revision: "1" };
+		const invalid = configFields(ctx.body, ["metadata", "vars"]) || checkCas(ctx.body, ns) || validateNodeConfig(ctx.body);
 		if (invalid) return invalid;
 		if (ctx.body.vars != null) state.nsVars[name] = clone(ctx.body.vars);
-		row.rv = nextRV(); if (row.rv === ctx.body.metadata.resourceVersion) row.rv = nextRV(); row.revision = String(Number(row.revision) + 1);
+		ns.rv = nextRV(); if (ns.rv === ctx.body.metadata.resourceVersion) ns.rv = nextRV(); row.revision = String(Number(row.revision) + 1);
 		return json(namespaceConfig(name));
 	});
 	/* Namespace 文档：`{yaml}` 全文。与真服务端同形状（apiVersion / kind / metadata / spec.vars）。 */
@@ -3393,11 +3455,11 @@
 	});
 	on("PUT", /^\/v1\/namespaces\/([^/]+)\/yaml$/, ctx => {
 		const name = decodeURIComponent(ctx.m[1]); const missing = nsMissing(name); if (missing) return missing;
-		const row = state.nsConfig[name] ||= { rv: "ns-config-" + name, revision: "1" };
-		const parsed = varsYAMLWrite(ctx, { kind: "Namespace", name, currentRV: () => row.rv });
+		const ns = nsRow(name); const row = state.nsConfig[name] ||= { revision: "1" };
+		const parsed = varsYAMLWrite(ctx, { kind: "Namespace", name, currentRV: () => ns.rv });
 		if (parsed.err) return parsed.err;
 		state.nsVars[name] = clone(parsed.vars);
-		row.rv = nextRV(); if (row.rv === ctx.body.metadata?.resourceVersion) row.rv = nextRV();
+		ns.rv = nextRV(); if (ns.rv === ctx.body.metadata?.resourceVersion) ns.rv = nextRV();
 		row.revision = String(Number(row.revision) + 1);
 		return json({ yaml: namespaceDocText(name) });
 	});
@@ -4456,7 +4518,7 @@
 		const target =
 			version === row.version ? row : pbVersions(row).find((v) => v.version === version);
 		if (!target) return notFound("能力版本 ");
-		const traceId = "evt_mock_" + (state.tasks.length + capAudits.length + 1);
+		const traceId = "trc_mock_" + (state.tasks.length + capAudits.length + 1);
 		const taskId = "tsk_mock_" + (state.tasks.length + capAudits.length + 1);
 		appendCapAudit(ns, row.name, "test", { traceId: traceId, version: target.version });
 		// 有没有机器能跑：与 status.nodes 同一份派生事实（持有所需 digest 的在线节点）。
@@ -4550,11 +4612,11 @@
 	// ===== 源（ns 私有）=====
 	const SRC = /^\/v1\/namespaces\/([^/]+)\/sources$/;
 	const SRC_ONE = /^\/v1\/namespaces\/([^/]+)\/sources\/([^/]+)$/;
-	const SOURCE_KINDS = ["cron", "webhook", "manual"];
+	const SOURCE_KINDS = ["cron", "webhook", "manual", "poll"];
 
 	// 配置期校验（source.md §6）：cron 五段、payloadSchema 形状、模板引用合法性。
 	function validateSourceSpec(spec) {
-		if (!["cron", "webhook", "manual"].includes(spec && spec.kind)) return {reason:"invalid_source_kind",message:"kind: cron | webhook | manual"};
+		if (!SOURCE_KINDS.includes(spec && spec.kind)) return {reason:"invalid_source_kind",message:"kind: cron | webhook | manual | poll"};
 		const invalid = message => ({reason:"invalid_source_config",message});
 		const obj = v => v && typeof v === "object" && !Array.isArray(v);
 		const cfg = spec.config || {};
@@ -4574,11 +4636,25 @@
 			}))) return invalid("config.expr: invalid five-field cron expression");
 			if (cfg.tz && cfg.tz !== "Local") { try { new Intl.DateTimeFormat("en",{timeZone:cfg.tz}); } catch { return invalid("config.tz: invalid IANA timezone"); } }
 		}
+		if (spec.kind === "poll") {
+			if (typeof cfg.url !== "string" || !cfg.url.trim()) return invalid("config.url is required");
+			if (!obj(cfg.schedule) || typeof cfg.schedule.expr !== "string" || !cfg.schedule.expr.trim()) return invalid("config.schedule.expr is required");
+		}
 		if (!Array.isArray(spec.targets || [])) return invalid("spec.targets must be an array");
 		for (const target of spec.targets || []) {
 			if (!target || typeof target.capability !== "string" || !target.capability) return invalid("targets[].capability required");
 			if (target.params != null && !obj(target.params)) return invalid("targets[].params must be an object");
 			const err = templateError(target.params || {}); if (err) return invalid(err);
+		}
+		return null;
+	}
+
+	function rejectReadOnlySourceConfig(config) {
+		if (!config || typeof config !== "object" || Array.isArray(config)) return null;
+		for (const key of ["hookUrl", "secretSet"]) {
+			if (Object.prototype.hasOwnProperty.call(config, key)) {
+				return badRequest("unknown_field", "spec.config." + key + " is a read-only projection; remove it before writing");
+			}
 		}
 		return null;
 	}
@@ -4633,6 +4709,8 @@
 			return badRequest("BadRequest", "metadata.name 只允许小写字母/数字/._-，且以字母或数字开头");
 		}
 		const spec = clone(body.spec || {});
+		const ro = rejectReadOnlySourceConfig(spec.config);
+		if (ro) return ro;
 		const verr = validateSourceSpec(spec);
 		if (verr) return statusErr(400, verr.reason, verr.message);
 		if (findSource(ns, name)) {
@@ -4713,6 +4791,8 @@
 			return badRequest("name_immutable", "metadata.name 不可变");
 		}
 		const spec = clone(body.spec || {});
+		const ro = rejectReadOnlySourceConfig(spec.config);
+		if (ro) return ro;
 		if (spec.kind && spec.kind !== row.kind) {
 			return statusErr(400, "source_kind_immutable", "spec.kind 不可变（换 kind 请删了重建）");
 		}
@@ -4843,6 +4923,7 @@
 			involvedObject: { kind: "Source", name: row.name, uid: "src_mock_" + row.name },
 			traceUID: "trace_mock_run" + (state.events.length + 1),
 			eventType: o.eventType || row.name,
+			origin: o.origin || "source",
 			deliveryId: deliveryId,
 			payload: payload,
 			signature: o.signature || null,
@@ -4961,14 +5042,17 @@
 		if (!Array.isArray(spec.targets)) {
 			return badRequest("BadRequest", "source.spec.targets 必须是数组");
 		}
-		const verr = validateSourceSpec(spec);
+		const draftConfig = clone(spec.config || {});
+		delete draftConfig.hookUrl;
+		delete draftConfig.secretSet;
+		const verr = validateSourceSpec(Object.assign({}, spec, { config: draftConfig }));
 		if (verr) return statusErr(400, verr.reason, verr.message);
 		const row = {
 			ns: ns,
 			name: (draft.metadata && draft.metadata.name) || "draft",
 			kind: spec.kind,
 			enabled: spec.enabled !== false,
-			config: clone(spec.config || {}),
+			config: draftConfig,
 			targets: clone(spec.targets || []),
 		};
 		return json(previewSource(row, sourcePayload(row, body)));
@@ -5051,12 +5135,14 @@
 		const miss = nsMissing(ns);
 		if (miss) return miss;
 		let list = state.tasks.filter((t) => t.ns === ns);
-		const trace = ctx.query.get("traceUID");
+		const trace = ctx.query.get("traceId") || ctx.query.get("traceUID");
 		if (trace) list = list.filter((t) => t.traceUID === trace);
-		const phase = ctx.query.get("phase");
+		const phase = ctx.query.get("status") || ctx.query.get("phase");
 		if (phase) list = list.filter((t) => t.phase === phase);
 		const cap = ctx.query.get("capability");
 		if (cap) list = list.filter((t) => t.capability === cap);
+		const nodeID = ctx.query.get("nodeId");
+		if (nodeID) list = list.filter((t) => (t.nodeId || mockNodeUID(t.nodeName)) === nodeID);
 		const node = ctx.query.get("nodeName");
 		if (node) list = list.filter((t) => t.nodeName === node);
 		const limit = Number(ctx.query.get("limit") || 100);
@@ -5085,10 +5171,16 @@
 		if (miss) return miss;
 		const row = findTask(ns, decodeURIComponent(ctx.m[2]));
 		if (!row) return notFound("任务 ");
+		const rawAttempt = ctx.query.get("attempt");
+		if (rawAttempt != null && (!Number.isInteger(Number(rawAttempt)) || Number(rawAttempt) < 0)) {
+			return badRequest("BadRequest", "attempt must be >= 0");
+		}
+		const requestedAttempt = rawAttempt == null ? 0 : Number(rawAttempt);
 		const previous = ctx.query.get("previous") === "true";
+		if (previous && requestedAttempt > 0) return badRequest("BadRequest", "attempt and previous are mutually exclusive");
 		const history = (row.attempts || []).filter(a => a.attempt < row.attempt).sort((a, b) => b.attempt - a.attempt);
 		const archives = state.taskLogs.filter(l => l.task === row.name).sort((a, b) => b.attempt - a.attempt);
-		const attempt = previous ? (history[0]?.attempt || 0) : (archives[0]?.attempt || row.attempt);
+		const attempt = requestedAttempt > 0 ? requestedAttempt : (previous ? (history[0]?.attempt || 0) : (archives[0]?.attempt || row.attempt));
 		if (previous && !attempt) return json({ taskId: row.name, attempt: 0, lines: [], truncated: false });
 		const log = archives.find(l => l.attempt === attempt);
 		if (log && log.unavailable) return statusErr(503, log.unavailable, "Node archive is unavailable");
@@ -5258,18 +5350,77 @@
 	});
 
 	// ===== 事件（ns 私有，只读资源 + 投递入口）=====
+	function filterEventRows(rows, query, allowTraceAlias) {
+		const trace = query.get("traceId") || (allowTraceAlias ? query.get("trace") : "") || "";
+		const source = query.get("source") || "";
+		let origin = String(query.get("origin") || "").toLowerCase();
+		let category = String(query.get("category") || query.get("kind") || "").toLowerCase();
+		if (origin === "all") { if (!category) category = "all"; origin = ""; }
+		else if (origin === "route") { if (!category) category = "route"; origin = ""; }
+		else if (origin === "external" || origin === "delivery") { if (!category) category = "source"; origin = ""; }
+		const status = String(query.get("status") || "").toLowerCase();
+		const nowSec = Math.floor(Date.now() / 1000);
+		let since = 0, until = 0;
+		const range = String(query.get("range") || "").toLowerCase();
+		if (range && range !== "all") {
+			const m = /^(\d+)([hdm])$/.exec(range);
+			if (m) since = nowSec - Number(m[1]) * (m[2] === "d" ? 86400 : m[2] === "h" ? 3600 : 60);
+		}
+		const timePoint = (raw) => {
+			if (!raw) return 0;
+			if (/^\d+$/.test(raw)) return Number(raw);
+			const ms = Date.parse(raw);
+			return Number.isFinite(ms) ? Math.floor(ms / 1000) : 0;
+		};
+		const sRaw = query.get("since") || query.get("from") || "";
+		const uRaw = query.get("until") || query.get("to") || "";
+		if (sRaw) since = Math.max(since, timePoint(sRaw) || (nowSec - (/^\d+[hdm]$/.test(sRaw) ? Number(sRaw.slice(0, -1)) * (sRaw.endsWith("d") ? 86400 : sRaw.endsWith("h") ? 3600 : 60) : 0)));
+		if (uRaw) until = timePoint(uRaw);
+		let list = rows.filter((e) => {
+			const eSource = (e.involvedObject || {}).name || "";
+			const eOrigin = e.origin || "source";
+			if (trace && e.traceUID !== trace) return false;
+			if (source && eSource !== source) return false;
+			if (!category) {
+				if (!trace && !source && !origin) {
+					if (eSource === "route" || eOrigin === "test") return false;
+				}
+			} else if (category === "route") {
+				if (eSource !== "route") return false;
+			} else if (category === "test") {
+				if (eOrigin !== "test") return false;
+			} else if (category === "source") {
+				if (eSource === "route" || eOrigin === "test") return false;
+			}
+			if (origin === "test" && eOrigin !== "test") return false;
+			if (origin === "source" && eOrigin !== "source") return false;
+			if (status === "failed") {
+				const hasFailed = state.tasks.some((t) => t.ns === e.ns && t.traceUID === e.traceUID && t.phase === "failed");
+				if (!hasFailed) return false;
+			}
+			const at = Math.floor(Date.parse(e.createdAt) / 1000);
+			if (since && at < since) return false;
+			if (until && at > until) return false;
+			return true;
+		});
+		list.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)) || String(b.name).localeCompare(String(a.name)));
+		return list;
+	}
+	function eventQueryBinding(query, extra) {
+		return JSON.stringify(["events", extra, query.get("source") || "", query.get("traceId") || "",
+			query.get("origin") || "", query.get("category") || query.get("kind") || "",
+			query.get("range") || "", query.get("since") || query.get("from") || "",
+			query.get("until") || query.get("to") || "", query.get("status") || ""]);
+	}
 	on("GET", /^\/v1\/namespaces\/([^/]+)\/events$/, (ctx) => {
 		const ns = decodeURIComponent(ctx.m[1]);
 		const miss = nsMissing(ns);
 		if (miss) return miss;
-		const limit = Number(ctx.query.get("limit") || 100);
-		/* `?source=` 按 involvedObject.name 过滤（api/events.yaml · NamespaceEvents）：
-			源详情页的「近期回执」用它；不实现会把别的源的事件算到当前源头上（假事实）。 */
+		const limitRaw = ctx.query.get("limit");
+		const limit = limitRaw == null ? 50 : Number(limitRaw);
+		if (!Number.isInteger(limit) || limit < 1) return badRequest("BadRequest", "limit must be a positive integer");
 		const source = ctx.query.get("source");
-		const list = state.events
-			.filter((e) => e.ns === ns && (!source || (e.involvedObject || {}).name === source))
-			.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
-			.slice(0, limit);
+		const list = filterEventRows(state.events.filter((e) => e.ns === ns), ctx.query, true).slice(0, Math.min(limit, 500));
 		return json(listOf("EventList", list.map(eventResource)));
 	});
 
@@ -5287,6 +5438,60 @@
 			deliveryId: body.id || null,
 		});
 		return json(out);
+	});
+
+	on("POST", /^\/v1\/namespaces\/([^/]+)\/events\/([^/]+)\/replay$/, (ctx) => {
+		const ns = decodeURIComponent(ctx.m[1]);
+		const miss = nsMissing(ns);
+		if (miss) return miss;
+		const id = decodeURIComponent(ctx.m[2]);
+		const ev = state.events.find((e) => e.ns === ns && e.name === id);
+		if (!ev) return notFound("事件 ");
+		if (ev.reason !== "Ingested") return statusErr(409, "event_not_replayable", "事件 " + id + " 不可重放");
+		const sourceName = String((ev.involvedObject && ev.involvedObject.name) || "");
+		const row = findSource(ns, sourceName);
+		if (!row) return statusErr(409, "source_missing", "源 " + sourceName + " 不存在");
+		if (!row.enabled) return statusErr(409, "source_disabled", "源 " + row.name + " 已停用");
+		const dryRun = !!(ctx.body && ctx.body.dryRun);
+		if (dryRun) {
+			const plan = planDispatch(row, ev.payload || {});
+			const pruned = plan.pruned.map((p) => Object.assign(p.to ? { capability: p.to } : {}, { reason: p.reason, detail: p.detail }));
+			const targets = plan.tasks.map((t) => ({
+				capability: t.capability,
+				version: t.version,
+				params: clone(t.params),
+				state: "ready",
+			})).concat(plan.pruned.map((p) => Object.assign(
+				{ capability: p.to || "", params: {}, state: "pruned" },
+				Object.assign({}, p.reason ? { reason: p.reason } : {}, p.detail ? { detail: p.detail } : {}),
+			)));
+			return json({
+				dryRun: true,
+				replayedFromEventId: ev.name,
+				eventId: "",
+				traceId: "",
+				tasks: [],
+				pruned: clone(pruned),
+				targets: clone(targets),
+			});
+		}
+		const receipt = deliver(row, {
+			payload: ev.payload || {},
+			eventType: ev.eventType,
+			origin: ev.origin || "source",
+			deliveryId: null,
+		});
+		const replayEv = state.events.find((e) => e.ns === ns && e.name === receipt.eventId);
+		if (replayEv) replayEv.replayedFromEventId = ev.name;
+		return json({
+			dryRun: false,
+			replayedFromEventId: ev.name,
+			eventId: receipt.eventId,
+			traceId: receipt.traceId,
+			tasks: clone(receipt.tasks),
+			pruned: clone(receipt.pruned),
+			targets: [],
+		});
 	});
 
 	// ===== Trace（只读虚拟 kind：`{events,tasks,pruned}`）=====
@@ -5344,7 +5549,7 @@
 				const created = Date.parse(row.createdAt) || nowMs;
 				return {
 					id: row.name,
-					namespaceId: row.ns,
+					namespaceId: "ns_mock_" + row.ns,
 					traceId: row.traceUID || "",
 					capabilityId: "cap_mock_" + String(row.capability || ""),
 					capability: row.capability || "",
@@ -5379,11 +5584,8 @@
 		const source = ctx.query.get("source") || "";
 		/* `namespace=*` = 全部命名空间（服务端原生支持）：不再要求一个具体 ns，
 		 * 事件行仍各自带自己的 metadata.namespace（首页的全部模式靠它画徽标）。 */
-		let list = state.events.filter(e => want.ns === "*" || e.ns === want.ns);
-		if (trace) list = list.filter(e => e.traceUID === trace);
-		if (source) list = list.filter(e => e.involvedObject && e.involvedObject.name === source);
-		list.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)) || b.name.localeCompare(a.name));
-		const page = pageFacts(list, ctx.query, JSON.stringify(["events", want.ns, source, trace]));
+		const list = filterEventRows(state.events.filter(e => want.ns === "*" || e.ns === want.ns), ctx.query, false);
+		const page = pageFacts(list, ctx.query, eventQueryBinding(ctx.query, want.ns));
 		if (page.err) return page.err;
 		/* 按 trace 查时观察行就在同一份响应里 → 投递行不再借「代表」（与服务端同一判据）。 */
 		const rows = page.items.map((e) => eventResource(e, { ownPruneOnly: Boolean(trace) }));
@@ -5452,9 +5654,22 @@
 		json({
 			sessions: [
 				{
-					id: "sess_mock_current",
-					deviceName: "Chrome on Linux",
+					id: "sess_mock_old",
+					deviceName: "Browser · Unknown OS",
 					username: ME.username,
+					ip: "",
+					userAgent: "",
+					createdAt: now() - 86400 * 9,
+					expiresAt: now() + 86400 * 7,
+					lastSeen: now() - 86400 * 2,
+					current: false,
+				},
+				{
+					id: "sess_mock_current",
+					deviceName: "Chrome · Linux",
+					username: ME.username,
+					ip: "203.0.113.10",
+					userAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
 					createdAt: now() - 3600,
 					expiresAt: now() + 86400 * 7,
 					lastSeen: now() - 60,
@@ -5463,6 +5678,7 @@
 			],
 		}),
 	);
+	on("DELETE", /^\/v1\/auth\/sessions$/, () => json({ ok: true }));
 	on("DELETE", /^\/v1\/auth\/sessions\/([^/]+)$/, () => json({ ok: true }));
 	on("GET", /^\/v1\/auth\/recovery\/status$/, () => json({ unusedCount: 8, hasCodes: true }));
 	on("POST", /^\/v1\/auth\/recovery\/regenerate$/, () =>

@@ -246,6 +246,6 @@
 		if (view.save) view.save.disabled = !view.isDirty();
 	}
 
-	root.AnotifyVarsView = { render: render };
+	root.AnotifyVarsView = { render: render, sourceLabel: sourceLabel };
 	if (typeof module !== 'undefined' && module.exports) module.exports = root.AnotifyVarsView;
 })(typeof window !== 'undefined' ? window : globalThis);

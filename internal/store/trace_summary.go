@@ -12,6 +12,7 @@ const (
 
 type TraceSummary struct {
 	Tasks       int
+	Failed      int
 	RouteEvents []*Event
 }
 
@@ -62,7 +63,7 @@ func (d *DB) summarizeTraceChunk(ctx context.Context, namespaceIDs, ids []string
 
 	args := append(append([]any{}, nsArgs...), anyArgs(ids)...)
 	rows, err := d.cachedQueryContext(ctx,
-		`SELECT namespace_id, trace_id, COUNT(*) FROM tasks
+		`SELECT namespace_id, trace_id, COUNT(*), COUNT(CASE WHEN phase = 'failed' THEN 1 END) FROM tasks
 		  WHERE namespace_id IN (`+nsPlaceholders+`) AND trace_id IN (`+idPlaceholders+`)
 		  GROUP BY namespace_id, trace_id`, args...)
 	if err != nil {
@@ -70,8 +71,8 @@ func (d *DB) summarizeTraceChunk(ctx context.Context, namespaceIDs, ids []string
 	}
 	for rows.Next() {
 		var nsID, id string
-		var n int
-		if err := rows.Scan(&nsID, &id, &n); err != nil {
+		var n, failed int
+		if err := rows.Scan(&nsID, &id, &n, &failed); err != nil {
 			rows.Close()
 			return fmt.Errorf("summarize traces: scan task count: %w", err)
 		}
@@ -82,6 +83,7 @@ func (d *DB) summarizeTraceChunk(ctx context.Context, namespaceIDs, ids []string
 		}
 		sum := perNS[id]
 		sum.Tasks = n
+		sum.Failed = failed
 		perNS[id] = sum
 	}
 	if err := rows.Err(); err != nil {

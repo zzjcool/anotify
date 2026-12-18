@@ -2633,6 +2633,37 @@ a.side-link svg {
 	align-items: center;
 	gap: 8px;
 }
+.page-crumb {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	max-width: 100%;
+	margin-bottom: 4px;
+	font-size: 12px;
+	line-height: 1.5;
+	color: var(--muted);
+}
+.page-crumb-link {
+	min-width: 0;
+	color: var(--accent-strong);
+	text-decoration: none;
+	overflow-wrap: anywhere;
+}
+.page-crumb-link:hover {
+	text-decoration: underline;
+}
+.page-crumb-sep {
+	flex: none;
+	color: var(--faint);
+}
+.page-crumb-current {
+	min-width: 0;
+	font-weight: 600;
+	color: var(--text);
+	overflow-wrap: anywhere;
+}
 
 /* ---------- 卡片 ----------
  * #370 容器层次：层级由**填充差 + 1px 边框 + 0 1px 2px 阴影**三者共同表达。
@@ -4501,7 +4532,8 @@ html.theme-switching *::after {
 		padding: 8px;
 		/* rev-401 阻塞项：上面这行会把默认态里 max(16px, env(...)) 的安全区**覆盖掉**，
 		 * 于是 390 + inset-bottom 34 实测仍然是 8px（注释宣称的让位没发生）。
-		 * 窄档必须自己再让一次位。左右同理（横屏刘海）。 */
+		 * 窄档必须自己再让一次位。上下左右同理（横屏刘海 / 状态栏）。 */
+		padding-top: max(8px, env(safe-area-inset-top));
 		padding-bottom: max(8px, env(safe-area-inset-bottom));
 		padding-left: max(8px, env(safe-area-inset-left));
 		padding-right: max(8px, env(safe-area-inset-right));
@@ -6446,6 +6478,12 @@ html {
 .src-group-hint{font-size:11px;color:var(--faint)}
 .src-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 @media(max-width:640px){.src-cols{grid-template-columns:minmax(0,1fr)}}
+.src-advanced{display:grid;gap:8px;min-width:0}
+.src-advanced>summary{font-size:12px;color:var(--muted);cursor:pointer;list-style:none;min-height:24px}
+.src-advanced>summary::-webkit-details-marker{display:none}
+.src-advanced>summary::before{content:"▸";margin-right:6px;color:var(--faint)}
+.src-advanced[open]>summary::before{content:"▾"}
+.src-advanced>summary:hover{color:var(--text)}
 .src-modal-body .input.is-invalid{border-color:var(--error);box-shadow:0 0 0 3px var(--error-soft)}
 .is-invalid:focus{border-color:var(--error)}
 #src-modal .modal-panel{width:min(760px,calc(100vw - 24px))}

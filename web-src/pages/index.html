@@ -419,10 +419,10 @@
     display: none;
   }
 
-  /* ===== #381 「第一条事件」三步路径 =====
+  /* ===== #381 「第一条事件」四步路径 =====
      原来这里只有一个 CTA「接入新 Agent → 文档」：文档不是路径。能产生事件的路径是
-     【源 → 能力 → 节点】三件必须先存在的东西，所以每步给真实链接 + 一句「现在做到哪了」。
-     颜色全走 tokens.css；空实例时三步全亮（.is-lit），有数据时只点亮当前那一步。 */
+     【能力 → 节点上线 → 部署 → 源】四件必须依次齐备的东西，所以每步给真实链接 + 一句「现在做到哪了」。
+     颜色全走 tokens.css；空实例时四步全亮（.is-lit），有数据时只点亮当前那一步。 */
   .fe-card {
     display: grid;
     gap: 12px;
@@ -436,12 +436,12 @@
   .fe-steps {
     display: grid;
     gap: 8px;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     margin: 0;
     padding: 0;
     list-style: none;
   }
-  /* 390px：三步纵向排列，绝不横向溢出（ui_shift 矩阵逐页断言 scrollWidth）。 */
+  /* 390px：四步纵向排列，绝不横向溢出（ui_shift 矩阵逐页断言 scrollWidth）。 */
   @media (max-width: 760px) {
     .fe-steps {
       grid-template-columns: minmax(0, 1fr);
@@ -472,8 +472,8 @@
     outline: 2px solid var(--accent-strong);
     outline-offset: 2px;
   }
-  /* data-state 是「语义」（状态文案 / aria），is-lit 是「视觉」（空实例三步全亮）。
-     两者分开：空实例下第 2/3 步的状态仍是「等待上一步」，但也要看得见、点得动。 */
+  /* data-state 是「语义」（状态文案 / aria），is-lit 是「视觉」（空实例四步全亮）。
+     两者分开：空实例下后续步骤的状态仍是「等待上一步」，但也要看得见、点得动。 */
   .fe-step[data-state="current"] .fe-link,
   .fe-step.is-lit .fe-link {
     border-color: var(--accent-strong);
@@ -621,9 +621,9 @@
     outline: 2px solid var(--accent);
     outline-offset: -2px;
   }
-  /* #385：三步都齐后手机上整块**收成一行**——模板注释里承诺过「三步都齐时整块
+  /* #385：四步都齐后手机上整块**收成一行**——模板注释里承诺过「齐了时整块
      收成一行，不占有数据实例的首屏」，但 #381 只留了 done 文案、没真收。
-     桌面（>=640）保留完整清单：那里一屏装得下，且它是「源→能力→节点」的入口。
+     桌面（>=640）保留完整清单：那里一屏装得下，且它是「能力→节点→部署→源」的入口。
      收掉的是重复的清单，不是信息：#fe-done 那行仍指向「去源页面点立即运行」。 */
   @media (max-width: 639px) {
     #first-event[data-complete="1"] .fe-steps,
@@ -667,6 +667,19 @@
     gap: 8px;
     margin-left: auto;
   }
+  .rec-lost.is-gentle {
+    background: var(--surface-2);
+    border-color: var(--line);
+  }
+  .rec-lost.is-gentle .rec-lost-mark {
+    color: var(--muted);
+  }
+  .rec-lost.is-gentle .rec-lost-title {
+    color: var(--text);
+  }
+  .rec-lost.is-gentle .rec-lost-body {
+    color: var(--muted);
+  }
 </style>
 {{end}} {{define "content"}}
 <div id="page-main">
@@ -674,7 +687,7 @@
     <!-- ===== 页头：标题 =====
          全站唯一 h1 在外壳顶栏（partials.js），页面内容里只用 h2。
          #381：原来这里的主 CTA 是单点「接入新 Agent → docs.html#agent」——文档不是
-         路径；现在主路径是下面那张三步卡，页头只留一个二级的文档入口。 -->
+         路径；现在主路径是下面那张四步卡，页头只留一个二级的文档入口。 -->
     <div class="page-head">
       <div>
         <h2 class="page-title">{{t "index.title"}}</h2>
@@ -702,23 +715,46 @@
         </svg>
       </span>
       <div class="rec-lost-text">
-        <div class="rec-lost-title">{{t "index.recovery_lost.title"}}</div>
-        <p class="rec-lost-body">{{t "index.recovery_lost.body"}}</p>
+        <div class="rec-lost-title" id="recovery-lost-title">
+          {{t "index.recovery_lost.title"}}
+        </div>
+        <p class="rec-lost-body" id="recovery-lost-body">
+          {{t "index.recovery_lost.body"}}
+        </p>
       </div>
       <div class="rec-lost-acts">
-        <a class="btn btn-sm" href="security.html#recovery-regen-btn"
-          >{{t "index.recovery_lost.action"}}</a
+        <button
+          type="button"
+          id="recovery-lost-ack"
+          class="btn btn-primary btn-sm"
         >
-        <button type="button" id="recovery-lost-ack" class="btn btn-ghost btn-sm">
           {{t "index.recovery_lost.ack"}}
         </button>
+        <a
+          id="recovery-lost-status"
+          class="btn btn-ghost btn-sm"
+          href="security.html#recovery"
+          >{{t "index.recovery_lost.status"}}</a
+        >
+        <a
+          id="recovery-lost-regen"
+          class="btn btn-danger btn-sm"
+          href="security.html#recovery-regen-btn"
+          >{{t "index.recovery_lost.regenerate"}}</a
+        >
+        <a
+          id="recovery-lost-action"
+          class="btn btn-primary btn-sm hidden"
+          href="security.html#recovery-regen-btn"
+          >{{t "index.recovery_lost.action_missing"}}</a
+        >
       </div>
     </div>
 
     <!-- ===== 首页唯一主路径（#1115）=====
-         登录授权 → 建源 → 建能力 → 登记节点 → 运行上报，一条链；命令与手动接入细节收进本卡
-         末尾的「更多接入方式」折叠。三步状态由**真实数据**判定（renderFirstEvent() 按三个
-         列表接口的首项存在性给出 data-state），模板初始态保持中性，避免首帧谎报「已完成」。 -->
+         登录授权 → 建能力 → 节点上线 → 部署 → 建源 → 运行上报，一条链；命令与手动接入细节收进本卡
+         末尾的「更多接入方式」折叠。四步状态由**真实数据**判定（renderFirstEvent() 按能力 Deployed
+         条件、节点 online 与源列表给出 data-state），模板初始态保持中性，避免首帧谎报「已完成」。 -->
     <section id="first-event" class="card card-pad fe-card" aria-labelledby="fe-title">
       <div class="fe-head">
         <div class="card-title" id="fe-title">{{t "index.steps.title"}}</div>
@@ -734,21 +770,9 @@
         </a>
       </div>
       <ol class="fe-steps" id="fe-steps">
-        <li class="fe-step" data-step="source" data-state="todo">
-          <a class="fe-link" href="sources.html">
-            <span class="fe-num" aria-hidden="true">2</span>
-            <span class="fe-body">
-              <span class="fe-name">{{t "index.steps.source.title"}}</span>
-              <span class="fe-desc">{{t "index.steps.source.desc"}}</span>
-              <span class="fe-state" id="fe-state-source" data-state-text
-                >{{t "index.steps.state_todo"}}</span
-              >
-            </span>
-          </a>
-        </li>
         <li class="fe-step" data-step="capability" data-state="todo">
           <a class="fe-link" href="capabilities.html">
-            <span class="fe-num" aria-hidden="true">3</span>
+            <span class="fe-num" aria-hidden="true">2</span>
             <span class="fe-body">
               <span class="fe-name">{{t "index.steps.capability.title"}}</span>
               <span class="fe-desc">{{t "index.steps.capability.desc"}}</span>
@@ -760,11 +784,35 @@
         </li>
         <li class="fe-step" data-step="node" data-state="todo">
           <a class="fe-link" href="nodes.html">
-            <span class="fe-num" aria-hidden="true">4</span>
+            <span class="fe-num" aria-hidden="true">3</span>
             <span class="fe-body">
               <span class="fe-name">{{t "index.steps.node.title"}}</span>
               <span class="fe-desc">{{t "index.steps.node.desc"}}</span>
               <span class="fe-state" id="fe-state-node" data-state-text
+                >{{t "index.steps.state_todo"}}</span
+              >
+            </span>
+          </a>
+        </li>
+        <li class="fe-step" data-step="deploy" data-state="todo">
+          <a class="fe-link" href="capabilities.html">
+            <span class="fe-num" aria-hidden="true">4</span>
+            <span class="fe-body">
+              <span class="fe-name">{{t "index.steps.deploy.title"}}</span>
+              <span class="fe-desc">{{t "index.steps.deploy.desc"}}</span>
+              <span class="fe-state" id="fe-state-deploy" data-state-text
+                >{{t "index.steps.state_todo"}}</span
+              >
+            </span>
+          </a>
+        </li>
+        <li class="fe-step" data-step="source" data-state="todo">
+          <a class="fe-link" href="sources.html">
+            <span class="fe-num" aria-hidden="true">5</span>
+            <span class="fe-body">
+              <span class="fe-name">{{t "index.steps.source.title"}}</span>
+              <span class="fe-desc">{{t "index.steps.source.desc"}}</span>
+              <span class="fe-state" id="fe-state-source" data-state-text
                 >{{t "index.steps.state_todo"}}</span
               >
             </span>
@@ -925,7 +973,7 @@
       <div class="min-w-0">
         <a
           id="kpi-failed-link"
-          href="orphans.html"
+          href="orphans.html?view=failed"
           class="card stat card-pad h-full kpi-link card-hover"
         >
           <div class="flex items-start justify-between gap-2">
@@ -966,7 +1014,7 @@
          行由 renderEvents() 用 DOM API 生成（不用 innerHTML）。
          #385 首屏优先级（评审 §7.8 M5）：位置从「最新事件链路」之后提到 KPI 之后、
          热力图之前 —— 390×844 下「已完成的实例」首屏就能看到第一行事件（在此之前
-         要滚 2.5 屏）。上方的三步卡在手机档三步都齐时会收成一行（见页面 <style>
+         要滚 2.5 屏）。上方的四步卡在手机档齐备时会收成一行（见页面 <style>
          里 #first-event[data-complete] 那段 + renderFirstEvent() 的 data-complete）。 -->
     <section id="events-feed" class="card overflow-hidden">
       <div id="recent" class="card-head card-pad" tabindex="-1">
@@ -1254,7 +1302,7 @@
     (function redirectLegacyMsg() {
       const legacyMsg = qs.get("msg");
       if (!legacyMsg) return;
-      location.replace("task.html?id=" + encodeURIComponent(legacyMsg));
+      location.replace("task.html?id=" + encodeURIComponent(legacyMsg) + "&from=index");
     })();
     // 占位；load() 里用 /v1/auth/me 覆盖，避免硬编码名字与侧栏不一致（#21）
     let username = qs.get("u") || "";
@@ -1264,54 +1312,136 @@
       active: "overview",
       title: t("index.title", "总览"),
       username: username || "…",
-      /* 首页是唯一支持「全部命名空间」的页面：选择器多第一项（data-ns-id="*"），
+      /* 首页支持「全部命名空间」：选择器多第一项（data-ns-id="*"），
        * 全部模式下它带选中态，面包屑写「全部命名空间」。 */
       scopeAll: true,
       scopeAllActive: ALL,
+      scopeAllDropsParam: true,
     });
 
+    const eventsHref = ALL
+      ? "events.html?namespace=*"
+      : "events.html?namespace=" + encodeURIComponent(NS);
+    for (const id of ["events-open", "flow-open"]) {
+      const link = document.getElementById(id);
+      if (link) link.setAttribute("href", eventsHref);
+    }
     if (ALL) {
       const eventsOpen = document.getElementById("events-open");
       if (eventsOpen) {
-        eventsOpen.setAttribute("href", "events.html?namespace=*");
         eventsOpen.title = t("scope.all_namespaces", "全部命名空间");
       }
     }
 
-    /* 深链 `?namespace=prod` 要写进持久化 scope（其他页面跟随），但**校验过才写**：
-     * 值必须是 /v1/namespaces 里真实存在的那一个 —— 手改 URL 打个脏值不该把全站
-     * 的范围带歪。全部模式一个字节都不落盘（`*` 不是命名空间名，D1/D5）。
-     * 校验失败也不拦页面：数据显示只在 URL 说的那个 ns 上。 */
-    async function adoptDeepLinkNamespace() {
-      if (ALL) return;
-      try {
-        if (!(await window.Anotify.loadMe())) return;
-        const j = await window.Anotify.api("/v1/namespaces").catch(() => null);
-        if (!j || !Array.isArray(j.items)) return;
-        const known = j.items.some(
-          (it) => it && it.metadata && it.metadata.name === NS,
-        );
-        if (known) window.Anotify.saveScope({ namespace: NS });
-      } catch {
-        /* 脏值不落盘：内存里的 scope 无所谓，localStorage 不能被污染 */
+    function resetRecoveryNudge(box) {
+      box.classList.add("hidden");
+      box.classList.remove("is-gentle");
+      box.removeAttribute("data-kind");
+      for (const id of [
+        "recovery-lost-ack",
+        "recovery-lost-status",
+        "recovery-lost-regen",
+        "recovery-lost-action",
+      ]) {
+        document.getElementById(id)?.classList.add("hidden");
       }
-    }
-    adoptDeepLinkNamespace().catch(() => {});
-
-    /* #715：本机没有「我已保存」的确认位 → 首屏指回去重新生成（旧码会立即失效）。 */
-    function showRecoveryNudge(me) {
-      const box = document.getElementById("recovery-lost");
-      if (!box || !me || !me.username) return;
-      if (window.MockApi) return; // #715：mock 预览的用户永远是 demo、不会有确认位，别让假数据挂一条真告警
-      if (window.Anotify.recoveryAcked(me.username)) return;
-      box.classList.remove("hidden");
       const ack = document.getElementById("recovery-lost-ack");
+      if (ack) ack.onclick = null;
+    }
+
+    async function showRecoveryNudge(me) {
+      const box = document.getElementById("recovery-lost");
+      if (!box) return;
+      resetRecoveryNudge(box);
+      if (!me || !me.username) return;
+      if (window.MockApi) return; // #715：mock 预览的用户永远是 demo、不会有确认位，别让假数据挂一条真告警
+      let status = null;
+      try {
+        status = await api("/v1/auth/recovery/status");
+      } catch {
+        return;
+      }
+      if (!status || typeof status.hasCodes !== "boolean") return;
+      const title = document.getElementById("recovery-lost-title");
+      const body = document.getElementById("recovery-lost-body");
+      const ack = document.getElementById("recovery-lost-ack");
+      const statusLink = document.getElementById("recovery-lost-status");
+      const regen = document.getElementById("recovery-lost-regen");
+      const action = document.getElementById("recovery-lost-action");
+      if (!status.hasCodes) {
+        box.dataset.kind = "missing";
+        if (title) {
+          title.textContent = t(
+            "index.recovery_lost.title_missing",
+            "你的账号还没有可用恢复码",
+          );
+        }
+        if (body) {
+          body.textContent = t(
+            "index.recovery_lost.body_missing",
+            "丢失全部设备时需要恢复码才能登录。请到安全页生成并保存一组恢复码。",
+          );
+        }
+        if (action) {
+          action.textContent = t(
+            "index.recovery_lost.action_missing",
+            "去安全页生成恢复码",
+          );
+          action.href = "security.html#recovery-regen-btn";
+          action.classList.remove("hidden");
+        }
+        box.classList.remove("hidden");
+        return;
+      }
+      if (window.Anotify.recoveryAcked(me.username)) return;
+      box.dataset.kind = "gentle";
+      box.classList.add("is-gentle");
+      if (title) {
+        title.textContent = t(
+          "index.recovery_lost.title",
+          "这台设备还没有确认保存过恢复码",
+        );
+      }
+      if (body) {
+        body.textContent = Number.isFinite(status.unusedCount)
+          ? t(
+              "index.recovery_lost.body_has_codes",
+              { n: String(status.unusedCount) },
+              "账号里还有 {n} 个可用恢复码。如果已经在其他设备保存过，点「我已保存」即可；重新生成会立即使旧码失效。",
+            )
+          : t(
+              "index.recovery_lost.body",
+              "恢复码明文只在生成时显示一次。如果已经在其他设备保存过，点「我已保存」即可，无需重新生成。",
+            );
+      }
       if (ack) {
+        ack.textContent = t(
+          "index.recovery_lost.ack",
+          "我已保存（本机确认）",
+        );
+        ack.classList.remove("hidden");
         ack.onclick = () => {
           window.Anotify.ackRecoveryCodes(me.username);
           box.classList.add("hidden");
         };
       }
+      if (statusLink) {
+        statusLink.textContent = t(
+          "index.recovery_lost.status",
+          "查看恢复码状态",
+        );
+        statusLink.href = "security.html#recovery";
+        statusLink.classList.remove("hidden");
+      }
+      if (regen) {
+        regen.textContent = t(
+          "index.recovery_lost.regenerate",
+          "重新生成（会作废旧码）",
+        );
+        regen.href = "security.html#recovery-regen-btn";
+        regen.classList.remove("hidden");
+      }
+      box.classList.remove("hidden");
     }
 
     /* V4 statistics and Event envelopes share the explicit active namespace.
@@ -1387,7 +1517,7 @@
     }
 
     /* `GET /v1/namespaces` 一轮只拉一次：全部模式下它同时喂三处（在途/失败计数、
-     * 首条事件三步的 sources/capabilities 存在性；选择器自己那一份在 partials）。
+     * 首条事件四步的 counts 与能力列表；选择器自己那一份在 partials）。
      * 每次 load() 重置，刷新时重取；失败不缓存（下一次还能再试）。 */
     let nsListPromise = null;
     function loadNamespaceItems() {
@@ -1413,21 +1543,21 @@
       return counts[key].toLocaleString() + (counts.truncated ? "+" : "");
     }
 
-    /* ================= #381 首条事件三步 =================
-     * 三步的存在性只用**真数据**判定：三个列表接口各要 limit=1（只要第一项在不在，
-     * 不把全量拉进首屏）。取不到的那一步记 null（未知）——未知不当作「已完成」，
-     * 也不当作「没有」，按「还不能判断」展示为等待上一步。
+    /* ================= #381 首条事件四步 =================
+     * 四步的存在性只用**真数据**判定：能力列表（含 Deployed 条件）、节点列表（status.online）、
+     * 源列表。取不到的那一步记 null（未知）——未知不当作「已完成」，也不当作「没有」，
+     * 按「还不能判断」展示为等待上一步。
      *
      * 全部模式：源 / 能力的存在性跨 ns 求和（Σ `status.counts.sources|capabilities`
-     * > 0，来源 `GET /v1/namespaces`，**不新增请求**）；节点本来就不是 ns 私有资源
-     * （cluster 级），照旧 `/v1/nodes?limit=1`。 */
-    const FIRST_EVENT = { source: null, capability: null, node: null };
-    const FE_STEPS = ["source", "capability", "node"];
+     * > 0）；部署要按有能力的 ns 拉能力列表读 Deployed 条件；节点是 cluster 级，
+     * 直接读 `/v1/nodes` 的 status.online。 */
+    const FIRST_EVENT = { capability: null, node: null, deploy: null, source: null };
+    const FE_STEPS = ["capability", "node", "deploy", "source"];
     const FIRST_EVENT_PATHS = {
       source: ns => "/v1/namespaces/" + encodeURIComponent(ns) + "/sources?limit=1",
-      capability: ns =>
-        "/v1/namespaces/" + encodeURIComponent(ns) + "/capabilities?limit=1",
-      node: () => "/v1/nodes?limit=1",
+      capabilities: ns =>
+        "/v1/namespaces/" + encodeURIComponent(ns) + "/capabilities?limit=500",
+      node: () => "/v1/nodes?limit=500",
     };
 
     /* 全部模式下的一步：
@@ -1448,7 +1578,77 @@
       return known ? sum > 0 : null;
     }
 
-    /* 已经有事件就不再问「从 0 到第一条事件」：三步引导与「接入你的 Agent」
+    function latestCapabilities(items) {
+      const latest = new Map();
+      for (const item of items) {
+        const meta = item && item.metadata ? item.metadata : {};
+        const name = meta.name == null ? "" : String(meta.name);
+        const version = Number(meta.version);
+        const current = latest.get(name);
+        if (!current || (Number.isFinite(version) ? version : 0) > current.version) {
+          latest.set(name, { version: Number.isFinite(version) ? version : 0, item: item });
+        }
+      }
+      return [...latest.values()].map(entry => entry.item);
+    }
+
+    function capabilityFacts(items) {
+      const latest = latestCapabilities(items);
+      const deployed = latest.some(item => {
+        const conditions =
+          item && item.status && Array.isArray(item.status.conditions)
+            ? item.status.conditions
+            : [];
+        return conditions.some(c => c && c.type === "Deployed" && c.status === "True");
+      });
+      return { exists: latest.length > 0, deployed: deployed };
+    }
+
+    function anyNodeOnline(items) {
+      return items.some(item => item && item.status && item.status.online === true);
+    }
+
+    function namespaceNamesWithCapabilities(items) {
+      if (!items) return null;
+      const names = [];
+      let known = false;
+      for (const it of items) {
+        const counts = it && it.status && it.status.counts;
+        const n = counts ? counts.capabilities : null;
+        if (!Number.isFinite(n)) continue;
+        known = true;
+        if (n > 0) {
+          const name = it && it.metadata ? it.metadata.name : null;
+          if (name) names.push(String(name));
+        }
+      }
+      return known ? names : null;
+    }
+
+    async function deployedAcrossNamespaces(items) {
+      const names = namespaceNamesWithCapabilities(items);
+      if (names === null) return null;
+      if (!names.length) return false;
+      const results = await Promise.allSettled(
+        names.map(ns => api(FIRST_EVENT_PATHS.capabilities(ns))),
+      );
+      let deployed = false;
+      let known = false;
+      let failed = false;
+      results.forEach(r => {
+        const doc = r.status === "fulfilled" ? r.value : null;
+        if (!doc || !Array.isArray(doc.items)) {
+          failed = true;
+          return;
+        }
+        known = true;
+        if (capabilityFacts(doc.items).deployed) deployed = true;
+      });
+      if (deployed) return true;
+      return known && !failed ? false : null;
+    }
+
+    /* 已经有事件就不再问「从 0 到第一条事件」：四步引导与「接入你的 Agent」
        一起收。两块都留在 DOM 里，只切 hidden —— 排版与锚点（#first-event /
        #quickstart）不变，等它渲染落地的调用方仍拿得到同一组标记。 */
     function hideOnboarding() {
@@ -1488,19 +1688,32 @@
         FIRST_EVENT.source = anyCountAcrossNamespaces(items, "sources");
         FIRST_EVENT.capability = anyCountAcrossNamespaces(items, "capabilities");
         const doc = nodeDoc.status === "fulfilled" ? nodeDoc.value : null;
-        FIRST_EVENT.node = doc && Array.isArray(doc.items) ? doc.items.length > 0 : null;
+        FIRST_EVENT.node =
+          doc && Array.isArray(doc.items) ? anyNodeOnline(doc.items) : null;
+        FIRST_EVENT.deploy = await deployedAcrossNamespaces(items);
         renderFirstEvent();
         return;
       }
-      const results = await Promise.allSettled(
-        FE_STEPS.map(step => api(FIRST_EVENT_PATHS[step](NS))),
-      );
-      FE_STEPS.forEach((step, i) => {
-        const r = results[i];
-        const doc = r.status === "fulfilled" ? r.value : null;
-        FIRST_EVENT[step] =
-          doc && Array.isArray(doc.items) ? doc.items.length > 0 : null;
-      });
+      const [capDoc, nodeDoc, sourceDoc] = await Promise.allSettled([
+        api(FIRST_EVENT_PATHS.capabilities(NS)),
+        api(FIRST_EVENT_PATHS.node()),
+        api(FIRST_EVENT_PATHS.source(NS)),
+      ]);
+      const caps = capDoc.status === "fulfilled" ? capDoc.value : null;
+      if (caps && Array.isArray(caps.items)) {
+        const facts = capabilityFacts(caps.items);
+        FIRST_EVENT.capability = facts.exists;
+        FIRST_EVENT.deploy = facts.deployed;
+      } else {
+        FIRST_EVENT.capability = null;
+        FIRST_EVENT.deploy = null;
+      }
+      const nodes = nodeDoc.status === "fulfilled" ? nodeDoc.value : null;
+      FIRST_EVENT.node =
+        nodes && Array.isArray(nodes.items) ? anyNodeOnline(nodes.items) : null;
+      const sources = sourceDoc.status === "fulfilled" ? sourceDoc.value : null;
+      FIRST_EVENT.source =
+        sources && Array.isArray(sources.items) ? sources.items.length > 0 : null;
       renderFirstEvent();
     }
     function renderFirstEvent() {
@@ -1515,7 +1728,7 @@
         const done = FIRST_EVENT[step] === true;
         const state = done ? "done" : FIRST_EVENT[step] === null ? "unknown" : step === current ? "current" : "todo";
         li.dataset.state = state;
-        // 空实例：三步全亮（都还得到，不让第 2/3 步看起来是「不可用」）。
+        // 空实例：四步全亮（都还得到，不让后续步骤看起来是「不可用」）。
         li.classList.toggle("is-lit", empty && state !== "done");
         if (step === current) li.setAttribute("aria-current", "step");
         else li.removeAttribute("aria-current");
@@ -1529,7 +1742,7 @@
       });
       const doneLine = document.getElementById("fe-done");
       if (doneLine) doneLine.hidden = !allDone;
-      // 三轮状态算完才置的「渲染已落地」标记：模板初始态是 todo，读得太早会把
+      // 四步状态算完才置的「渲染已落地」标记：模板初始态是 todo，读得太早会把
       // 「还没算」当成「还没做」。e2e 靠它等待，不靠 sleep。
       // #385：data-complete 是手机档「收成一行」的开关（CSS 在页面 <style> 里）。
       const host = document.getElementById("first-event");
@@ -1564,10 +1777,10 @@
         me = await window.Anotify.loadMe();
         if (me) username = me.displayName || me.username || username;
       } catch { /* Keep the authenticated shell's existing name, not fake data. */ }
-      showRecoveryNudge(me);
+      showRecoveryNudge(me).catch(() => {});
       renderKpis();
       renderHeatmap();
-      // 三步卡不阻塞主数据：它自己 catch 自己的失败，坏了也不拿走首页其余部分。
+      // 四步卡不阻塞主数据：它自己 catch 自己的失败，坏了也不拿走首页其余部分。
       loadFirstEvent().catch(() => {
         FE_STEPS.forEach(step => { FIRST_EVENT[step] = null; });
         renderFirstEvent();
@@ -1580,7 +1793,7 @@
      * metadata.namespace），不是当前范围 —— 全部模式下读当前范围会拼出 `*`。 */
     function traceLink(ns, uid) {
       return "trace.html?namespace=" + encodeURIComponent(ns) +
-        "&traceUID=" + encodeURIComponent(uid);
+        "&traceUID=" + encodeURIComponent(uid) + "&from=index";
     }
 
     async function loadEvents() {
@@ -1746,7 +1959,7 @@
           onNodeClick(task) {
             // 任务也在那条 trace 的 ns 里（全部模式下不能读「当前范围」）。
             location.href = "task.html?namespace=" + encodeURIComponent(flowNs) +
-              "&id=" + encodeURIComponent(task.name);
+              "&id=" + encodeURIComponent(task.name) + "&from=index";
           },
         });
       } catch (error) {
@@ -1856,7 +2069,10 @@
         card.title = t("index.kpi.failed_none", "没有失败任务");
         return;
       }
-      card.setAttribute("href", ALL ? "orphans.html?namespace=*" : "orphans.html");
+      const failedHref = ALL
+        ? "orphans.html?view=failed&namespace=*"
+        : "orphans.html?view=failed&namespace=" + encodeURIComponent(NS);
+      card.setAttribute("href", failedHref);
       card.removeAttribute("aria-disabled");
       card.classList.add("card-hover");
       card.removeAttribute("title");

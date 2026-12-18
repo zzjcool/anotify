@@ -117,6 +117,9 @@
 <p class="field-hint">
 {{t "sources.v4.omitted"}}
 </p>
+<p class="field-hint">
+{{t "sources.v4.saved_dry_hint"}}
+</p>
 <div id="fire-result" class="source-wrap" aria-live="polite">
 </div>
 </div>
@@ -125,7 +128,7 @@
 {{t "sources.v4.saved_dry"}}
 </button>
 <button id="fire-submit" class="btn">
-{{t "sources.v4.fire"}}
+{{t "sources.v4.fire_submit"}}
 </button>
 </div>
 </div>
@@ -247,10 +250,7 @@ const json = (box, optional=false) => {
   return value;
 };
 const initScope = async () => {
-  const ns=new URLSearchParams(location.search).get("namespace");
-  if(ns)A.saveScope({
-    namespace:ns
-  });
+  A.adoptUrlNamespace();
   await A.ready();
 };
 const path = name => A.nsPath("sources",name);
@@ -291,7 +291,7 @@ function receipt(box, res){
   box.replaceChildren(el("h4","card-title",t("receipt")));
   const a=el("a","btn btn-ghost",res.traceId);
   a.href=link("trace.html",{
-    traceUID:res.traceId
+    traceId:res.traceId
   });
   box.append(el("p","source-wrap",t("event_id")+": "+res.eventId),a,el("p","card-sub",t(res.duplicate ? "duplicate" : "accepted")),el("pre","source-json mono",JSON.stringify({
     tasks:res.tasks,pruned:res.pruned
@@ -367,15 +367,41 @@ async function toggle(src,btn){
     TOGGLING.delete(toggled);
   }
 }
+function sourceHasCredential(src){
+  const spec=src&&src.spec||{};
+  const cfg=spec.config&&typeof spec.config==="object"&&!Array.isArray(spec.config)?spec.config:{};
+  if(spec.kind==="webhook")return true;
+  if(spec.kind==="poll")return !!(cfg.secretRef||cfg.secret||cfg.secretSet);
+  return false;
+}
+function writableSourceSnapshot(src){
+  const spec=src&&src.spec||{};
+  const rawCfg=spec.config&&typeof spec.config==="object"&&!Array.isArray(spec.config)?spec.config:{};
+  const config=JSON.parse(JSON.stringify(rawCfg));
+  for(const key of ["hookUrl","secretSet","token","secret","status"])delete config[key];
+  const meta=src&&src.metadata||{};
+  const metadata={name:meta.name,namespace:meta.namespace};
+  if(meta.displayName)metadata.displayName=meta.displayName;
+  return {
+    apiVersion:"anotify/v1",kind:"Source",metadata,spec:{
+      kind:spec.kind,enabled:spec.enabled!==false,config,
+      targets:Array.isArray(spec.targets)?JSON.parse(JSON.stringify(spec.targets)):[]
+    }
+  };
+}
 async function removeSource(src,btn){
   const restore=A.focusAfterRender($("src-list"),btn);
-  if(!(await A.confirmDanger({
+  const credentialed=sourceHasCredential(src);
+  if(!(await A.confirmDanger(credentialed ? {
+    body:t("delete_confirm_credentials", { name: src.metadata.name }, "删除源「{name}」？已有事件与任务保留。凭据不可恢复，删除后需重建。")
+  } : {
     body:t("delete_confirm", { name: src.metadata.name }),
     undo:true
   })))return;
   /* 撤销条：快照在删除前拿；删除是真删，撤销 = 用快照 POST 重建（不做延迟提交） */
-  const snapshot=src;
-  const ns=A.readScope().namespace;
+  const snapshot=writableSourceSnapshot(src);
+  const snapshotName=snapshot.metadata.name;
+  const ns=snapshot.metadata.namespace || A.readScope().namespace;
   btn.disabled=true;
   try{
     await A.api(A.deletePath(path(src.metadata.name),src.metadata.resourceVersion),{
@@ -383,21 +409,18 @@ async function removeSource(src,btn){
     });
     await load();
     restore();
+    if(credentialed)return;
     A.undoBar({
-      message:A.t("common.undo.deleted", { name: snapshot.metadata.name },"已删除「{name}」"),
+      message:A.t("common.undo.deleted", { name: snapshotName },"已删除「{name}」"),
       onUndo:async()=>{
         try{
           await A.api("/v1/namespaces/"+ns+"/sources",{
             method:"POST",
-            body:JSON.stringify({
-              apiVersion:"anotify/v1",kind:"Source",metadata:{
-                name:snapshot.metadata.name,namespace:snapshot.metadata.namespace || ns
-              },spec:snapshot.spec
-            })
+            body:JSON.stringify(snapshot)
           });
           await load();
-        }catch(err){
-          A.errorBar(err);
+        }catch{
+          A.toast(A.t("sources.v4.undo_failed_recreate", { name: snapshotName }, "源「{name}」已删除，无法自动恢复；凭据不可恢复，请重新创建。"), "error");
         }
       }
     });
@@ -518,13 +541,13 @@ function render(){
     const badges=el("div","src-badges");
     badges.append(badge(A.sourceKindLabel(m.kind),"badge-neutral"));
     badges.append(m.enabled ? badge(t("enabled"),"badge-success") : badge(t("disabled"),"badge-neutral"));
-    badges.append(badge(m.health || "—",healthTone(m.health)));
+    if(m.enabled || m.health !== "disabled") badges.append(badge(m.health ? A.codeLabel("sourceHealth", m.health) : "—",healthTone(m.health)));
     badges.append(m.targetsResolved ? badge(xt("resolved_yes"),"badge-accent") : badge(xt("resolved_no"),"badge-neutral"));
     titleWrap.append(a,badges);
     const acts=el("div","src-acts");
     /* #376：5 个平铺按钮 → 1 主（编辑）+ 1 次（立即运行）+ ⋯。
-       「已保存源试运行」与「立即运行」不再并列：后者是行内次动作，
-       前者进菜单并带一句差异说明（只预演解析，不写事件）。 */
+       「试运行（不写入）」与「立即运行」不再并列：后者是行内次动作，
+       前者进菜单并带一句差异说明（只解析目标，不写事件、不派发）。 */
     const editBtn=el("button","btn btn-sm",t("edit"));
     editBtn.type="button";
     editBtn.dataset.act="edit";
@@ -553,7 +576,6 @@ function render(){
     const lastError=src.status?.lastError ? JSON.stringify(src.status.lastError) : "—";
     moreBody.append(
       pair(t("last_error"),lastError,!src.status?.lastError),
-      pair(t("installed"),m.installedFrom || "—",!m.installedFrom),
       pair(t("targets"),m.targets.map(x=>x.capability).join(", ") || t("no_target"),!m.targets.length));
     more.append(el("summary",null,xt("more")),moreBody);
     row.append(head,kv,more);

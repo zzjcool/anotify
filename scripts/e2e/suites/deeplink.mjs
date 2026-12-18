@@ -432,7 +432,12 @@ async function main() {
 			!!factsTxt && factsTxt.trim().length > 0,
 			String(factsTxt).slice(0, 160),
 		);
-		H.check("详情页诊断区含 nodeName 字段", !!factsTxt && factsTxt.includes("nodeName"), String(factsTxt).slice(0, 200));
+		const nodeField = await page.evaluate(() => {
+			const node = document.querySelector('#task-facts [data-field="nodeName"]');
+			return node ? { field: node.getAttribute("data-field"), text: node.textContent || "" } : null;
+		});
+		H.check("详情页诊断区含 nodeName 字段", !!nodeField && nodeField.field === "nodeName" && !!factsTxt && !factsTxt.includes("nodeName"), JSON.stringify(nodeField));
+		H.check("详情页诊断区字段值包含真实节点名", !!nodeField && nodeField.text.includes(node.name), JSON.stringify(nodeField));
 		H.check(
 			"详情页诊断区显示真实节点名",
 			!!factsTxt && factsTxt.includes(node.name),

@@ -2157,7 +2157,7 @@ paths:
       security: [{session: []}]
       summary: "列出命名空间内的任务（最新在前）"
       description: |
-        查询参数是**封闭集合**（`limit`/`status`/`traceId`/`nodeId`），未知参数 →
+        查询参数是**封闭集合**（`limit`/`status`/`traceId`/`nodeId`/`capability`），未知参数 →
         400 `unknown_field`（不静默忽略）。`limit` 缺省 50、>500 折回 50。
       parameters:
         - name: limit
@@ -2176,6 +2176,11 @@ paths:
         - name: nodeId
           in: query
           required: false
+          schema: {type: string}
+        - name: capability
+          in: query
+          required: false
+          description: "按能力名过滤（spec.capability.name）"
           schema: {type: string}
       responses:
         '200':
@@ -3218,6 +3223,21 @@ components:
           type: string
           enum: [Valid, Invalid, NoMatchingNode, CommandMissing, ValueMissing, ConfigPending, NodeOffline, NamespaceUnauthorized, NotFound, NotDeployed, Stale]
         message: {type: string}
+        nodeReasons:
+          type: array
+          description: |
+            `NodesAvailable=False` 的逐节点缺口（按节点名排序）：每个条目的 `reason` 是该节点不满足的
+            原因码（取 `NodesAvailable` 的封闭集合，不含 `Valid` 与 `NoMatchingNode`）。只在
+            `type=NodesAvailable` 且 `status=False` 且有逐节点缺口时出现，其它条件不带这个键。
+          items: {$ref: '#/components/schemas/CapabilityNodeReason'}
+    CapabilityNodeReason:
+      type: object
+      required: [name, reason]
+      properties:
+        name: {type: string}
+        reason:
+          type: string
+          enum: [CommandMissing, ValueMissing, ConfigPending, NodeOffline, NamespaceUnauthorized, NotDeployed]
     CapabilityNodeState:
       type: object
       required: [name, state]
@@ -3262,7 +3282,7 @@ components:
     CapabilityStatus:
       type: object
       description: "只读派生面（无 reconciler、无 observedGeneration）"
-      required: [version, digest, ready, conditions, nodes, deployCandidates, resolved, observed]
+      required: [version, digest, ready, conditions, nodes, deployCandidates, deployExcluded, resolved, observed]
       properties:
         version: {type: integer}
         digest: {type: string, description: 内容标识（能力 spec 的 canonical sha256）}
@@ -3291,6 +3311,13 @@ components:
             不看“是否已经部署过”（那是 `nodes` / NodesAvailable 的事）——否则首次部署时这里恒空，
             弹窗就只能写“没有候选节点”。
           items: {$ref: '#/components/schemas/CapabilityDeployCandidate'}
+        deployExcluded:
+          type: array
+          description: |
+            没进 `deployCandidates` 的节点与原因（按节点名排序）：`draining`（排空中）、
+            `namespace_unauthorized`（中枢授权不含本命名空间）或 `namespace_not_declared`
+            （节点本机申报不含本命名空间）。空列表恒为 `[]`。
+          items: {$ref: '#/components/schemas/CapabilityDeployExcluded'}
         resolved: {$ref: '#/components/schemas/CapabilityResolved'}
         observed:
           # 从没跑过时是空对象 `{}`（四个键都不写）；已跑但窗口内零条是 tasks:{total:0,failed:0}。
@@ -3380,6 +3407,14 @@ components:
         failed:
           type: integer
           description: "其中 `phase=failed` 的数量"
+    CapabilityDeployExcluded:
+      type: object
+      required: [name, reason]
+      properties:
+        name: {type: string}
+        reason:
+          type: string
+          enum: [draining, namespace_unauthorized, namespace_not_declared]
     CapabilityDeployCandidate:
       type: object
       required: [name, online]
@@ -5015,6 +5050,9 @@ components:
           type: array
           items: {type: string}
         agentVersion: {type: string}
+        targetVersion:
+          type: string
+          description: "中枢自带节点程序的目标版本（= 中枢自己的版本）；与 agentVersion 比较即可在节点列表/详情直接判断「可更新 / 已是最新」。省略 = 这个部署没带节点程序（远程更新不可用）。`dev` / 含 `dirty` 的版本号不唯一标识构建，不能据此判「已是最新」"
         supervisor:
           type: string
           enum: [systemd, none]

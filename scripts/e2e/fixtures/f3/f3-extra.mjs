@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { acceptOpenDialog } from './f3-dialogs.mjs';
 import { expandDetails } from '../../lib/harness.mjs';
-/* #521：安装的输入、主按钮与「高级」折叠都在抽屉里 —— 点控件前先打开（id 未改，改的只是步骤）。 */
+/* #521：安装的输入、渲染/试装与主按钮都在抽屉里 —— 点控件前先打开（id 未改，改的只是步骤）。 */
 const openDrawer = async page => {
   const state = await page.evaluate(() => {
     const drawer = document.getElementById('pb-install-drawer');
@@ -11,10 +11,6 @@ const openDrawer = async page => {
   if (state.closing) await page.locator('#pb-install-drawer').waitFor({ state: 'hidden' });
   if (state.hidden || state.closing) await page.locator('#pb-install-open').click();
   await page.locator('#pb-install-drawer').waitFor({ state: 'visible' });
-};
-const openAdvanced = async page => {
-  const box = page.locator('details:has(#btn-render)');
-  if (!(await box.evaluate(node => node.open === true))) await page.locator('details:has(#btn-render) > summary').click();
 };
 export async function bootstrap(d) {
   const {page,goto,calls,req,check}=d;
@@ -26,7 +22,8 @@ export async function bootstrap(d) {
   assert.equal(list.result.kind,'SourceList');assert.ok(Array.isArray(list.result.items));
   assert.ok(!(await calls()).some(c=>pathOf(c.url)==='/v1/namespaces/default/sources'));
   assert.equal(await page.evaluate(()=>Anotify.readScope().namespace),'prod');
-  assert.ok((await page.evaluate(()=>localStorage.getItem('anotify.scope'))).includes('prod'));
+  assert.equal(await page.evaluate(()=>Anotify.scopeNamespace()),'prod');
+  assert.equal(await page.evaluate(()=>localStorage.getItem('anotify.scope')),null);
   check('F3-SCOPE-01 empty-storage prod deep link awaits scope and exact SourceList.items');
   const before=await req('/v1/namespaces/prod/sources');
   await page.locator('.scope-trigger').click();await page.locator('[data-ns-id="default"]').click();
@@ -67,11 +64,14 @@ export async function aba(d) {
   const acceptReloadIfOpen = async () => {
     if (await page.locator('#anotify-dialog:not(.hidden)').count()) await acceptOpenDialog(page);
   };
-  await page.fill('#namespace-vars','{"OLD_SAVE":"old-submission"}');await page.click('#namespace-save');
+  const editor=page.locator('#namespace-yaml-editor');
+  const docWith=vars=>page.evaluate(vars=>{const res=window.AnotifyYamlDoc.edit('Namespace',document.getElementById('namespace-yaml-editor').value,{spec:{vars}});if(res.problems.length)throw new Error('namespace YAML draft must parse');return res.text;},vars);
+  await editor.fill(await docWith({OLD_SAVE:'old-submission'}));await page.click('#namespace-save');
   await page.waitForFunction(()=>!!window.__f3Release);
-  await page.selectOption('#config-namespace','prod');await acceptReloadIfOpen();await page.waitForFunction(()=>document.getElementById('namespace-vars').value.includes('prod-visible'));
-  await page.selectOption('#config-namespace','default');await acceptReloadIfOpen();await page.waitForFunction(()=>document.getElementById('namespace-vars').value.includes('OLD_SAVE'));
-  await page.fill('#namespace-vars','{"NEW_DRAFT":"must-survive-old-response"}');
+  await page.selectOption('#config-namespace','prod');await acceptReloadIfOpen();await page.waitForFunction(()=>document.getElementById('namespace-vars').value.includes('prod-visible'));await page.waitForFunction(()=>!document.getElementById('namespace-yaml-editor').disabled);
+  await page.selectOption('#config-namespace','default');await acceptReloadIfOpen();await page.waitForFunction(()=>document.getElementById('namespace-vars').value.includes('OLD_SAVE'));await page.waitForFunction(()=>{const e=document.getElementById('namespace-yaml-editor');return e&&!e.disabled&&e.value.includes('OLD_SAVE');});
+  const newDraft=await docWith({NEW_DRAFT:'must-survive-old-response'});
+  await editor.fill(newDraft);
   /* 采样窗内已到达的 fetch 次数**不是判据**（#482）：切回 default 的加载链排在 config 之后
      （/v1/nodes、…/yaml 还没发出），第 N 次是否已在采样点之前发出由调度决定 —— 负载下必然
      随机漂移，而它守的东西（旧响应不覆盖草稿）一次都没坏。判据改为下面这些确定性事实：
@@ -79,13 +79,13 @@ export async function aba(d) {
   // #476：切回 default 的 loadAll 在 textarea 之后还会把 vars 表再取一轮（节点有效值 + 能力
   // 需求）。那是一次**与延迟响应无关**的收尾请求，先等网络落定再拍快照。
   await page.waitForLoadState("networkidle");
-  const snapshot=()=>page.evaluate(()=>({draft:document.getElementById("namespace-vars").value,rv:document.getElementById("namespace-revisions").textContent,state:document.getElementById("namespace-state").textContent,disabled:document.getElementById("namespace-save").disabled}));
+  const snapshot=()=>page.evaluate(()=>({draft:document.getElementById("namespace-yaml-editor").value,rv:document.getElementById("namespace-revisions").textContent,state:document.getElementById("namespace-state").textContent,disabled:document.getElementById("namespace-save").disabled}));
   const before=await snapshot();await page.evaluate(()=>window.__f3Release());
   // Event-loop barrier after the submitted fetch continuation; no fake callback/controller.
   await page.evaluate(()=>new Promise(resolve=>setTimeout(resolve,50)));
   const after=await snapshot(),liveDefault=await req('/v1/namespaces/default/config');
   assert.deepEqual(after,before);
-  assert.equal(after.draft,'{"NEW_DRAFT":"must-survive-old-response"}','旧响应不得覆盖用户草稿');
+  assert.equal(after.draft,newDraft,'旧响应不得覆盖用户草稿');
   assert.equal(after.rv,'resourceVersion='+liveDefault.metadata.resourceVersion+' · namespaceVarsRevision='+liveDefault.namespaceVarsRevision,'显示的仍是 default 的最新 rv');
   assert.equal(after.disabled,false,'旧响应归来后保存按钮仍可用');
   assert.deepEqual(await req('/v1/namespaces/prod/config'),original);
@@ -122,7 +122,7 @@ export async function matrix(d) {
     assert.equal(pb.kind,'Playbook');
     await goto('playbook','namespace=default&id='+name);await openDrawer(page);await page.locator('#btn-install:not([disabled])').waitFor();
     const before=await d.snapshot();
-    await openAdvanced(page);await page.click('#btn-dry-run');await page.waitForFunction(()=>!document.getElementById('btn-dry-run').disabled);
+    await page.click('#btn-dry-run');await page.waitForFunction(()=>!document.getElementById('btn-dry-run').disabled);
     assert.equal(await d.snapshot(),before,'matrix '+cell+' dryRun zero resources/receipts');
     const dry=(await calls()).findLast(c=>c.url.endsWith('/install'));
     assert.ok(dry,'Actual dryRun request');
@@ -180,14 +180,13 @@ export async function historyMask(d) {
 
     await openDrawer(page);
     await page.fill('#pb-values-json',JSON.stringify(values));await page.click('#pb-use-json');
-    await openAdvanced(page);await page.click('#btn-render');await page.waitForFunction(()=>!document.getElementById('btn-render').disabled);
-    const render=(await calls()).findLast(c=>c.url.endsWith('/render')).result;
-    // /render 的响应是**平铺**的 RenderResult（{values,valuesDigest,files,capabilities,sources}），
-    // 没有 mock 私有的一层 `documents` 包装。
-    assert.equal(render.sources[0].spec.targets[0].params.pin,values.pin);
+    await page.click('#btn-dry-run');await page.waitForFunction(()=>!document.getElementById('btn-dry-run').disabled);
+    const dry=(await calls()).findLast(c=>c.url.endsWith('/install')).result;
+    assert.equal(dry.install.dryRun,true);
+    for(const k of ['pin','flag','blob','list'])assert.equal(dry.values[k],'***','dry-run receipt masks writeOnly '+k);
     await openDrawer(page);await page.click('#btn-install');await page.waitForFunction(()=>!document.getElementById('btn-install').disabled);
     const r=(await calls()).findLast(c=>c.url.endsWith('/install')).result;
-    assert.equal(r.valuesDigest,render.valuesDigest);receipts.push(r);
+    assert.equal(r.valuesDigest,dry.valuesDigest);receipts.push(r);
     if(i){const u=r.unapplied.find(u=>u.field==='targets');assert.ok(u);for(const side of ['declared','actual']){for(const k of ['blob','list','pin','flag','mixed'])assert.equal(u[side][0].params[k],'***');assert.equal(u[side][0].params.fixedNumber,77);assert.equal(u[side][0].params.fixedBoolean,true);}}
   }
   const history=[];for(const r of receipts)history.push(await req('/v1/namespaces/prod/playbooks/'+name+'/installs/'+r.install.id));
@@ -196,5 +195,5 @@ export async function historyMask(d) {
   for(const secret of ['F3_PRIVATE_OLD_OBJECT','F3_PRIVATE_NEW_OBJECT','F3_PRIVATE_OLD_LIST','F3_PRIVATE_NEW_LIST'])assert.ok(!JSON.stringify([receipts,history,groups,publicText]).includes(secret));
   assert.equal((await req('/v1/namespaces/prod/sources/'+name+'-source')).spec.targets[0].params.pin,77);
   const links=await page.locator('#pb-items a').evaluateAll(as=>as.map(a=>a.href));assert.ok(links.some(u=>u.includes('namespace=prod')&&u.includes('name='+name+'-source')));
-  check('F3-PB-HISTORY two actual render/install clicks, old actual/new declared typed/mixed recursive mask; digest/raw/real routing and manualfix links preserved');
+  check('F3-PB-HISTORY two actual dry-run/install clicks, old actual/new declared typed/mixed recursive mask; digest/raw/real routing and manualfix links preserved');
 }

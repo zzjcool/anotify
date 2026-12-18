@@ -12,6 +12,8 @@
  */
 import * as H from "../lib/harness.mjs";
 import * as V from "../lib/v4.mjs";
+import { nodeHello, waitForFrame } from "../lib/nodes.mjs";
+import { wsConnect } from "../lib/wsclient.mjs";
 
 const NS = V.DEFAULT_NS;
 const NODE = "anode-vars";
@@ -30,6 +32,18 @@ async function injectSession(ctx, sessionValue, base) {
 			secure: u.protocol === "https:",
 		},
 	]);
+}
+
+async function declareNode(base, session, name, namespace) {
+	const tok = await H.req(base, V.P.nodeTokens(name), { session, body: {} });
+	V.expectStatus(`签发 ${name} 的令牌`, tok, 200);
+	const token = tok.json?.token || "";
+	const conn = await wsConnect(base, token);
+	const frames = [];
+	conn.onFrame((f) => frames.push(f));
+	conn.send(nodeHello({ name, token, namespaces: [namespace], slots: 1 }));
+	if (!(await waitForFrame(frames, (f) => f.type === "welcome", 3000))) throw new Error(`节点 ${name} 没有收到 welcome`);
+	conn.close();
 }
 
 /* 「scope = default」必须落在页面脚本读到 localStorage 之前：节点页没有自己的 ns 选择器（IA：节点是节点维度），它的有效值表跟着侧栏作用域走。 */
@@ -305,6 +319,7 @@ async function main() {
 		},
 	});
 	V.expectStatus("登记节点（带 spec.vars / limits / tags）", created, 201);
+	await declareNode(server.base, s.session, NODE, NS);
 
 	// 命名空间默认值：NS_ONLY 只有 ns 层有。走真实 API（页面写的是同一份事实）。
 	const nsCfg = await H.req(server.base, V.P.namespaceConfig(NS), { session: s.session });
@@ -536,9 +551,14 @@ async function main() {
 			true,
 		);
 		H.eq(
-			"revisions title 写「尚未生效」，不出现「已生效 0」",
-			await page.locator("#namespace-node-status").getAttribute("title"),
-			(await page.evaluate(() => window.Anotify.t("namespace.v4.revisions_pending"))).replace("{config}", String(nodeDoc.json.status.configRevision)),
+			"版本令牌不进 title 悬停",
+			(await page.locator("#namespace-node-status").getAttribute("title")) || "",
+			"",
+		);
+		H.eq(
+			"离线且配置未追平：统一配置态仍是 offline，待应用提示另列",
+			await page.locator("#namespace-node-status").getAttribute("data-config-state"),
+			"offline",
 		);
 
 		// —— 改命名空间默认值：NS_ONLY: ns-value → ns-value-v2
@@ -778,16 +798,26 @@ async function main() {
 		page.on("request", (req) => { if (isConfigGet(req)) configReads.push(req.url()); });
 		await page.goto(server.base + "/namespace.html?name=" + NS, { waitUntil: "load", timeout: 15000 });
 		await H.waitForAppReady(page, "workspace");
-		/* 等首轮 loadNamespace 落地：原始值（也就是脏判据的另一半）由它写入，编辑框也由它解禁。 */
+		/* 等首轮加载落地：YAML 编辑框回填并解禁，原始值也由它写入。 */
 		await page.waitForFunction(() => {
-			const ta = document.getElementById("namespace-vars");
+			const ta = document.getElementById("namespace-yaml-editor");
 			return ta && ta.disabled === false && ta.value.trim() !== "";
 		}, null, { timeout: STATE_WAIT });
 		H.eq("#1124 命名空间页高级原始编辑区默认收起", await page.locator("#ns-advanced").evaluate((el) => el.open === true), false);
 		await H.expandDetails(page, "#ns-advanced");
 		const expects = await page.evaluate(() => ({ confirm: window.Anotify.t("nodes.v4.reload_confirm") }));
-		const DRAFT = '{\n  "DRAFT_639": "unsaved"\n}';
-		const textarea = page.locator("#namespace-vars");
+		const DRAFT = [
+			"apiVersion: anotify/v1",
+			"kind: Namespace",
+			"metadata:",
+			"  name: " + NS,
+			'  resourceVersion: "draft-639"',
+			"spec:",
+			"  vars:",
+			"    DRAFT_639: unsaved",
+			"",
+		].join("\n");
+		const textarea = page.locator("#namespace-yaml-editor");
 		const dialogNow = () => page.evaluate(() => {
 			const dlg = document.getElementById("anotify-dialog");
 			return { hidden: !dlg || dlg.classList.contains("hidden"), closing: !!dlg && dlg.classList.contains("is-closing"), body: (document.getElementById("anotify-dialog-body")?.textContent || "").trim() };
@@ -818,7 +848,7 @@ async function main() {
 		await page.locator("#ns-refresh").click();
 		await page.locator("#anotify-dialog [data-dialog-ok]").waitFor({ state: "visible", timeout: 5000 });
 		await page.locator("#anotify-dialog [data-dialog-ok]").click();
-		await page.waitForFunction(() => !document.getElementById("namespace-vars").value.includes("DRAFT_639"), null, { timeout: STATE_WAIT });
+		await page.waitForFunction(() => !document.getElementById("namespace-yaml-editor").value.includes("DRAFT_639"), null, { timeout: STATE_WAIT });
 		H.check("② 确认刷新 → 编辑框回到服务端值", !(await textarea.inputValue()).includes("DRAFT_639"), await textarea.inputValue());
 		H.check("② 确认刷新 → 真的重读了 …/config", configReads.length > readsBeforeCancel, `${readsBeforeCancel} → ${configReads.length}`);
 		await waitDialogClosed("② 确认刷新后的收尾");
@@ -873,6 +903,7 @@ async function main() {
 		session: s.session,
 		body: { apiVersion: V.API_VERSION, kind: "Node", metadata: { name: ALT }, spec: { namespaces: [NS] } },
 	}), 201);
+	await declareNode(server.base, s.session, ALT, NS);
 	{
 		const ctx = await browser.newContext();
 		await H.mockExternalCdn(ctx);

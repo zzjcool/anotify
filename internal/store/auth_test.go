@@ -123,6 +123,100 @@ func TestSession_CRUD(t *testing.T) {
 	}
 }
 
+func TestSession_SourceAndRevokeOthers(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	u := &User{ID: NewUserID(), Username: "sess-source", CreatedAt: Now()}
+	if err := db.CreateUser(u); err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	otherUser := &User{ID: NewUserID(), Username: "sess-other", CreatedAt: Now()}
+	if err := db.CreateUser(otherUser); err != nil {
+		t.Fatalf("create other user: %v", err)
+	}
+	now := Now()
+	keep := &Session{ID: NewSessionID(), UserID: u.ID, TokenHash: "keep-hash", DeviceName: "Chrome · macOS",
+		IP: "203.0.113.7", UserAgent: "Mozilla/5.0 Chrome/126", CreatedAt: now - 30, ExpiresAt: now + 3600, LastSeen: now - 30}
+	newer := &Session{ID: NewSessionID(), UserID: u.ID, TokenHash: "newer-hash", DeviceName: "Firefox · Linux",
+		IP: "198.51.100.8", UserAgent: "Mozilla/5.0 Firefox/128", CreatedAt: now - 10, ExpiresAt: now + 3600, LastSeen: now - 10}
+	expired := &Session{ID: NewSessionID(), UserID: u.ID, TokenHash: "expired-hash", DeviceName: "Browser · Unknown OS",
+		IP: "192.0.2.9", UserAgent: "", CreatedAt: now - 5, ExpiresAt: now - 1, LastSeen: now - 20}
+	foreign := &Session{ID: NewSessionID(), UserID: otherUser.ID, TokenHash: "foreign-hash", DeviceName: "Safari · iOS",
+		IP: "203.0.113.99", UserAgent: "Mozilla/5.0 Safari/605", CreatedAt: now, ExpiresAt: now + 3600, LastSeen: now}
+	for _, sess := range []*Session{keep, newer, expired, foreign} {
+		if err := db.CreateSession(sess); err != nil {
+			t.Fatalf("create session %s: %v", sess.ID, err)
+		}
+	}
+
+	got, err := db.GetSession(ctx, keep.ID)
+	if err != nil {
+		t.Fatalf("get session: %v", err)
+	}
+	if got.IP != keep.IP || got.UserAgent != keep.UserAgent {
+		t.Fatalf("GetSession 来源字段丢失: ip=%q ua=%q", got.IP, got.UserAgent)
+	}
+	byTok, err := db.GetSessionByTokenHash(ctx, newer.TokenHash)
+	if err != nil {
+		t.Fatalf("get session by token hash: %v", err)
+	}
+	if byTok.IP != newer.IP || byTok.UserAgent != newer.UserAgent {
+		t.Fatalf("GetSessionByTokenHash 来源字段丢失: ip=%q ua=%q", byTok.IP, byTok.UserAgent)
+	}
+	listed, err := db.ListSessionsByUser(ctx, u.ID)
+	if err != nil {
+		t.Fatalf("list sessions: %v", err)
+	}
+	foundSource := false
+	for _, sess := range listed {
+		if sess.ID == keep.ID && sess.IP == keep.IP && sess.UserAgent == keep.UserAgent {
+			foundSource = true
+		}
+	}
+	if !foundSource {
+		t.Fatalf("ListSessionsByUser 来源字段丢失: %+v", listed)
+	}
+
+	var ranked []string
+	afterRank, afterAt, afterRowID := 1, int64(0), int64(0)
+	for page := 0; page < 10; page++ {
+		rows, err := db.ListSessionsByUserPage(ctx, u.ID, afterAt, afterRowID, 1,
+			SessionPageOptions{CurrentTokenHash: keep.TokenHash, AfterRank: afterRank})
+		if err != nil {
+			t.Fatalf("ranked page %d: %v", page, err)
+		}
+		if len(rows) == 0 {
+			break
+		}
+		last := rows[len(rows)-1]
+		ranked = append(ranked, last.ID)
+		if last.IP != "" && last.ID == keep.ID && last.IP != keep.IP {
+			t.Fatalf("ranked 行来源字段丢失: %+v", last)
+		}
+		afterRank, afterAt, afterRowID = last.Rank, last.CreatedAt, last.RowID
+	}
+	if len(ranked) != 2 || ranked[0] != keep.ID || ranked[1] != newer.ID {
+		t.Fatalf("当前会话应置顶且排除过期行: got %v", ranked)
+	}
+
+	n, err := db.DeleteSessionsByUserExceptTokenHash(ctx, u.ID, keep.TokenHash)
+	if err != nil {
+		t.Fatalf("delete other sessions: %v", err)
+	}
+	if n != 2 {
+		t.Fatalf("应删除 2 条同用户其他会话，got %d", n)
+	}
+	if _, err := db.GetSessionByTokenHash(ctx, keep.TokenHash); err != nil {
+		t.Fatalf("当前会话被误删: %v", err)
+	}
+	if _, err := db.GetSession(ctx, newer.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("其他会话未删除: %v", err)
+	}
+	if _, err := db.GetSessionByTokenHash(ctx, foreign.TokenHash); err != nil {
+		t.Fatalf("其他用户会话被误删: %v", err)
+	}
+}
+
 func TestAPIKey_CRUD(t *testing.T) {
 	db := newTestDB(t)
 	u := &User{ID: NewUserID(), Username: "dave", CreatedAt: Now()}

@@ -59,7 +59,6 @@ export async function playbook(d,mode){
     await goto('playbook', 'namespace=default&id=project-chain'); await openDrawer();
     await page.locator('#pb-value-project').waitFor(); await closeDrawer();
   };
-  /* #521：安装的输入与主按钮都在抽屉里（「试装/渲染」还在它的「高级」折叠里）——操作前先打开；id 一个都没改。 */
   const drawerState = async () => page.evaluate(() => {
     const el = document.getElementById('pb-install-drawer');
     return { hidden: el.classList.contains('hidden'), closing: el.classList.contains('is-closing') };
@@ -86,7 +85,6 @@ export async function playbook(d,mode){
   };
   const clickAction = async (id, suffix) => {
     await openDrawer();
-    if (id !== '#btn-install') await openDetails('details:has(#btn-render)');
     const before = (await calls()).length; await page.locator(id).click();
     await page.waitForFunction(([before, suffix]) => __c1Calls.slice(before).some(c => c.url.endsWith(suffix)), [before, suffix]);
     await page.waitForFunction(id => !document.querySelector(id).disabled, id);
@@ -152,6 +150,8 @@ export async function playbook(d,mode){
     await shot('first-screen-ia');
     check('Default IA: one status line + install trigger + instance list on screen; version history and checkup detail stay collapsed');
     await fill(true);
+    assert.equal(await page.locator('#btn-dry-run').isVisible(), true, '试运行按钮直接可见，不在折叠里');
+    assert.equal(await page.locator('#pb-install-drawer .page-actions button').count(), 1, '渲染预览与试装已合并为单一试运行入口');
     /* 360px（比矩阵的 390 更窄）：抽屉与页面都不许横向滚动。 */
     const viewport = page.viewportSize();
     await page.setViewportSize({ width: 360, height: 780 });
@@ -166,13 +166,15 @@ export async function playbook(d,mode){
     await shot('drawer-360-no-hscroll');
     await page.setViewportSize(viewport);
     const before = await facts();
-// /render 返回平铺 RenderResult（无 documents 包装、从不返回 install）——「render 是纯的」。
-    const rendered = await clickAction('#btn-render', '/render');
-    assert.equal(rendered.response.capabilities.length, 2);
-    assert.equal(rendered.response.sources.length, 1);
-    assert.ok(!('install' in rendered.response), 'render 不得返回 install 回执');
-    assert.equal(await facts(), before); await shot('pure-render');
-    const dry = await clickAction('#btn-dry-run', '/install'); assert.equal(dry.response.install.dryRun, true); assert.equal(await facts(), before);
+const dry = await clickAction('#btn-dry-run', '/install');
+    assert.equal(dry.response.install.dryRun, true); assert.equal(await facts(), before);
+    assert.equal((await calls()).some(c => c.url.endsWith('/render')), false, '合并后不再调用旧渲染接口');
+    assert.equal(await page.locator('#pb-drawer-result').isVisible(), true, '试运行结果画在抽屉里');
+    assert.equal(await page.locator('#pb-dry-summary').isVisible(), true, '试运行结论在抽屉里');
+    assert.match(await page.locator('#pb-dry-summary').innerText(), /conflict check done/i, '试运行结论写明已做冲突检查');
+    assert.match(await page.locator('#pb-drawer-receipt').innerText(), /a-review/, '抽屉内显示试运行回执');
+    assert.match(await page.locator('#pb-drawer-receipt h4').first().innerText(), /conflict check done/i, '结果头写明已做冲突检查');
+    assert.match(await page.locator('#pb-drawer-action-state').innerText(), /conflict check done/i, '动作提示写明已做冲突检查');
     assert.equal(dry.response.values.credential, '***');
 // install.id 是 required:string：dryRun 也带真实 ins_ 身份，区别只在「不进库」。
     assert.match(String(dry.response.install.id), /^ins_/);
@@ -202,7 +204,7 @@ export async function playbook(d,mode){
     assert.ok(await sourceRefs.count() >= 1, '回执里源的引用必须链到 source-detail.html（实际：' + await page.locator('#pb-receipt').innerText() + '）');
     assert.match(await sourceRefs.first().getAttribute('href'), /^source-detail\.html\?namespace=default&name=/);
     assert.equal(await page.locator('#pb-receipt a[href^="source.html"]').count(), 0, '不得再链回已删除的 source.html');
-    check('Render differs from dryRun; all-state0 dry run, real repeat creates new receipts, digest-fold group/single receipt, exact writeOnly mask/provenance and manual-only deploy CTA');
+    check('Unified dry run states conflict check and writes zero state; real repeat creates new receipts, digest-fold group/single receipt, exact writeOnly mask/provenance and manual-only deploy CTA');
     await clean('install');
   }
   if (mode === 'matrix') {
@@ -241,18 +243,15 @@ export async function playbook(d,mode){
     }, current.spec.files);
     await req(basePath, { method: 'PUT', body: JSON.stringify(envelope(clash, current.metadata.resourceVersion)) });
     await goto('playbook', 'namespace=default&id=project-chain'); await fill(); const before = await facts();
-    // render 是纯的：响应只有 values/valuesDigest/files/capabilities/sources，且一次写都没发生。
-    const pure = (await clickAction('#btn-render', '/render')).response;
-    assert.deepEqual(Object.keys(pure).sort(), ['capabilities', 'files', 'sources', 'values', 'valuesDigest']);
-    assert.equal(await facts(), before);
     for (const button of ['#btn-dry-run', '#btn-install']) {
       const result = await clickAction(button, '/install'); assert.equal(result.status, 400); assert.equal(result.reason, 'playbook_conflict');
       assert.ok(result.details.valuesDigest && result.details.hint); assert.ok(result.details.conflicts.some(c => c.fields.includes('config.token')));
       assert.ok(!JSON.stringify(result.details).includes('different-browser-token-sentinel')); assert.equal(await facts(), before);
     }
     assert.match(await page.locator('#pb-preview').innerText(), /zero resource or receipt writes/);
+    assert.match(await page.locator('#pb-drawer-preview').innerText(), /zero resource or receipt writes/);
     await page.locator('#pb-preview').scrollIntoViewIfNeeded(); await shot('atomic-real-conflict-all-state-zero');
-    check('Reuse never edits next or targets.params; prominent declared/actual/unapplied, pending/external, render ignores real DB conflicts; dry+real true conflict ALL-state0');
+    check('Reuse never edits next or targets.params; prominent declared/actual/unapplied, pending/external; dry+real true conflict ALL-state0');
     await clean('matrix');
   }
   if (mode === 'delete') {
@@ -317,7 +316,9 @@ export async function playbook(d,mode){
     await page.waitForFunction(() => document.querySelector('#pb-load-state').textContent.includes('disconnected'));
     await page.evaluate(() => window.__f3Fault = ''); await page.locator('#pb-load-state [data-err-action="retry"]').click();
     await page.waitForFunction(() => !document.querySelector('#pb-load-state').textContent);
-    const invalid = await clickAction('#btn-render', '/render'); assert.equal(invalid.status, 400); assert.equal(invalid.reason, 'values_missing');
+    const invalid = await clickAction('#btn-dry-run', '/install'); assert.equal(invalid.status, 400); assert.equal(invalid.reason, 'values_missing');
+    assert.equal(await page.locator('#pb-drawer-result').isVisible(), true, '失败时结果区在抽屉里展开');
+    assert.ok((await page.locator('#pb-drawer-action-state [data-raw-content]').count()) >= 1, '抽屉内显示错误原文');
     await shot('actual-values-error');
     for (const lang of ['zh-CN', 'ja', 'es']) {
       await goto('playbook', 'namespace=default&id=project-chain', lang);

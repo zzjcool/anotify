@@ -362,7 +362,7 @@ paths:
       summary: 列出当前用户的登录会话
       description: |
         列出 `sessions` 表里属于当前用户、**未过期**（`expiresAt > now`）的会话，
-        按 `createdAt` 倒序（同秒并列按插入序稳定）。空时为 `[]`。
+        当前会话（`current: true`）置顶，其余按 `createdAt` 倒序（同秒并列按插入序稳定）。空时为 `[]`。
 
         `id` 是**不透明的公开 id**（会话令牌的 SHA-256 前缀）：它只用来在本组端点里
         指认一条会话（`DELETE /v1/auth/sessions/{id}`），**不可用来登录**，也不等于
@@ -389,6 +389,23 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/SessionList" }
         "400": { $ref: "./resource.yaml#/components/responses/AuthError400" }
+        "401": { $ref: "./resource.yaml#/components/responses/AuthError401" }
+        "500": { $ref: "./resource.yaml#/components/responses/AuthError500" }
+        "405": { $ref: "./resource.yaml#/components/responses/AuthError405" }
+    delete:
+      tags: [auth]
+      summary: 退出其他全部设备（吊销本人除当前会话外的全部会话）
+      description: |
+        删除当前用户下**除发起本次请求的会话之外**的全部会话（含已过期行）；
+        当前会话保留，Cookie 不清除。没有其他会话时也回 `200`。
+      operationId: revokeOtherAuthSessions
+      security: [{ session: [] }]
+      responses:
+        "200":
+          description: 已退出其他设备
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OkResult" }
         "401": { $ref: "./resource.yaml#/components/responses/AuthError401" }
         "500": { $ref: "./resource.yaml#/components/responses/AuthError500" }
         "405": { $ref: "./resource.yaml#/components/responses/AuthError405" }
@@ -1944,7 +1961,7 @@ components:
         登录会话（`sessions` 表一行）。
         `id` 是**可公开**标识（列表、吊销路径、日志都允许出现），**不是** Cookie 的值：
         令牌原文只在签发时的 `Set-Cookie` 里出现一次，库里只保存它的 sha256。
-      required: [id, userId, deviceName, createdAt, expiresAt, lastSeen]
+      required: [id, userId, deviceName, ip, userAgent, createdAt, expiresAt, lastSeen]
       properties:
         id:
           type: string
@@ -1953,6 +1970,12 @@ components:
         deviceName:
           type: string
           description: 登录设备名，从 UA 推断（如「Chrome · macOS」）
+        ip:
+          type: string
+          description: 签发该会话时的来源 IP（已裁剪；旧会话为空串）
+        userAgent:
+          type: string
+          description: 签发该会话时的 User-Agent（已裁剪；旧会话为空串）
         createdAt: { type: integer, format: int64 }
         expiresAt: { type: integer, format: int64, description: 过期时刻（unix 秒；默认 TTL 7 天） }
         lastSeen: { type: integer, format: int64, description: 最近活跃时刻（落库有 60s 节流） }

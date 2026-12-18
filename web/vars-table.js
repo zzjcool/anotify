@@ -233,6 +233,18 @@
 		return 0;
 	}
 
+	function layerCounts(rows) {
+		var out = { local: 0, node: 0, namespace: 0 };
+		var list = Array.isArray(rows) ? rows : [];
+		for (var i = 0; i < list.length; i++) {
+			var row = list[i] || {};
+			if (row.deleted) continue;
+			var source = row.source == null ? '' : String(row.source);
+			if (Object.prototype.hasOwnProperty.call(out, source)) out[source]++;
+		}
+		return out;
+	}
+
 	/* diffVars 给「保存后告诉我改了什么」用（也用于单测断言只有目标键变化）。 */
 	function diffVars(before, after) {
 		var a = before || {};
@@ -263,6 +275,7 @@
 		rowsToVars: rowsToVars,
 		suggestNames: suggestNames,
 		renameImpact: renameImpact,
+		layerCounts: layerCounts,
 		diffVars: diffVars,
 	};
 	root.AnotifyVars = api;

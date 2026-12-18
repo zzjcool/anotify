@@ -608,10 +608,10 @@ async function sidebarNavFit(c) {
       await d.page.setViewportSize({ width: 1280, height });
       await settle(1280, height);
       const state = await audit();
-      assertFit(state, "admin 1280×" + height, { minLinks: 11, scrolls: height <= 780, fits: height === 900 });
+      assertFit(state, "admin 1280×" + height, { minLinks: 12, scrolls: height <= 780, fits: height === 900 });
       heights.push({ height, links: state.links.length, clientHeight: state.scroll.clientHeight, scrollHeight: state.scroll.scrollHeight });
     }
-    d.check("admin sidebar 1280×{700..900}: 11 links (incl. 管理后台) pairwise disjoint and each centre point hits itself");
+    d.check("admin sidebar 1280×{700..900}: 12 links (incl. 管理后台) pairwise disjoint and each centre point hits itself");
     views.push({ page: "index", lang: c.lang, theme: "light", viewport: "desktop-1280-heights", attempted: true, ok: true, heights });
     await d.page.evaluate(() => sessionStorage.removeItem("f3-member"));
     await d.page.reload({ waitUntil: "domcontentloaded" });
@@ -630,10 +630,10 @@ async function sidebarNavFit(c) {
         return m === "none" || m === "matrix(1, 0, 0, 1, 0, 0)";
       }, null, { timeout: 5000 });
       const state = await audit();
-      assertFit(state, "drawer " + vp.width + "×" + vp.height, { minLinks: 11, scrolls: vp.height === 640 });
+      assertFit(state, "drawer " + vp.width + "×" + vp.height, { minLinks: 12, scrolls: vp.height === 640 });
       drawers.push({ width: vp.width, height: vp.height, links: state.links.length });
     }
-    d.check("mobile drawer 390×844 / 360×640: all 11 links scroll into view and receive their own centre point");
+    d.check("mobile drawer 390×844 / 360×640: all 12 links scroll into view and receive their own centre point");
     views.push({ page: "index", lang: c.lang, theme: "light", viewport: "mobile-drawer", attempted: true, ok: true, drawers });
     if (d.mock) await d.page.evaluate(() => sessionStorage.setItem("f3-member", "1"));
     else {
@@ -652,8 +652,8 @@ async function sidebarNavFit(c) {
       await settle(1280, height);
       const state = await audit();
       assert.equal(state.adminHidden, true, "member 1280×" + height + ": the admin group stays hidden");
-      assert.equal(state.links.length, 11, "member 1280×" + height + ": exactly the 11 primary links (incl. orphans), no admin entry");
-      assertFit(state, "member 1280×" + height, { minLinks: 10, scrolls: height === 700 });
+      assert.equal(state.links.length, 12, "member 1280×" + height + ": exactly the 12 primary links (incl. orphans), no admin entry");
+      assertFit(state, "member 1280×" + height, { minLinks: 11, scrolls: height === 700 });
       memberHeights.push({ height, links: state.links.length });
     }
     d.check("member sidebar 1280×{700,780}: no admin group, no overlap, every link clickable");
@@ -685,13 +685,13 @@ async function sidebarNavFit(c) {
       const label = "collapsed " + vp.width + "×" + vp.height;
       assert.equal(probe.collapsed, "true", label + ": the shell reports a collapsed sidebar");
       assert.equal(probe.width, 76, label + ": collapsed sidebar is 76px wide");
-      assert.ok(probe.count >= 11, label + ": every nav link still rendered (" + probe.count + " < 11)");
+      assert.ok(probe.count >= 12, label + ": every nav link still rendered (" + probe.count + " < 12)");
       assert.deepEqual(probe.missing, [], label + ": every collapsed link falls back to its title");
       assert.equal(probe.adminTitle, "管理后台", label + ": the late-injected admin link gets a title too");
       assert.equal(probe.visibleHints, 0, label + ": the gloss leaves no visible trace in the icon rail");
       collapsed.push({ width: vp.width, height: vp.height, links: probe.count, adminTitle: probe.adminTitle });
     }
-    d.check("collapsed 76px 1440×900 / 1280×700: all 11 links (incl. the late-injected admin link) keep a title fallback");
+    d.check("collapsed 76px 1440×900 / 1280×700: all 12 links (incl. the late-injected admin link) keep a title fallback");
     views.push({ page: "index", lang: c.lang, theme: "light", viewport: "desktop-collapsed-titles", attempted: true, ok: true, collapsed });
     await d.finish(); count.inc();
     return ok(count.n, views);
@@ -767,6 +767,14 @@ async function interactDialogs(c) {
     };
     const rowSelector = host === "capabilities" ? "#page-main [data-cap]" : host === "keys" ? "#page-main tbody tr" : host === "playbooks" ? "#page-main [data-slug]" : "#page-main [data-name]";
     const rowsBefore = await d.page.locator(rowSelector).count();
+    let credentialSource = false;
+    if (host === "sources") {
+      const sourceName = await d.page.locator(rowSelector).first().getAttribute("data-name");
+      const sourceDoc = await d.req("/v1/namespaces/default/sources/" + encodeURIComponent(sourceName));
+      const kind = sourceDoc && sourceDoc.spec ? sourceDoc.spec.kind : "";
+      const cfg = sourceDoc && sourceDoc.spec && sourceDoc.spec.config ? sourceDoc.spec.config : {};
+      credentialSource = kind === "webhook" || (kind === "poll" && !!(cfg.secretRef || cfg.secretSet));
+    }
 
     /* #378：原生 confirm 换成了共享弹层 #anotify-dialog（partials.js）。
        旧断言的事实全部保留，并且多钉两件事：
@@ -809,11 +817,8 @@ async function interactDialogs(c) {
     await waitClosed();
     /* #378：撤销条只有 5 秒窗口 —— 它比"行消失"更容易错过，所以先钉它（它同时是
        "删除真的成功"的证据：撤销条只在 DELETE + 列表重载都成功后才会弹）。 */
-    const undo = d.page.locator("#anotify-undo-host [data-undo-bar]").last();
     // 15s 是「等它出现」的上界，不是断言：撤销条自己的 5s 存活窗口（#378）由产品决定，
     // 与这个等待无关。CI runner 上 DELETE + 列表重载更慢，原来 4500ms 贴着 5s 窗口会误红。
-    await undo.waitFor({ state: "visible", timeout: 15000 });
-    const undoText = (await undo.innerText()).replace(/\s+/g, " ").trim();
     const writes = await writeWrites(d);
     assert.equal(writes.length, 1, "accepted dialog issues exactly one real write: " + JSON.stringify(writes.map(x => x.method + " " + x.url)).slice(0, 200));
     assert.equal(writes[0].method, "DELETE", "resource deletion is not Key revocation");
@@ -822,6 +827,17 @@ async function interactDialogs(c) {
     assert.ok([200, 202, 204].includes(writes[0].httpStatus), "write answered by the wire: " + writes[0].httpStatus);
     const rowsAfter = await d.page.locator(rowSelector).count();
     assert.equal(rowsAfter, rowsBefore - 1, "the deleted row left the live list " + rowsBefore + "→" + rowsAfter);
+    await d.page.waitForFunction(() => !document.querySelector("[aria-busy=\"true\"]"), null, { timeout: 5000 });
+    if (credentialSource) {
+      assert.match(accepted.body, /凭据不可恢复/);
+      assert.equal(await d.page.locator("#anotify-undo-host [data-undo-bar]").count(), 0, "凭据源删除后不承诺撤销");
+      assert.deepEqual(await d.page.evaluate(() => Array.from(document.querySelectorAll("[data-error-bar]")).map(n => n.innerText.replace(/\s+/g, " ").trim())), [], "凭据源删除成功不应报错");
+      await d.finish(); count.inc();
+      return ok(count.n, [{ page: host, lang: "zh-CN", theme: "light", viewport: "desktop", attempted: true, ok: true, dialog: first.body, write: writes[0].method + " " + writes[0].url, undo: "none" }]);
+    }
+    const undo = d.page.locator("#anotify-undo-host [data-undo-bar]").last();
+    await undo.waitFor({ state: "visible", timeout: 15000 });
+    const undoText = (await undo.innerText()).replace(/\s+/g, " ").trim();
 
     // ④ 删除后可撤销（#378）：撤销 = 用删除前的快照重建（不是延迟提交）
     assert.match(undoText, /已删除|Deleted|削除|Eliminad/i, "undo bar names the deleted object: " + undoText);

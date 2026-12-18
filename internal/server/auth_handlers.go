@@ -111,6 +111,7 @@ func (h *authHandler) register(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "缺少 username（query）")
 		return
 	}
+	r = r.WithContext(auth.WithClientIP(r.Context(), h.rl.clientIP(r)))
 	sessID, codes, err := h.svc.FinishRegister(username, r)
 	if err != nil {
 		if errors.Is(err, store.ErrRegistrationClosed) {
@@ -199,6 +200,7 @@ func (h *authHandler) login(w http.ResponseWriter, r *http.Request) {
 		sessID string
 		err    error
 	)
+	r = r.WithContext(auth.WithClientIP(r.Context(), h.rl.clientIP(r)))
 	if username != "" {
 		sessID, err = h.svc.FinishLogin(username, r)
 	} else {
@@ -284,6 +286,8 @@ type sessionOut struct { // 会话列表的对外投影（#587）：id 是公开
 	ID         string `json:"id"`
 	UserID     string `json:"userId"`
 	DeviceName string `json:"deviceName"`
+	IP         string `json:"ip"`
+	UserAgent  string `json:"userAgent"`
 	CreatedAt  int64  `json:"createdAt"`
 	ExpiresAt  int64  `json:"expiresAt"`
 	LastSeen   int64  `json:"lastSeen"`
@@ -295,6 +299,8 @@ func toSessionOut(s *store.Session, cookieToken string) sessionOut {
 		ID:         s.ID,
 		UserID:     s.UserID,
 		DeviceName: s.DeviceName,
+		IP:         s.IP,
+		UserAgent:  s.UserAgent,
 		CreatedAt:  s.CreatedAt,
 		ExpiresAt:  s.ExpiresAt,
 		LastSeen:   s.LastSeen,
@@ -310,45 +316,77 @@ func sessionCookieID(r *http.Request) string {
 }
 
 func (h *authHandler) sessions(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
+	switch r.Method {
+	case http.MethodGet:
+		uid := auth.UserIDFromContext(r.Context())
+		if uid == "" {
+			writeErr(w, 401, "未登录")
+			return
+		}
+		if msg := plainUnknownQuery(r, "limit", "continue"); msg != "" {
+			writeErr(w, 400, msg)
+			return
+		}
+		limit, msg := pageLimitPlain(r, pageLimitClamp)
+		if msg != "" {
+			writeErr(w, 400, msg)
+			return
+		}
+		binding := "sessions|" + uid
+		afterRank, afterAt, afterRowID, err := pageAfterSessionRank(r, binding)
+		if err != nil {
+			writeErr(w, 400, pageCursorMessage(err))
+			return
+		}
+		cookieID := sessionCookieID(r)
+		keepHash := ""
+		if cookieID != "" {
+			keepHash = auth.HashSessionToken(cookieID)
+		}
+		list, err := h.db.ListSessionsByUserPage(r.Context(), uid, afterAt, afterRowID, limit+1,
+			store.SessionPageOptions{CurrentTokenHash: keepHash, AfterRank: afterRank})
+		if err != nil {
+			writeInternal(w, err)
+			return
+		}
+		list, cont := pageCut(list, limit, binding, func(row store.SessionPageRow) []string {
+			return []string{pageKeyInt64(int64(row.Rank)), pageKeyInt64(row.CreatedAt), pageKeyInt64(row.RowID)}
+		})
+		out := make([]sessionOut, 0, len(list))
+		for i := range list {
+			out = append(out, toSessionOut(&list[i].Session, cookieID))
+		}
+		// count 是**本页**条数；`continue` 非空表示还有下一页（末页回 ""）。
+		writeJSON(w, 200, map[string]any{"sessions": out, "count": len(out), "continue": cont})
+	case http.MethodDelete:
+		h.revokeOtherSessions(w, r)
+	default:
 		writeErr(w, 405, "method not allowed")
-		return
 	}
+}
+
+func (h *authHandler) revokeOtherSessions(w http.ResponseWriter, r *http.Request) {
 	uid := auth.UserIDFromContext(r.Context())
 	if uid == "" {
 		writeErr(w, 401, "未登录")
 		return
 	}
-	if msg := plainUnknownQuery(r, "limit", "continue"); msg != "" {
-		writeErr(w, 400, msg)
+	token := sessionCookieID(r)
+	if token == "" {
+		writeErr(w, 401, "未登录")
 		return
 	}
-	limit, msg := pageLimitPlain(r, pageLimitClamp)
-	if msg != "" {
-		writeErr(w, 400, msg)
-		return
-	}
-	binding := "sessions|" + uid
-	afterAt, afterRowID, err := pageAfterTimeRowID(r, binding)
-	if err != nil {
-		writeErr(w, 400, pageCursorMessage(err))
-		return
-	}
-	list, err := h.db.ListSessionsByUserPage(r.Context(), uid, afterAt, afterRowID, limit+1)
+	n, err := h.svc.Sessions().RevokeOthers(r.Context(), uid, token)
 	if err != nil {
 		writeInternal(w, err)
 		return
 	}
-	list, cont := pageCut(list, limit, binding, func(row store.SessionPageRow) []string {
-		return []string{pageKeyInt64(row.CreatedAt), pageKeyInt64(row.RowID)} // 破局键 rowid，理由见 store.SessionPageRow
-	})
-	cookieID := sessionCookieID(r)
-	out := make([]sessionOut, 0, len(list))
-	for i := range list {
-		out = append(out, toSessionOut(&list[i].Session, cookieID))
-	}
-	// count 是**本页**条数；`continue` 非空表示还有下一页（末页回 ""）。
-	writeJSON(w, 200, map[string]any{"sessions": out, "count": len(out), "continue": cont})
+	slog.Info("other sessions revoked",
+		"event", "auth.sessions.revoked_others",
+		"user_id", uid,
+		"revoked", n,
+	)
+	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
 func (h *authHandler) sessionsItem(w http.ResponseWriter, r *http.Request) { // DELETE /v1/auth/sessions/{id}（#587）
@@ -682,7 +720,8 @@ func (h *authHandler) passwordLogin(w http.ResponseWriter, r *http.Request) {
 	if rateLimited(w, h.rl.passwordLoginUser, strings.ToLower(req.Username)) {
 		return
 	}
-	sessID, err := h.svc.LoginWithPassword(req.Username, req.Password, auth.DeviceNameFromUA(r.UserAgent()))
+	sessID, err := h.svc.LoginWithPassword(req.Username, req.Password,
+		auth.DeviceNameFromUA(r.UserAgent()), h.rl.clientIP(r), r.UserAgent())
 	if err != nil {
 		// 文案不区分「用户不存在 / 密码错 / 未设置密码」；也不记 username/明文。
 		// （未设置密码从 #618 起也走同一句 ErrInvalidCredentials，旧文案是个枚举信号。）
@@ -732,7 +771,8 @@ func (h *authHandler) passwordRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sessID, codes, err := h.svc.RegisterWithPassword(
-		r.Context(), req.Username, req.DisplayName, req.Password, auth.DeviceNameFromUA(r.UserAgent()))
+		r.Context(), req.Username, req.DisplayName, req.Password,
+		auth.DeviceNameFromUA(r.UserAgent()), h.rl.clientIP(r), r.UserAgent())
 	if err != nil {
 		if errors.Is(err, store.ErrRegistrationClosed) {
 			writeRegistrationClosed(w, r, h.rl)
@@ -901,7 +941,8 @@ func (h *authHandler) recoveryLogin(w http.ResponseWriter, r *http.Request) {
 	if rateLimited(w, h.rl.recoveryLoginUser, strings.ToLower(req.Username)) {
 		return
 	}
-	sessID, err := h.svc.LoginWithRecoveryCode(req.Username, req.Code, auth.DeviceNameFromUA(r.UserAgent()))
+	sessID, err := h.svc.LoginWithRecoveryCode(req.Username, req.Code,
+		auth.DeviceNameFromUA(r.UserAgent()), h.rl.clientIP(r), r.UserAgent())
 	if err != nil {
 		slog.Warn("recovery login failed",
 			"event", "auth.recovery.login_fail",
