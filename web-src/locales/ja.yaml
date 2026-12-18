@@ -1266,6 +1266,8 @@ events:
     received: "受信時刻"
     dispatched: "送出されたタスク"
     outcome_dispatched: '{n} 件を送信済み'
+    outcome_failed: '失敗 {n} 件'
+    outcome_failed_hint: 'このトレースの失敗したタスクを開く'
     outcome_pruned: '枝刈り済み'
     status_unsupported_title: "このページは失敗で絞り込まれていません"
     status_unsupported: "イベントストリームはイベントを並べるもので、タスクの状態では絞り込めません。このリンクの status パラメータは効きません。失敗したタスクは各トレースの詳細で赤く表示されます。"

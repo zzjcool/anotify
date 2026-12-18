@@ -1266,6 +1266,8 @@ events:
     received: "Received at"
     dispatched: "Dispatched tasks"
     outcome_dispatched: 'Dispatched {n}'
+    outcome_failed: '{n} failed'
+    outcome_failed_hint: 'Open this trace’s failed tasks'
     outcome_pruned: 'Pruned'
     status_unsupported_title: "This page is not filtered by failure"
     status_unsupported: "The event stream lists events, not task status, so the status parameter in this link has no effect; failed tasks are marked red inside each trace."
