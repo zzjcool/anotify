@@ -2688,6 +2688,7 @@ trace:
     rerun_risk: 该任务未声明可重复执行，重跑可能重复产生副作用。
     rerun_created: 已创建重跑任务
     abandon_done: 任务已放弃
+    abandon_requested: 已请求放弃，停止中
   observation:
     fallback_label: 兜底任务
     resume_label: 续跑任务

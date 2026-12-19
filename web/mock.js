@@ -5261,7 +5261,7 @@
 		return { ok: true, status: 200, headers: { get: key => headers[key] || null }, text: async () => bytes.content };
 	});
 
-	// 取消 / 放弃：终态任务不能再动（409 Conflict）。
+	// 取消 / 放弃：pending 直接终态，running 只记停止意图；终态任务不能再动（409 Conflict）。
 	const TASK_ACTIONS = {
 		cancel: { phase: "cancelled", reason: "cancelled_by_user", message: "用户取消" },
 		abandon: { phase: "abandoned", reason: "abandoned_by_user", message: "用户放弃" },
@@ -5281,6 +5281,17 @@
 					return statusErr(409, "Conflict", "任务已到终态（" + row.phase + "），不能再" + action);
 				}
 				const spec = TASK_ACTIONS[action];
+				if (row.phase === "running") {
+					if (!row.cancelRequestedAt) {
+						row.cancelReason = spec.reason;
+						row.cancelRequestedAt = isoNow();
+						row.stopIntent = action;
+					}
+					return json(taskResource(row));
+				}
+				row.cancelReason = spec.reason;
+				row.cancelRequestedAt = isoNow();
+				row.stopIntent = action;
 				row.phase = spec.phase;
 				row.waitingReason = null;
 				row.nextAttemptAt = null;

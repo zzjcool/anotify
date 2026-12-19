@@ -428,7 +428,7 @@
       if (!refs) return;
       for (const button of refs.buttons) button.disabled = !!disabled;
     }
-    function feedbackNode(name) {
+    function feedbackNode(name, task) {
       const feedback = inlineActionFeedback.get(name);
       if (!feedback) return null;
       const ok = feedback.kind === "ok";
@@ -445,15 +445,46 @@
             el("a", { class: "tr-id", href: taskLink(feedback.taskId), "data-task-action": "rerun-result", text: feedback.taskId }),
           );
         } else {
-          line.append(el("span", { text: t("trace.task_actions.abandon_done", "任务已放弃") }));
+          const phase = task && task.phase ? task.phase : feedback.phase;
+          line.append(el("span", {
+            text: phase === "abandoned"
+              ? t("trace.task_actions.abandon_done", "任务已放弃")
+              : t("trace.task_actions.abandon_requested", "已请求放弃，停止中"),
+          }));
         }
         box.append(line);
         return box;
       }
       const facts = A.errorFacts(feedback.error);
+      const error = feedback.error && typeof feedback.error === "object" ? feedback.error : {};
+      const status = Number(error.status) || 0;
+      const reason = typeof error.reason === "string" ? error.reason : "";
+      const paramRejected = status === 400 &&
+        ["param_missing", "param_type", "param_schema"].indexOf(reason) >= 0;
+      const reload = !paramRejected && (status === 404 || status === 409);
       const line = el("div", { class: "tr-feedback-line" });
       line.append(el("span", { text: facts.title }));
-      if (facts.retry) {
+      if (reload) {
+        if (facts.retry) {
+          const reloadButton = el("button", {
+            type: "button",
+            class: "btn btn-ghost btn-sm",
+            text: facts.retryLabel || t("common.err.reload", "重新加载"),
+          });
+          reloadButton.addEventListener("click", () => {
+            inlineActionFeedback.delete(feedback.task.name);
+            paintTaskFeedback(feedback.task.name);
+            load();
+          });
+          line.append(reloadButton);
+        }
+      } else if (paramRejected) {
+        line.append(el("a", {
+          class: "btn btn-ghost btn-sm",
+          href: taskLink(feedback.task.name),
+          text: t("task.v4.rerun_edit", "修改参数后重跑"),
+        }));
+      } else if (facts.retry && (facts.kind === "server" || facts.kind === "offline" || facts.kind === "throttled" || facts.kind === "failed")) {
         const retry = el("button", {
           type: "button",
           class: "btn btn-ghost btn-sm",
@@ -464,13 +495,13 @@
       }
       box.append(line);
       if (facts.hint) box.append(el("p", { class: "tr-feedback-note", text: facts.hint }));
-      if (facts.message) box.append(el("p", { class: "tr-feedback-note", "data-raw-content": "", text: facts.message }));
+      if (!facts.status && facts.message) box.append(el("p", { class: "tr-feedback-note", "data-raw-content": "", text: facts.message }));
       return box;
     }
     function paintTaskFeedback(name) {
       const refs = taskRowRefs.get(name);
       if (!refs || !refs.slot) return;
-      const node = feedbackNode(name);
+      const node = feedbackNode(name, refs.task);
       if (node) refs.slot.replaceChildren(node);
       else refs.slot.replaceChildren();
     }
@@ -542,6 +573,7 @@
         } finally {
           inlineActionBusy.delete(task.name);
           setActionButtons(taskRowRefs.get(task.name), false);
+          scheduleAutoRefresh();
         }
       }
     }
@@ -628,7 +660,7 @@
         if (actions.children.length) row.append(actions);
         const slot = el("div", { "data-task-feedback-slot": task.name });
         row.append(slot);
-        taskRowRefs.set(task.name, { buttons: actionButtons, slot });
+        taskRowRefs.set(task.name, { buttons: actionButtons, slot, task });
         paintTaskFeedback(task.name);
       }
       return row;

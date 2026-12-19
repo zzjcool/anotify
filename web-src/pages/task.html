@@ -579,8 +579,9 @@
         node("task-action-error").replaceChildren(inlineFailure(error, () => action(kind)));
       } finally {
         loading = false;
-        if (node("task-cancel")) node("task-cancel").disabled = terminal.has(task.phase);
-        if (node("task-abandon")) node("task-abandon").disabled = terminal.has(task.phase);
+        const stopping = task && task.cancelRequestedAt != null && !terminal.has(task.phase);
+        if (node("task-cancel")) node("task-cancel").disabled = terminal.has(task.phase) || stopping;
+        if (node("task-abandon")) node("task-abandon").disabled = terminal.has(task.phase) || stopping;
       }
     }
     const RERUN_PREFILL_KEY = "anotify:rerun-prefill";

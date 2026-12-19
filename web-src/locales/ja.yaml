@@ -2687,6 +2687,7 @@ trace:
     rerun_risk: このタスクは再実行可能と宣言されていないため、再実行すると副作用が重複する可能性があります。
     rerun_created: 再実行タスクを作成しました
     abandon_done: タスクを放棄しました
+    abandon_requested: 放棄を要求しました（停止中）
   observation:
     fallback_label: フォールバックタスク
     resume_label: 再開タスク

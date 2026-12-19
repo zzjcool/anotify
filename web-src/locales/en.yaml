@@ -2687,6 +2687,7 @@ trace:
     rerun_risk: This task is not declared repeatable; rerunning may repeat side effects.
     rerun_created: Rerun task created
     abandon_done: Task abandoned
+    abandon_requested: "Abandon requested; stopping"
   observation:
     fallback_label: Fallback task
     resume_label: Resumed task
