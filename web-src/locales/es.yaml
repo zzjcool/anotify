@@ -584,6 +584,36 @@ tasks:
   page_of: "Página {page} de {pages}"
   attempt_label: Intento
   created_label: Creada
+  select_all_page: Seleccionar todo en esta página
+  select_row: "Seleccionar tarea {name}"
+  batch_selected: "{n} seleccionadas"
+  batch_clear: Limpiar selección
+  batch_rerun: Ejecutar de nuevo seleccionadas
+  batch_abandon: Abandonar seleccionadas
+  batch_close: Cerrar resultados
+  batch_report_title: Resultados de la operación en lote
+  batch_ok: Éxito
+  batch_failed: Fallo
+  batch_pending: Pendiente
+  batch_running: En curso…
+  batch_skipped: Omitida
+  batch_new_task: "Nueva tarea {name}"
+  batch_retry_failed: "Reintentar fallos ({n})"
+  batch_result_summary: "{ok} con éxito · {failed} fallidas · {skipped} omitidas"
+  batch_in_progress: "Ejecutando {done}/{total}…"
+  batch_none_eligible: "Ninguna tarea seleccionada es apta; {skipped} omitidas."
+  batch_summary: "Seleccionadas {n}: {eligible} se ejecutarán, {skipped} se omiten"
+  batch_phases: "Estados: {list}"
+  batch_caps: "Capacidades: {list}"
+  batch_non_idempotent: "Aviso: {n} tarea(s) no son idempotentes (idempotent:false); volver a ejecutarlas puede repetir efectos secundarios."
+  batch_skip: "Se omite {name}: {reason}"
+  batch_rerun_title: ¿Volver a ejecutar las tareas seleccionadas?
+  batch_abandon_title: ¿Abandonar las tareas seleccionadas?
+  rerun_unavailable: "Solo las tareas en estado final se pueden volver a ejecutar (actual: {phase})"
+  abandon_unavailable: "Las tareas en estado final no se pueden abandonar (actual: {phase})"
+  action_missing: La tarea no tiene espacio de nombres o ID y no se puede operar
+  row_rerun_ok: "Se creó la tarea nueva {name}"
+  row_abandon_ok: Abandonada
 
 login:
   title: Iniciar sesión
