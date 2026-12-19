@@ -1245,7 +1245,7 @@
 				{
 					id: "orphans",
 					labelKey: "common.nav.orphans",
-					fallback: "阻塞任务",
+					fallback: "任务异常",
 					href: "orphans.html",
 					icon: "orphans",
 				},
@@ -2975,14 +2975,14 @@
 			if (!fresh) {
 				bellDot.hidden = true;
 				bellDot.textContent = "";
-				const quiet = t("common.nav.notification", "通知");
+				const quiet = t("common.nav.notification_quiet", "通知：没有未读失败任务");
 				bellBtn.setAttribute("aria-label", quiet);
-				bellBtn.title = t("common.nav.notification_quiet", "通知：没有新的阻塞任务");
+				bellBtn.title = quiet;
 				return;
 			}
 			bellDot.hidden = false;
 			bellDot.textContent = fresh > 9 ? "9+" : String(fresh);
-			const label = t("common.nav.notification_count", { n: String(fresh) }, "通知：{n} 条新阻塞任务");
+			const label = t("common.nav.notification_count", { n: String(fresh) }, "通知：{n} 条未读失败任务");
 			bellBtn.setAttribute("aria-label", label);
 			bellBtn.title = label;
 		}
@@ -3036,7 +3036,7 @@
 			onclick: () => window.Anotify.theme.cycle(),
 		});
 
-		/* #601：红点是数据：没有失败任务就不画，点击落到阻塞任务页的失败任务视图（#1280）。 */
+		/* #601：红点是数据：没有失败任务就不画，点击落到任务异常页的失败任务视图（#1280）。 */
 		const bellDot = el("span", { class: "notify-count", hidden: "", "aria-hidden": "true" });
 		const bellBtn = el(
 			"button",

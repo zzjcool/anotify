@@ -308,7 +308,7 @@
       };
       switch (origin) {
         case "orphans":
-          return { href: list("orphans.html"), label: t("task.back_orphans", "返回阻塞任务"), crumb: t("common.nav.orphans", "阻塞任务") };
+          return { href: list("orphans.html"), label: t("task.back_orphans", "返回任务异常"), crumb: t("common.nav.orphans", "任务异常") };
         case "capability":
           return { href: originName ? pageWith("capability.html", "name") : list("capabilities.html"), label: t("task.back_capability", "返回能力详情"), crumb: t("common.nav.capabilities", "能力") };
         case "node":
