@@ -13,6 +13,13 @@
   .rd-objects { display: grid; gap: 8px; margin-top: 12px; }
   .rd-object { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .rd-check { border: 1px solid var(--line); border-radius: var(--r-md); padding: 12px; }
+  .rd-diff-controls { display: grid; gap: 6px; justify-items: start; margin-top: 10px; }
+  .rd-diff-list { display: grid; gap: 8px; margin-top: 12px; }
+  .rd-diff-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-md); }
+  .rd-diff-path { font-weight: 600; overflow-wrap: anywhere; }
+  .rd-diff-change { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+  .rd-diff-old { color: var(--muted); }
+  .rd-diff-new { color: var(--text); }
   .rd-details > summary { cursor: pointer; }
   .rd-details[open] > summary { margin-bottom: 8px; }
   .rd-code {
@@ -80,6 +87,14 @@
         <h3 class="card-title">{{t "release.objects"}}</h3>
         <div id="rd-groups" class="rd-pick" hidden></div>
         <div id="rd-objects" class="rd-objects"></div>
+      </section>
+      <section id="rd-diff" class="card card-pad rd-section" hidden>
+        <h3 class="card-title">{{t "release.diff_title"}}</h3>
+        <div class="rd-diff-controls">
+          <label class="field-label" for="rd-diff-baseline">{{t "release.diff_baseline"}}</label>
+          <select id="rd-diff-baseline" class="select"></select>
+        </div>
+        <div id="rd-diff-view" class="rd-diff-list"></div>
       </section>
       <section class="card card-pad rd-section">
         <h3 class="card-title">{{t "release.receipt"}}</h3>
@@ -219,17 +234,20 @@
         host.append(block);
       }
     }
+    function groupLabel(group, index) {
+      return [
+        t("release.group_current", { n: String(index + 1) }),
+        t("release.attempts", { n: String(group.attempts) }),
+        fmtText(group.installedAt),
+      ].filter(Boolean).join(" · ");
+    }
     function groupPicker() {
       const host = $("rd-groups");
       host.replaceChildren();
       host.hidden = (detail.groups || []).length < 2;
       if (host.hidden) return;
       for (const [index, group] of detail.groups.entries()) {
-        const readable = [
-          t("release.group_current", { n: String(index + 1) }),
-          t("release.attempts", { n: String(group.attempts) }),
-          fmtText(group.installedAt),
-        ].filter(Boolean).join(" · ");
+        const readable = groupLabel(group, index);
         const active = group.valuesDigest === current().valuesDigest;
         const button = el("button", active ? "btn btn-sm" : "btn btn-ghost btn-sm", readable);
         button.type = "button";
@@ -244,14 +262,119 @@
       const groups = detail.groups || [];
       return groups.find(group => group.valuesDigest === selected) || groups[0] || null;
     }
+    const MASKED_VALUE = "***";
+    function flattenValues(value, prefix, out) {
+      out = out || new Map();
+      if (value && typeof value === "object") {
+        const entries = Array.isArray(value) ? value.map((item, index) => [String(index), item]) : Object.entries(value);
+        if (entries.length) {
+          for (const [key, item] of entries) flattenValues(item, prefix ? prefix + "." + key : key, out);
+          return out;
+        }
+      }
+      out.set(prefix || "values", value);
+      return out;
+    }
+    function sameDiffValue(left, right) {
+      if (left === right) return true;
+      if (left && right && typeof left === "object" && typeof right === "object") {
+        return JSON.stringify(left) === JSON.stringify(right);
+      }
+      return false;
+    }
+    function diffValues(baseline, target) {
+      const before = flattenValues(baseline || {});
+      const after = flattenValues(target || {});
+      const paths = [...new Set([...before.keys(), ...after.keys()])].sort();
+      const out = [];
+      for (const field of paths) {
+        const hasBefore = before.has(field);
+        const hasAfter = after.has(field);
+        const oldValue = before.get(field);
+        const newValue = after.get(field);
+        if (!hasBefore) out.push({ kind: "added", path: field, oldValue: undefined, newValue });
+        else if (!hasAfter) out.push({ kind: "removed", path: field, oldValue, newValue: undefined });
+        else if (!sameDiffValue(oldValue, newValue)) out.push({ kind: "changed", path: field, oldValue, newValue });
+      }
+      return out;
+    }
+    function diffValueText(value, side, kind) {
+      if (value === undefined) return t("release.diff_unset");
+      if (value === MASKED_VALUE) return t(side === "new" && kind === "changed" ? "release.diff_masked_changed" : "release.diff_masked_set");
+      if (value === null) return "null";
+      if (typeof value === "string") return value === "" ? "\"\"" : value;
+      if (typeof value === "object") return JSON.stringify(value);
+      return String(value);
+    }
+    function baselineGroup(group) {
+      const options = (detail.groups || []).filter(item => item.valuesDigest !== group.valuesDigest);
+      if (!options.length) return null;
+      if (!options.some(item => item.valuesDigest === baselineDigest)) baselineDigest = options[0].valuesDigest;
+      return options.find(item => item.valuesDigest === baselineDigest) || options[0];
+    }
+    function paintDiff() {
+      const section = $("rd-diff");
+      const chooser = $("rd-diff-baseline");
+      const host = $("rd-diff-view");
+      const active = detail ? current() : null;
+      const baseline = active ? baselineGroup(active) : null;
+      if (!active || !baseline) {
+        section.hidden = true;
+        chooser.replaceChildren();
+        host.replaceChildren();
+        return;
+      }
+      section.hidden = false;
+      chooser.replaceChildren();
+      for (const [index, group] of detail.groups.entries()) {
+        if (group.valuesDigest === active.valuesDigest) continue;
+        chooser.append(dom("option", { value: group.valuesDigest }, groupLabel(group, index)));
+      }
+      chooser.value = baseline.valuesDigest;
+      host.replaceChildren();
+      const entries = diffValues(baseline.values || {}, active.values || {});
+      if (!entries.length) {
+        const same = el("p", "field-hint", t("release.diff_same"));
+        same.dataset.diffEmpty = "";
+        host.append(same);
+        return;
+      }
+      for (const entry of entries) {
+        const row = el("div", "rd-diff-row");
+        row.dataset.diffKind = entry.kind;
+        row.dataset.diffPath = entry.path;
+        const badgeClass = entry.kind === "added" ? "badge badge-success" : entry.kind === "removed" ? "badge badge-error" : "badge badge-warn";
+        row.append(el("span", badgeClass, t("release.diff_" + entry.kind)));
+        row.append(el("span", "mono rd-diff-path", entry.path));
+        const masked = entry.kind === "changed" && (entry.oldValue === MASKED_VALUE || entry.newValue === MASKED_VALUE);
+        const change = el("span", "rd-diff-change");
+        const oldSide = el("span", "mono rd-diff-old", masked
+          ? t("release.diff_masked_set")
+          : diffValueText(entry.oldValue, "old", entry.kind));
+        oldSide.dataset.diffSide = "baseline";
+        const newSide = el("span", "mono rd-diff-new", masked
+          ? t("release.diff_masked_changed")
+          : diffValueText(entry.newValue, "new", entry.kind));
+        newSide.dataset.diffSide = "current";
+        const arrow = el("span", "field-hint", "→");
+        arrow.setAttribute("aria-hidden", "true");
+        change.append(oldSide, arrow, newSide);
+        row.append(change);
+        host.append(row);
+      }
+    }
     let selected = "";
+    let baselineDigest = "";
     function select(digest) {
+      const previous = selected;
       selected = digest;
+      if (previous && previous !== digest && previous === baselineDigest) baselineDigest = previous;
       const group = current();
       if (!group) return;
       facts(group);
       objects(group);
       groupPicker();
+      paintDiff();
       $("rd-yaml-title").textContent = [t("release.yaml_title"), detail.release, detail.playbook.name].join(" · ");
       receipt(group.lastInstallId);
     }
@@ -343,6 +466,8 @@
     function goneState(node) {
       $("rd-content").hidden = true;
       $("rd-groups").hidden = true;
+      $("rd-diff").hidden = true;
+      $("rd-diff-view").replaceChildren();
       $("rd-upgrade").hidden = true;
       const host = $("rd-gone");
       host.hidden = false;
@@ -570,6 +695,9 @@
       if (want === "installed" || want === "current") openYaml(want);
     }
     async function load() {
+      baselineDigest = "";
+      $("rd-diff").hidden = true;
+      $("rd-diff-view").replaceChildren();
       $("rd-summary").hidden = false;
       $("rd-load-state").textContent = t("release.loading");
       $("rd-summary").setAttribute("aria-busy", "true");
@@ -616,6 +744,10 @@
         $("rd-load-state").replaceChildren(loadErrorNode(error, load));
       } finally { $("rd-summary").removeAttribute("aria-busy"); }
     }
+    $("rd-diff-baseline").addEventListener("change", () => {
+      baselineDigest = $("rd-diff-baseline").value;
+      paintDiff();
+    });
     $("rd-yaml").addEventListener("click", () => openYaml());
     $("rd-yaml-close").addEventListener("click", () => closeModal($("rd-yaml-drawer")));
     $("rd-yaml-drawer").addEventListener("click", event => { if (event.target === $("rd-yaml-drawer")) closeModal($("rd-yaml-drawer")); });
