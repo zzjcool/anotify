@@ -8230,10 +8230,12 @@
 	function modelInstallGroup(group) {
 		const g = isObj(group) ? group : {};
 		return {
+			release: g.release == null ? null : String(g.release),
 			valuesDigest: g.valuesDigest == null ? null : g.valuesDigest,
 			values: g.values == null ? null : deepCopy(g.values),
-			firstAt: g.firstAt == null ? null : g.firstAt,
-			lastAt: g.lastAt == null ? null : g.lastAt,
+			firstAt: g.firstAt == null ? (g.installedAt == null ? null : g.installedAt) : g.firstAt,
+			lastAt: g.lastAt == null ? (g.installedAt == null ? null : g.installedAt) : g.lastAt,
+			uninstalledAt: g.uninstalledAt == null ? null : g.uninstalledAt,
 			attempts: typeof g.attempts === "number" ? g.attempts : 0,
 			lastInstallId: g.lastInstallId == null ? null : g.lastInstallId,
 			capabilities: arr(g.capabilities),
@@ -8812,6 +8814,207 @@
 		}).observe(document.body, { childList: true, subtree: true });
 	}
 
+	function valuesDiff(schema, nextValues, baseValues) {
+		const entries = [];
+		const rootSchema = isObj(schema) ? schema : {};
+		const after = isObj(nextValues) ? nextValues : {};
+		const before = isObj(baseValues) ? baseValues : {};
+		const mask = "***";
+		const provableKeywords = new Set([
+			"type", "properties", "required", "additionalProperties",
+			"items", "prefixItems", "writeOnly", "readOnly",
+			"enum", "const", "uniqueItems", "multipleOf",
+			"minItems", "maxItems", "minLength", "maxLength",
+			"pattern", "minimum", "maximum",
+			"exclusiveMinimum", "exclusiveMaximum",
+			"minProperties", "maxProperties",
+			"title", "description", "default", "examples",
+			"example", "deprecated", "format",
+			"contentMediaType", "contentEncoding",
+			"$comment", "$schema", "$id", "$anchor",
+			"$dynamicAnchor", "$recursiveAnchor", "$vocabulary",
+			"$defs", "definitions",
+		]);
+		const shapeProvable = (key, value) => {
+			if (key === "properties") return isObj(value);
+			if (key === "items" || key === "additionalProperties") return isObj(value) || typeof value === "boolean";
+			if (key === "prefixItems") return Array.isArray(value);
+			return true;
+		};
+		const cannotProve = (node) => {
+			if (!isObj(node)) return false;
+			for (const key of Object.keys(node)) {
+				if (!provableKeywords.has(key) || !shapeProvable(key, node[key])) return true;
+			}
+			return false;
+		};
+		const writeOnly = (node) => isObj(node) && node.writeOnly === true;
+		const additionalPropertiesSchema = (node) =>
+			isObj(node) && isObj(node.additionalProperties) ? node.additionalProperties : undefined;
+		const subtreeHasWriteOnly = (node) => {
+			if (!isObj(node)) return false;
+			if (writeOnly(node) || cannotProve(node)) return true;
+			if (isObj(node.properties)) {
+				for (const child of Object.values(node.properties)) {
+					if (subtreeHasWriteOnly(child)) return true;
+				}
+			}
+			if (isObj(node.items) && subtreeHasWriteOnly(node.items)) return true;
+			if (Array.isArray(node.prefixItems)) {
+				for (const child of node.prefixItems) {
+					if (subtreeHasWriteOnly(child)) return true;
+				}
+			}
+			const addl = additionalPropertiesSchema(node);
+			return !!addl && subtreeHasWriteOnly(addl);
+		};
+		const childSchema = (node, key) => {
+			if (!isObj(node)) return undefined;
+			if (isObj(node.properties) && Object.hasOwn(node.properties, key) && isObj(node.properties[key])) {
+				return node.properties[key];
+			}
+			const addl = additionalPropertiesSchema(node);
+			return addl && subtreeHasWriteOnly(addl) ? addl : undefined;
+		};
+		const arrayElementSchema = (node, index) => {
+			if (!isObj(node)) return undefined;
+			const prefix = Array.isArray(node.prefixItems) ? node.prefixItems : [];
+			if (index < prefix.length && isObj(prefix[index]) && subtreeHasWriteOnly(prefix[index])) {
+				return prefix[index];
+			}
+			return isObj(node.items) ? node.items : undefined;
+		};
+		const stable = (value) => {
+			if (value === null || typeof value !== "object") return JSON.stringify(value);
+			if (Array.isArray(value)) return "[" + value.map(stable).join(",") + "]";
+			return (
+				"{" +
+				Object.keys(value)
+					.sort()
+					.map((key) => JSON.stringify(key) + ":" + stable(value[key]))
+					.join(",") +
+				"}"
+			);
+		};
+		const maskValue = (node, value) => {
+			if (writeOnly(node) || cannotProve(node)) return mask;
+			if (Array.isArray(value)) {
+				return value.map((child, index) => maskValue(arrayElementSchema(node, index), child));
+			}
+			if (isObj(value)) {
+				const out = {};
+				for (const key of Object.keys(value)) {
+					out[key] = maskValue(childSchema(node, key), value[key]);
+				}
+				return out;
+			}
+			return value;
+		};
+		const valueMasked = (node, value) => stable(maskValue(node, value)) !== stable(value);
+		const push = (path, kind, oldValue, newValue, sensitive) => {
+			entries.push({
+				path: path || "values",
+				kind,
+				before: kind === "added" ? null : sensitive ? mask : oldValue,
+				after: kind === "removed" ? null : sensitive ? mask : newValue,
+				sensitive,
+			});
+		};
+		const walk = (node, path, oldValue, newValue) => {
+			const sensitive = writeOnly(node) || cannotProve(node);
+			const oldHas = oldValue !== undefined;
+			const newHas = newValue !== undefined;
+			if (sensitive) {
+				if (!newHas || newValue === "" || newValue == null) return;
+				if (!oldHas) {
+					push(path, "added", null, newValue, true);
+					return;
+				}
+				push(path, "changed", oldValue, newValue, true);
+				return;
+			}
+			if (oldHas && newHas && isObj(oldValue) && isObj(newValue)) {
+				const keys = [...new Set([...Object.keys(oldValue), ...Object.keys(newValue)])].sort();
+				if (!keys.length) return;
+				for (const key of keys) {
+					walk(childSchema(node, key), path ? path + "." + key : key, oldValue[key], newValue[key]);
+				}
+				return;
+			}
+			if (oldHas && newHas && Array.isArray(oldValue) && Array.isArray(newValue) && subtreeHasWriteOnly(node)) {
+				const indexes = [...new Set([...oldValue.keys(), ...newValue.keys()])].sort((a, b) => a - b);
+				if (!indexes.length) return;
+				for (const index of indexes) {
+					walk(arrayElementSchema(node, index), path ? path + "." + index : String(index), oldValue[index], newValue[index]);
+				}
+				return;
+			}
+			if (oldHas && !newHas && isObj(oldValue)) {
+				const keys = Object.keys(oldValue).sort();
+				if (!keys.length) {
+					push(path, "removed", oldValue, null, false);
+					return;
+				}
+				for (const key of keys) {
+					walk(childSchema(node, key), path ? path + "." + key : key, oldValue[key], undefined);
+				}
+				return;
+			}
+			if (oldHas && !newHas && Array.isArray(oldValue) && subtreeHasWriteOnly(node)) {
+				const indexes = [...oldValue.keys()].sort((a, b) => a - b);
+				if (!indexes.length) {
+					push(path, "removed", oldValue, null, false);
+					return;
+				}
+				for (const index of indexes) {
+					walk(arrayElementSchema(node, index), path ? path + "." + index : String(index), oldValue[index], undefined);
+				}
+				return;
+			}
+			if (!oldHas && newHas && isObj(newValue)) {
+				const keys = Object.keys(newValue).sort();
+				if (!keys.length) {
+					push(path, "added", null, newValue, false);
+					return;
+				}
+				for (const key of keys) {
+					walk(childSchema(node, key), path ? path + "." + key : key, undefined, newValue[key]);
+				}
+				return;
+			}
+			if (!oldHas && newHas && Array.isArray(newValue) && subtreeHasWriteOnly(node)) {
+				const indexes = [...newValue.keys()].sort((a, b) => a - b);
+				if (!indexes.length) {
+					push(path, "added", null, newValue, false);
+					return;
+				}
+				for (const index of indexes) {
+					walk(arrayElementSchema(node, index), path ? path + "." + index : String(index), undefined, newValue[index]);
+				}
+				return;
+			}
+			if (!oldHas && !newHas) return;
+			if (!oldHas) {
+				push(path, "added", null, newValue, valueMasked(node, newValue));
+				return;
+			}
+			if (!newHas) {
+				push(path, "removed", oldValue, null, valueMasked(node, oldValue));
+				return;
+			}
+			if (valueMasked(node, oldValue) || valueMasked(node, newValue)) {
+				push(path, "changed", oldValue, newValue, true);
+				return;
+			}
+			if (stable(oldValue) !== stable(newValue)) push(path, "changed", oldValue, newValue, false);
+		};
+		walk(rootSchema, "", before, after);
+		const added = entries.filter((entry) => entry.kind === "added").length;
+		const changed = entries.filter((entry) => entry.kind === "changed").length;
+		const removed = entries.filter((entry) => entry.kind === "removed").length;
+		return { entries, added, changed, removed, hasChanges: entries.length > 0 };
+	}
+
 	/* ---------- 导出 ---------- */
 	window.Anotify = {
 		el,
@@ -8939,6 +9142,7 @@
 		/* #432：JSON Schema → 表单控件（试跑弹窗按 spec.params 渲染，playbook 的
 		 * valuesForm 是页面内闭包版；这里只放可复用的渲染策略） */
 		schemaForm,
+		valuesDiff,
 		model,
 		/* v4 相位 → CSS 类名后缀（唯一一份，graphs.js 共用） */
 		STATUS_CLASS,
