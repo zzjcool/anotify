@@ -10386,6 +10386,400 @@ test('#1391 mock tasks：since/until 过滤与游标绑定筛选', async () => {
   assert.deepEqual(windowed.body.items.map(i => i.metadata.name), ['tsk_cur_2', 'tsk_cur_3']);
 });
 
+function tasksRow(run, name) {
+  return b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task === name)[0];
+}
+
+function tasksActionButton(row, action) {
+  return b2Find(row, n => n.getAttribute && n.getAttribute('data-task-action') === action)[0];
+}
+
+function tasksSelectBox(row) {
+  return b2Find(row, n => n.tagName === 'INPUT' && n.getAttribute && n.getAttribute('data-task-select') != null)[0];
+}
+
+test('#1390 tasks 行内动作：终态失败可重跑，确认后给新任务链接并保留筛选分页与行状态', async () => {
+  const run = await b2Page('tasks', '?namespace=default&status=failed&limit=20&pages=2', ({ Mock }) => {
+    const now = Date.now();
+    const base = {
+      ns: 'default', traceUID: 'trace_mock_t1', capability: 'run-tests', capabilityVersion: 3,
+      params: { suite: 'unit' }, phase: 'failed', attempt: 1, maxAttempts: 3,
+      envDiagnostics: [], result: { summary: null, artifacts: [], error: { reason: 'script_failed', message: 'boom' } },
+      attempts: [],
+    };
+    for (let i = 0; i < 22; i += 1) {
+      Mock.state.tasks.push(Object.assign({}, base, {
+        name: 'tsk_page_fill_' + i,
+        createdAt: new Date(now - 1000000 - i * 1000).toISOString(),
+      }));
+    }
+    Mock.state.tasks.push(Object.assign({}, base, {
+      name: 'tsk_rerun_row',
+      createdAt: new Date(now - 5000000).toISOString(),
+    }));
+  });
+  const rows = () => b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task).map(n => n.dataset.task);
+  assert.ok(rows().includes('tsk_rerun_row'), 'deep link stays on filtered page 2');
+  assert.equal(run.get('tasks-status').value, 'failed');
+  assert.equal(run.get('tasks-limit').value, '20');
+  assert.equal(run.get('tasks-page').textContent, '已加载 2 页');
+  const row = tasksRow(run, 'tsk_rerun_row');
+  const rerun = tasksActionButton(row, 'rerun');
+  const abandon = tasksActionButton(row, 'abandon');
+  assert.equal(rerun.disabled, false);
+  assert.equal(abandon.disabled, true);
+  assert.match(abandon.getAttribute('data-reason'), /failed/);
+  assert.ok(abandon.getAttribute('title'));
+  await rerun.fire('click');
+  await run.settle();
+  assert.equal(run.confirmCalls.length, 1, 'rerun asks for confirmation first');
+  assert.match(run.confirmCalls[0].body, /新建一个任务/);
+  const posts = run.calls.filter(c => c.opts && c.opts.method === 'POST');
+  assert.equal(posts.length, 1);
+  assert.equal(String(posts[0].url), '/v1/namespaces/default/tasks/tsk_rerun_row/rerun');
+  assert.equal(posts[0].opts.body, '{}');
+  const created = run.Mock.state.tasks.find(t => t.rerunOf === 'tsk_rerun_row');
+  assert.ok(created, 'rerun creates a new task');
+  const listCalls = run.calls.filter(c => /\/v1\/namespaces\/default\/tasks\?/.test(String(c.url)));
+  assert.match(String(listCalls.at(-1).url), /status=failed/);
+  assert.ok(rows().includes('tsk_rerun_row'), 'refresh keeps filter and page');
+  assert.equal(run.get('tasks-status').value, 'failed');
+  assert.equal(run.get('tasks-limit').value, '20');
+  assert.equal(run.get('tasks-page').textContent, '已加载 2 页');
+  const refreshed = tasksRow(run, 'tsk_rerun_row');
+  const notice = b2Find(refreshed, n => n.getAttribute && n.getAttribute('data-row-result') === 'rerun')[0];
+  assert.ok(notice, 'row shows rerun result');
+  const link = b2Find(notice, n => n.tagName === 'A' && n.getAttribute('data-row-link') != null)[0];
+  assert.ok(link, 'row shows new task link');
+  assert.equal(String(link.href || link.getAttribute('href')), 'task.html?namespace=default&id=' + created.name);
+  assert.match(link.textContent, new RegExp(created.name));
+});
+
+test('#1390 tasks 行内动作：按状态启用并说明原因，放弃失败可重试且失败/成功都收口 busy', async () => {
+  const attempts = [];
+  const run = await b2Page('tasks', '?namespace=default', ({ A }) => {
+    const base = A.api;
+    let failOnce = true;
+    A.api = async (url, opts) => {
+      if (String(url).endsWith('/abandon') && opts && opts.method === 'POST') attempts.push(String(url));
+      if (String(url).endsWith('/tasks/tsk_mock_7/abandon') && failOnce) {
+        failOnce = false;
+        throw Object.assign(new Error('quota exceeded'), { status: 409, reason: 'quota_exceeded' });
+      }
+      return base(url, opts);
+    };
+  });
+  const rules = [
+    ['tsk_mock_4', 'failed', false, true],
+    ['tsk_mock_5', 'pending', true, false],
+    ['tsk_mock_6', 'running', true, false],
+    ['tsk_mock_1', 'succeeded', false, true],
+  ];
+  for (const [name, phase, rerunDisabled, abandonDisabled] of rules) {
+    const row = tasksRow(run, name);
+    assert.ok(row, name + ' row exists');
+    assert.equal(row.dataset.phase, phase);
+    const rerun = tasksActionButton(row, 'rerun');
+    const abandon = tasksActionButton(row, 'abandon');
+    assert.equal(rerun.disabled, rerunDisabled, name + ' rerun availability');
+    assert.equal(abandon.disabled, abandonDisabled, name + ' abandon availability');
+    if (rerunDisabled) {
+      assert.match(rerun.getAttribute('data-reason'), /仅终态任务可重跑/);
+      assert.ok(rerun.getAttribute('title'));
+    }
+    if (abandonDisabled) {
+      assert.match(abandon.getAttribute('data-reason'), /终态任务不能放弃/);
+      assert.ok(abandon.getAttribute('title'));
+    }
+  }
+  const prod = await b2Page('tasks', '?namespace=prod');
+  for (const name of ['tsk_mock_10', 'tsk_mock_11']) {
+    const row = tasksRow(prod, name);
+    assert.equal(tasksActionButton(row, 'rerun').disabled, false, name + ' terminal rerun enabled');
+    assert.equal(tasksActionButton(row, 'abandon').disabled, true, name + ' terminal abandon disabled');
+  }
+  const cancelRun = await b2Page('tasks', '?namespace=default');
+  cancelRun.A.confirmDanger = async opts => { cancelRun.confirmCalls.push(opts || {}); return false; };
+  await tasksActionButton(tasksRow(cancelRun, 'tsk_mock_5'), 'abandon').fire('click');
+  await cancelRun.settle();
+  assert.equal(cancelRun.confirmCalls.length, 1);
+  assert.equal(cancelRun.calls.filter(c => c.opts && c.opts.method === 'POST').length, 0, 'cancelled confirm sends nothing');
+
+  const pendingRow = tasksRow(run, 'tsk_mock_7');
+  await tasksActionButton(pendingRow, 'abandon').fire('click');
+  await run.settle();
+  assert.equal(run.confirmCalls.at(-1).body, '确认放弃此任务？停止执行且不自动重试。');
+  assert.deepEqual(attempts.slice(), ['/v1/namespaces/default/tasks/tsk_mock_7/abandon']);
+  const failedRow = tasksRow(run, 'tsk_mock_7');
+  const errorNotice = b2Find(failedRow, n => n.getAttribute && n.getAttribute('data-row-result') === 'abandon')[0];
+  assert.ok(errorNotice);
+  assert.match(b2Text(errorNotice), /quota_exceeded/);
+  assert.match(b2Text(errorNotice), /quota exceeded/);
+  assert.equal(tasksActionButton(failedRow, 'abandon').disabled, false, 'busy cleared after inline failure');
+  const retry = b2Find(errorNotice, n => n.tagName === 'BUTTON' && n.getAttribute('data-row-retry') != null)[0];
+  assert.ok(retry, 'inline failure offers retry');
+  await retry.fire('click');
+  await run.settle();
+  assert.ok(run.confirmCalls.length >= 2, 'retry confirms again');
+  const doneRow = tasksRow(run, 'tsk_mock_7');
+  assert.equal(doneRow.dataset.phase, 'abandoned', 'list refreshed from server state');
+  const okNotice = b2Find(doneRow, n => n.getAttribute && n.getAttribute('data-row-result') === 'abandon')[0];
+  assert.ok(okNotice);
+  assert.match(b2Text(okNotice), /已放弃/);
+  assert.equal(tasksActionButton(doneRow, 'abandon').disabled, true);
+});
+
+test('#1390 tasks 当前页多选与批量操作条：全选当前页、确认弹层展示数量/分布/跳过与非幂等提示、取消不发请求', async () => {
+  const run = await b2Page('tasks', '?namespace=default', ({ Mock }) => {
+    Mock.state.tasks.find(t => t.name === 'tsk_mock_4').idempotent = false;
+  });
+  assert.equal(run.get('tasks-batch-bar').hidden, false);
+  assert.equal(run.get('tasks-batch-count').textContent, '已选 0 个任务');
+  assert.equal(run.get('tasks-batch-rerun').disabled, true);
+  assert.equal(run.get('tasks-batch-abandon').disabled, true);
+  const allRows = b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task);
+  assert.equal(allRows.length, 7);
+  run.get('tasks-select-all').checked = true;
+  await run.get('tasks-select-all').fire('change');
+  assert.equal(run.get('tasks-batch-count').textContent, '已选 7 个任务');
+  assert.equal(run.get('tasks-select-all').checked, true);
+  for (const row of allRows) assert.equal(tasksSelectBox(row).checked, true);
+  assert.equal(run.get('tasks-batch-rerun').disabled, false);
+  assert.equal(run.get('tasks-batch-abandon').disabled, false);
+  await run.get('tasks-batch-clear').fire('click');
+  assert.equal(run.get('tasks-batch-count').textContent, '已选 0 个任务');
+  assert.equal(run.get('tasks-select-all').checked, false);
+  assert.equal(run.get('tasks-batch-rerun').disabled, true);
+
+  for (const name of ['tsk_mock_7', 'tsk_mock_6', 'tsk_mock_5', 'tsk_mock_4']) {
+    const box = tasksSelectBox(tasksRow(run, name));
+    box.checked = true;
+    await box.fire('change');
+  }
+  assert.equal(run.get('tasks-batch-count').textContent, '已选 4 个任务');
+  assert.equal(run.get('tasks-select-all').checked, false);
+  let releaseConfirm = null;
+  run.A.confirmDanger = async opts => {
+    run.confirmCalls.push(opts || {});
+    await new Promise(resolve => { releaseConfirm = resolve; });
+    return false;
+  };
+  const pendingClick = run.get('tasks-batch-rerun').fire('click');
+  for (let i = 0; i < 20 && !releaseConfirm; i += 1) await new Promise(resolve => setImmediate(resolve));
+  assert.ok(releaseConfirm, 'confirmation opened');
+  assert.equal(run.calls.filter(c => c.opts && c.opts.method === 'POST').length, 0, 'nothing runs before confirm resolves');
+  releaseConfirm();
+  await pendingClick;
+  await run.settle();
+  assert.equal(run.confirmCalls.length, 1);
+  const confirm = run.confirmCalls[0];
+  assert.equal(confirm.title, '重跑所选任务？');
+  assert.match(confirm.body, /已选 4 个任务：1 个将执行，3 个将跳过/);
+  assert.match(confirm.body, /状态分布：/);
+  assert.match(confirm.body, /failed ×1/);
+  assert.match(confirm.body, /pending ×2/);
+  assert.match(confirm.body, /能力分布：/);
+  assert.match(confirm.body, /run-tests@3 ×2/);
+  assert.match(confirm.body, /跳过 tsk_mock_6：仅终态任务可重跑/);
+  assert.match(confirm.body, /跳过 tsk_mock_5：仅终态任务可重跑/);
+  assert.match(confirm.body, /跳过 tsk_mock_7：仅终态任务可重跑/);
+  assert.match(confirm.body, /1 个任务声明为 idempotent:false/);
+  assert.equal(run.calls.filter(c => c.opts && c.opts.method === 'POST').length, 0, 'cancel sends no action request');
+  assert.equal(run.get('tasks-batch-count').textContent, '已选 4 个任务');
+  assert.equal(run.get('tasks-batch-rerun').disabled, false, 'cancel restores controls');
+  assert.equal(run.get('tasks-batch-report').hidden, true);
+
+  run.A.confirmDanger = async opts => { run.confirmCalls.push(opts || {}); return true; };
+  await run.get('tasks-batch-rerun').fire('click');
+  await run.settle();
+  const posts = run.calls.filter(c => c.opts && c.opts.method === 'POST');
+  assert.equal(posts.length, 1, 'only eligible task is called');
+  assert.equal(String(posts[0].url), '/v1/namespaces/default/tasks/tsk_mock_4/rerun');
+  const report = run.get('tasks-batch-report');
+  const reportList = run.get('tasks-batch-report-list');
+  assert.equal(report.hidden, false);
+  assert.match(b2Text(run.get('tasks-batch-report-summary')), /1 成功 · 0 失败 · 3 跳过/);
+  const okItem = b2Find(reportList, n => n.getAttribute && n.getAttribute('data-batch-item') === 'default/tsk_mock_4')[0];
+  assert.ok(okItem);
+  assert.equal(okItem.getAttribute('data-batch-status'), 'ok');
+  const createdId = b2Find(okItem, n => n.getAttribute && n.getAttribute('data-batch-created'))[0];
+  assert.ok(createdId, 'report shows the new task link');
+  const createdTask = run.Mock.state.tasks.find(t => t.rerunOf === 'tsk_mock_4');
+  assert.equal(String(createdId.href || createdId.getAttribute('href')), 'task.html?namespace=default&id=' + createdTask.name);
+  const skippedItems = b2Find(reportList, n => n.getAttribute && n.getAttribute('data-batch-skip') != null);
+  assert.equal(skippedItems.length, 3);
+  assert.ok(skippedItems.every(n => n.getAttribute('data-batch-status') === 'skipped'));
+  assert.match(b2Text(reportList), /仅终态任务可重跑/);
+  assert.equal(run.get('tasks-batch-count').textContent, '已选 0 个任务');
+  assert.equal(run.get('tasks-batch-retry').hidden, true);
+  await run.get('tasks-batch-close').fire('click');
+  assert.equal(run.get('tasks-batch-report').hidden, true);
+  assert.equal(run.get('tasks-batch-report-list').children.length, 0);
+});
+
+test('#1390 tasks 批量放弃：部分失败逐项回执与重试，保留筛选并收口 busy', async () => {
+  const attempts = [];
+  const run = await b2Page('tasks', '?namespace=default&capability=run-tests&limit=20', ({ Mock, A }) => {
+    Mock.state.tasks.push({
+      ns: 'default', name: 'tsk_pending_extra', traceUID: 'trace_mock_t1', capability: 'run-tests', capabilityVersion: 3,
+      params: { suite: 'unit' }, phase: 'pending', attempt: 1, maxAttempts: 3,
+      envDiagnostics: [], result: { summary: null, artifacts: [], error: null }, attempts: [],
+      createdAt: new Date(Date.now() - 1000).toISOString(),
+    });
+    const base = A.api;
+    let failOnce = true;
+    A.api = async (url, opts) => {
+      if (String(url).endsWith('/abandon') && opts && opts.method === 'POST') {
+        attempts.push(String(url));
+        if (String(url).endsWith('/tasks/tsk_pending_extra/abandon') && failOnce) {
+          failOnce = false;
+          throw Object.assign(new Error('node offline'), { status: 503, reason: 'node_offline' });
+        }
+      }
+      return base(url, opts);
+    };
+  });
+  const rows = b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task).map(n => n.dataset.task);
+  assert.deepEqual(rows.sort(), ['tsk_mock_4', 'tsk_mock_5', 'tsk_pending_extra']);
+  for (const name of ['tsk_mock_5', 'tsk_pending_extra', 'tsk_mock_4']) {
+    const box = tasksSelectBox(tasksRow(run, name));
+    box.checked = true;
+    await box.fire('change');
+  }
+  await run.get('tasks-batch-abandon').fire('click');
+  await run.settle();
+  assert.equal(run.confirmCalls.length, 1);
+  assert.match(run.confirmCalls[0].body, /已选 3 个任务：2 个将执行，1 个将跳过/);
+  assert.match(run.confirmCalls[0].body, /跳过 tsk_mock_4：终态任务不能放弃/);
+  assert.equal(run.confirmCalls[0].danger, true);
+  assert.deepEqual(attempts.slice(), [
+    '/v1/namespaces/default/tasks/tsk_mock_5/abandon',
+    '/v1/namespaces/default/tasks/tsk_pending_extra/abandon',
+  ]);
+  assert.match(b2Text(run.get('tasks-batch-report-summary')), /1 成功 · 1 失败 · 1 跳过/);
+  const reportList = run.get('tasks-batch-report-list');
+  const failedItem = b2Find(reportList, n => n.getAttribute && n.getAttribute('data-batch-item') === 'default/tsk_pending_extra')[0];
+  assert.ok(failedItem);
+  assert.equal(failedItem.getAttribute('data-batch-status'), 'failed');
+  assert.match(b2Text(failedItem), /node_offline/);
+  assert.match(b2Text(failedItem), /node offline/);
+  const retry = run.get('tasks-batch-retry');
+  assert.equal(retry.hidden, false);
+  assert.match(retry.textContent, /重试失败项/);
+  assert.match(retry.textContent, /1/);
+  assert.equal(retry.disabled, false, 'busy cleared after partial failure');
+  assert.equal(run.get('tasks-batch-count').textContent, '已选 1 个任务');
+  assert.equal(run.get('tasks-capability').value, 'run-tests');
+  const listCalls = run.calls.filter(c => /\/v1\/namespaces\/default\/tasks\?/.test(String(c.url)));
+  assert.match(String(listCalls.at(-1).url), /capability=run-tests/);
+  assert.equal(run.get('tasks-page').textContent, '已加载 1 页');
+  await retry.fire('click');
+  await run.settle();
+  assert.deepEqual(attempts.slice(), [
+    '/v1/namespaces/default/tasks/tsk_mock_5/abandon',
+    '/v1/namespaces/default/tasks/tsk_pending_extra/abandon',
+    '/v1/namespaces/default/tasks/tsk_pending_extra/abandon',
+  ]);
+  assert.match(b2Text(run.get('tasks-batch-report-summary')), /2 成功 · 0 失败 · 1 跳过/);
+  assert.equal(run.get('tasks-batch-retry').hidden, true);
+  assert.equal(run.get('tasks-batch-count').textContent, '已选 0 个任务');
+  assert.equal(run.get('tasks-capability').value, 'run-tests');
+  assert.equal(tasksRow(run, 'tsk_mock_5').dataset.phase, 'abandoned');
+  assert.equal(tasksRow(run, 'tsk_pending_extra').dataset.phase, 'abandoned');
+  await run.get('tasks-batch-close').fire('click');
+  assert.equal(run.get('tasks-batch-report').hidden, true);
+});
+
+test('#1390 tasks 批量全不满足条件时不发请求；运行中锁定并防重复点击，结束后收口', async () => {
+  const skippedRun = await b2Page('tasks', '?namespace=default');
+  for (const name of ['tsk_mock_7', 'tsk_mock_6']) {
+    const box = tasksSelectBox(tasksRow(skippedRun, name));
+    box.checked = true;
+    await box.fire('change');
+  }
+  await skippedRun.get('tasks-batch-rerun').fire('click');
+  await skippedRun.settle();
+  assert.equal(skippedRun.confirmCalls.length, 0, 'nothing eligible skips confirmation');
+  assert.equal(skippedRun.calls.filter(c => c.opts && c.opts.method === 'POST').length, 0);
+  const skippedReport = skippedRun.get('tasks-batch-report');
+  assert.equal(skippedReport.hidden, false);
+  assert.match(b2Text(skippedRun.get('tasks-batch-report-summary')), /没有可操作的任务，已跳过 2 个/);
+  assert.equal(b2Find(skippedRun.get('tasks-batch-report-list'), n => n.getAttribute && n.getAttribute('data-batch-skip') != null).length, 2);
+  assert.equal(skippedRun.get('tasks-batch-rerun').disabled, false, 'selection remains usable after all-skipped report');
+
+  let releaseFirst = null;
+  let posts = 0;
+  const run = await b2Page('tasks', '?namespace=default', ({ A }) => {
+    const base = A.api;
+    A.api = async (url, opts) => {
+      if (opts && opts.method === 'POST' && String(url).endsWith('/abandon')) {
+        posts += 1;
+        if (posts === 1) await new Promise(resolve => { releaseFirst = resolve; });
+      }
+      return base(url, opts);
+    };
+  });
+  for (const name of ['tsk_mock_7', 'tsk_mock_6']) {
+    const box = tasksSelectBox(tasksRow(run, name));
+    box.checked = true;
+    await box.fire('change');
+  }
+  const firstRun = run.get('tasks-batch-abandon').fire('click');
+  for (let i = 0; i < 20 && !releaseFirst; i += 1) await new Promise(resolve => setImmediate(resolve));
+  assert.ok(releaseFirst, 'batch request started');
+  assert.equal(run.confirmCalls.length, 1);
+  assert.equal(run.get('tasks-batch-abandon').disabled, true, 'batch actions locked while running');
+  assert.equal(run.get('tasks-batch-clear').disabled, true, 'selection edits locked while running');
+  assert.equal(run.get('tasks-select-all').disabled, true);
+  assert.equal(tasksSelectBox(tasksRow(run, 'tsk_mock_7')).disabled, true);
+  await run.get('tasks-batch-abandon').fire('click');
+  assert.equal(run.confirmCalls.length, 1, 'second click is ignored while running');
+  releaseFirst();
+  await firstRun;
+  await run.settle();
+  assert.equal(posts, 2, 'each selected task is called once');
+  assert.equal(run.get('tasks-batch-close').disabled, false, 'batch busy cleared after completion');
+  assert.equal(tasksSelectBox(tasksRow(run, 'tsk_mock_7')).disabled, false, 'selection re-enabled after completion');
+  assert.match(b2Text(run.get('tasks-batch-report-summary')), /2 成功 · 0 失败 · 0 跳过/);
+});
+
+test('#1390 tasks 当前页选择不跨页，翻页与改筛选会清空勾选', async () => {
+  const seed = ({ Mock }) => {
+    const now = Date.now();
+    for (let i = 0; i < 20; i += 1) {
+      Mock.state.tasks.push({
+        ns: 'default', name: 'tsk_sel_' + i, traceUID: 'trace_sel', capability: 'run-tests', capabilityVersion: 3,
+        params: { suite: 'unit' }, phase: 'succeeded', attempt: 1, maxAttempts: 3,
+        envDiagnostics: [], result: { summary: null, artifacts: [], error: null }, attempts: [],
+        createdAt: new Date(now - 900000 - i * 1000).toISOString(),
+      });
+    }
+  };
+  const run = await b2Page('tasks', '?namespace=default&limit=20', seed);
+  const rows = () => b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task);
+  assert.equal(rows().length, 20);
+  run.get('tasks-select-all').checked = true;
+  await run.get('tasks-select-all').fire('change');
+  assert.equal(run.get('tasks-batch-count').textContent, '已选 20 个任务');
+  assert.equal(run.get('tasks-select-all').checked, true);
+  await run.get('tasks-more').fire('click');
+  await run.settle();
+  assert.equal(rows().length, 27);
+  assert.equal(run.get('tasks-batch-count').textContent, '已选 0 个任务');
+  assert.equal(run.get('tasks-select-all').checked, false);
+  const firstBox = tasksSelectBox(rows()[0]);
+  assert.equal(firstBox.checked, false);
+  firstBox.checked = true;
+  await firstBox.fire('change');
+  assert.equal(run.get('tasks-batch-count').textContent, '已选 1 个任务');
+  run.get('tasks-capability').value = 'run-tests';
+  await run.get('tasks-capability').fire('change');
+  await run.settle();
+  assert.equal(run.get('tasks-batch-count').textContent, '已选 0 个任务');
+  assert.equal(run.get('tasks-select-all').checked, false);
+  assert.equal(run.get('tasks-capability').value, 'run-tests');
+});
+
 function resumeMemory(harness) {
   const mem = new Map();
   harness.run.sandbox.sessionStorage = {

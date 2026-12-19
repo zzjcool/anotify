@@ -592,6 +592,36 @@ tasks:
   loaded_pages: "已加载 {n} 页"
   attempt_label: 尝试
   created_label: 创建
+  select_all_page: 全选当前页
+  select_row: "选择任务 {name}"
+  batch_selected: "已选 {n} 个任务"
+  batch_clear: 清除选择
+  batch_rerun: 重跑所选
+  batch_abandon: 放弃所选
+  batch_close: 关闭汇总
+  batch_report_title: 批量操作结果
+  batch_ok: 成功
+  batch_failed: 失败
+  batch_pending: 等待
+  batch_running: 执行中…
+  batch_skipped: 已跳过
+  batch_new_task: "新任务 {name}"
+  batch_retry_failed: "重试失败项（{n}）"
+  batch_result_summary: "{ok} 成功 · {failed} 失败 · {skipped} 跳过"
+  batch_in_progress: "正在执行 {done}/{total}…"
+  batch_none_eligible: "没有可操作的任务，已跳过 {skipped} 个"
+  batch_summary: "已选 {n} 个任务：{eligible} 个将执行，{skipped} 个将跳过"
+  batch_phases: "状态分布：{list}"
+  batch_caps: "能力分布：{list}"
+  batch_non_idempotent: "注意：{n} 个任务声明为 idempotent:false，重跑可能重复产生副作用。"
+  batch_skip: "跳过 {name}：{reason}"
+  batch_rerun_title: 重跑所选任务？
+  batch_abandon_title: 放弃所选任务？
+  rerun_unavailable: "仅终态任务可重跑（当前：{phase}）"
+  abandon_unavailable: "终态任务不能放弃（当前：{phase}）"
+  action_missing: 任务缺少命名空间或 ID，无法操作
+  row_rerun_ok: "已创建新任务 {name}"
+  row_abandon_ok: 已放弃
 
 login:
   title: 登录
