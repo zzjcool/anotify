@@ -386,7 +386,7 @@ export async function observability(d, mode) {
     assert.match(await page.locator('#orp-batch-count').innerText(), /1 selected/);
     await page.locator('#orp-batch-rerun').click();
     await page.locator('#orp-batch-modal').waitFor({ state: 'visible' });
-    assert.match(await page.locator('#orp-batch-summary').innerText(), /1 selected: 1 can run, 0 will be skipped/);
+    assert.match(await page.locator('#orp-batch-summary').innerText(), /1 selected: 1 eligible, 0 will be skipped/);
     assert.match(await page.locator('#orp-batch-distribution').innerText(), /failed ×1/);
     assert.match(await page.locator('#orp-batch-distribution').innerText(), /chain-root ×1/);
     await page.locator('#orp-batch-confirm').click();
@@ -505,7 +505,7 @@ export async function observability(d, mode) {
       assert.match(await page.locator('#orp-batch-count').innerText(), /4 selected/);
       await page.locator('#orp-batch-rerun').click();
       await page.locator('#orp-batch-modal').waitFor({ state: 'visible' });
-      assert.match(await page.locator('#orp-batch-summary').innerText(), /4 selected: 3 can run, 1 will be skipped/);
+      assert.match(await page.locator('#orp-batch-summary').innerText(), /4 selected: 3 eligible, 1 will be skipped/);
       assert.match(await page.locator('#orp-batch-distribution').innerText(), /failed ×4/);
       assert.match(await page.locator('#orp-batch-distribution').innerText(), /fixer ×1/);
       assert.match(await page.locator('#orp-batch-warning').innerText(), /idempotent:false/);
@@ -539,7 +539,7 @@ export async function observability(d, mode) {
       await page.locator('#orp-select-all').check();
       await page.locator('#orp-batch-abandon').click();
       await page.locator('#orp-batch-modal').waitFor({ state: 'visible' });
-      assert.match(await page.locator('#orp-batch-summary').innerText(), /4 selected: 0 can run, 4 will be skipped/);
+      assert.match(await page.locator('#orp-batch-summary').innerText(), /4 selected: 0 eligible, 4 will be skipped/);
       assert.equal(await page.locator('#orp-batch-confirm').isDisabled(), true);
       await page.locator('#orp-batch-cancel').click();
       await page.locator('#orp-batch-modal').waitFor({ state: 'hidden' });

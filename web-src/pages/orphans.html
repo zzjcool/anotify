@@ -474,13 +474,14 @@
     }
     const total = failedOrder.length;
     const selected = selection.size;
+    const rowActive = rowBusy.size > 0;
     if (selectAll) {
       selectAll.checked = total > 0 && selected === total;
       selectAll.indeterminate = selected > 0 && selected < total;
-      selectAll.disabled = batchBusy || failedLoading;
+      selectAll.disabled = batchBusy || failedLoading || rowActive;
     }
     if (batchCount) batchCount.textContent = t("selected_count", { n: String(selected) }, "已选 {n} 条");
-    const disabled = batchBusy || failedLoading || selected === 0;
+    const disabled = batchBusy || failedLoading || rowActive || selected === 0;
     if (batchRerunBtn) batchRerunBtn.disabled = disabled;
     if (batchAbandonBtn) batchAbandonBtn.disabled = disabled;
   }
@@ -551,12 +552,13 @@
       : shared("task.v4.confirm_abandon", null, "确认放弃此任务？停止执行且不自动重试。");
     const note = action === "rerun"
       ? shared("task.v4.rerun_note", null, "这会新建一个任务，原任务保持不变。") + (nonIdem ? " " + t("row_rerun_non_idempotent", null, "该任务不是幂等任务（idempotent:false），重跑可能重复副作用。") : "")
-      : shared("task.v4.confirm_abandon", null, "确认放弃此任务？停止执行且不自动重试。");
+      : "";
     const label = action === "rerun" ? shared("task.v4.rerun", null, "重跑") : shared("task.v4.abandon", null, "放弃任务");
     const ok = await A.confirmDanger({ title: label, body, note, confirmLabel: label, danger: action === "abandon" || nonIdem });
     if (!ok) return;
     rowBusy.set(item.key, action);
     syncRowControls();
+    updateBatchBar();
     try {
       if (action === "rerun") {
         const created = await rerunRequest(item);
@@ -665,7 +667,7 @@
       }
     }
     if (batchSkipped) {
-      const skipped = entries.filter(entry => entry.status === "skipped");
+      const skipped = confirmPhase ? entries.filter(entry => entry.status === "skipped") : [];
       if (skipped.length) {
         batchSkipped.hidden = false;
         batchSkipped.replaceChildren(make("p", "orp-batch-heading",
@@ -733,13 +735,13 @@
     });
     const eligibleTotal = entries.filter(entry => entry.status === "pending").length;
     const skippedTotal = entries.length - eligibleTotal;
-    const nonIdempotent = action === "rerun" ? items.filter(item => item.idempotent === false) : [];
+    const nonIdempotent = action === "rerun" ? entries.filter(entry => entry.status === "pending" && entry.item.idempotent === false).map(entry => entry.item) : [];
     batch = { action, entries, eligibleTotal, skippedTotal, nonIdempotent, phase: "confirm" };
     return batch;
   }
 
   function openBatchConfirm(action) {
-    if (batchBusy || failedLoading || selection.size === 0) return;
+    if (batchBusy || failedLoading || rowBusy.size > 0 || selection.size === 0) return;
     buildBatch(action);
     renderBatchModal();
     if (batchModal) A.openModal(batchModal);
@@ -789,7 +791,7 @@
   }
 
   async function runBatch(mode) {
-    if (batchBusy || !batch) return;
+    if (batchBusy || rowBusy.size > 0 || !batch) return;
     if (mode === "confirm") {
       if (batch.phase !== "confirm" || batch.eligibleTotal === 0) return;
       batch.phase = "running";
@@ -817,12 +819,13 @@
       if (batch) batch.phase = "results";
       batchBusy = false;
       for (const entry of batch ? batch.entries : []) rowBusy.delete(entry.key);
-      if (anySuccess) {
-        try { await load(); } catch (error) { summary.textContent = errorDetail(error); }
+      try {
+        if (anySuccess) await load();
+      } finally {
+        renderBatchModal();
+        syncRowControls();
+        updateBatchBar();
       }
-      renderBatchModal();
-      syncRowControls();
-      updateBatchBar();
     }
   }
 
