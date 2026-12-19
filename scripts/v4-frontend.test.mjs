@@ -7329,6 +7329,195 @@ test('#586 task logs: an ended-but-never-run task is not "still waiting", and a 
   assert.match(b2Text(rows[1]), /11-25 00:00:01\.250/, 'day change is visible, so midnight cannot look like a reversed order');
 });
 
+test('#1389 task logs: keyword search filters and highlights, stream filters narrow the rows, and empty results say so', async () => {
+  const run = await b2Page('task', '?namespace=default&id=tsk_mock_2', ({ Mock, sandbox }) => {
+    sandbox.AnotifyI18n = {
+      'task.v4.logs_matches': 'showing {shown}/{total}',
+      'task.v4.logs_no_match': 'no matching lines',
+      'task.v4.logs_empty': 'no lines',
+      'task.v4.logs': 'logs',
+      'task.v4.attempt': 'attempt',
+      'task.v4.complete': 'complete',
+      'task.v4.truncated': 'truncated',
+      'task.v4.logs_source_node': 'node archive',
+    };
+    Mock.state.taskLogs.find(l => l.task === 'tsk_mock_2').lines = [
+      { sequence: 1, stream: 'stdout', text: 'booting agent', at: '2026-11-24T22:45:50Z' },
+      { sequence: 2, stream: 'stderr', text: 'ERROR: connection refused', at: '2026-11-24T22:45:51Z' },
+      { sequence: 3, stream: 'stdout', text: 'INFO retry 1', at: '2026-11-24T22:45:52Z' },
+      { sequence: 4, stream: 'stderr', text: 'warning: slow disk', at: '2026-11-24T22:45:53Z' },
+      { sequence: 5, stream: 'stdout', text: 'task failed after 3 tries', at: '2026-11-24T22:45:54Z' },
+    ];
+  });
+  const rows = () => b2Find(run.get('logs-output'), n => /(^| )log-line( |$)/.test(String(n.className)));
+  assert.equal(rows().length, 5);
+  assert.equal(b2Text(run.get('logs-matches')).trim(), 'showing 5/5');
+
+  const search = run.get('logs-search');
+  search.value = 'error';
+  await search.fire('input');
+  let filtered = rows();
+  assert.equal(filtered.length, 1, 'keyword search narrows the rendered rows');
+  assert.match(b2Text(filtered[0]), /ERROR/);
+  assert.match(b2Text(filtered[0]), /connection refused/);
+  const marks = b2Find(filtered[0], n => n.tagName === 'MARK');
+  assert.equal(marks.length, 1, 'the matched keyword is wrapped for highlighting');
+  assert.equal(marks[0].textContent, 'ERROR', 'highlight keeps the original casing');
+  assert.match(String(marks[0].className), /(^| )log-hit( |$)/);
+  assert.equal(b2Text(run.get('logs-matches')).trim(), 'showing 1/5');
+
+  search.value = 'zzzz';
+  await search.fire('input');
+  assert.equal(rows().length, 0);
+  assert.match(b2Text(run.get('logs-output')), /no matching lines/);
+  assert.equal(run.get('logs-download').disabled, true, 'no visible rows disables downloading');
+
+  search.value = '';
+  await search.fire('input');
+  assert.equal(rows().length, 5);
+  const filter = run.get('logs-filter');
+  filter.value = 'stderr';
+  await filter.fire('change');
+  filtered = rows();
+  assert.equal(filtered.length, 2, 'stderr-only keeps just stderr rows');
+  assert.ok(filtered.every(row => String(row.className).includes('is-stderr')));
+  assert.equal(b2Text(run.get('logs-matches')).trim(), 'showing 2/5');
+
+  filter.value = 'error';
+  await filter.fire('change');
+  filtered = rows();
+  assert.equal(filtered.length, 2, 'error-only matches ERROR and failed');
+  assert.ok(b2FullText(filtered[0]).includes('ERROR: connection refused'));
+  assert.ok(b2FullText(filtered[1]).includes('task failed after 3 tries'));
+  assert.equal(b2Text(run.get('logs-matches')).trim(), 'showing 2/5');
+
+  filter.value = 'all';
+  await filter.fire('change');
+  assert.equal(rows().length, 5);
+});
+
+test('#1389 task logs: download writes the visible lines with a neutral filename and reports failures', async () => {
+  const blobs = [];
+  let failBlob = false;
+  const run = await b2Page('task', '?namespace=default&id=tsk_mock_2', ({ Mock, sandbox }) => {
+    sandbox.AnotifyI18n = {
+      'task.v4.logs_download': 'download log',
+      'task.v4.logs_download_failed': 'download failed',
+      'task.v4.logs_matches': 'showing {shown}/{total}',
+      'task.v4.logs_filter_all': 'all',
+      'task.v4.logs_filter_stderr': 'stderr only',
+      'task.v4.logs_filter_error': 'error only',
+      'task.v4.logs': 'logs',
+      'task.v4.attempt': 'attempt',
+      'task.v4.complete': 'complete',
+      'task.v4.logs_source_node': 'node archive',
+    };
+    sandbox.Blob = class {
+      constructor(parts, options) {
+        if (failBlob) throw new Error('no blob');
+        this.parts = parts;
+        this.type = options && options.type;
+      }
+    };
+    const BaseURL = sandbox.URL;
+    class FakeURL extends BaseURL {
+      static createObjectURL(blob) { blobs.push(blob); return 'blob:logs-' + blobs.length; }
+      static revokeObjectURL() {}
+    }
+    sandbox.URL = FakeURL;
+    sandbox.setTimeout = fn => { fn(); return 1; };
+    Mock.state.taskLogs.find(l => l.task === 'tsk_mock_2').lines = [
+      { sequence: 1, stream: 'stdout', text: 'alpha line', at: '2026-11-24T22:45:58.254702693Z' },
+      { sequence: 2, stream: 'stderr', text: 'beta failed', at: '2026-11-24T22:45:59.000Z' },
+    ];
+  });
+  const anchors = [];
+  const create = run.sandbox.document.createElement;
+  run.sandbox.document.createElement = tag => {
+    const node = create(tag);
+    if (String(tag).toLowerCase() === 'a') {
+      const click = node.click;
+      node.click = () => { anchors.push({ href: node.getAttribute('href'), download: node.getAttribute('download') }); return click.call(node); };
+    }
+    return node;
+  };
+  const button = run.get('logs-download');
+  assert.equal(button.disabled, false);
+  assert.equal(b2Text(button).trim(), 'download log');
+  await button.fire('click');
+  assert.equal(blobs.length, 1);
+  assert.equal(blobs[0].type, 'text/plain;charset=utf-8');
+  assert.equal(blobs[0].parts.join(''), '1 2026-11-24T22:45:58.254702693Z [stdout] alpha line\n2 2026-11-24T22:45:59.000Z [stderr] beta failed');
+  assert.equal(anchors.length, 1);
+  assert.equal(anchors[0].href, 'blob:logs-1');
+  assert.equal(anchors[0].download, 'task-logs-tsk_mock_2-attempt-1.log');
+
+  const filter = run.get('logs-filter');
+  filter.value = 'stderr';
+  await filter.fire('change');
+  await button.fire('click');
+  assert.equal(blobs.length, 2);
+  assert.equal(blobs[1].parts.join(''), '2 2026-11-24T22:45:59.000Z [stderr] beta failed', 'download follows the visible filtered rows');
+
+  failBlob = true;
+  await button.fire('click');
+  assert.equal(blobs.length, 2, 'a failed download does not create an object URL');
+  assert.equal(b2Text(run.get('logs-download-status')).trim(), 'download failed');
+
+  failBlob = false;
+  await button.fire('click');
+  assert.equal(blobs.length, 3);
+  assert.equal(b2Text(run.get('logs-download-status')).trim(), '', 'a later success clears the stale failure hint');
+
+  const never = await b2Page('task', '?namespace=default&id=tsk_mock_5', ({ Mock }) => {
+    const task = Mock.state.tasks.find(x => x.name === 'tsk_mock_5');
+    task.attempt = 0; task.startedAt = null; task.phase = 'pending';
+  });
+  assert.equal(never.get('logs-download').disabled, true, 'a task without logs cannot download');
+  await never.get('logs-download').fire('click');
+  assert.equal(b2Text(never.get('logs-download-status')).trim(), '', 'clicking disabled download leaves no error text');
+});
+
+test('#1389 task logs: status names the node or snapshot source and the log retention is shown', async () => {
+  const dict = {
+    'task.v4.logs_source_node': 'node archive',
+    'task.v4.logs_retention': 'archive kept {n} days',
+    'task.v4.logs_retention_task': 'task retention note',
+    'task.v4.logs_snapshot_at': 'snapshot written {at}',
+    'task.v4.complete': 'complete',
+    'task.v4.truncated': 'truncated',
+    'task.v4.attempt': 'attempt',
+  };
+  const live = await b2Page('task', '?namespace=default&id=tsk_mock_2', ({ sandbox }) => {
+    sandbox.AnotifyI18n = { ...dict };
+  });
+  const status = b2Text(live.get('logs-status'));
+  assert.match(status, /node archive/);
+  assert.match(status, /truncated/);
+  const retention = b2Text(live.get('logs-retention'));
+  assert.match(retention, /archive kept 7 days/);
+  assert.match(retention, /task retention note/);
+
+  const snap = await b2Page('task', '?namespace=default&id=tsk_mock_4', (run) => {
+    run.sandbox.AnotifyI18n = { ...dict };
+    const real = run.A.api;
+    run.A.api = async (url, opts) => {
+      if (/\/logs(\?|$)/.test(String(url))) {
+        return {
+          taskId: 'tsk_mock_4', attempt: 3, truncated: true,
+          lines: [{ sequence: 1, stream: 'stdout', text: 'cached tail', at: '2026-11-30T09:00:00Z' }],
+          snapshot: true, snapshotAt: '2026-11-30T09:05:00Z',
+        };
+      }
+      return real(url, opts);
+    };
+  });
+  const snapStatus = b2Text(snap.get('logs-status'));
+  assert.match(snapStatus, /snapshot written/);
+  assert.equal(/node archive/.test(snapStatus), false, 'snapshot source replaces the node archive source');
+  assert.match(b2Text(snap.get('logs-retention')), /archive kept 7 days/, 'retention still shows for snapshot reads');
+});
+
 test('#1257 task logs: 点「看这次日志」把状态/选择器切到该尝试，滚进视口并高亮', async () => {
   const dict = {
     'trace.attempt_n': 'Attempt {n}',
