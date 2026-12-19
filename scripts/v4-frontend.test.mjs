@@ -27208,3 +27208,147 @@ test("#1394 playbook drawer: failed baseline load stays disabled with a hint and
   assert.notEqual(page.get("btn-install").disabled, true);
   assert.equal(page.get("pb-confirm-summary").hidden, true);
 });
+
+test("#1392 events cards show run outcome summaries distinct from failed counts", async () => {
+	const run = await b2Page('events', '?namespace=default&category=all', ({ Mock }) => {
+		const base = Mock.state.events.find(e => e.name === 'evt_mock_1');
+		const at = new Date(Date.now() + 120000).toISOString();
+		Mock.state.events.push(
+			{ ...base, name: 'evt_outcome_human', traceUID: 'trace_outcome_human', reason: 'Ingested', eventType: 'deploy', payload: {}, prunedCount: 0, createdAt: at, deliveredAt: at },
+			{ ...base, name: 'evt_outcome_script', traceUID: 'trace_outcome_script', reason: 'Ingested', eventType: 'deploy', payload: {}, prunedCount: 0, createdAt: at, deliveredAt: at },
+			{ ...base, name: 'evt_outcome_unknown', traceUID: 'trace_outcome_unknown', reason: 'Ingested', eventType: 'deploy', payload: {}, prunedCount: 0, createdAt: at, deliveredAt: at },
+		);
+		const fail = Mock.state.tasks.find(t => t.phase === 'failed');
+		Mock.state.tasks.push(
+			{ ...fail, name: 'tsk_outcome_human', traceUID: 'trace_outcome_human', params: { outcome: 'merge_escalate', findings: 'review 已通过，合并门禁红' }, result: { ...fail.result, error: { reason: 'script_failed', message: 'exit 1' } } },
+			{ ...fail, name: 'tsk_outcome_script', traceUID: 'trace_outcome_script', params: { repo: 'acme/api' }, result: { ...fail.result, error: { reason: 'script_failed', message: 'exit 1' } } },
+		);
+	});
+	const rowOf = uid => b2Find(run.get('ev-list'), n => n.getAttribute && n.getAttribute('data-uid') === uid)[0];
+	const badgeOf = row => b2Find(row, n => n.getAttribute && n.getAttribute('data-ev-outcome') != null)[0];
+	const human = rowOf('evt_mock_uid_evt_outcome_human');
+	assert.ok(human, 'needs-human event row rendered');
+	assert.equal(badgeOf(human).getAttribute('data-ev-outcome'), 'needs_human');
+	assert.equal(b2Text(badgeOf(human)).trim(), '需人接手');
+	assert.match(String(badgeOf(human).getAttribute('title')), /merge_escalate/);
+	assert.match(String(badgeOf(human).getAttribute('title')), /review 已通过/);
+	assert.equal(b2Find(human, n => n.getAttribute && n.getAttribute('data-ev-failed') != null).length, 1, 'failed count link stays intact');
+	const script = rowOf('evt_mock_uid_evt_outcome_script');
+	assert.ok(script, 'script-failed event row rendered');
+	assert.equal(badgeOf(script).getAttribute('data-ev-outcome'), 'failed');
+	assert.equal(b2Text(badgeOf(script)).trim(), '脚本失败');
+	const pruned = rowOf('evt_mock_uid_evt_mock_3');
+	assert.ok(pruned, 'pruned event row rendered');
+	assert.equal(badgeOf(pruned).getAttribute('data-ev-outcome'), 'pruned');
+	assert.match(b2Text(badgeOf(pruned)), /已剪枝/);
+	const unknown = rowOf('evt_mock_uid_evt_outcome_unknown');
+	assert.ok(unknown, 'unknown-outcome event row rendered');
+	assert.equal(badgeOf(unknown).getAttribute('data-ev-outcome'), 'unknown');
+	assert.equal(b2Text(badgeOf(unknown)).trim(), '未识别结局');
+	assert.match(String(badgeOf(unknown).getAttribute('title')), /任务 0/);
+});
+
+test("#1392 index latest trace renders run outcome summary for human, failed, success, waiting, running, pruned and unknown", async () => {
+	const badgeOf = page => b2Find(page.get('flow-outcome'), n => n.getAttribute && n.getAttribute('data-flow-outcome') != null)[0];
+	const human = await b2Page('index', '?namespace=default', ({ Mock }) => {
+		const task = Mock.state.tasks.find(t => t.name === 'tsk_mock_4');
+		task.params = { ...task.params, outcome: 'merge_escalate', findings: 'review 已通过，合并门禁红' };
+	});
+	assert.equal(badgeOf(human).getAttribute('data-flow-outcome'), 'needs_human');
+	assert.equal(b2Text(badgeOf(human)).trim(), '需人接手');
+	assert.match(b2Text(human.get('flow-outcome')), /merge_escalate/);
+	assert.equal(b2Text(human.get('flow-outcome')).includes('脚本失败'), false);
+	const humanLink = b2Find(human.get('flow-outcome'), n => n.tagName === 'A')[0];
+	assert.equal(humanLink.getAttribute('href'), 'task.html?namespace=default&id=tsk_mock_4#task-logs');
+	const script = await b2Page('index', '?namespace=default', ({ Mock }) => {
+		const task = Mock.state.tasks.find(t => t.name === 'tsk_mock_4');
+		task.params = { suite: 'unit' };
+		task.result = { ...task.result, error: { reason: 'script_failed', message: 'exit 1' } };
+	});
+	assert.equal(badgeOf(script).getAttribute('data-flow-outcome'), 'failed');
+	assert.equal(b2Text(badgeOf(script)).trim(), '脚本失败');
+	const ok = await b2Page('index', '?namespace=default', ({ Mock }) => {
+		for (const task of Mock.state.tasks) {
+			if (task.ns === 'default' && task.traceUID === 'trace_mock_t1') {
+				task.phase = 'succeeded';
+				task.result = { summary: null, artifacts: [], error: null };
+			}
+		}
+	});
+	assert.equal(badgeOf(ok).getAttribute('data-flow-outcome'), 'success');
+	assert.equal(b2Text(badgeOf(ok)).trim(), '已完成');
+	const waiting = await b2Page('index', '?namespace=default', ({ Mock }) => {
+		for (const task of Mock.state.tasks) {
+			if (task.ns === 'default' && task.traceUID === 'trace_mock_t1') task.phase = 'pending';
+		}
+	});
+	assert.equal(badgeOf(waiting).getAttribute('data-flow-outcome'), 'waiting');
+	assert.equal(b2Text(badgeOf(waiting)).trim(), '等待中');
+	const running = await b2Page('index', '?namespace=default', ({ Mock }) => {
+		for (const task of Mock.state.tasks) {
+			if (task.ns === 'default' && task.traceUID === 'trace_mock_t1') task.phase = 'pending';
+		}
+		Mock.state.tasks.find(t => t.ns === 'default' && t.traceUID === 'trace_mock_t1').phase = 'running';
+	});
+	assert.equal(badgeOf(running).getAttribute('data-flow-outcome'), 'running');
+	assert.equal(b2Text(badgeOf(running)).trim(), '运行中');
+	const pruned = await b2Page('index', '?namespace=default', ({ Mock }) => {
+		const at = new Date(Date.now() + 120000).toISOString();
+		Mock.state.events.push({ ...Mock.state.events[0], name: 'evt_outcome_pruned', traceUID: 'trace_outcome_pruned', reason: 'Pruned', eventType: 'no_target', payload: {}, prunedCount: 1, createdAt: at, deliveredAt: at });
+		Mock.state.prunes.push({ ns: 'default', traceUID: 'trace_outcome_pruned', task: null, event: 'evt_outcome_pruned', to: null, reason: 'no_target', detail: '源没有配置 targets' });
+	});
+	assert.equal(badgeOf(pruned).getAttribute('data-flow-outcome'), 'pruned');
+	assert.match(b2Text(badgeOf(pruned)), /已剪枝/);
+	assert.match(b2Text(pruned.get('flow-outcome')), /源没有配置 targets/);
+	const unknown = await b2Page('index', '?namespace=default', ({ Mock }) => {
+		const at = new Date(Date.now() + 120000).toISOString();
+		Mock.state.events.push({ ...Mock.state.events[0], name: 'evt_outcome_unknown', traceUID: 'trace_outcome_unknown', reason: 'Ingested', eventType: 'deploy', payload: {}, prunedCount: 0, createdAt: at, deliveredAt: at });
+	});
+	assert.equal(badgeOf(unknown).getAttribute('data-flow-outcome'), 'unknown');
+	assert.equal(b2Text(badgeOf(unknown)).trim(), '未识别结局');
+	assert.match(b2Text(unknown.get('flow-outcome')), /任务 0 · 事件 1 · 剪枝 0/);
+});
+
+test("#1392 run outcome locale keys keep placeholder parity across four languages", () => {
+	const required = [
+		"run_outcome_success",
+		"run_outcome_needs_human",
+		"run_outcome_failed",
+		"run_outcome_script_failed",
+		"run_outcome_failed_reason",
+		"run_outcome_failed_count",
+		"run_outcome_pruned",
+		"run_outcome_pruned_reason",
+		"run_outcome_running",
+		"run_outcome_waiting",
+		"run_outcome_unknown",
+		"run_outcome_facts",
+		"run_outcome_open_task",
+	];
+	const placeholderKeys = {
+		"events.v4.run_outcome_failed_reason": ["{reason}"],
+		"events.v4.run_outcome_failed_count": ["{n}"],
+		"events.v4.run_outcome_pruned_reason": ["{reason}"],
+		"events.v4.run_outcome_facts": ["{tasks}", "{events}", "{pruned}"],
+	};
+	let baseline = null;
+	for (const lang of LANGS) {
+		const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), "utf8"), lang).entries;
+		const keys = [...entries.keys()].filter(key => key.startsWith("events.v4.run_outcome_")).sort();
+		if (!baseline) baseline = keys;
+		else assert.deepEqual(keys, baseline, lang + " shares the exact run_outcome key set");
+		for (const name of required) {
+			const key = "events.v4." + name;
+			const entry = entries.get(key);
+			assert.ok(entry && entry.value.trim().length > 0, `${lang} missing ${key}`);
+		}
+		for (const [key, placeholders] of Object.entries(placeholderKeys)) {
+			const value = entries.get(key).value;
+			for (const placeholder of placeholders) assert.ok(value.includes(placeholder), `${lang} ${key} keeps ${placeholder}`);
+		}
+		for (const key of baseline) {
+			const bad = bannedTermHit(lang, key, entries.get(key).value);
+			assert.equal(bad, null, `${lang} ${key} avoids banned terms: ${bad && bad.why}`);
+		}
+	}
+});

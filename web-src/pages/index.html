@@ -109,6 +109,30 @@
   .flow-body {
     padding: 0 20px 20px;
   }
+  .flow-outcome {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 0 0 12px;
+    min-width: 0;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .flow-outcome[hidden] {
+    display: none;
+  }
+  .flow-outcome-detail {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .flow-outcome-link {
+    color: var(--accent-strong);
+    text-decoration: none;
+  }
+  .flow-outcome-link:hover {
+    color: var(--text);
+  }
   /* 事件流：加载期骨架与数据期同高（实测 8 行 × 62px + 容器 py-1 的 8px
      = 504px），避免数据到达时把后面的内容顶高（首页 CLS 的主要残差）。 */
   #index-events[aria-busy="true"] {
@@ -1197,6 +1221,7 @@
         </div>
       </div>
       <div class="flow-body">
+        <div id="flow-outcome" class="flow-outcome" hidden></div>
         <div id="flow-host" class="overflow-x-auto" aria-busy="true">
           <div class="skeleton flow-skel" aria-hidden="true"></div>
         </div>
@@ -1939,12 +1964,162 @@
       });
     }
 
+    const HUMAN_OUTCOMES = new Set(["merge_escalate", "escalate", "stuck", "interrupted", "needs_human"]);
+
+    function taskParamsOf(task) {
+      return task && task.params && typeof task.params === "object" ? task.params : {};
+    }
+
+    function taskOutcomeOf(task) {
+      const raw = taskParamsOf(task).outcome;
+      return raw == null ? "" : String(raw).trim().toLowerCase();
+    }
+
+    function taskFindingsOf(task) {
+      const params = taskParamsOf(task);
+      const raw = params.findings != null ? params.findings : params.detail;
+      if (raw == null) return "";
+      if (typeof raw === "string") return raw.trim();
+      if (Array.isArray(raw)) return raw.map(String).join(" · ").trim();
+      if (typeof raw === "object") {
+        try {
+          return JSON.stringify(raw);
+        } catch (e) {
+          return "";
+        }
+      }
+      return String(raw).trim();
+    }
+
+    function taskReasonOf(task) {
+      const error = task && task.result && task.result.error;
+      return error && error.reason != null ? String(error.reason).trim() : "";
+    }
+
+    function failedOutcomeLabel(reason) {
+      if (!reason) return t("events.v4.run_outcome_failed", "执行失败");
+      if (reason === "script_failed") return t("events.v4.run_outcome_script_failed", "脚本失败");
+      return t("events.v4.run_outcome_failed_reason", { reason: window.Anotify.codeLabel("taskReason", reason) || reason }, "失败：{reason}");
+    }
+
+    function prunedOutcomeLabel(reason) {
+      if (!reason) return t("events.v4.run_outcome_pruned", "已剪枝");
+      return t("events.v4.run_outcome_pruned_reason", { reason: window.Anotify.pruneReason(reason) }, "已剪枝：{reason}");
+    }
+
+    function paintFlowOutcome(outcome) {
+      const box = document.getElementById("flow-outcome");
+      if (!box) return;
+      box.replaceChildren();
+      if (!outcome) {
+        box.hidden = true;
+        return;
+      }
+      box.hidden = false;
+      const cls = {
+        needs_human: "badge badge-sm badge-warn",
+        failed: "badge badge-sm badge-error",
+        pruned: "badge badge-sm badge-warn",
+        running: "badge badge-sm badge-accent",
+        waiting: "badge badge-sm badge-accent",
+        success: "badge badge-sm badge-success",
+        unknown: "badge badge-sm badge-neutral",
+      }[outcome.kind] || "badge badge-sm badge-neutral";
+      box.append(el("span", {
+        class: cls,
+        "data-flow-outcome": outcome.kind,
+        title: outcome.title || outcome.label,
+        text: outcome.label,
+      }));
+      if (outcome.detail) box.append(el("span", { class: "flow-outcome-detail", text: outcome.detail }));
+      if (outcome.taskId && outcome.namespace) {
+        box.append(el("a", {
+          class: "flow-outcome-link",
+          href: "task.html?namespace=" + encodeURIComponent(outcome.namespace) +
+            "&id=" + encodeURIComponent(outcome.taskId) + (outcome.taskHash || ""),
+          text: t("events.v4.run_outcome_open_task", "查看任务"),
+        }));
+      }
+    }
+
+    function tracePrunedReason(item) {
+      if (!item || typeof item !== "object") return "";
+      return String(item.reason || item.spec?.eventType || item.status?.pruned?.reason || "");
+    }
+
+    function tracePrunedDetail(item) {
+      if (!item || typeof item !== "object") return "";
+      return String(item.status?.pruned?.detail || item.detail || "");
+    }
+
+    function classifyFlowOutcome(doc, event, namespace) {
+      const tasks = doc.tasks.map((resource) => model.task(resource));
+      const pruned = doc.pruned;
+      const human = tasks.find((task) => HUMAN_OUTCOMES.has(taskOutcomeOf(task)));
+      if (human) {
+        const outcome = taskOutcomeOf(human);
+        const findings = taskFindingsOf(human);
+        const detail = [outcome, findings].filter(Boolean).join(" · ");
+        return {
+          kind: "needs_human",
+          label: t("events.v4.run_outcome_needs_human", "需人接手"),
+          detail,
+          title: detail || t("events.v4.run_outcome_needs_human", "需人接手"),
+          taskId: human.name || "",
+          taskHash: "#task-logs",
+          namespace,
+        };
+      }
+      const failed = tasks.filter((task) => task.phase === "failed" || task.phase === "cancelled" || task.phase === "abandoned");
+      if (failed.length) {
+        const reason = failed.map(taskReasonOf).find(Boolean) || "";
+        const primary = failed.find((task) => taskReasonOf(task)) || failed[0];
+        const reasonLabel = reason ? (window.Anotify.codeLabel("taskReason", reason) || reason) : "";
+        const detail = failed.length > 1
+          ? t("events.v4.run_outcome_failed_count", { n: String(failed.length) }, "{n} 个失败任务")
+          : "";
+        return {
+          kind: "failed",
+          label: failedOutcomeLabel(reason),
+          detail,
+          title: [reasonLabel, detail].filter(Boolean).join(" · "),
+          taskId: primary.name || "",
+          taskHash: "#task-logs",
+          namespace,
+        };
+      }
+      if (tasks.some((task) => task.phase === "running")) {
+        return { kind: "running", label: t("events.v4.run_outcome_running", "运行中"), detail: "" };
+      }
+      if (tasks.some((task) => task.phase === "pending")) {
+        return { kind: "waiting", label: t("events.v4.run_outcome_waiting", "等待中"), detail: "" };
+      }
+      if (tasks.length && tasks.every((task) => task.phase === "succeeded")) {
+        return { kind: "success", label: t("events.v4.run_outcome_success", "已完成"), detail: "" };
+      }
+      const ownPruned = event && (event.reason === "Pruned" || (event.prunedCount > 0 && event.pruned));
+      if (!tasks.length && (pruned.length || ownPruned)) {
+        let reason = tracePrunedReason(pruned[0]);
+        let detail = tracePrunedDetail(pruned[0]);
+        if (!reason && event) reason = (event.pruned && event.pruned.reason) || event.eventType || "";
+        if (!detail && event && event.pruned) detail = event.pruned.detail || "";
+        return { kind: "pruned", label: prunedOutcomeLabel(reason), detail, title: detail };
+      }
+      const facts = t("events.v4.run_outcome_facts", {
+        tasks: String(tasks.length),
+        events: String(doc.events.length),
+        pruned: String(pruned.length),
+      }, "任务 {tasks} · 事件 {events} · 剪枝 {pruned}");
+      return { kind: "unknown", label: t("events.v4.run_outcome_unknown", "未识别结局"), detail: facts, title: facts };
+    }
+
     async function loadLatestFlow() {
       const host = document.getElementById("flow-host");
       const card = document.getElementById("latest-flow");
       const note = document.getElementById("flow-note");
       const latest = LATEST_EVENTS.find(e => e.spec.traceUID);
       if (note) note.replaceChildren();
+      paintFlowOutcome(null);
       if (host._graph?.destroy) host._graph.destroy();
       host.replaceChildren();
       host.removeAttribute("aria-busy");
@@ -1975,6 +2150,7 @@
         // 按这条 trace 自己的 ns 取（不用 nsPath()：全部模式下它会拼出 `*` 路径）。
         const doc = await api(nsPathIn(flowNs, "traces", event.traceUID));
         if (!Array.isArray(doc.tasks) || !Array.isArray(doc.events) || !Array.isArray(doc.pruned)) throw new Error("malformed Trace");
+        paintFlowOutcome(classifyFlowOutcome(doc, event, flowNs));
         if (!doc.tasks.length) {
           host.append(window.Anotify.emptyNode({
             icon: IX_EMPTY_FLOW_ICON,
