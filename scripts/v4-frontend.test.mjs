@@ -10317,6 +10317,162 @@ test('#1391 tasks 旧服务端不支持 since/continue 时降级并给出截断�
   assert.equal(run.get('tasks-list').getAttribute('aria-busy'), null);
 });
 
+test('#1391 tasks 旧服务端 range=all 默认路径达到 limit 时仍给出截断文案', async () => {
+  const now = Date.now();
+  const attempts = [];
+  const run = await b2Page('tasks', '?namespace=default', ({ Mock, A }) => {
+    const sample = Mock.state.tasks.find(t => t.ns === 'default' && t.phase === 'failed');
+    Mock.state.tasks = Array.from({ length: 65 }, (_, i) => ({
+      ...sample,
+      name: 'tsk_legacy_all_' + i,
+      traceUID: 'trace_legacy_all',
+      capability: 'run-tests',
+      createdAt: new Date(now - i * 1000).toISOString(),
+    }));
+    const base = A.api;
+    A.api = async (url, opts) => {
+      const text = String(url);
+      if (/\/tasks\?/.test(text)) {
+        attempts.push(text);
+        const clean = new URL(text, 'https://x.test');
+        if (clean.searchParams.has('since') || clean.searchParams.has('continue')) {
+          throw Object.assign(new Error('unknown query'), { status: 400, reason: 'unknown_field' });
+        }
+        const doc = await base(text, opts);
+        if (doc.metadata) delete doc.metadata.continue;
+        return doc;
+      }
+      return base(url, opts);
+    };
+  });
+  const rows = b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task);
+  assert.equal(rows.length, 50, 'legacy server returns only the default limit');
+  assert.equal(attempts.length, 1, 'range=all first load needs no downgrade retry');
+  assert.match(run.get('tasks-summary').textContent, /任务 50 条 · 仅显示前 50 条任务/);
+  assert.equal(run.get('tasks-summary').textContent.includes('已加载全部'), false);
+  assert.equal(run.get('tasks-more').hidden, true);
+});
+
+test('#1391 tasks 刷新后时间窗与游标一致并可持续加载更多', async () => {
+  const now = Date.now();
+  const run = await b2Page('tasks', '?namespace=default&range=24h&limit=20', ({ Mock, sandbox }) => {
+    const sample = Mock.state.tasks.find(t => t.ns === 'default' && t.phase === 'failed');
+    Mock.state.tasks = Array.from({ length: 25 }, (_, i) => ({
+      ...sample,
+      name: 'tsk_refresh_range_' + i,
+      traceUID: 'trace_refresh_range',
+      capability: 'run-tests',
+      createdAt: new Date(now - i * 1000 - 60000).toISOString(),
+    }));
+    sandbox.history = { replaceState: () => {} };
+  });
+  const rows = () => b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task).map(n => n.dataset.task);
+  assert.equal(rows().length, 20);
+  assert.equal(run.get('tasks-more').hidden, false);
+  vm.runInContext("Date.now = ((real) => () => real() + 60000)(Date.now)", run.ctx);
+  await run.get('tasks-refresh').fire('click');
+  await run.settle();
+  assert.equal(rows().length, 20);
+  assert.match(run.get('tasks-summary').textContent, /任务 20 条 · 还有更多任务/);
+  assert.equal(run.get('tasks-more').hidden, false);
+  await run.get('tasks-more').fire('click');
+  await run.settle();
+  assert.equal(rows().length, 25);
+  assert.equal(new Set(rows()).size, 25);
+  assert.equal(run.get('tasks-page').textContent, '已加载 2 页');
+  assert.match(run.get('tasks-summary').textContent, /任务 25 条 · 已加载全部符合的任务/);
+  assert.equal(b2Text(run.get('tasks-error')).includes('continue token'), false);
+});
+
+test('#1391 tasks 已加载全部后刷新保持分页深度且新任务排到最前', async () => {
+  const now = Date.now();
+  const urls = [];
+  const run = await b2Page('tasks', '?namespace=default&limit=20', ({ Mock, sandbox }) => {
+    const sample = Mock.state.tasks.find(t => t.ns === 'default' && t.phase === 'failed');
+    Mock.state.tasks = Array.from({ length: 25 }, (_, i) => ({
+      ...sample,
+      name: 'tsk_refresh_order_' + i,
+      traceUID: 'trace_refresh_order',
+      capability: 'run-tests',
+      createdAt: new Date(now - i * 1000).toISOString(),
+    }));
+    sandbox.history = {
+      replaceState: (_state, _title, url) => {
+        const written = String(url);
+        urls.push(written);
+        const at = written.indexOf('?');
+        sandbox.location.search = at >= 0 ? written.slice(at) : '';
+      },
+    };
+  });
+  const rows = () => b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task).map(n => n.dataset.task);
+  await run.get('tasks-more').fire('click');
+  await run.settle();
+  assert.equal(rows().length, 25);
+  assert.equal(run.get('tasks-page').textContent, '已加载 2 页');
+  assert.equal(run.get('tasks-more').hidden, true);
+  assert.equal(new URL(urls.at(-1), 'https://x.test').searchParams.get('pages'), '2');
+  run.Mock.state.tasks.push({
+    ...run.Mock.state.tasks[0],
+    name: 'tsk_refresh_new',
+    traceUID: 'trace_refresh_new',
+    capability: 'run-tests',
+    createdAt: new Date(now + 1000).toISOString(),
+  });
+  await run.get('tasks-refresh').fire('click');
+  await run.settle();
+  assert.deepEqual(rows().slice(0, 2), ['tsk_refresh_new', 'tsk_refresh_order_0']);
+  assert.equal(rows().length, 26);
+  assert.equal(new Set(rows()).size, 26);
+  assert.equal(run.get('tasks-page').textContent, '已加载 2 页');
+  assert.equal(run.get('tasks-summary').textContent, '任务 26 条 · 已加载全部符合的任务');
+  assert.equal(run.get('tasks-more').hidden, true);
+  assert.equal(new URL(urls.at(-1), 'https://x.test').searchParams.get('pages'), '2');
+});
+
+test('#1391 tasks 行内动作刷新失败时清空分页器并可重试', async () => {
+  const now = Date.now();
+  let failList = false;
+  const run = await b2Page('tasks', '?namespace=default&limit=20', ({ Mock, A }) => {
+    const sample = Mock.state.tasks.find(t => t.ns === 'default' && t.phase === 'failed');
+    Mock.state.tasks = Array.from({ length: 25 }, (_, i) => ({
+      ...sample,
+      name: 'tsk_err_page_' + i,
+      traceUID: 'trace_err_page',
+      capability: 'run-tests',
+      phase: 'failed',
+      createdAt: new Date(now - i * 1000).toISOString(),
+    }));
+    const base = A.api;
+    A.api = async (url, opts) => {
+      if (failList && /\/tasks\?/.test(String(url))) {
+        throw Object.assign(new Error('tasks offline'), { status: 503 });
+      }
+      return base(url, opts);
+    };
+  });
+  const rows = () => b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task);
+  assert.equal(rows().length, 20);
+  assert.equal(run.get('tasks-page').textContent, '已加载 1 页');
+  assert.equal(run.get('tasks-more').hidden, false);
+  failList = true;
+  await tasksActionButton(tasksRow(run, 'tsk_err_page_0'), 'rerun').fire('click');
+  await run.settle();
+  assert.match(b2Text(run.get('tasks-list')), /tasks offline/);
+  assert.equal(run.get('tasks-summary').textContent, '');
+  assert.equal(run.get('tasks-page').textContent, '');
+  assert.equal(run.get('tasks-more').hidden, true);
+  assert.equal(run.get('tasks-more').disabled, true);
+  failList = false;
+  const retry = b2Find(run.get('tasks-list'), n => n.tagName === 'BUTTON' && n.getAttribute('data-err-action') === 'retry')[0];
+  assert.ok(retry);
+  await retry.fire('click');
+  await run.settle();
+  assert.equal(rows().length, 20);
+  assert.equal(run.get('tasks-page').textContent, '已加载 1 页');
+  assert.equal(run.get('tasks-more').hidden, false);
+});
+
 test('#1391 tasks 全部命名空间：复合游标逐页补齐所有命名空间且不重不漏', async () => {
   const now = Date.now();
   const run = await b2Page('tasks', '?namespace=*&limit=20', ({ Mock }) => {
@@ -10352,6 +10508,13 @@ test('#1391 tasks 全部命名空间：复合游标逐页补齐所有命名空�
   const moreCalls = allCalls.slice(firstCalls.length);
   assert.equal(moreCalls.length, 2, 'second page only queries namespaces that still have rows');
   assert.ok(moreCalls.every(u => new URL(u, 'https://x.test').searchParams.get('continue')), 'second page carries per-namespace cursors');
+  await run.get('tasks-refresh').fire('click');
+  await run.settle();
+  assert.equal(rows().length, 47, 'refresh keeps all loaded rows across namespaces');
+  assert.equal(new Set(rows().map(n => n.dataset.task)).size, 47, 'refresh does not duplicate composite cursor pages');
+  assert.match(run.get('tasks-summary').textContent, /任务 47 条 · 已加载全部符合的任务/);
+  assert.equal(run.get('tasks-page').textContent, '已加载 2 页');
+  assert.equal(run.get('tasks-more').hidden, true);
 });
 
 test('#1391 mock tasks：since/until 过滤与游标绑定筛选', async () => {

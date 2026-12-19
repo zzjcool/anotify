@@ -204,7 +204,7 @@
   const reportList = $("tasks-batch-report-list"), reportRetry = $("tasks-batch-retry"), reportClose = $("tasks-batch-close");
   const TERMINAL = new Set(["succeeded", "failed", "cancelled", "abandoned"]);
   const BATCH_INTERVAL_MS = 60;
-  let busy = false, batchRunning = false, activeSince = "", appendPending = false;
+  let busy = false, batchRunning = false, activeSince = "", appendPending = false, listError = false;
   const viewMeta = { truncated: false, limit: 50 };
   const allCursors = new Map();
   let allCursorSeq = 0;
@@ -254,6 +254,12 @@
   }
 
   function paintPager() {
+    if (listError) {
+      pageInfo.textContent = "";
+      moreBtn.hidden = true;
+      moreBtn.disabled = true;
+      return;
+    }
     const loaded = paging.items.length;
     pageInfo.textContent = loaded ? t("loaded_pages", { n: String(paging.pages) }, "已加载 {n} 页") : "";
     moreBtn.hidden = !paging.more;
@@ -785,6 +791,7 @@
   }
 
   function paintView() {
+    listError = false;
     const items = paging.items;
     if (appendPending) {
       selected.clear();
@@ -911,8 +918,8 @@
     return doc && doc.metadata && typeof doc.metadata.continue === "string" ? doc.metadata.continue : "";
   }
 
-  function notePage(dropped, rawCount, filters) {
-    if ((dropped.has("since") || dropped.has("continue")) && rawCount >= filters.limit) viewMeta.truncated = true;
+  function notePage(dropped, rawCount, filters, cursor) {
+    if (rawCount >= filters.limit && (!cursor || dropped.has("since") || dropped.has("continue"))) viewMeta.truncated = true;
   }
 
   async function fetchAllNamespaces(filters, node, since, cursor) {
@@ -936,6 +943,10 @@
       const res = await requestTasks(base, taskParams(filters, node, since, token || ""));
       return { ns, res };
     }));
+    if (!cursor) {
+      viewMeta.truncated = false;
+      viewMeta.limit = filters.limit;
+    }
     const items = [];
     const nextMap = new Map();
     for (const { ns, res } of results) {
@@ -944,8 +955,8 @@
         task.namespace = task.namespace || ns;
         if (matches(task, filters, since)) items.push(task);
       }
-      notePage(res.dropped, res.doc.items.length, filters);
       const next = pageCursor(res.doc);
+      notePage(res.dropped, res.doc.items.length, filters, next);
       if (next) nextMap.set(ns, next);
     }
     items.sort((a, b) => String(b.creationTimestamp || "").localeCompare(String(a.creationTimestamp || "")) || String(b.name || "").localeCompare(String(a.name || "")));
@@ -959,27 +970,32 @@
 
   async function fetchTasksPage(cursor) {
     const filters = shapeFilters();
-    if (!cursor) {
-      activeSince = rangeSince(filters.range);
-      viewMeta.truncated = false;
-      viewMeta.limit = filters.limit;
-    }
-    const since = activeSince;
+    const fresh = !cursor;
+    const since = fresh ? rangeSince(filters.range) : activeSince;
     const node = await resolveNode(filters.nodeId);
+    let page;
     if (!ALL_NS) {
       const base = A.nsPath("tasks");
       const scope = A.readScope().namespace || "";
       const res = await requestTasks(base, taskParams(filters, node, since, cursor));
+      if (fresh) {
+        viewMeta.truncated = false;
+        viewMeta.limit = filters.limit;
+      }
       const items = [];
       for (const raw of res.doc.items) {
         const task = A.model.task(raw);
         task.namespace = task.namespace || scope;
         if (matches(task, filters, since)) items.push(task);
       }
-      notePage(res.dropped, res.doc.items.length, filters);
-      return { items, cursor: pageCursor(res.doc) };
+      const next = pageCursor(res.doc);
+      notePage(res.dropped, res.doc.items.length, filters, next);
+      page = { items, cursor: next };
+    } else {
+      page = await fetchAllNamespaces(filters, node, since, cursor);
     }
-    return fetchAllNamespaces(filters, node, since, cursor);
+    if (fresh) activeSince = since;
+    return page;
   }
 
   const paging = A.pagedList({
@@ -1024,6 +1040,7 @@
     try {
       await paging.reset();
     } catch (error) {
+      listError = true;
       summary.textContent = "";
       rowRefs.clear();
       selected.clear();
@@ -1038,6 +1055,7 @@
     try {
       await paging.load();
     } catch (error) {
+      listError = true;
       summary.textContent = "";
       rowRefs.clear();
       selected.clear();
@@ -1050,7 +1068,7 @@
   async function refreshList() {
     errorBox.replaceChildren();
     try {
-      await paging.load({ keep: true });
+      await paging.load();
     } catch (error) {
       errorBox.replaceChildren(A.loadErrorNode(error, refreshList));
       if (!paging.items.length) list.replaceChildren();
@@ -1063,6 +1081,7 @@
       paintClear();
       await paging.load();
     } catch (error) {
+      listError = true;
       summary.textContent = "";
       rowRefs.clear();
       selected.clear();
