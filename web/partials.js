@@ -7514,10 +7514,12 @@
 	function modelInstallGroup(group) {
 		const g = isObj(group) ? group : {};
 		return {
+			release: g.release == null ? null : String(g.release),
 			valuesDigest: g.valuesDigest == null ? null : g.valuesDigest,
 			values: g.values == null ? null : deepCopy(g.values),
-			firstAt: g.firstAt == null ? null : g.firstAt,
-			lastAt: g.lastAt == null ? null : g.lastAt,
+			firstAt: g.firstAt == null ? (g.installedAt == null ? null : g.installedAt) : g.firstAt,
+			lastAt: g.lastAt == null ? (g.installedAt == null ? null : g.installedAt) : g.lastAt,
+			uninstalledAt: g.uninstalledAt == null ? null : g.uninstalledAt,
 			attempts: typeof g.attempts === "number" ? g.attempts : 0,
 			lastInstallId: g.lastInstallId == null ? null : g.lastInstallId,
 			capabilities: arr(g.capabilities),
@@ -8096,6 +8098,104 @@
 		}).observe(document.body, { childList: true, subtree: true });
 	}
 
+	function valuesDiff(schema, nextValues, baseValues) {
+		const entries = [];
+		const rootSchema = isObj(schema) ? schema : {};
+		const after = isObj(nextValues) ? nextValues : {};
+		const before = isObj(baseValues) ? baseValues : {};
+		const mask = "***";
+		const schemaAt = (node, key) =>
+			isObj(node) && isObj(node.properties) && Object.hasOwn(node.properties, key)
+				? node.properties[key]
+				: undefined;
+		const stable = (value) => {
+			if (value === null || typeof value !== "object") return JSON.stringify(value);
+			if (Array.isArray(value)) return "[" + value.map(stable).join(",") + "]";
+			return (
+				"{" +
+				Object.keys(value)
+					.sort()
+					.map((key) => JSON.stringify(key) + ":" + stable(value[key]))
+					.join(",") +
+				"}"
+			);
+		};
+		const push = (path, kind, oldValue, newValue, sensitive) => {
+			entries.push({
+				path: path || "values",
+				kind,
+				before: kind === "added" ? null : sensitive ? mask : oldValue,
+				after: kind === "removed" ? null : sensitive ? mask : newValue,
+				sensitive,
+			});
+		};
+		const walk = (node, path, oldValue, newValue, inheritedSensitive) => {
+			const sensitive = inheritedSensitive || (isObj(node) && node.writeOnly === true);
+			const oldHas = oldValue !== undefined;
+			const newHas = newValue !== undefined;
+			if (sensitive) {
+				if (!newHas || newValue === "" || newValue == null) return;
+				if (!oldHas) {
+					push(path, "added", null, newValue, true);
+					return;
+				}
+				push(path, "changed", oldValue, newValue, true);
+				return;
+			}
+			if (oldHas && newHas && isObj(oldValue) && isObj(newValue)) {
+				const keys = [...new Set([...Object.keys(oldValue), ...Object.keys(newValue)])].sort();
+				if (!keys.length) return;
+				for (const key of keys) {
+					walk(
+						schemaAt(node, key),
+						path ? path + "." + key : key,
+						oldValue[key],
+						newValue[key],
+						false,
+					);
+				}
+				return;
+			}
+			if (oldHas && !newHas && isObj(oldValue)) {
+				const keys = Object.keys(oldValue).sort();
+				if (!keys.length) {
+					push(path, "removed", oldValue, null, false);
+					return;
+				}
+				for (const key of keys) {
+					walk(schemaAt(node, key), path ? path + "." + key : key, oldValue[key], undefined, false);
+				}
+				return;
+			}
+			if (!oldHas && newHas && isObj(newValue)) {
+				const keys = Object.keys(newValue).sort();
+				if (!keys.length) {
+					push(path, "added", null, newValue, false);
+					return;
+				}
+				for (const key of keys) {
+					walk(schemaAt(node, key), path ? path + "." + key : key, undefined, newValue[key], false);
+				}
+				return;
+			}
+			if (!oldHas && !newHas) return;
+			if (!oldHas) {
+				push(path, "added", null, newValue, false);
+				return;
+			}
+			if (!newHas) {
+				push(path, "removed", oldValue, null, false);
+				return;
+			}
+			if (stable(oldValue) !== stable(newValue)) push(path, "changed", oldValue, newValue, false);
+		};
+		walk(rootSchema, "", before, after, false);
+		const added = entries.filter((entry) => entry.kind === "added").length;
+		const changed = entries.filter((entry) => entry.kind === "changed").length;
+		const removed = entries.filter((entry) => entry.kind === "removed").length;
+		return { entries, added, changed, removed, hasChanges: entries.length > 0 };
+	}
+
 	/* ---------- 导出 ---------- */
 	window.Anotify = {
 		el,
@@ -8222,6 +8322,7 @@
 		/* #432：JSON Schema → 表单控件（试跑弹窗按 spec.params 渲染，playbook 的
 		 * valuesForm 是页面内闭包版；这里只放可复用的渲染策略） */
 		schemaForm,
+		valuesDiff,
 		model,
 		/* v4 相位 → CSS 类名后缀（唯一一份，graphs.js 共用） */
 		STATUS_CLASS,

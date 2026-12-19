@@ -24427,6 +24427,25 @@ test('#1295 playbook: 回执与未生效差异首屏给人话结论，原始 JSO
     const sum = b2Find(sec, n => n && n.tagName === 'SUMMARY')[0];
     assert.match(b2Text(sum), /· \d+/, axis + ' 折叠标题标出条数');
   }
+  const readableByAxis = axis => b2Find(receipt, n => n && n.dataset && n.dataset.receiptReadable === axis)[0];
+  const readableUpgraded = readableByAxis('upgraded');
+  assert.ok(readableUpgraded, '升级项有可读变更单');
+  assert.match(b2Text(readableUpgraded), /a-review/);
+  assert.match(b2Text(readableUpgraded), /v1 → v2/);
+  assert.ok(b2Text(readableUpgraded).includes(dict['pb.v4.upgrade_affects'].replace('{e}', '1').replace('{s}', '1')), '升级项给出真实影响面');
+  const readableExternal = readableByAxis('external');
+  assert.ok(readableExternal && b2Text(readableExternal).includes('outside'), '外部引用直接可读');
+  assert.equal(b2Find(readableExternal, n => n && n.tagName === 'A' && /capabilities\.html\?namespace=default&name=outside/.test(String(n.href || ''))).length, 1, '外部引用保留资源链接');
+  const readablePending = readableByAxis('pending');
+  assert.ok(readablePending && b2Text(readablePending).includes('next-source'), '未解析引用直接可读');
+  assert.equal(b2Find(readablePending, n => n && n.tagName === 'A' && /source-detail\.html\?namespace=default&name=next-source/.test(String(n.href || ''))).length, 1, '未解析引用保留资源链接');
+  const readableNotes = readableByAxis('notes');
+  assert.ok(readableNotes, '提示项有可读列表');
+  const readableNotesText = b2Text(readableNotes);
+  assert.ok(readableNotesText.includes(dict['pb.v4.unapplied_routing']), '已知提示码翻成人话');
+  assert.ok(readableNotesText.includes(dict['pb.v4.unapplied_targets']), '已知目标提示码翻成人话');
+  assert.ok(readableNotesText.includes('note'), '未知提示码回退说明文字');
+  assert.equal(readableNotesText.includes('demo_note'), false, '未知提示码不裸露 wire 码');
   for (const axis of ['created', 'skipped']) {
     const sec = b2Find(receipt, n => n && n.dataset && n.dataset.receiptAxis === axis)[0];
     assert.equal(sec.tagName, 'DIV', axis + ' 对象清单仍直接可见');
@@ -25767,4 +25786,309 @@ test("#1393 plan preview naming, locale parity and shared component wiring", () 
   }
   const events = readFileSync(path.join(ROOT, "web-src/pages/events.html"), "utf8");
   assert.ok(events.includes('src="/plan-preview.js"'), "events page loads the shared plan preview component");
+});
+
+test("#1394 valuesDiff: nested flatten, add/change/remove and writeOnly masking", () => {
+  const { A } = loadAnotify();
+  const schema = { type: "object", properties: {
+    project: { type: "string" },
+    nested: { type: "object", properties: { retries: { type: "integer" }, token: { type: "string", writeOnly: true } } },
+    secretBlock: { type: "object", writeOnly: true, properties: { key: { type: "string" } } },
+    tags: { type: "array", items: { type: "string" } },
+    added: { type: "string" },
+    removed: { type: "string" },
+  } };
+  const diff = plain(A.valuesDiff(schema,
+    { project: "b", nested: { retries: 2, token: "TOKEN_NEW_SENTINEL" }, secretBlock: { key: "BLOCK_NEW_SENTINEL" }, tags: ["x", "y"], added: "new" },
+    { project: "a", nested: { retries: 3, token: "TOKEN_OLD_SENTINEL" }, secretBlock: { key: "BLOCK_OLD_SENTINEL" }, tags: ["x"], removed: "gone" }));
+  assert.equal(diff.hasChanges, true);
+  assert.equal(diff.added, 1);
+  assert.equal(diff.removed, 1);
+  assert.equal(diff.changed, 5);
+  assert.deepEqual(diff.entries.map(e => e.path + ":" + e.kind).sort(), [
+    "added:added",
+    "nested.retries:changed",
+    "nested.token:changed",
+    "project:changed",
+    "removed:removed",
+    "secretBlock:changed",
+    "tags:changed",
+  ]);
+  const sensitive = Object.fromEntries(diff.entries.filter(e => e.sensitive).map(e => [e.path, e]));
+  assert.deepEqual(Object.keys(sensitive).sort(), ["nested.token", "secretBlock"]);
+  assert.equal(sensitive["nested.token"].before, "***");
+  assert.equal(sensitive["nested.token"].after, "***");
+  assert.equal(sensitive.secretBlock.before, "***");
+  assert.equal(sensitive.secretBlock.after, "***");
+  const raw = JSON.stringify(diff);
+  for (const secret of ["TOKEN_NEW_SENTINEL", "TOKEN_OLD_SENTINEL", "BLOCK_NEW_SENTINEL", "BLOCK_OLD_SENTINEL"]) {
+    assert.equal(raw.includes(secret), false, "writeOnly plaintext never leaves valuesDiff");
+  }
+  const added = plain(A.valuesDiff(schema, { nested: { token: "ONLY_NEW_SECRET" } }, { nested: {} }));
+  assert.equal(added.added, 1);
+  assert.equal(added.entries[0].path, "nested.token");
+  assert.equal(added.entries[0].kind, "added");
+  assert.equal(added.entries[0].sensitive, true);
+  assert.equal(added.entries[0].before, null);
+  assert.equal(added.entries[0].after, "***");
+  assert.equal(JSON.stringify(added).includes("ONLY_NEW_SECRET"), false);
+  const untouched = plain(A.valuesDiff(schema, { nested: { retries: 1 } }, { nested: { token: "ONLY_OLD_SECRET", retries: 1 } }));
+  assert.equal(untouched.hasChanges, false, "missing writeOnly input does not erase or expose the baseline secret");
+  assert.equal(JSON.stringify(untouched).includes("ONLY_OLD_SECRET"), false);
+  const same = plain(A.valuesDiff(schema, { project: "a", nested: { retries: 1 }, tags: ["x"] }, { project: "a", nested: { retries: 1 }, tags: ["x"] }));
+  assert.equal(same.hasChanges, false);
+  assert.deepEqual(same.entries, []);
+  const nestedAdded = plain(A.valuesDiff(schema, { nested: { retries: 2 } }, {}));
+  assert.deepEqual(nestedAdded.entries.map(e => e.path + ":" + e.kind), ["nested.retries:added"]);
+  const nestedRemoved = plain(A.valuesDiff(schema, {}, { nested: { retries: 2, token: "NESTED_OLD_SECRET" } }));
+  assert.deepEqual(nestedRemoved.entries.map(e => e.path + ":" + e.kind), ["nested.retries:removed"]);
+  assert.equal(JSON.stringify(nestedRemoved).includes("NESTED_OLD_SECRET"), false, "removed nested writeOnly stays hidden");
+});
+
+test("#1394 playbook drawer: baseline groups, live diff, writeOnly mask and description folding", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const files = playbookFiles({ edit: d => {
+    d["playbook.yaml"].spec.values.properties.project.description = "项目参数说明".repeat(20);
+    d["playbook.yaml"].spec.values.properties.env.description = "环境标签";
+  } });
+  let digestA = "";
+  let digestB = "";
+  const page = await b2Page("playbook", "?namespace=default&id=project-chain", async run => {
+    run.sandbox.AnotifyI18n = zh;
+    await pbCreate(run.req, files);
+    const first = await pbAction(run.req, "install", { project: "a" });
+    assert.equal(first.status, 200);
+    digestA = first.body.valuesDigest;
+    const second = await pbAction(run.req, "install", { project: "b" });
+    assert.equal(second.status, 200);
+    digestB = second.body.valuesDigest;
+  });
+  const beforeRequests = page.fetches.length;
+  await page.get("pb-install-open").fire("click");
+  await page.settle();
+  const select = page.get("pb-baseline-select");
+  assert.equal(select.disabled, false);
+  assert.deepEqual(select.children.map(o => o.value).sort(), [digestA, digestB, "none"].sort());
+  assert.ok(select.children.some(o => /第 1 套参数/.test(o.text) && /安装 1 次/.test(o.text)), "baseline options are readable, not digests");
+  assert.equal(select.value, select.children[0].value, "default picks the first installed group of the current release");
+  const diffHost = page.get("pb-baseline-diff");
+  const valuesBox = page.get("pb-values");
+  const project = b2Find(valuesBox, n => n.id === "pb-value-project")[0];
+  const credential = b2Find(valuesBox, n => n.id === "pb-value-credential")[0];
+  select.value = digestA;
+  await select.fire("change");
+  project.value = "a";
+  await project.fire("input");
+  assert.ok(b2Find(diffHost, n => n.dataset && n.dataset.diffSame !== undefined).length === 1, "matching current values says they match the baseline");
+  assert.match(b2Text(diffHost), new RegExp(zh["pb.v4.diff_same"]));
+  project.value = "c";
+  await project.fire("input");
+  let rows = b2Find(diffHost, n => n.dataset && n.dataset.diffPath === "project");
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].dataset.diffKind, "changed");
+  assert.match(b2Text(rows[0]), /a/);
+  assert.match(b2Text(rows[0]), /c/);
+  assert.ok(b2Find(diffHost, n => n.dataset && n.dataset.diffSummary !== undefined).length === 1);
+  select.value = digestB;
+  await select.fire("change");
+  rows = b2Find(diffHost, n => n.dataset && n.dataset.diffPath === "project");
+  assert.equal(rows.length, 1);
+  assert.match(b2Text(rows[0]), /b/);
+  credential.value = "typed-secret-sentinel";
+  await credential.fire("input");
+  rows = b2Find(diffHost, n => n.dataset && n.dataset.diffPath === "credential");
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].dataset.diffKind, "added");
+  assert.equal(rows[0].dataset.diffSensitive, "1");
+  assert.match(b2Text(rows[0]), new RegExp(zh["pb.v4.diff_sensitive_set"]));
+  assert.equal(b2Text(page.get("pb-install-drawer")).includes("typed-secret-sentinel"), false, "writeOnly plaintext is never rendered");
+  select.value = "none";
+  await select.fire("change");
+  assert.equal(b2Find(diffHost, n => n.dataset && n.dataset.diffPath).length, 0);
+  assert.match(b2Text(diffHost), new RegExp(zh["pb.v4.baseline_off"]));
+  credential.value = "";
+  await credential.fire("input");
+  project.value = "a";
+  await project.fire("input");
+  select.value = digestA;
+  await select.fire("change");
+  assert.ok(b2Find(diffHost, n => n.dataset && n.dataset.diffSame !== undefined).length === 1);
+  const writes = page.fetches.slice(beforeRequests).filter(c => c.opts && c.opts.method && c.opts.method !== "GET");
+  assert.deepEqual(writes, [], "baseline selection and live diff never write");
+  const details = b2Find(valuesBox, n => n.tagName === "DETAILS");
+  assert.equal(details.length, 1, "only the long description folds");
+  assert.notEqual(details[0].open, true, "folded description is collapsed by default");
+  assert.match(b2FullText(details[0]), /项目参数说明/);
+  const summary = b2Find(details[0], n => n.tagName === "SUMMARY")[0];
+  assert.ok(summary);
+  assert.match(b2Text(summary), new RegExp(zh["pb.v4.field_description"]));
+  assert.ok(b2Text(valuesBox).includes("环境标签"), "short description stays visible");
+  assert.equal(b2FullText(details[0]).includes("环境标签"), false);
+});
+
+test("#1394 playbook drawer: upgrade dry-run shows readable impact and confirmation summary resets on failure", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const page = await b2Page("playbook", "?namespace=default&id=project-chain", async run => {
+    run.sandbox.AnotifyI18n = zh;
+    const manifest = await pbCreate(run.req);
+    assert.equal((await pbAction(run.req, "install", { project: "a" })).status, 200);
+    const changed = pbRawEdit(playbookFiles(), d => {
+      d["capabilities/review.yaml"].spec.run.files["run.sh"] += "echo upgraded\n";
+    });
+    assert.equal((await pbReplace(run.req, manifest, changed)).status, 200);
+  });
+  await page.get("pb-install-open").fire("click");
+  await page.settle();
+  const project = b2Find(page.get("pb-values"), n => n.id === "pb-value-project")[0];
+  project.value = "a";
+  await project.fire("input");
+  await page.get("btn-dry-run").fire("click");
+  await page.settle();
+  const receipt = page.get("pb-drawer-receipt");
+  const readable = b2Find(receipt, n => n.dataset && n.dataset.receiptReadable === "upgraded")[0];
+  assert.ok(readable, "upgraded receipt has a readable change list");
+  const readableText = b2Text(readable);
+  assert.match(readableText, /a-review/);
+  assert.match(readableText, /v1 → v2/);
+  const affects = zh["pb.v4.upgrade_affects"].replace("{e}", "0").replace("{s}", "1");
+  assert.ok(b2FullText(readable).includes(affects), "upgrade row shows affects counts: " + b2FullText(readable));
+  const rawUpgrade = b2Find(receipt, n => n.dataset && n.dataset.receiptAxis === "upgraded")[0];
+  assert.ok(rawUpgrade && rawUpgrade.tagName === "DETAILS" && !rawUpgrade.open, "structured upgrade receipt stays folded");
+  const confirm = page.get("pb-confirm-summary");
+  assert.equal(confirm.hidden, false);
+  assert.equal(confirm.textContent, zh["pb.v4.confirm_upgrade"].replace("{n}", "1"));
+  project.value = "";
+  await project.fire("input");
+  await page.get("btn-dry-run").fire("click");
+  await page.settle();
+  assert.equal(b2Text(page.get("pb-drawer-receipt")).trim(), "", "failed dry-run clears stale receipt");
+  assert.equal(page.get("btn-dry-run").disabled, false);
+  assert.equal(confirm.textContent.includes("升级"), false, "failed dry-run clears the stale upgrade confirmation");
+  project.value = "a";
+  await project.fire("input");
+  assert.equal(confirm.hidden, true, "restoring matching values clears all confirmation summary");
+});
+
+test("#1394 playbook drawer: deep-linked release selects that release's baseline and switches locally", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  let oldDigest = "";
+  let mainDigest = "";
+  const page = await b2Page("playbook", "?namespace=default&id=project-chain&release=old&install=1", async run => {
+    run.sandbox.AnotifyI18n = zh;
+    run.sandbox.history = { replaceState() {} };
+    await pbCreate(run.req);
+    const old = await pbAction(run.req, "install", { project: "old" }, { release: "old" });
+    assert.equal(old.status, 200);
+    oldDigest = old.body.valuesDigest;
+    const main = await pbAction(run.req, "install", { project: "main" });
+    assert.equal(main.status, 200);
+    mainDigest = main.body.valuesDigest;
+  });
+  const select = page.get("pb-baseline-select");
+  assert.equal(select.disabled, false);
+  assert.deepEqual(select.children.map(o => o.value).sort(), [oldDigest, "none"].sort());
+  assert.equal(select.value, oldDigest);
+  assert.ok(select.children.some(o => /第 1 套参数/.test(o.text) && /安装 1 次/.test(o.text)));
+  const project = b2Find(page.get("pb-values"), n => n.id === "pb-value-project")[0];
+  project.value = "old";
+  await project.fire("input");
+  assert.ok(b2Find(page.get("pb-baseline-diff"), n => n.dataset && n.dataset.diffSame !== undefined).length === 1);
+  const release = page.get("pb-release");
+  release.value = "project-chain";
+  await release.fire("input");
+  assert.deepEqual(select.children.map(o => o.value).sort(), [mainDigest, "none"].sort());
+  assert.equal(select.value, mainDigest);
+  project.value = "main";
+  await project.fire("input");
+  assert.ok(b2Find(page.get("pb-baseline-diff"), n => n.dataset && n.dataset.diffSame !== undefined).length === 1);
+});
+
+test("#1394 playbook drawer: baseline groups load from release detail groups", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const detailGroup = {
+    valuesDigest: "sha256:release-group",
+    values: { project: "x", env: "prod" },
+    attempts: 2,
+    installedAt: "2026-01-01T00:00:00Z",
+    lastInstallId: "ins_rel",
+    objects: { capabilities: [], sources: [] },
+    dependencies: [],
+  };
+  const releaseCalls = [];
+  const page = await b2Page("playbook", "?namespace=default&id=project-chain", async run => {
+    run.sandbox.AnotifyI18n = zh;
+    await pbCreate(run.req);
+    const original = run.A.api;
+    run.A.api = async (url, opts) => {
+      const target = String(url);
+      if (target.includes("/installs?include=uninstalled")) return { total: 0, installs: [] };
+      if (target.includes("/releases/project-chain?")) {
+        releaseCalls.push(target);
+        return {
+          playbook: { name: "project-chain", version: 1 },
+          release: "project-chain",
+          valuesDigest: detailGroup.valuesDigest,
+          installedAt: detailGroup.installedAt,
+          lastInstallId: detailGroup.lastInstallId,
+          params: { digest: detailGroup.valuesDigest, groups: 1 },
+          objects: detailGroup.objects,
+          dependencies: [],
+          groups: [detailGroup],
+          pinned: [],
+        };
+      }
+      return original(url, opts);
+    };
+  });
+  await page.get("pb-install-open").fire("click");
+  await page.settle();
+  assert.ok(releaseCalls.length >= 1, "release detail groups are requested");
+  assert.match(releaseCalls[0], /\/releases\/project-chain\?include=uninstalled$/);
+  const select = page.get("pb-baseline-select");
+  assert.equal(select.disabled, false);
+  assert.deepEqual(select.children.map(o => o.value).sort(), ["sha256:release-group", "none"].sort());
+  assert.equal(select.value, "sha256:release-group");
+  assert.ok(select.children.some(o => /第 1 套参数/.test(o.text) && /安装 2 次/.test(o.text)));
+  const project = b2Find(page.get("pb-values"), n => n.id === "pb-value-project")[0];
+  project.value = "x";
+  await project.fire("input");
+  assert.ok(b2Find(page.get("pb-baseline-diff"), n => n.dataset && n.dataset.diffSame !== undefined).length === 1);
+});
+
+test("#1394 playbook drawer: failed baseline load stays disabled with a hint and no stuck action state", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const page = await b2Page("playbook", "?namespace=default&id=project-chain", async run => {
+    run.sandbox.AnotifyI18n = zh;
+    await pbCreate(run.req);
+    const original = run.A.api;
+    run.A.api = async (url, opts) => {
+      if (String(url).includes("/installs?include=uninstalled")) throw Object.assign(new Error("installs unavailable"), { status: 503 });
+      return original(url, opts);
+    };
+  });
+  await page.get("pb-install-open").fire("click");
+  await page.settle();
+  const select = page.get("pb-baseline-select");
+  assert.equal(select.disabled, true);
+  assert.equal(select.value, "none");
+  assert.deepEqual(select.children.map(o => o.value), ["none"]);
+  assert.match(b2Text(page.get("pb-baseline-diff")), new RegExp(zh["pb.v4.baseline_empty"]));
+  assert.notEqual(page.get("btn-dry-run").disabled, true);
+  assert.notEqual(page.get("btn-install").disabled, true);
+  assert.equal(page.get("pb-confirm-summary").hidden, true);
 });

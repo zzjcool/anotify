@@ -4012,6 +4012,38 @@
 		}
 		return json({ total: groups.size, installs: [...groups.values()].sort((a, b) => b.lastAt.localeCompare(a.lastAt)).slice(0, 200) });
 	});
+	on("GET", /^\/v1\/namespaces\/([^/]+)\/playbooks\/([^/]+)\/releases\/([^/]+)$/, ctx => {
+		const ns = decodeURIComponent(ctx.m[1]); const miss = nsMissing(ns); if (miss) return miss;
+		const name = decodeURIComponent(ctx.m[2]); const row = pbFind(ns, name); if (!row) return notFound("Playbook ");
+		const release = decodeURIComponent(ctx.m[3]);
+		const records = state.playbookInstalls.filter(i => i.ns === ns && i.playbookName === name && i.playbookUid === row.uid && (i.release || "") === release);
+		if (!records.length) return notFound("PlaybookRelease ");
+		const groups = new Map();
+		for (const i of records) {
+			let g = groups.get(i.valuesDigest);
+			if (!g) { g = { valuesDigest: i.valuesDigest, values: clone(i.values), attempts: 0, installedAt: i.receipt.install.at, lastInstallId: i.id, objects: { capabilities: [], sources: [] }, dependencies: [] }; groups.set(i.valuesDigest, g); }
+			g.attempts++; g.installedAt = i.receipt.install.at; g.lastInstallId = i.id;
+			const ids = new Set(records.filter(r => r.valuesDigest === i.valuesDigest).map(r => r.id));
+			g.objects = {
+				capabilities: [...new Set(state.capabilities.filter(c => c.ns === ns).flatMap(pbVersions).filter(c => ids.has(c.installedFrom)).map(c => ({ name: c.name, version: c.version, digest: c.digest })))],
+				sources: state.sources.filter(s => s.ns === ns && ids.has(s.installedFrom)).map(s => ({ name: s.name })),
+			};
+		}
+		const list = [...groups.values()].sort((a, b) => String(b.installedAt).localeCompare(String(a.installedAt)));
+		const primary = list[0];
+		return json({
+			playbook: { name: row.name, version: row.root.metadata.version || 1 },
+			release,
+			valuesDigest: primary.valuesDigest,
+			installedAt: primary.installedAt,
+			lastInstallId: primary.lastInstallId,
+			params: { digest: primary.valuesDigest, groups: list.length },
+			objects: primary.objects,
+			dependencies: [],
+			groups: list,
+			pinned: [],
+		});
+	});
 	on("DELETE", PB_ONE, ctx => {
 		const ns = decodeURIComponent(ctx.m[1]); const miss = nsMissing(ns); if (miss) return miss;
 		const row = pbFind(ns, decodeURIComponent(ctx.m[2])); if (!row) return notFound("Playbook ");
