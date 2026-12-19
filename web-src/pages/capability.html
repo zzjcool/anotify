@@ -1801,7 +1801,7 @@
           row.append(
             el("a", { class: "cap-kv-val mono", href: taskHref(taskId), text: taskId || "—" }),
             txt("span", "badge " + (PHASE_BADGE[phase] || "badge-neutral"), phase ? A.codeLabel("phase", phase) || phase : "—"),
-            txt("span", "cap-mono", meta.creationTimestamp ? fmtTime(meta.creationTimestamp) : "—"),
+            el("span", { class: "cap-mono" }, meta.creationTimestamp ? fmtTime(meta.creationTimestamp) : "—"),
           );
           host.append(row);
         }
