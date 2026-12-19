@@ -8265,6 +8265,164 @@ test('#1293 首条事件：首页、接入文档与复制 prompt 统一为五步
   }
 });
 
+test('#1387 capabilities: ?new=1 深链打开新建向导并清理 URL，刷新不重复弹', async () => {
+  const writes = [];
+  const run = await b2Page('capabilities', '?namespace=default&new=1&q=fixer', ({ sandbox }) => {
+    sandbox.location.pathname = '/capabilities.html';
+    sandbox.history = {
+      replaceState: (_s, _t, url) => {
+        writes.push(String(url));
+        sandbox.location.search = new URL(String(url), 'https://app.example').search;
+      },
+    };
+  });
+  assert.equal(run.get('cap-modal').classList.contains('flex'), true, '?new=1 必须打开新建向导');
+  assert.equal(run.stepBodies[0].classList.contains('hidden'), false, '向导落在第 1 步');
+  assert.equal(run.stepBodies[1].classList.contains('hidden'), true, '其它步不展开');
+  assert.deepEqual(writes, ['/capabilities.html?namespace=default&q=fixer'], '只摘掉 new=1，保留其它参数');
+  const again = await b2Page('capabilities', '?namespace=default&q=fixer');
+  assert.equal(again.get('cap-modal').classList.contains('flex'), false, '清理后刷新不重复弹向导');
+  const target = await b2Page('capabilities', '?namespace=default&name=fixer&new=1');
+  assert.equal(target.sandbox.location.href, 'capability.html?namespace=default&name=fixer', '?name= 优先于 ?new=1');
+});
+
+test('#1387 capabilities: 新建向导保存成功后给出部署/试跑下一步，不自动部署或试跑', async () => {
+  const run = await b2Page('capabilities', '?namespace=default', ({ sandbox }) => {
+    sandbox.location.pathname = '/capabilities.html';
+    sandbox.history = { replaceState: () => {} };
+  });
+  const modal = run.get('cap-modal');
+  await run.get('caps-new').fire('click');
+  await run.settle();
+  run.get('cap-name').value = 'next-step-cap';
+  await run.get('cap-submit').fire('click');
+  await run.get('cap-submit').fire('click');
+  await run.get('cap-submit').fire('click');
+  await run.settle();
+  assert.ok(modal.classList.contains('hidden') || modal.classList.contains('is-closing'), '保存成功后关闭向导');
+  const banner = run.get('caps-created');
+  assert.equal(banner.classList.contains('hidden'), false, '保存成功显示完成态');
+  assert.match(b2Text(run.get('caps-created-title')), /next-step-cap/, '完成态点名创建的能力');
+  const actions = b2Find(run.get('caps-created-actions'), (n) => n.tagName === 'A');
+  assert.equal(actions.length, 2, '只给一个主动作 + 一个次动作');
+  const deploy = actions.find((a) => a.getAttribute('data-act') === 'next-deploy');
+  const test = actions.find((a) => a.getAttribute('data-act') === 'next-test');
+  assert.equal(deploy.getAttribute('href'), 'capability.html?namespace=default&name=next-step-cap&deploy=1');
+  assert.equal(test.getAttribute('href'), 'capability.html?namespace=default&name=next-step-cap&test=1');
+  assert.match(deploy.className, /\bbtn-primary\b/, '去部署是主动作');
+  assert.equal(/\bbtn-primary\b/.test(test.className), false, '去试跑是次动作');
+  const writes = run.calls.filter((c) => c.opts && c.opts.method && c.opts.method !== 'GET');
+  assert.equal(writes.length, 1, '保存只发一次 POST，不自动部署或试跑');
+  assert.equal(writes[0].opts.method, 'POST');
+  assert.equal(/\/deploy$/.test(writes[0].url), false);
+  assert.equal(/\/test$/.test(writes[0].url), false);
+  assert.equal(run.sandbox.location.href, '', '不自动跳转');
+});
+
+test('#1387 capabilities: 从 YAML 创建成功后同样给出部署/试跑下一步', async () => {
+  const sample = [
+    'apiVersion: anotify/v1',
+    'kind: Capability',
+    'metadata:',
+    '  name: yaml-next-cap',
+    'spec:',
+    '  run:',
+    '    entrypoint: run.sh',
+    '    files:',
+    '      run.sh: |',
+    '        #!/bin/sh',
+    '        echo "hello from anotify"',
+  ].join('\n');
+  const run = await b2Page('capabilities', '?namespace=default');
+  await run.get('caps-yaml').fire('click');
+  run.get('cap-yaml-input').value = sample + '\n';
+  await run.get('cap-yaml-submit').fire('click');
+  await run.settle();
+  assert.ok(
+    run.get('cap-yaml-modal').classList.contains('hidden') || run.get('cap-yaml-modal').classList.contains('is-closing'),
+    'YAML 创建成功后关闭弹层',
+  );
+  const actions = b2Find(run.get('caps-created-actions'), (n) => n.tagName === 'A');
+  assert.equal(actions.length, 2, 'YAML 创建同样给两个下一步动作');
+  assert.equal(actions.find((a) => a.getAttribute('data-act') === 'next-deploy').getAttribute('href'), 'capability.html?namespace=default&name=yaml-next-cap&deploy=1');
+  assert.equal(actions.find((a) => a.getAttribute('data-act') === 'next-test').getAttribute('href'), 'capability.html?namespace=default&name=yaml-next-cap&test=1');
+  const writes = run.calls.filter((c) => c.opts && c.opts.method && c.opts.method !== 'GET');
+  assert.equal(writes.length, 1, 'YAML 创建只发一次 POST');
+  assert.equal(/\/capabilities\/yaml$/.test(writes[0].url), true);
+});
+
+test('#1387 capabilities: 新建保存失败时不显示完成态且 busy 复位', async () => {
+  let fail = true;
+  const run = await b2Page('capabilities', '?namespace=default', ({ sandbox }) => {
+    const raw = sandbox.fetch;
+    sandbox.fetch = async (p, init) => {
+      if (fail && String(p) === '/v1/namespaces/default/capabilities' && init && init.method === 'POST') {
+        return jsonResponse({ reason: 'internal', message: 'boom' }, 500);
+      }
+      return raw(p, init);
+    };
+  });
+  await run.get('caps-new').fire('click');
+  await run.settle();
+  run.get('cap-name').value = 'fail-next-cap';
+  await run.get('cap-submit').fire('click');
+  await run.get('cap-submit').fire('click');
+  await run.get('cap-submit').fire('click');
+  await run.settle();
+  assert.equal(run.get('cap-modal').classList.contains('hidden'), false, '失败时保留向导');
+  assert.equal(run.get('caps-created').classList.contains('hidden'), true, '失败时不显示完成态');
+  assert.equal(run.get('cap-submit').disabled, false, '失败后按钮恢复可点');
+  assert.equal(run.get('cap-submit').getAttribute('aria-busy'), null, '失败后清除 aria-busy');
+  fail = false;
+  await run.get('cap-submit').fire('click');
+  await run.settle();
+  assert.equal(run.get('caps-created').classList.contains('hidden'), false, '重试成功后显示完成态');
+});
+
+test('#1387 capability: ?deploy=1 / ?test=1 打开对应弹层并清理 URL，刷新不重复弹', async () => {
+  const deployWrites = [];
+  const deploy = await b2Page('capability', '?namespace=default&name=analyze-pr&deploy=1', ({ sandbox }) => {
+    sandbox.location.pathname = '/capability.html';
+    sandbox.history = {
+      replaceState: (_s, _t, url) => {
+        deployWrites.push(String(url));
+        sandbox.location.search = new URL(String(url), 'https://app.example').search;
+      },
+    };
+  });
+  await deploy.settle();
+  await deploy.settle();
+  assert.equal(deploy.get('deploy-modal').classList.contains('flex'), true, '?deploy=1 打开部署弹层');
+  assert.deepEqual(deployWrites, ['/capability.html?namespace=default&name=analyze-pr'], '清理 deploy 参数并保留资源参数');
+  const again = await b2Page('capability', '?namespace=default&name=analyze-pr');
+  assert.equal(again.get('deploy-modal').classList.contains('flex'), false, '清理后刷新不重复弹部署');
+
+  const testWrites = [];
+  const testPage = await b2Page('capability', '?namespace=default&name=analyze-pr&test=1', ({ sandbox }) => {
+    sandbox.location.pathname = '/capability.html';
+    sandbox.history = {
+      replaceState: (_s, _t, url) => {
+        testWrites.push(String(url));
+        sandbox.location.search = new URL(String(url), 'https://app.example').search;
+      },
+    };
+  });
+  await testPage.settle();
+  assert.equal(testPage.get('test-modal').classList.contains('flex'), true, '?test=1 打开试跑弹层');
+  assert.deepEqual(testWrites, ['/capability.html?namespace=default&name=analyze-pr'], '清理 test 参数');
+  const missing = await b2Page('capability', '?namespace=default&name=no-such-cap-zz&deploy=1');
+  assert.equal(missing.get('deploy-modal').classList.contains('flex'), false, '找不到能力时不打开部署弹层');
+});
+
+test('#1387 capabilities: 完成态四语言词条齐全', () => {
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+    for (const key of ['caps.created.title', 'caps.created.hint', 'caps.created.deploy', 'caps.created.test']) {
+      assert.ok((entries.get(key)?.value || '').trim(), `${lang} 缺 ${key}`);
+    }
+  }
+});
+
 test('#1063 capabilities: 空态带命名空间名、?name= 直接打开能力详情', async () => {
   const caps = await b2Page('capabilities', '?namespace=default&name=fixer');
   assert.equal(caps.sandbox.location.href, 'capability.html?namespace=default&name=fixer', '?name= 必须按同一跳转契约打开能力详情');
