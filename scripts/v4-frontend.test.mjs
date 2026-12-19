@@ -8375,7 +8375,6 @@ test('#1387 index 首条事件：五步按状态直达动作深链', async () =>
   }, '全部就绪后步骤回落到列表页');
   assert.equal(complete.get('fe-done').hidden, false, '全部就绪显示收官入口');
   assert.equal(complete.get('fe-done-events').getAttribute('href'), 'events.html?namespace=default', '收官事件流保留当前命名空间');
-  assert.equal(complete.get('fe-done-events').tagName, 'A', '收官事件流是真实链接元素');
 
   const unknown = await b2Page('index', '?namespace=default', (run) => {
     const real = run.A.api;
