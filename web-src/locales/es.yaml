@@ -3652,6 +3652,15 @@ release:
   no_dependencies: Sin dependencias externas.
   group_current: 'Conjunto de parámetros {n}'
   attempts: 'Instalada {n} veces'
+  diff_title: 'Comparación de parámetros'
+  diff_baseline: 'Comparar con'
+  diff_same: 'Igual que la base'
+  diff_added: 'Añadido'
+  diff_changed: 'Modificado'
+  diff_removed: 'Eliminado'
+  diff_masked_set: 'Configurado'
+  diff_masked_changed: 'Modificado'
+  diff_unset: '(sin configurar)'
   yaml_title: YAML de la instalación
   yaml_empty: Esta instalación no tiene objetos para exportar.
   yaml_failed: La exportación falló
