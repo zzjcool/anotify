@@ -2440,7 +2440,7 @@ sources:
     override: "Sobrescribir carga (objeto JSON, opcional)"
     omitted: "Vacío omite payload. Cron/manual usan la carga configurada con sobrescritura superficial. Webhook usa {}; sample solo orienta."
     suggestions: "Campos sugeridos (clic para copiar referencia)"
-    suggest_dry: "De la entrada de esta simulación"
+    suggest_dry: "De la entrada de esta vista previa del plan"
     suggest_event: "Del evento real más reciente"
     suggest_sample: 'Tomado del payload de ejemplo (solo sugerencia)'
     suggest_schema: 'Tomado de los campos del contrato'
@@ -2508,6 +2508,7 @@ sources:
     poll_cred_pair: 'Rellena el nombre de la credencial y la cabecera, o deja ambos vacíos'
     poll_env_whole: 'Usar el elemento completo como carga útil'
     draft_dry: "Vista previa del plan (borrador, sin escrituras)"
+    preview_failed_fields: "La vista previa del plan falló: hay que corregir {n} campos"
     draft_label: "Borrador (sin guardar)"
     sender: "Remitente"
     sender_hint: "Cómo envía el sistema externo y cómo lo lee este lado"

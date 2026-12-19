@@ -2441,7 +2441,7 @@ sources:
     override: "本次载荷覆盖（JSON 对象，可选）"
     omitted: "留空不提交 payload。cron/manual 使用配置载荷并一层覆盖；webhook 缺省为 {}，sample 只提示。"
     suggestions: "载荷字段提示（点击复制引用）"
-    suggest_dry: "来自本次试运行输入"
+    suggest_dry: "来自本次计划预览输入"
     suggest_event: "来自最近一条真实事件"
     suggest_sample: '取自示例载荷（仅提示）'
     suggest_schema: '取自载荷契约里的字段'
@@ -2509,6 +2509,7 @@ sources:
     poll_cred_pair: '凭据名称与请求头要么都填、要么都留空'
     poll_env_whole: '整个条目作为载荷'
     draft_dry: "计划预览草稿（不写入）"
+    preview_failed_fields: "计划预览失败：{n} 处需要修改"
     draft_label: "草稿（未保存）"
     sender: "发送方"
     sender_hint: "决定外部系统怎么发、本系统怎么读"

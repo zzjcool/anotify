@@ -396,6 +396,7 @@ const HARNESS_I18N = {
 	"common.invalid_json": "不是合法 JSON：{msg}",
 	"common.save_failed_fields": "保存失败：{n} 处需要修改",
 	"common.preview_failed_fields": "试运行失败：{n} 处需要修改",
+	"sources.v4.preview_failed_fields": "计划预览失败：{n} 处需要修改",
 	"sources.v4.blank_credentials": "blank_credentials",
 	"sources.v4.new_credentials_github": "new_credentials_github",
 	"sources.v4.new_credentials_custom": "new_credentials_custom",

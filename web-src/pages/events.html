@@ -752,20 +752,28 @@
       return event.reason === "Ingested" && !!event.name && !!event.namespace;
     }
 
-    function paintReplayPlan(plan, result, event) {
-      if (!plan) return;
-      const body = plan.__planBody;
+    function paintReplayPlan(planState, result, event) {
+      if (!planState || !planState.host) return;
       const show = !!(result && result.kind === "success" && result.preview && A.planPreview);
       if (!show) {
-        plan.classList.add("hidden");
-        plan.removeAttribute("open");
-        plan.open = false;
-        if (body) body.replaceChildren();
+        planState.node = null;
+        planState.host.replaceChildren();
         return;
       }
-      plan.classList.remove("hidden");
+      let plan = planState.node;
+      if (!plan) {
+        plan = el("details", { class: "ev-replay-plan", "data-ev-replay-plan": "" });
+        plan.append(
+          el("summary", null, t("events.v4.replay_dry_details", "查看计划预览详情")),
+          el("div", { class: "ev-replay-plan-body" }),
+        );
+        plan.__planBody = plan.children[1];
+        planState.node = plan;
+        planState.host.replaceChildren(plan);
+      }
       plan.open = true;
       plan.setAttribute("open", "");
+      const body = plan.__planBody;
       if (body) {
         A.planPreview.render(body, {
           preview: result.preview,
@@ -774,14 +782,14 @@
       }
     }
 
-    function paintReplayStatus(status, result, plan, event) {
+    function paintReplayStatus(status, result, planState, event) {
       if (!status) return;
       if (!result) {
         status.setAttribute("hidden", "");
         status.textContent = "";
         status.classList.remove("ev-replay-error");
         status.removeAttribute("data-state");
-        paintReplayPlan(plan, null, event);
+        paintReplayPlan(planState, null, event);
         return;
       }
       status.removeAttribute("hidden");
@@ -793,10 +801,10 @@
         kids.push(el("a", { class: "ev-chip-link", href: result.href, text: " " + t("events.v4.trace", "查看链路") }));
       }
       status.replaceChildren(...kids);
-      paintReplayPlan(plan, result, event);
+      paintReplayPlan(planState, result, event);
     }
 
-    async function replayEvent(event, mode, buttons, status, plan) {
+    async function replayEvent(event, mode, buttons, status, planState) {
       const key = event.uid || event.name;
       if (!event.name || !event.namespace || replayBusy.has(key)) return;
       replayBusy.add(key);
@@ -830,7 +838,7 @@
             previewNamespace: event.namespace,
           };
           replayResults.set(key, result);
-          paintReplayStatus(status, result, plan, event);
+          paintReplayStatus(status, result, planState, event);
         } else {
           if (!doc || doc.dryRun !== false || typeof doc.eventId !== "string" || !doc.eventId) {
             throw new Error(t("events.v4.replay_bad_response", "重放响应形状不正确"));
@@ -846,7 +854,7 @@
             href: doc.traceId ? traceLink(event.namespace, doc.traceId) : "",
           };
           replayResults.set(key, result);
-          paintReplayStatus(status, result, plan, event);
+          paintReplayStatus(status, result, planState, event);
           await refresh();
         }
       } catch (error) {
@@ -856,23 +864,18 @@
           text: t("events.v4.replay_failed", { msg: detail }, "重放失败：{msg}"),
         };
         replayResults.set(key, result);
-        paintReplayStatus(status, result, plan, event);
+        paintReplayStatus(status, result, planState, event);
       } finally {
         replayBusy.delete(key);
         for (const b of buttons) b.disabled = false;
       }
     }
 
-    function replayControls(event) {
+    function replayControls(event, planSlot) {
       const box = el("span", { class: "ev-replay-actions" });
       const status = el("span", { class: "ev-replay-status", "data-ev-replay-status": "", role: "status" });
       const key = event.uid || event.name;
-      const plan = el("details", { class: "ev-replay-plan hidden", "data-ev-replay-plan": "" });
-      plan.append(
-        el("summary", null, t("events.v4.replay_dry_details", "查看计划预览详情")),
-        el("div", { class: "ev-replay-plan-body" }),
-      );
-      plan.__planBody = plan.children[1];
+      const planState = { host: planSlot || el("div"), node: null };
       const dry = el("button", {
         type: "button",
         class: "ev-chip ev-chip-link ev-replay-btn",
@@ -887,14 +890,14 @@
         text: t("events.v4.replay", "重放"),
       });
       const buttons = [dry, run];
-      dry.addEventListener("click", () => replayEvent(event, "dry", buttons, status, plan));
-      run.addEventListener("click", () => replayEvent(event, "run", buttons, status, plan));
-      paintReplayStatus(status, replayResults.get(key), plan, event);
-      box.append(dry, run, status, plan);
+      dry.addEventListener("click", () => replayEvent(event, "dry", buttons, status, planState));
+      run.addEventListener("click", () => replayEvent(event, "run", buttons, status, planState));
+      paintReplayStatus(status, replayResults.get(key), planState, event);
+      box.append(dry, run, status);
       return box;
     }
 
-    function outcomeChip(event) {
+    function outcomeChip(event, planSlot) {
       if (event.prunedCount > 0 && event.pruned) {
         const more = event.prunedCount > 1 ? " +" + (event.prunedCount - 1) : "";
         const projection = stateProjection("prune", {
@@ -923,7 +926,7 @@
             text: projection.action.label,
           }));
         }
-        if (replayable(event)) group.append(replayControls(event));
+        if (replayable(event)) group.append(replayControls(event, planSlot));
         return group;
       }
       if (event.dispatched > 0) {
@@ -935,10 +938,11 @@
     function eventRow(resource) {
       const event = model.event(resource);
       const row = el("article", { class: "card ev-row", "data-uid": event.uid, id: "ev-" + event.uid });
+      const planSlot = el("div");
       const chips = el("div", { class: "ev-chips" },
         el("span", { class: "ev-chip ev-mono", text: event.eventType || "—" }),
         event.origin === "test" ? el("span", { class: "badge badge-neutral badge-sm", text: t("common.origin_test") }) : null,
-        outcomeChip(event),
+        outcomeChip(event, planSlot),
         failedChip(event),
         /* 正常投递的 reason 恒为 Ingested（信息量为零），不占药丸位；
            异常态（剪枝等）才出，并且显示人话而不是 wire 码。 */
@@ -948,7 +952,7 @@
           : null,
       );
       if (!(event.prunedCount > 0 && event.pruned) && replayable(event)) {
-        chips.append(replayControls(event));
+        chips.append(replayControls(event, planSlot));
       }
       const head = el("div", { class: "ev-row-head" }, chips);
       if (event.traceUID) {
@@ -982,7 +986,7 @@
           "data-raw-content": "",
           text: JSON.stringify({ dispatched: event.dispatched, failedCount: event.failedCount, prunedCount: event.prunedCount, pruned: event.pruned, payload: event.payload }, null, 2),
         }))));
-      row.append(head, facts, details);
+      row.append(head, facts, details, planSlot);
       return row;
     }
     function paintStatusNotice() {

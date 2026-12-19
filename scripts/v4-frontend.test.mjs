@@ -6137,6 +6137,9 @@ test("events prune chip: next-step actions and replay dry-run/replay endpoints",
   const dry = b2Find(delivery, (n) => n.getAttribute && n.getAttribute("data-ev-replay") === "dry")[0];
   const real = b2Find(delivery, (n) => n.getAttribute && n.getAttribute("data-ev-replay") === "run")[0];
   assert.ok(dry && real, "delivery row offers dry-run and replay");
+  const initialDetails = b2Find(delivery, (n) => n.tagName === "DETAILS");
+  assert.ok(initialDetails.length > 0 && initialDetails[0].className.includes("ev-details"), "initial first details in the row is the visible event details");
+  assert.equal(b2Find(delivery, (n) => n.getAttribute && n.getAttribute("data-ev-replay-plan") != null).length, 0, "plan details are not created before a successful dry-run");
   await dry.fire("click");
   await run.settle();
   const replayCalls = () => run.calls.filter((c) => /\/events\/.+\/replay$/.test(String(c.url)));
@@ -6164,6 +6167,7 @@ test("events prune chip: next-step actions and replay dry-run/replay endpoints",
   const refreshed = rowOf("evt_mock_uid_evt_mock_1");
   const refreshedStatus = b2Find(refreshed, (n) => n.getAttribute && n.getAttribute("data-ev-replay-status") != null)[0];
   assert.ok(refreshedStatus && b2Text(refreshedStatus).includes("已重放"), "replay result survives refresh");
+  assert.equal(b2Find(refreshed, (n) => n.getAttribute && n.getAttribute("data-ev-replay-plan") != null).length, 0, "real replay result removes the dry-run plan details");
   assert.ok(run.calls.filter((c) => String(c.url).includes("/console/events")).length > eventCallsBefore, "real replay refreshes list");
 });
 
@@ -6249,8 +6253,7 @@ test("events replay invalid response shapes: inline error and busy flags clear",
   const status = b2Find(row, (n) => n.getAttribute && n.getAttribute("data-ev-replay-status") != null)[0];
   assert.equal(status.getAttribute("data-state"), "error");
   assert.match(b2Text(status), /重放响应形状不正确/);
-  const invalidPlan = b2Find(row, (n) => n.getAttribute && n.getAttribute("data-ev-replay-plan") != null)[0];
-  assert.equal(invalidPlan.classList.contains("hidden"), true, "invalid dry-run response leaves no plan preview");
+  assert.equal(b2Find(row, (n) => n.getAttribute && n.getAttribute("data-ev-replay-plan") != null).length, 0, "invalid dry-run response leaves no plan preview details");
   assert.equal(dry.disabled, false, "dry button re-enabled after invalid dry-run shape");
   await real.fire("click");
   await run.settle();
@@ -25477,6 +25480,7 @@ test("#1393 plan preview: targets, folded params JSON, deployment truth and prun
             { capability: "delta", version: 1, params: {}, state: "ready" },
             { capability: "eps", version: 1, params: {}, state: "ready" },
             { capability: "ghost", params: {}, state: "missing", reason: "no_target", detail: "目标能力 ghost 不存在" },
+            { capability: "zeta", version: 4, params: {}, state: "ready" },
           ],
           pruned: [
             { capability: "beta", reason: "param_missing", detail: "参数 repo 取不到 payload.repo" },
@@ -25484,7 +25488,7 @@ test("#1393 plan preview: targets, folded params JSON, deployment truth and prun
           ],
         }));
       }
-      const cap = /\/v1\/namespaces\/default\/capabilities\/(alpha|beta|gamma|delta|eps|ghost)$/.exec(href);
+      const cap = /\/v1\/namespaces\/default\/capabilities\/(alpha|beta|gamma|delta|eps|ghost|zeta)$/.exec(href);
       if (cap) {
         capFetches.push(href);
         const name = cap[1];
@@ -25493,6 +25497,12 @@ test("#1393 plan preview: targets, folded params JSON, deployment truth and prun
             apiVersion: "anotify/v1", kind: "Status", status: "Failure", code: 503,
             reason: "unavailable", message: "node unreachable",
           }, 503));
+        }
+        if (name === "zeta") {
+          return Promise.resolve(jsonResponse({
+            apiVersion: "anotify/v1", kind: "Status", status: "Failure", code: 404,
+            reason: "not_found", message: "capability not found",
+          }, 404));
         }
         const docs = {
           alpha: { metadata: { name: "alpha", version: 2 }, status: { version: 2, nodes: [{ name: "n-alpha", state: "deployed" }], deployCandidates: [{ name: "n-alpha", online: true }, { name: "n-off", online: false }], conditions: [{ type: "Deployed", status: "True", reason: "Valid" }] } },
@@ -25520,8 +25530,8 @@ test("#1393 plan preview: targets, folded params JSON, deployment truth and prun
   assert.ok(root, "shared plan preview root rendered in fire modal");
   assert.ok(b2Text(root).includes(zh["plan_preview.title"]), "preview shows the unified no-write heading");
   const targets = b2Find(root, (n) => n.getAttribute && n.getAttribute("data-plan-target") != null);
-  assert.equal(targets.length, 6, "every preview target is rendered");
-  assert.deepEqual(targets.map((n) => n.getAttribute("data-plan-state")), ["ready", "pruned", "ready", "ready", "ready", "missing"]);
+  assert.equal(targets.length, 7, "every preview target is rendered");
+  assert.deepEqual(targets.map((n) => n.getAttribute("data-plan-state")), ["ready", "pruned", "ready", "ready", "ready", "missing", "ready"]);
   const deployOf = (node) => b2Find(node, (n) => n.getAttribute && n.getAttribute("data-plan-deploy") != null)[0];
   const alpha = targets[0];
   assert.match(b2Text(alpha), /alpha@2/);
@@ -25548,6 +25558,9 @@ test("#1393 plan preview: targets, folded params JSON, deployment truth and prun
   assert.match(b2Text(deployOf(targets[4])), /n-eps/);
   assert.equal(deployOf(targets[5]).getAttribute("data-state"), "not_deployed");
   assert.ok(!capFetches.some((u) => u.endsWith("/ghost")), "missing target does not probe capability status");
+  assert.equal(deployOf(targets[6]).getAttribute("data-state"), "not_deployed");
+  assert.ok(b2Text(deployOf(targets[6])).includes(zh["plan_preview.deploy_missing"]), "404 capability status renders as missing deployment");
+  assert.ok(capFetches.some((u) => u.endsWith("/zeta")), "404 capability probe actually ran");
   const prunedNodes = b2Find(root, (n) => n.getAttribute && n.getAttribute("data-plan-pruned") != null);
   assert.equal(prunedNodes.length, 1, "prune facts already shown on a target are not repeated");
   assert.match(b2Text(prunedNodes[0]), /event_schema/);
@@ -25558,7 +25571,7 @@ test("#1393 plan preview: targets, folded params JSON, deployment truth and prun
   assert.ok(copy, "copy plan JSON button exists");
   await copy.fire("click");
   const parsed = JSON.parse(copied);
-  assert.equal(parsed.targets.length, 6);
+  assert.equal(parsed.targets.length, 7);
   assert.equal(parsed.pruned.length, 2);
   assert.equal(parsed.targets[0].params.repo, "acme/web");
 });
@@ -25637,6 +25650,7 @@ test("#1393 plan preview naming, locale parity and shared component wiring", () 
     "plan_preview.deploy_version_mismatch", "plan_preview.deploy_read_failed", "plan_preview.deploy_no_facts",
     "plan_preview.no_target_legal", "plan_preview.no_target_config",
     "events.v4.replay_dry_details", "caps.test.not_preview", "caps.test.plan_hint", "caps.test.plan_link",
+    "sources.v4.preview_failed_fields",
   ];
   for (const lang of LANGS) {
     const entries = parseLocale(readFileSync(path.join(ROOT, "web-src/locales", lang + ".yaml"), "utf8"), lang).entries;
@@ -25646,6 +25660,9 @@ test("#1393 plan preview naming, locale parity and shared component wiring", () 
     assert.equal(val("sources.v4.saved_dry"), val("events.v4.replay_dry"), lang + " source and event previews share one action name");
     assert.equal(val("sources.v4.saved_dry"), val("sources.v4.preview"), lang + " preview result uses the unified name");
     assert.equal(val("plan_preview.title"), val("sources.v4.preview"), lang + " shared component heading matches");
+    assert.match(val("sources.v4.suggest_dry"), /plan preview|計画プレビュー|vista previa del plan|计划预览/i, lang + " source editor suggestion hint uses the unified plan preview name");
+    assert.match(val("sources.v4.preview_failed_fields"), /plan preview|計画プレビュー|vista previa del plan|计划预览/i, lang + " source editor preview failure title uses the unified plan preview name");
+    assert.notEqual(val("sources.v4.preview_failed_fields"), val("common.preview_failed_fields"), lang + " playbook dry-run wording stays untouched");
     assert.match(val("caps.test.not_preview"), /not a plan preview|計画プレビューではありません|no una vista previa del plan|不是计划预览/i, lang + " test modal denies being a preview");
   }
   const editor = readFileSync(path.join(ROOT, "web/source-editor.js"), "utf8");
