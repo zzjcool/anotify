@@ -24565,8 +24565,8 @@ test('#1295 playbook: 回执与未生效差异首屏给人话结论，原始 JSO
       const result = await original(url, opts);
       if (/\/installs\/ins_mock_\d+$/.test(String(url))) {
         result.upgraded = [{ capability: 'a-review', from: 1, to: 2, affects: { edges: 1, sources: 1 } }];
-        result.external = [{ kind: 'capability', name: 'outside' }];
-        result.pending = [{ kind: 'source', ref: 'next-source' }];
+        result.external = ['outside'];
+        result.pending = ['next-source'];
         result.notes = result.notes.concat([{ code: 'demo_note', message: 'note' }]);
       }
       return result;
@@ -24631,7 +24631,7 @@ test('#1295 playbook: 回执与未生效差异首屏给人话结论，原始 JSO
   assert.equal(b2Find(readableExternal, n => n && n.tagName === 'A' && /capabilities\.html\?namespace=default&name=outside/.test(String(n.href || ''))).length, 1, '外部引用保留资源链接');
   const readablePending = readableByAxis('pending');
   assert.ok(readablePending && b2Text(readablePending).includes('next-source'), '未解析引用直接可读');
-  assert.equal(b2Find(readablePending, n => n && n.tagName === 'A' && /source-detail\.html\?namespace=default&name=next-source/.test(String(n.href || ''))).length, 1, '未解析引用保留资源链接');
+  assert.equal(b2Find(readablePending, n => n && n.tagName === 'A' && /capabilities\.html\?namespace=default&name=next-source/.test(String(n.href || ''))).length, 1, '未解析引用保留资源链接');
   const readableNotes = readableByAxis('notes');
   assert.ok(readableNotes, '提示项有可读列表');
   const readableNotesText = b2Text(readableNotes);
@@ -26038,6 +26038,83 @@ test("#1394 valuesDiff: nested flatten, add/change/remove and writeOnly masking"
   assert.equal(JSON.stringify(nestedRemoved).includes("NESTED_OLD_SECRET"), false, "removed nested writeOnly stays hidden");
 });
 
+test("#1394 valuesDiff: writeOnly masking covers arrays, additionalProperties and fail-closed keywords", () => {
+  const { A } = loadAnotify();
+  const listSchema = { type: "object", properties: {
+    list: { type: "array", items: { type: "object", properties: { code: { type: "string", writeOnly: true }, label: { type: "string" } } } },
+  } };
+  const listAdded = plain(A.valuesDiff(listSchema,
+    { list: [{ code: "LIST_ADDED_SENTINEL", label: "new" }] },
+    { list: [] }));
+  assert.equal(JSON.stringify(listAdded).includes("LIST_ADDED_SENTINEL"), false, "writeOnly inside array items never leaks");
+  const addedCode = listAdded.entries.find(e => e.path === "list.0.code");
+  assert.ok(addedCode && addedCode.sensitive && addedCode.kind === "added" && addedCode.before === null && addedCode.after === "***");
+  assert.ok(listAdded.entries.some(e => e.path === "list.0.label" && e.kind === "added" && e.sensitive === false));
+  const listChanged = plain(A.valuesDiff(listSchema,
+    { list: [{ code: "LIST_CHANGED_NEW", label: "same" }] },
+    { list: [{ code: "LIST_CHANGED_OLD", label: "same" }] }));
+  assert.equal(JSON.stringify(listChanged).includes("LIST_CHANGED_"), false);
+  assert.deepEqual(listChanged.entries.map(e => `${e.path}:${e.kind}:${e.sensitive}`), ["list.0.code:changed:true"]);
+  const listRemoved = plain(A.valuesDiff(listSchema, {}, { list: [{ code: "LIST_REMOVED_SENTINEL", label: "old" }] }));
+  assert.equal(JSON.stringify(listRemoved).includes("LIST_REMOVED_SENTINEL"), false);
+  const tupleSchema = { type: "object", properties: {
+    tuple: { type: "array", prefixItems: [
+      { type: "object", properties: { secret: { type: "string", writeOnly: true }, name: { type: "string" } } },
+      { type: "string" },
+    ] },
+  } };
+  const tupleDiff = plain(A.valuesDiff(tupleSchema,
+    { tuple: [{ secret: "PREFIX_NEW_SENTINEL", name: "n" }, "b"] },
+    { tuple: [{ secret: "PREFIX_OLD_SENTINEL", name: "n" }, "a"] }));
+  assert.equal(JSON.stringify(tupleDiff).includes("PREFIX_"), false);
+  assert.deepEqual(tupleDiff.entries.map(e => `${e.path}:${e.kind}:${e.sensitive}`).sort(), [
+    "tuple.0.secret:changed:true",
+    "tuple.1:changed:false",
+  ]);
+  const fallbackSchema = { type: "object", properties: {
+    combo: { type: "array", prefixItems: [{}], items: { type: "object", properties: { code: { type: "string", writeOnly: true } } } },
+  } };
+  const fallbackDiff = plain(A.valuesDiff(fallbackSchema,
+    { combo: [{ code: "ITEM_FALLBACK_SENTINEL" }] },
+    { combo: [] }));
+  assert.equal(JSON.stringify(fallbackDiff).includes("ITEM_FALLBACK_SENTINEL"), false);
+  const fallbackRow = fallbackDiff.entries.find(e => e.path === "combo.0.code");
+  assert.ok(fallbackRow && fallbackRow.sensitive && fallbackRow.after === "***");
+  const addlSchema = { type: "object", properties: {
+    named: { type: "object", additionalProperties: { type: "object", properties: { token: { type: "string", writeOnly: true }, note: { type: "string" } } } },
+  } };
+  const addlDiff = plain(A.valuesDiff(addlSchema,
+    { named: { extra: { token: "ADDL_NEW_SENTINEL", note: "n" } } },
+    { named: {} }));
+  assert.equal(JSON.stringify(addlDiff).includes("ADDL_NEW_SENTINEL"), false);
+  const addlRow = addlDiff.entries.find(e => e.path === "named.extra.token");
+  assert.ok(addlRow && addlRow.sensitive && addlRow.kind === "added" && addlRow.after === "***");
+  assert.ok(addlDiff.entries.some(e => e.path === "named.extra.note" && e.kind === "added" && e.sensitive === false));
+  const failClosedSchema = { type: "object", properties: {
+    refSecret: { $ref: "#/$defs/Secret" },
+    unknownSecret: { type: "object", "x-vendor": { writeOnly: true }, properties: { plain: { type: "string" } } },
+    conditionalSecret: { type: "string", if: { writeOnly: true } },
+    tupleArray: { type: "array", items: [{ writeOnly: true }] },
+  } };
+  const failClosed = plain(A.valuesDiff(failClosedSchema,
+    { refSecret: { token: "REF_NEW_SENTINEL" }, unknownSecret: { plain: "UNKNOWN_NEW_SENTINEL" }, conditionalSecret: "IF_NEW_SENTINEL", tupleArray: ["OLDSTYLE_NEW_SENTINEL"] },
+    { refSecret: { token: "REF_OLD_SENTINEL" }, unknownSecret: { plain: "UNKNOWN_OLD_SENTINEL" }, conditionalSecret: "IF_OLD_SENTINEL", tupleArray: ["OLDSTYLE_OLD_SENTINEL"] }));
+  const failClosedRaw = JSON.stringify(failClosed);
+  for (const secret of ["REF_NEW_SENTINEL", "REF_OLD_SENTINEL", "UNKNOWN_NEW_SENTINEL", "UNKNOWN_OLD_SENTINEL", "IF_NEW_SENTINEL", "IF_OLD_SENTINEL", "OLDSTYLE_NEW_SENTINEL", "OLDSTYLE_OLD_SENTINEL"]) {
+    assert.equal(failClosedRaw.includes(secret), false, "fail-closed keyword masks plaintext: " + secret);
+  }
+  assert.deepEqual(failClosed.entries.map(e => `${e.path}:${e.kind}:${e.sensitive}`).sort(), [
+    "conditionalSecret:changed:true",
+    "refSecret:changed:true",
+    "tupleArray:changed:true",
+    "unknownSecret:changed:true",
+  ]);
+  for (const entry of failClosed.entries) {
+    assert.equal(entry.before, "***");
+    assert.equal(entry.after, "***");
+  }
+});
+
 test("#1394 playbook drawer: baseline groups, live diff, writeOnly mask and description folding", async () => {
   const zh = Object.fromEntries(
     [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
@@ -26158,6 +26235,8 @@ test("#1394 playbook drawer: upgrade dry-run shows readable impact and confirmat
   assert.equal(confirm.textContent, zh["pb.v4.confirm_upgrade"].replace("{n}", "1"));
   project.value = "";
   await project.fire("input");
+  assert.equal(confirm.textContent.includes(zh["pb.v4.confirm_upgrade"].replace("{n}", "1")), false, "editing inputs invalidates stale dry-run confirmation");
+  assert.equal(b2Text(page.get("pb-drawer-receipt")).trim(), "", "editing inputs clears stale dry-run receipt");
   await page.get("btn-dry-run").fire("click");
   await page.settle();
   assert.equal(b2Text(page.get("pb-drawer-receipt")).trim(), "", "failed dry-run clears stale receipt");
@@ -26256,6 +26335,42 @@ test("#1394 playbook drawer: baseline groups load from release detail groups", a
   assert.ok(select.children.some(o => /第 1 套参数/.test(o.text) && /安装 2 次/.test(o.text)));
   const project = b2Find(page.get("pb-values"), n => n.id === "pb-value-project")[0];
   project.value = "x";
+  await project.fire("input");
+  assert.ok(b2Find(page.get("pb-baseline-diff"), n => n.dataset && n.dataset.diffSame !== undefined).length === 1);
+});
+
+test("#1394 playbook drawer: release detail failure falls back to installed groups", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  let digest = "";
+  const releaseCalls = [];
+  const page = await b2Page("playbook", "?namespace=default&id=project-chain", async run => {
+    run.sandbox.AnotifyI18n = zh;
+    await pbCreate(run.req);
+    const installed = await pbAction(run.req, "install", { project: "a" });
+    assert.equal(installed.status, 200);
+    digest = installed.body.valuesDigest;
+    const original = run.A.api;
+    run.A.api = async (url, opts) => {
+      const target = String(url);
+      if (target.includes("/releases/project-chain?include=uninstalled")) {
+        releaseCalls.push(target);
+        throw Object.assign(new Error("release detail unavailable"), { status: 503 });
+      }
+      return original(url, opts);
+    };
+  });
+  await page.get("pb-install-open").fire("click");
+  await page.settle();
+  assert.ok(releaseCalls.length >= 1, "release detail is requested before falling back");
+  const select = page.get("pb-baseline-select");
+  assert.equal(select.disabled, false);
+  assert.deepEqual(select.children.map(o => o.value).sort(), [digest, "none"].sort());
+  assert.equal(select.value, digest);
+  const project = b2Find(page.get("pb-values"), n => n.id === "pb-value-project")[0];
+  project.value = "a";
   await project.fire("input");
   assert.ok(b2Find(page.get("pb-baseline-diff"), n => n.dataset && n.dataset.diffSame !== undefined).length === 1);
 });

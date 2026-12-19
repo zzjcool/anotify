@@ -4026,7 +4026,7 @@
 			const ids = new Set(records.filter(r => r.valuesDigest === i.valuesDigest).map(r => r.id));
 			g.objects = {
 				capabilities: [...new Set(state.capabilities.filter(c => c.ns === ns).flatMap(pbVersions).filter(c => ids.has(c.installedFrom)).map(c => ({ name: c.name, version: c.version, digest: c.digest })))],
-				sources: state.sources.filter(s => s.ns === ns && ids.has(s.installedFrom)).map(s => ({ name: s.name })),
+				sources: state.sources.filter(s => s.ns === ns && ids.has(s.installedFrom)).map(s => ({ name: s.name, kind: s.kind })),
 			};
 		}
 		const list = [...groups.values()].sort((a, b) => String(b.installedAt).localeCompare(String(a.installedAt)));

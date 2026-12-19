@@ -432,19 +432,6 @@
       a.href = kind === "source" ? scoped("source-detail", "name", identifier) : scoped("capabilities", "name", identifier);
       return a;
     }
-    function readableRef(entry) {
-      if (typeof entry === "string") return entry;
-      if (entry && typeof entry === "object") {
-        if (entry.ref != null) return String(entry.ref);
-        if (entry.name != null) return String(entry.name);
-        if (entry.capability != null) return String(entry.capability);
-        return "";
-      }
-      return entry == null ? "" : String(entry);
-    }
-    function readableRefKind(entry) {
-      return entry && typeof entry === "object" && entry.kind === "source" ? "source" : "capability";
-    }
     function readableReceiptSection(axis, rows) {
       const box = el("div", "pb-check");
       box.dataset.receiptReadable = axis;
@@ -477,11 +464,10 @@
         }
       } else {
         for (const raw of rows) {
-          const ref = readableRef(raw);
-          const kind = readableRefKind(raw);
+          const ref = raw == null ? "" : String(raw);
           const row = el("div", "pb-change");
           row.dataset.receiptRef = ref;
-          row.append(ref ? resourceLink(kind, ref) : el("span", "field-hint", "—"));
+          row.append(ref ? resourceLink("capability", ref) : el("span", "field-hint", "—"));
           box.append(row);
         }
       }
@@ -781,7 +767,7 @@
           wrap.append(label, input, el("p", "field-hint", description || sub.type || ""));
         }
         $("pb-values").append(wrap); fields.push({ parts, sub, input, wrap });
-        const onEdit = () => { jsonValues = null; clearFieldHint(input, wrap); refreshBaselineDiff(); };
+        const onEdit = () => { jsonValues = null; clearFieldHint(input, wrap); invalidateInputFeedback(); refreshBaselineDiff(); };
         input.addEventListener("input", onEdit);
         input.addEventListener("change", onEdit);
       };
@@ -829,7 +815,7 @@
         .then(detail => {
           if (!detail || !Array.isArray(detail.groups)) throw new Error("invalid release groups");
           if (epoch !== releaseGroupsEpoch) return;
-          releaseGroups.set(release, detail.groups.map(group => Object.assign({ release }, model.installGroup(group))));
+          releaseGroups.set(release, detail.groups.map(group => Object.assign(model.installGroup(group), { release })));
         })
         .catch(() => {
           if (epoch === releaseGroupsEpoch) releaseGroups.set(release, null);
@@ -1049,6 +1035,10 @@
         node.textContent = "";
       }
       $("pb-drawer-result").hidden = true;
+    }
+    function invalidateInputFeedback() {
+      clearActionFeedback();
+      resetDrawerFeedback();
     }
     function conflictNode(error) {
       if (error.reason === "playbook_conflict") {
@@ -1390,7 +1380,7 @@
           throw err;
         }
         const rows = releaseRows(data.installs);
-        installGroups = data.installs.map(group => Object.assign({ release: group && typeof group.release === "string" ? group.release : "" }, model.installGroup(group)));
+        installGroups = data.installs.map(group => Object.assign(model.installGroup(group), { release: group && typeof group.release === "string" ? group.release : "" }));
         releaseGroupsEpoch += 1;
         releaseGroups = new Map();
         releaseGroupLoads = new Map();
@@ -1627,6 +1617,7 @@
     $("pb-values-json").addEventListener("input", () => {
       jsonValues = null;
       clearFieldHint($("pb-values-json"), $("pb-schema-state"));
+      invalidateInputFeedback();
       refreshBaselineDiff();
     });
     $("pb-use-json").addEventListener("click", () => {
@@ -1638,11 +1629,13 @@
         catch (e) { throw localError(t("common.invalid_json", { msg: e.message }, "不是合法 JSON：{msg}")); }
         if (!value || typeof value !== "object" || Array.isArray(value)) throw localError(t("pb.v4.values_object"));
         jsonValues = value; $("pb-schema-state").textContent = t("pb.v4.json_selected");
+        invalidateInputFeedback();
         refreshBaselineDiff();
       } catch (error) {
         jsonValues = null;
         $("pb-schema-state").replaceChildren();
         showFieldHint(control, errorMessage(error), $("pb-schema-state"));
+        invalidateInputFeedback();
         refreshBaselineDiff();
       }
     });
@@ -1675,8 +1668,8 @@
     $("btn-install").addEventListener("click", () => action("install"));
     $("btn-rescan").addEventListener("click", load);
     $("pb-install-open").addEventListener("click", openDrawer);
-    $("pb-release").addEventListener("input", () => { paintInstallButton(); syncBaselineOptions(true); });
-    $("pb-version-select").addEventListener("change", paintInstallButton);
+    $("pb-release").addEventListener("input", () => { paintInstallButton(); invalidateInputFeedback(); syncBaselineOptions(true); });
+    $("pb-version-select").addEventListener("change", () => { paintInstallButton(); invalidateInputFeedback(); });
     $("pb-baseline-select").addEventListener("change", () => refreshBaselineDiff());
     $("pb-drawer-close").addEventListener("click", closeDrawer);
     $("pb-install-drawer").addEventListener("click", event => { if (event.target === $("pb-install-drawer")) closeDrawer(); });
