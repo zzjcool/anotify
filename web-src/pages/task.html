@@ -456,7 +456,7 @@
       const box = el("p", { class: "task-conclusion-evidence", id: "task-conclusion-findings" });
       box.append(
         el("span", { class: "task-conclusion-evidence-label", text: t("task.v4.evidence_findings_label", "关键发现") + " " }),
-        el("span", { "data-raw-content": "", text }),
+        ...A.linkify(text),
       );
       return box;
     }
@@ -505,7 +505,7 @@
     function field(label, value, fieldName) {
       const dd = el("dd", { class: "mono b2-wrap" });
       if (value && value.nodeType) dd.append(value);
-      else dd.textContent = String(value);
+      else dd.append(...A.linkify(String(value)));
       const dt = el("dt", { class: "card-sub", text: label });
       if (fieldName) dt.setAttribute("title", fieldName);
       const wrap = el("div", fieldName ? { "data-field": fieldName } : {});
@@ -533,7 +533,7 @@
        result.summary / pruned.detail 已经这样标）。 */
     function fieldRaw(label, value) {
       return el("div", {}, el("dt", { class: "card-sub", text: label }),
-        el("dd", { class: "mono b2-wrap" }, el("span", { "data-raw-content": "", text: String(value) })));
+        el("dd", { class: "mono b2-wrap" }, ...A.linkify(String(value))));
     }
     /* ---------- 空态 / 错误态（MSG-2 / CP-4）----------
        图标 + 标题 + 说明 + 动作；与 trace.html 同一套骨架（各自页内定义）。 */
@@ -1089,8 +1089,7 @@
       body.replaceChildren();
       /* #375：结果 = 摘要 + 结构化错误 + 产物清单；原始 JSON 进「查看原始」。
          注：产物 sha256 保留在首屏 —— 它是下载寻址的清单哈希（不是内部字段）。 */
-      body.append(el("p", { class: "b2-wrap" },
-        el("span", { "data-raw-content": "", text: task.result.summary || "—" })));
+      body.append(el("p", { class: "b2-wrap" }, ...A.linkify(task.result.summary || "—")));
       if (task.result.error) body.append(errorFacts(task.result.error));
       task.result.artifacts.forEach(artifact => body.append(artifactRow(artifact)));
       body.append(rawFold("JSON", { summary: task.result.summary, error: task.result.error }));
