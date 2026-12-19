@@ -372,6 +372,38 @@ export async function observability(d, mode) {
     assert.match(devText, new RegExp('configRevision[\\s\\S]*' + firstTask.status.configRevision));
     check('Actual multi-hop Trace readmodel, real task-node graph/pruned codes/attempt facts and Task deep link');
     await clean('trace-to-task');
+    const failedTask = d.fx('failedTask');
+    const failedBefore = await d.api('/v1/namespaces/default/tasks/' + failedTask);
+    assert.equal(failedBefore.status, 200);
+    assert.equal(failedBefore.body.status.phase, 'failed');
+    await goto('orphans', 'view=failed&namespace=default');
+    const failedRow = page.locator('#orp-list .orp-row[data-task="' + failedTask + '"]');
+    await failedRow.waitFor();
+    assert.equal(await failedRow.locator('[data-orp-action="rerun"]').isDisabled(), false);
+    assert.equal(await failedRow.locator('[data-orp-action="abandon"]').isDisabled(), true);
+    assert.ok((await failedRow.locator('[data-orp-action="abandon"]').getAttribute('title')).length > 0, 'terminal abandon must explain why it is disabled');
+    await failedRow.locator('input[data-orp-select]').check();
+    assert.match(await page.locator('#orp-batch-count').innerText(), /1 selected/);
+    await page.locator('#orp-batch-rerun').click();
+    await page.locator('#orp-batch-modal').waitFor({ state: 'visible' });
+    assert.match(await page.locator('#orp-batch-summary').innerText(), /1 selected: 1 eligible, 0 will be skipped/);
+    assert.match(await page.locator('#orp-batch-distribution').innerText(), /failed ×1/);
+    assert.match(await page.locator('#orp-batch-distribution').innerText(), /chain-root ×1/);
+    await page.locator('#orp-batch-confirm').click();
+    await page.waitForFunction(() => /Done: 1 succeeded, 0 failed, 0 skipped/.test(document.querySelector('#orp-batch-status')?.textContent || ''), null, { timeout: 15000 });
+    const outcomeLink = failedRow.locator('[data-orp-result="ok"] a');
+    await outcomeLink.waitFor();
+    const newId = new URL(await outcomeLink.getAttribute('href'), d.base).searchParams.get('id');
+    const created = await d.api('/v1/namespaces/default/tasks/' + newId);
+    assert.equal(created.status, 200);
+    assert.equal(created.body.spec.rerunOf, failedTask);
+    assert.equal(created.body.spec.traceUID, failedBefore.body.spec.traceUID);
+    await page.locator('#orp-batch-close').click();
+    await page.locator('#orp-batch-modal').waitFor({ state: 'hidden' });
+    assert.equal(new URL(page.url()).searchParams.get('view'), 'failed');
+    assert.equal(new URL(page.url()).searchParams.get('namespace'), 'default');
+    check('Actual failed view inline terminal disable, batch confirmation, rerun task link and filter preservation');
+    await clean('orphans-failed-batch');
   }
   if (mode === 'task') {
     if (d.mock) {
@@ -434,6 +466,87 @@ export async function observability(d, mode) {
       await page.waitForFunction(() => document.querySelector('#task-result').textContent.includes('410 artifact_expired'));
       check('Actual expired artifact410 shown while retained manifest remains');
       await clean('message diagnostics'); await shot('artifact-expired410');
+      await page.evaluate(() => {
+        const sample = MockApi.state.tasks.find(t => t.phase === 'failed');
+        const base = JSON.parse(JSON.stringify(sample));
+        const mk = (name, patch) => ({
+          ...base, ...patch, name, ns: 'default', traceUID: 'trace_mock_t1', phase: 'failed', attempts: [],
+          createdAt: new Date(Date.now() - 5000).toISOString(),
+          result: { summary: 'fixture failed', artifacts: [], error: { reason: 'script_failed', message: 'fixture failed' } },
+        });
+        MockApi.state.tasks.push(mk('tsk_mock_failed_nd', { capability: 'fixer', capabilityVersion: 1, params: {} }));
+        MockApi.state.tasks.push(mk('tsk_mock_failed_nocap', { capability: '', capabilityVersion: null, params: {} }));
+        MockApi.state.tasks.push(mk('tsk_mock_failed_flaky', { capability: 'run-tests', capabilityVersion: 3, params: {} }));
+        sessionStorage.setItem('f3-facts', JSON.stringify(MockApi.state));
+      });
+      await goto('orphans', 'view=failed&namespace=default');
+      const ndRow = page.locator('#orp-list .orp-row[data-task="tsk_mock_failed_nd"]');
+      await ndRow.waitFor();
+      assert.equal(await page.locator('#orp-list .orp-row').count(), 4);
+      assert.equal(await ndRow.locator('[data-orp-action="rerun"]').isDisabled(), false);
+      assert.equal(await ndRow.locator('[data-orp-action="abandon"]').isDisabled(), true);
+      assert.match(await ndRow.locator('[data-orp-action="abandon"]').getAttribute('title'), /terminal/i);
+      const noCapRow = page.locator('#orp-list .orp-row[data-task="tsk_mock_failed_nocap"]');
+      assert.equal(await noCapRow.locator('[data-orp-action="rerun"]').isDisabled(), true);
+      assert.match(await noCapRow.locator('[data-orp-action="rerun"]').getAttribute('title'), /Missing capability name/);
+      const inlineConfirm = await acceptDialog(page, () => ndRow.locator('[data-orp-action="rerun"]').click());
+      assert.match(inlineConfirm, /idempotent:false/);
+      assert.match(inlineConfirm, /same trace/);
+      await ndRow.locator('[data-orp-result="ok"] a').waitFor();
+      const inlineRerun = (await calls()).findLast(c => c.url.endsWith('/tasks/tsk_mock_failed_nd/rerun'));
+      assert.equal(inlineRerun.method, 'POST');
+      assert.equal(inlineRerun.httpStatus, 200);
+      assert.equal(inlineRerun.response.spec.rerunOf, 'tsk_mock_failed_nd');
+      assert.equal(inlineRerun.response.spec.traceUID, 'trace_mock_t1');
+      assert.equal(new URL(page.url()).searchParams.get('view'), 'failed');
+      assert.equal(new URL(page.url()).searchParams.get('namespace'), 'default');
+      await page.evaluate(() => { window.__f3Reject = '/tasks/tsk_mock_failed_flaky/rerun'; });
+      await page.locator('#orp-select-all').check();
+      assert.match(await page.locator('#orp-batch-count').innerText(), /4 selected/);
+      await page.locator('#orp-batch-rerun').click();
+      await page.locator('#orp-batch-modal').waitFor({ state: 'visible' });
+      assert.match(await page.locator('#orp-batch-summary').innerText(), /4 selected: 3 eligible, 1 will be skipped/);
+      assert.match(await page.locator('#orp-batch-distribution').innerText(), /failed ×4/);
+      assert.match(await page.locator('#orp-batch-distribution').innerText(), /fixer ×1/);
+      assert.match(await page.locator('#orp-batch-warning').innerText(), /idempotent:false/);
+      assert.match(await page.locator('#orp-batch-warning').innerText(), /tsk_mock_failed_nd/);
+      assert.match(await page.locator('#orp-batch-skipped').innerText(), /tsk_mock_failed_nocap/);
+      assert.match(await page.locator('#orp-batch-skipped').innerText(), /Missing capability name/);
+      await page.locator('#orp-batch-confirm').click();
+      await page.waitForFunction(() => /Done: 2 succeeded, 1 failed, 1 skipped/.test(document.querySelector('#orp-batch-status')?.textContent || ''), null, { timeout: 15000 });
+      const failedItem = page.locator('#orp-batch-modal .orp-batch-item.is-failed');
+      await failedItem.waitFor();
+      assert.match(await failedItem.innerText(), /tsk_mock_failed_flaky/);
+      assert.match(await failedItem.innerText(), /retained_rejection/);
+      assert.match(await failedItem.innerText(), /Actual retained rejection sentinel/);
+      assert.equal(await page.locator('#orp-batch-retry').isVisible(), true);
+      assert.equal(await page.locator('#orp-batch-confirm').isVisible(), false);
+      await page.evaluate(() => { window.__f3Reject = ''; });
+      await page.locator('#orp-batch-retry').click();
+      await page.waitForFunction(() => /Done: 3 succeeded, 0 failed, 1 skipped/.test(document.querySelector('#orp-batch-status')?.textContent || ''), null, { timeout: 15000 });
+      assert.equal(await page.locator('#orp-batch-retry').isVisible(), false);
+      assert.equal(await page.locator('#orp-batch-close').isVisible(), true);
+      const retried = (await calls()).findLast(c => c.url.endsWith('/tasks/tsk_mock_failed_flaky/rerun'));
+      assert.equal(retried.httpStatus, 200);
+      assert.equal(retried.response.spec.rerunOf, 'tsk_mock_failed_flaky');
+      assert.equal((await calls()).filter(c => c.url.includes('tsk_mock_failed_nocap') && c.method === 'POST').length, 0, 'skipped item must never be posted');
+      assert.equal((await calls()).filter(c => c.url.endsWith('/abandon')).length, 0, 'failed view abandon must not post');
+      await page.locator('#orp-batch-close').click();
+      await page.locator('#orp-batch-modal').waitFor({ state: 'hidden' });
+      assert.equal(await page.locator('#orp-list .orp-row[data-task="tsk_mock_failed_flaky"] [data-orp-result="ok"] a').count(), 1);
+      assert.equal(await page.locator('#orp-list .orp-row[data-task="tsk_mock_failed_nocap"] [data-orp-result]').count(), 0);
+      assert.match(await page.locator('#orp-batch-count').innerText(), /0 selected/);
+      await page.locator('#orp-select-all').check();
+      await page.locator('#orp-batch-abandon').click();
+      await page.locator('#orp-batch-modal').waitFor({ state: 'visible' });
+      assert.match(await page.locator('#orp-batch-summary').innerText(), /4 selected: 0 eligible, 4 will be skipped/);
+      assert.equal(await page.locator('#orp-batch-confirm').isDisabled(), true);
+      await page.locator('#orp-batch-cancel').click();
+      await page.locator('#orp-batch-modal').waitFor({ state: 'hidden' });
+      assert.equal(new URL(page.url()).searchParams.get('view'), 'failed');
+      assert.equal(new URL(page.url()).searchParams.get('namespace'), 'default');
+      check('Actual failed view inline rerun, batch select-all, non-idempotent warning, skip, partial failure retry and abandon skip reasons');
+      await clean('orphans-failed-batch'); await shot('failed-batch-results');
       return;
     }
     /* 真实权威：任务详情页的每一块事实都由最近一次真实执行产生 ——

@@ -5466,6 +5466,14 @@ function b2Find(node, predicate, out = []) {
   for (const child of node?.children || []) b2Find(child, predicate, out);
   return out;
 }
+async function b2WaitUntil(predicate, label, timeout = 4000) {
+  const deadline = Date.now() + timeout;
+  for (;;) {
+    if (await predicate()) return;
+    if (Date.now() > deadline) assert.fail('timeout waiting for ' + label);
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+}
 function assertBaseGraph(spec, label) {
   assert.ok(spec && Array.isArray(spec.nodes), label + ': graph mounted');
   const ids = spec.nodes.map(n => String(n.id));
@@ -9782,6 +9790,356 @@ test('#1280 orphans 失败视图全部模式：逐个命名空间取 failed 并�
   assert.ok(hrefs.some(h => /namespace=prod&id=tsk_mock_12/.test(h)));
   assert.match(b2Text(run.get('orp-list')), /prod boom/);
   assert.match(String(run.get('orp-summary').textContent), /失败任务\s*2\s*条/);
+});
+
+test('#1390 orphans failed view inline actions: rerun confirms, links new task, keeps filter, disables terminal abandon', async () => {
+  const run = await b2Page('orphans', '?namespace=default&view=failed&traceId=trace_mock_t1', ({ Mock }) => {
+    const sample = Mock.state.tasks.find(t => t.phase === 'failed');
+    const at = offset => new Date(Date.now() - offset).toISOString();
+    Mock.state.tasks.push({
+      ...sample, name: 'tsk_mock_failed_nd', capability: 'fixer', capabilityVersion: 1,
+      traceUID: 'trace_mock_t1', phase: 'failed', createdAt: at(1000), attempts: [],
+      result: { summary: 'failed', artifacts: [], error: { reason: 'script_failed', message: 'nd boom' } },
+    });
+    Mock.state.tasks.push({
+      ...sample, name: 'tsk_mock_failed_skipcap', capability: '', capabilityVersion: null,
+      traceUID: 'trace_mock_t1', phase: 'failed', createdAt: at(2000), attempts: [],
+      result: { summary: 'failed', artifacts: [], error: { reason: 'script_failed', message: 'no cap' } },
+    });
+    Mock.state.tasks.push({
+      ...sample, name: 'tsk_mock_failed_ghost', capability: 'ghost-cap', capabilityVersion: 1,
+      traceUID: 'trace_mock_t1', phase: 'failed', createdAt: at(3000), attempts: [],
+      result: { summary: 'failed', artifacts: [], error: { reason: 'script_failed', message: 'ghost boom' } },
+    });
+  });
+  const rowOf = id => b2Find(run.get('orp-list'), n => /(^|\s)orp-row(\s|$)/.test(String(n.className || '')) && n.dataset && n.dataset.task === id)[0];
+  const actionOf = (id, action) => b2Find(rowOf(id), n => n.getAttribute && n.getAttribute('data-orp-action') === action)[0];
+  assert.equal(actionOf('tsk_mock_4', 'rerun').disabled, false);
+  assert.equal(actionOf('tsk_mock_4', 'abandon').disabled, true);
+  assert.match(String(actionOf('tsk_mock_4', 'abandon').title), /终态.*failed/);
+  assert.equal(actionOf('tsk_mock_failed_skipcap', 'rerun').disabled, true);
+  assert.match(String(actionOf('tsk_mock_failed_skipcap', 'rerun').title), /缺少能力名/);
+  let confirm = false;
+  run.A.confirmDanger = async opts => {
+    run.confirmCalls.push(opts || {});
+    return confirm;
+  };
+  const tasksBefore = run.Mock.state.tasks.length;
+  await actionOf('tsk_mock_4', 'rerun').fire('click');
+  await run.settle();
+  assert.equal(run.Mock.state.tasks.length, tasksBefore, 'cancelled confirm must not call rerun');
+  assert.equal(run.confirmCalls.length, 1);
+  confirm = true;
+  await actionOf('tsk_mock_failed_nd', 'rerun').fire('click');
+  await run.settle();
+  assert.match(String(run.confirmCalls.at(-1).note), /idempotent:false/);
+  const created = run.Mock.state.tasks.find(t => t.rerunOf === 'tsk_mock_failed_nd');
+  assert.ok(created, 'rerun must create a new task');
+  assert.equal(created.traceUID, 'trace_mock_t1');
+  assert.equal(run.Mock.state.tasks.find(t => t.name === 'tsk_mock_failed_nd').phase, 'failed');
+  await b2WaitUntil(() => {
+    const row = rowOf('tsk_mock_failed_nd');
+    const outcome = row && b2Find(row, n => n.getAttribute && n.getAttribute('data-orp-result') === 'ok')[0];
+    return !!outcome && b2Find(outcome, n => n.tagName === 'A').some(a => String(a.href || a.getAttribute('href') || '').includes(created.name));
+  }, 'inline rerun outcome link');
+  assert.match(run.sandbox.location.search, /view=failed/);
+  assert.match(run.sandbox.location.search, /traceId=trace_mock_t1/);
+  assert.equal(run.get('orp-tab-failed').getAttribute('aria-pressed'), 'true');
+  assert.equal(run.get('orp-age-wrap').hidden, true);
+  await actionOf('tsk_mock_failed_ghost', 'rerun').fire('click');
+  await run.settle();
+  await b2WaitUntil(() => {
+    const row = rowOf('tsk_mock_failed_ghost');
+    const outcome = row && b2Find(row, n => n.getAttribute && n.getAttribute('data-orp-result') === 'error')[0];
+    return !!outcome && /ghost|NotFound/i.test(b2Text(outcome));
+  }, 'inline rerun failure');
+  assert.equal(actionOf('tsk_mock_failed_ghost', 'rerun').disabled, false, 'failed action must release busy state');
+});
+
+test('#1390 orphans failed batch rerun: all-ns merge, select-all, skip/non-idempotent confirmation, per-ns calls, refresh after success', async () => {
+  const run = await b2Page('orphans', '?namespace=*&view=failed', ({ Mock }) => {
+    const sample = Mock.state.tasks.find(t => t.phase === 'failed');
+    const base = { ...sample, phase: 'failed', attempts: [], createdAt: new Date().toISOString() };
+    Mock.state.tasks.push({ ...base, ns: 'prod', name: 'tsk_mock_failed_prod', capability: 'report.send', capabilityVersion: 1, traceUID: 'trace_mock_t2' });
+    Mock.state.tasks.push({ ...base, ns: 'default', name: 'tsk_mock_failed_nd', capability: 'fixer', capabilityVersion: 1, traceUID: 'trace_mock_t1' });
+    Mock.state.tasks.push({ ...base, ns: 'default', name: 'tsk_mock_failed_nocap', capability: '', capabilityVersion: null, traceUID: 'trace_mock_t1' });
+  });
+  const rowOf = id => b2Find(run.get('orp-list'), n => /(^|\s)orp-row(\s|$)/.test(String(n.className || '')) && n.dataset && n.dataset.task === id)[0];
+  const checkboxOf = id => b2Find(rowOf(id), n => n.getAttribute && n.getAttribute('data-orp-select') != null)[0];
+  assert.equal(run.get('orp-batch').hidden, false);
+  assert.match(String(run.get('orp-batch-count').textContent), /已选 0 条/);
+  for (const id of ['tsk_mock_4', 'tsk_mock_failed_prod', 'tsk_mock_failed_nd', 'tsk_mock_failed_nocap']) {
+    const cb = checkboxOf(id);
+    assert.ok(cb, 'missing checkbox for ' + id);
+    cb.checked = true;
+    await cb.fire('change');
+  }
+  await run.settle();
+  assert.match(String(run.get('orp-batch-count').textContent), /已选 4 条/);
+  assert.equal(run.get('orp-batch-rerun').disabled, false);
+  await run.get('orp-batch-rerun').fire('click');
+  await run.settle();
+  assert.equal(run.get('orp-batch-modal').classList.contains('hidden'), false);
+  assert.match(b2Text(run.get('orp-batch-summary')), /已选 4 条：可执行 3 条，将跳过 1 条/);
+  const distribution = String(run.get('orp-batch-distribution').textContent);
+  assert.match(distribution, /failed ×4/);
+  assert.match(distribution, /run-tests ×1/);
+  assert.match(distribution, /fixer ×1/);
+  assert.match(distribution, /report\.send ×1/);
+  assert.match(distribution, /— ×1/);
+  assert.match(b2Text(run.get('orp-batch-warning')), /idempotent:false/);
+  assert.match(b2Text(run.get('orp-batch-warning')), /其中 1 条/);
+  assert.match(b2Text(run.get('orp-batch-warning')), /tsk_mock_failed_nd/);
+  assert.equal(b2Text(run.get('orp-batch-warning')).includes('tsk_mock_failed_nocap'), false, 'skipped item must not be counted as a non-idempotent rerun warning');
+  assert.match(b2Text(run.get('orp-batch-skipped')), /tsk_mock_failed_nocap/);
+  assert.match(b2Text(run.get('orp-batch-skipped')), /缺少能力名/);
+  assert.equal(run.get('orp-batch-confirm').disabled, false);
+  await run.get('orp-batch-confirm').fire('click');
+  await b2WaitUntil(() => String(run.get('orp-batch-status').textContent).includes('已完成'), 'batch rerun results');
+  assert.match(String(run.get('orp-batch-status').textContent), /已完成：成功 3 条，失败 0 条，跳过 1 条/);
+  assert.equal(run.get('orp-batch-retry').hidden, true);
+  assert.equal(run.get('orp-batch-close').hidden, false);
+  assert.equal(run.get('orp-batch-skipped').hidden, true, 'results phase must not duplicate the skipped preview section');
+  assert.equal(b2Find(run.get('orp-batch-items'), n => String(n.className || '').split(/\s+/).includes('orp-batch-item') && /tsk_mock_failed_nocap/.test(b2Text(n))).length, 1, 'skipped item appears once in per-task results');
+  const rerunCalls = run.calls.filter(c => String(c.url).endsWith('/rerun')).map(c => String(c.url));
+  assert.equal(rerunCalls.length, 3);
+  assert.ok(rerunCalls.some(u => u.includes('/v1/namespaces/prod/tasks/tsk_mock_failed_prod/rerun')));
+  assert.ok(rerunCalls.some(u => u.includes('/v1/namespaces/default/tasks/tsk_mock_4/rerun')));
+  assert.equal(rerunCalls.some(u => u.includes('tsk_mock_failed_nocap')), false);
+  const created = run.Mock.state.tasks.filter(t => ['tsk_mock_4', 'tsk_mock_failed_prod', 'tsk_mock_failed_nd'].includes(t.rerunOf));
+  assert.equal(created.length, 3);
+  assert.match(run.sandbox.location.search, /namespace=\*/);
+  assert.match(run.sandbox.location.search, /view=failed/);
+  assert.match(String(run.get('orp-batch-count').textContent), /已选 0 条/);
+  const row4 = rowOf('tsk_mock_4');
+  assert.ok(b2Find(row4, n => n.getAttribute && n.getAttribute('data-orp-result') === 'ok').length, 'row outcome survives refresh');
+  await run.get('orp-batch-close').fire('click');
+  await run.settle();
+  assert.ok(run.get('orp-batch-modal').classList.contains('is-closing') || run.get('orp-batch-modal').classList.contains('hidden'));
+});
+
+test('#1390 orphans failed batch partial failure shows per-item reason and retries only failed items', async () => {
+  let failOnce = true;
+  let flakyAttempts = 0;
+  const run = await b2Page('orphans', '?namespace=default&view=failed', r => {
+    const sample = r.Mock.state.tasks.find(t => t.phase === 'failed');
+    r.Mock.state.tasks.push({
+      ...sample, name: 'tsk_mock_failed_flaky', capability: 'run-tests', capabilityVersion: 3,
+      traceUID: 'trace_mock_t1', phase: 'failed', attempts: [],
+      result: { summary: 'failed', artifacts: [], error: { reason: 'script_failed', message: 'flaky boom' } },
+    });
+    const inner = r.A.api;
+    r.A.api = async (url, opts) => {
+      if (String(url).includes('/tasks/tsk_mock_failed_flaky/rerun')) {
+        flakyAttempts += 1;
+        if (failOnce) {
+          failOnce = false;
+          throw { status: 409, reason: 'Conflict', message: 'busy right now' };
+        }
+      }
+      return inner(url, opts);
+    };
+  });
+  const selectAll = run.get('orp-select-all');
+  selectAll.checked = true;
+  await selectAll.fire('change');
+  assert.match(String(run.get('orp-batch-count').textContent), /已选 2 条/);
+  await run.get('orp-batch-rerun').fire('click');
+  await run.settle();
+  await run.get('orp-batch-confirm').fire('click');
+  await b2WaitUntil(() => String(run.get('orp-batch-status').textContent).includes('失败 1 条'), 'partial batch failure');
+  const failedItem = () => b2Find(run.get('orp-batch-items'), n => String(n.className || '').includes('orp-batch-item') && /tsk_mock_failed_flaky/.test(b2Text(n)))[0];
+  assert.match(b2Text(failedItem()), /Conflict/);
+  assert.match(b2Text(failedItem()), /busy right now/);
+  assert.equal(run.get('orp-batch-retry').hidden, false);
+  assert.equal(flakyAttempts, 1);
+  assert.equal(run.calls.filter(c => String(c.url).endsWith('/rerun')).length, 1);
+  await run.get('orp-batch-retry').fire('click');
+  await b2WaitUntil(() => String(run.get('orp-batch-status').textContent).includes('成功 2 条，失败 0 条'), 'retry failed item');
+  assert.equal(run.get('orp-batch-retry').hidden, true);
+  assert.equal(flakyAttempts, 2);
+  assert.equal(run.calls.filter(c => String(c.url).endsWith('/rerun')).length, 2);
+  assert.equal(run.Mock.state.tasks.filter(t => t.rerunOf === 'tsk_mock_failed_flaky').length, 1);
+  assert.equal(run.get('orp-batch-confirm').hidden, true);
+});
+
+test('#1390 orphans failed abandon selection reports skipped reasons; refresh prunes selection; tab switch clears it', async () => {
+  const run = await b2Page('orphans', '?namespace=default&view=failed', ({ Mock }) => {
+    const sample = Mock.state.tasks.find(t => t.phase === 'failed');
+    Mock.state.tasks.push({
+      ...sample, name: 'tsk_mock_failed_probe', capability: 'run-tests', capabilityVersion: 3,
+      traceUID: 'trace_mock_t1', phase: 'failed', attempts: [],
+      createdAt: new Date(Date.now() + 1000).toISOString(),
+    });
+  });
+  const rowOf = id => b2Find(run.get('orp-list'), n => /(^|\s)orp-row(\s|$)/.test(String(n.className || '')) && n.dataset && n.dataset.task === id)[0];
+  const checkOf = id => b2Find(rowOf(id), n => n.getAttribute && n.getAttribute('data-orp-select') != null)[0];
+  const selectRow = async id => {
+    const cb = checkOf(id);
+    cb.checked = true;
+    await cb.fire('change');
+  };
+  await selectRow('tsk_mock_4');
+  await selectRow('tsk_mock_failed_probe');
+  assert.match(String(run.get('orp-batch-count').textContent), /已选 2 条/);
+  await run.get('orp-batch-abandon').fire('click');
+  await run.settle();
+  assert.match(b2Text(run.get('orp-batch-summary')), /可执行 0 条，将跳过 2 条/);
+  const skippedText = b2Text(run.get('orp-batch-skipped'));
+  assert.match(skippedText, /tsk_mock_4/);
+  assert.match(skippedText, /tsk_mock_failed_probe/);
+  assert.match(skippedText, /终态/);
+  assert.equal(run.get('orp-batch-confirm').disabled, true);
+  assert.match(String(run.get('orp-batch-status').textContent), /没有可执行的任务/);
+  const abandonCalls = run.calls.filter(c => String(c.url).endsWith('/abandon')).length;
+  await run.get('orp-batch-confirm').fire('click');
+  await run.settle();
+  assert.equal(run.calls.filter(c => String(c.url).endsWith('/abandon')).length, abandonCalls);
+  await run.get('orp-batch-cancel').fire('click');
+  await run.settle();
+  assert.match(String(run.get('orp-batch-count').textContent), /已选 2 条/);
+  run.Mock.state.tasks = run.Mock.state.tasks.filter(t => t.name !== 'tsk_mock_failed_probe');
+  await run.get('orp-refresh').fire('click');
+  await run.settle();
+  assert.equal(rowOf('tsk_mock_failed_probe'), undefined);
+  assert.match(String(run.get('orp-batch-count').textContent), /已选 1 条/);
+  assert.equal(checkOf('tsk_mock_4').checked, true);
+  assert.match(run.sandbox.location.search, /view=failed/);
+  await run.get('orp-tab-pending').fire('click');
+  await run.settle();
+  assert.equal(run.get('orp-batch').hidden, true);
+  await run.get('orp-tab-failed').fire('click');
+  await run.settle();
+  assert.match(String(run.get('orp-batch-count').textContent), /已选 0 条/);
+  assert.equal(checkOf('tsk_mock_4').checked, false);
+});
+
+test('#1390 orphans failed inline action and batch entry are mutually exclusive through POST and reload', async () => {
+  let releaseRerun = null;
+  let releaseReload = null;
+  let holdReload = false;
+  const run = await b2Page('orphans', '?namespace=default&view=failed', r => {
+    const sample = r.Mock.state.tasks.find(t => t.phase === 'failed');
+    r.Mock.state.tasks.push({
+      ...sample, name: 'tsk_mock_failed_peer', capability: 'run-tests', capabilityVersion: 3,
+      traceUID: 'trace_mock_t1', phase: 'failed', attempts: [],
+      createdAt: new Date(Date.now() + 1000).toISOString(),
+    });
+    const inner = r.A.api;
+    r.A.api = async (url, opts) => {
+      const u = String(url);
+      if (u.endsWith('/tasks/tsk_mock_4/rerun')) {
+        const pending = inner(url, opts);
+        return new Promise((resolve, reject) => { releaseRerun = () => pending.then(resolve, reject); });
+      }
+      if (holdReload && /\/v1\/namespaces\/default\/tasks\?status=failed/.test(u)) {
+        holdReload = false;
+        const pending = inner(url, opts);
+        return new Promise((resolve, reject) => { releaseReload = () => pending.then(resolve, reject); });
+      }
+      return inner(url, opts);
+    };
+  });
+  const rowOf = id => b2Find(run.get('orp-list'), n => /(^|\s)orp-row(\s|$)/.test(String(n.className || '')) && n.dataset && n.dataset.task === id)[0];
+  const actionOf = (id, action) => b2Find(rowOf(id), n => n.getAttribute && n.getAttribute('data-orp-action') === action)[0];
+  const checkboxOf = id => b2Find(rowOf(id), n => n.getAttribute && n.getAttribute('data-orp-select') != null)[0];
+  for (const id of ['tsk_mock_4', 'tsk_mock_failed_peer']) {
+    const cb = checkboxOf(id);
+    cb.checked = true;
+    await cb.fire('change');
+  }
+  assert.match(String(run.get('orp-batch-count').textContent), /已选 2 条/);
+  const rerunsOf4 = () => run.calls.filter(c => String(c.url).endsWith('/tasks/tsk_mock_4/rerun')).length;
+  const pendingClick = actionOf('tsk_mock_4', 'rerun').fire('click');
+  await b2WaitUntil(() => releaseRerun !== null, 'inline rerun in flight');
+  assert.equal(actionOf('tsk_mock_4', 'rerun').disabled, true);
+  assert.equal(checkboxOf('tsk_mock_4').disabled, true);
+  assert.equal(run.get('orp-batch-rerun').disabled, true, 'batch rerun must be disabled while an inline action is in flight');
+  assert.equal(run.get('orp-batch-abandon').disabled, true);
+  assert.equal(run.get('orp-select-all').disabled, true);
+  await run.get('orp-batch-rerun').fire('click');
+  await run.settle();
+  assert.equal(run.get('orp-batch-modal').classList.contains('flex'), false, 'inline busy must block batch confirmation modal');
+  assert.equal(rerunsOf4(), 1);
+  await actionOf('tsk_mock_4', 'rerun').fire('click');
+  assert.equal(rerunsOf4(), 1, 'duplicate inline click must be ignored while busy');
+  holdReload = true;
+  releaseRerun();
+  await b2WaitUntil(() => releaseReload !== null, 'inline rerun reload in flight');
+  assert.equal(run.get('orp-batch-rerun').disabled, true, 'batch rerun must stay disabled through the follow-up reload');
+  assert.equal(run.get('orp-batch-abandon').disabled, true);
+  await run.get('orp-batch-rerun').fire('click');
+  assert.equal(run.get('orp-batch-modal').classList.contains('flex'), false, 'follow-up reload must still block batch confirmation modal');
+  assert.equal(rerunsOf4(), 1);
+  releaseReload();
+  await pendingClick;
+  await run.settle();
+  assert.equal(rerunsOf4(), 1, 'same failed task must not receive a parallel rerun POST');
+  assert.equal(run.get('orp-batch-modal').classList.contains('flex'), false);
+  assert.equal(run.get('orp-batch-rerun').disabled, false, 'batch entry re-enables after inline action completes');
+  assert.equal(actionOf('tsk_mock_4', 'rerun').disabled, false);
+});
+
+test('#1390 orphans failed batch run blocks duplicate confirm and modal close until finished', async () => {
+  let releaseRerun = null;
+  const run = await b2Page('orphans', '?namespace=default&view=failed', r => {
+    const sample = r.Mock.state.tasks.find(t => t.phase === 'failed');
+    r.Mock.state.tasks.push({
+      ...sample, name: 'tsk_mock_failed_peer', capability: 'run-tests', capabilityVersion: 3,
+      traceUID: 'trace_mock_t1', phase: 'failed', attempts: [],
+      createdAt: new Date(Date.now() + 1000).toISOString(),
+    });
+    const inner = r.A.api;
+    r.A.api = async (url, opts) => {
+      if (String(url).endsWith('/tasks/tsk_mock_4/rerun')) {
+        const pending = inner(url, opts);
+        return new Promise((resolve, reject) => { releaseRerun = () => pending.then(resolve, reject); });
+      }
+      return inner(url, opts);
+    };
+  });
+  const selectAll = run.get('orp-select-all');
+  selectAll.checked = true;
+  await selectAll.fire('change');
+  await run.get('orp-batch-rerun').fire('click');
+  await run.settle();
+  assert.equal(run.get('orp-batch-modal').classList.contains('flex'), true);
+  const confirmClick = run.get('orp-batch-confirm').fire('click');
+  await b2WaitUntil(() => releaseRerun !== null, 'batch rerun in flight');
+  assert.match(String(run.get('orp-batch-status').textContent), /正在逐条执行/);
+  assert.equal(run.get('orp-batch-confirm').hidden, true);
+  assert.equal(run.get('orp-batch-cancel').hidden, true);
+  assert.equal(run.get('orp-batch-close').hidden, true);
+  assert.equal(run.get('orp-batch-retry').hidden, true);
+  assert.equal(run.get('orp-batch-x').disabled, true);
+  const rerunsOf4 = () => run.calls.filter(c => String(c.url).endsWith('/tasks/tsk_mock_4/rerun')).length;
+  assert.equal(rerunsOf4(), 1);
+  await run.get('orp-batch-confirm').fire('click');
+  await run.get('orp-batch-retry').fire('click');
+  await run.get('orp-batch-close').fire('click');
+  await run.get('orp-batch-cancel').fire('click');
+  await run.get('orp-batch-x').fire('click');
+  assert.equal(rerunsOf4(), 1, 'duplicate clicks during a running batch must not post again');
+  assert.equal(run.get('orp-batch-modal').classList.contains('hidden'), false, 'running batch modal must stay open');
+  assert.equal(run.get('orp-batch-modal').classList.contains('is-closing'), false);
+  let dismissed = false;
+  await run.get('orp-batch-modal').fire('modal:dismiss', { preventDefault() { dismissed = true; } });
+  assert.equal(dismissed, true, 'dismiss attempt must prevent default');
+  assert.equal(run.get('orp-batch-modal').classList.contains('hidden'), false, 'dismiss during a running batch must not close the modal');
+  const row4 = b2Find(run.get('orp-list'), n => /(^|\s)orp-row(\s|$)/.test(String(n.className || '')) && n.dataset && n.dataset.task === 'tsk_mock_4')[0];
+  const rerun4 = b2Find(row4, n => n.getAttribute && n.getAttribute('data-orp-action') === 'rerun')[0];
+  assert.equal(rerun4.disabled, true, 'batch running must disable inline row actions');
+  await rerun4.fire('click');
+  assert.equal(rerunsOf4(), 1, 'inline click during a running batch must not post');
+  releaseRerun();
+  await confirmClick;
+  await run.settle();
+  assert.match(String(run.get('orp-batch-status').textContent), /已完成：成功 2 条/);
+  assert.equal(run.calls.filter(c => /\/rerun$/.test(String(c.url))).length, 2);
+  assert.equal(run.get('orp-batch-close').hidden, false);
+  await run.get('orp-batch-close').fire('click');
+  await run.settle();
+  assert.ok(run.get('orp-batch-modal').classList.contains('is-closing') || run.get('orp-batch-modal').classList.contains('hidden'));
 });
 
 test('#1302 tasks 观察组入口与四语言标题文案', () => {
