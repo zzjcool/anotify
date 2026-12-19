@@ -2479,6 +2479,8 @@ sources:
     done_copy: "コピー"
     done_later: "後で"
     done_finish: "完了"
+    view: "ソースを表示"
+    saved_next_title: "ソースを作成しました：{name}"
     namespace: "名前空間"
     rv: 'バージョントークン'
     health: "健全性"

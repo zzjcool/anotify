@@ -2480,6 +2480,8 @@ sources:
     done_copy: "复制"
     done_later: "稍后再说"
     done_finish: "完成"
+    view: "查看源"
+    saved_next_title: "源已创建：{name}"
     namespace: "命名空间"
     rv: '版本令牌'
     health: "健康状态"
