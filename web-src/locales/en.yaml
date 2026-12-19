@@ -3784,3 +3784,78 @@ palette:
     new: Create (on pages that have it)
     help: Keyboard shortcuts
     esc: Close overlays · clear search
+outcome:
+  title: Run outcome
+  kind:
+    success: Succeeded
+    needs_human: Needs a person
+    failed: Failed
+    pruned: Pruned
+    running: Running
+    pending: Waiting
+    stopped: Stopped
+    unknown: Unrecognized outcome
+    multi: Multiple outcomes
+  summary:
+    success: Completed
+    success_artifacts: 'Completed · {n} artifact(s) produced'
+    needs_human: Handed back to a person
+    failed: 'Failed: {reason}'
+    failed_no_reason: Failed
+    pruned: 'Pruned: {reason}'
+    pruned_no_reason: Pruned
+    running: 'Running (attempt {a}/{m})'
+    running_plain: Running
+    pending: 'Waiting: {reason}'
+    pending_plain: Waiting to run
+    stopped: 'Stopped: {phase}'
+    unknown: The available facts do not determine the outcome
+    multi: '{n} root tasks: {parts}'
+  multi_part: '{kind} ×{n}'
+  link_pr: 'PR #{n}'
+  link_issue: 'Issue #{n}'
+  label:
+    counts: Task counts
+    trigger: Triggered by
+    attempts: Attempts
+    duration: Duration
+    trace_id: Trace ID
+    events: Events
+    pruned: Pruned
+    findings: Findings
+    error: Error
+    result: Result summary
+    links: Related links
+    artifacts: Artifacts
+    attention: Tasks needing attention
+    roots: Root task outcomes
+    outcome: Outcome parameter
+    task_phase: Task record
+  task_counts: '{total} tasks: {succeeded} succeeded, {failed} failed, {running} running, {pending} waiting'
+  attention_more: '{n} more task(s) need attention'
+  duration_ms: '{n} ms'
+  duration_s: '{n} s'
+  action:
+    logs: View logs
+    rerun: Rerun
+    capability: Open capability
+    task: Open task
+    jump: Jump to task row
+    pruned: View pruning reasons
+    source: Open source
+  value:
+    merge_escalate: Review passed, but the merge could not finish — a person needs to take over
+    escalate: Review did not pass after all rounds — a person needs to take over
+    stuck: The run could not finish — a person needs to take over
+    interrupted: The run was interrupted — a person needs to take over
+    approved: Fix completed and review passed
+    closed: Closed as not applicable
+    covered: An open PR already covers this
+    noop: No changes needed
+    failure: This step did not finish
+    clean: Check passed
+    valid: Confirmed valid
+    invalid: Confirmed invalid
+    released: Released
+    not_green: Pre-merge checks are not all green; not merged
+    conflict: PR cannot be merged — a person must resolve the conflicts

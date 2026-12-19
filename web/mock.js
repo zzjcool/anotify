@@ -861,6 +861,7 @@
 	(function initTasks() {
 		const T1 = "trace_mock_t1";
 		const T2 = "trace_mock_t2";
+		const T3 = "trace_mock_t3";
 		const t = (sec) => iso(now() - sec);
 
 		const add = (tk) =>
@@ -1170,10 +1171,79 @@
 			],
 		});
 
+		add({
+			name: "tsk_mock_20",
+			ns: "prod",
+			traceUID: T3,
+			sequence: 1,
+			sourceRef: "nightly",
+			capability: "report.send",
+			capabilityVersion: 1,
+			params: { channel: "slack", title: "issue #1392 修复汇报" },
+			phase: "succeeded",
+			nodeName: "anode-1",
+			instanceId: 1,
+			startedAt: t(3910),
+			finishedAt: t(3895),
+			createdAt: t(3911),
+			envDiagnostics: [{ name: "SLACK_CHANNEL", source: "namespace" }],
+			result: {
+				summary: "已发送修复汇报",
+				artifacts: [{ path: "artifacts/nightly-report.txt", sha256: "989ce3c522ebc7bc74cb4c6c446cb68ab306ec45fa150e859dd4d36aee656a10" }],
+				error: null,
+			},
+		});
+		add({
+			name: "tsk_mock_21",
+			ns: "prod",
+			traceUID: T3,
+			sequence: 2,
+			sourceRef: "nightly",
+			parentRef: "report.send@1",
+			parentTaskId: "tsk_mock_20",
+			capability: "report.send",
+			capabilityVersion: 1,
+			params: {
+				channel: "slack",
+				title: "issue #1392",
+				repo: "acme/api",
+				issue: 1392,
+				outcome: "merge_escalate",
+				pr: "https://github.com/acme/api/pull/77",
+				findings: "review 已通过，合并门禁红、轮数耗尽，需要人接手；详见 https://github.com/acme/api/pull/77，需人接手",
+			},
+			phase: "failed",
+			attempt: 1,
+			maxAttempts: 2,
+			nodeName: "anode-1",
+			instanceId: 1,
+			startedAt: t(3893),
+			finishedAt: t(3860),
+			createdAt: t(3894),
+			envDiagnostics: [],
+			result: {
+				summary: "脚本执行失败",
+				artifacts: [],
+				error: { reason: "script_failed", message: "脚本退出码 1" },
+			},
+			attempts: [
+				{
+					attempt: 1,
+					nodeName: "anode-1",
+					configRevision: "8",
+					phase: "failed",
+					startedAt: t(3893),
+					finishedAt: t(3860),
+					reason: "script_failed",
+				},
+			],
+		});
+
 		// Task result bytes are managed copies, not node/user workDir URLs.
 		state.taskArtifacts = [
 			{ ns: "default", task: "tsk_mock_2", sha256: "fca851ec8492b3d9385bbc0b0c0ebc7583f456ae247b3a572a1c102dd16f2199", content: "Report: 3 issues found\n", expired: false },
 			{ ns: "default", task: "tsk_mock_4", sha256: "c8fb72b784c34532bd3addcc67a6a78c0d6d47280ee3e9d23b70f40aa72635a6", content: "Expired unit test report\n", expired: true },
+			{ ns: "prod", task: "tsk_mock_20", sha256: "989ce3c522ebc7bc74cb4c6c446cb68ab306ec45fa150e859dd4d36aee656a10", content: "Nightly report: all checks passed\n", expired: false },
 		];
 
 		// W6 logs retain separate attempt archives. Waiting is not a new log run.
@@ -1200,6 +1270,9 @@
 				{ sequence: 1, stream: "stderr", text: "attempt 3: max_attempts_exceeded", at: t(520) },
 			] },
 			{ task: "tsk_mock_10", attempt: 1, unavailable: "node_offline" },
+			{ task: "tsk_mock_21", attempt: 1, truncated: false, lines: [
+				{ sequence: 1, stream: "stderr", text: "record: merge_escalate (exit 1)", at: t(3860) },
+			] },
 		];
 
 		// Accepted emit facts: eventId identifies an independent call. fields
@@ -1275,6 +1348,7 @@
 	(function initEvents() {
 		const T1 = "trace_mock_t1";
 		const T2 = "trace_mock_t2";
+		const T3 = "trace_mock_t3";
 		const t = (sec) => iso(now() - sec);
 
 		const ev = (o) =>
@@ -1370,6 +1444,18 @@
 				payload: { namespaceVarsRevision: "12" },
 				deliveredAt: t(7200),
 				createdAt: t(7200),
+			}),
+			ev({
+				name: "evt_mock_8",
+				ns: "prod",
+				reason: "Ingested",
+				eventType: "nightly",
+				traceUID: T3,
+				deliveryId: "cron-nightly-issue-fix",
+				involvedObject: { kind: "Source", name: "nightly", uid: "src_mock_nightly" },
+				payload: { suite: "issue-fix", issue: 1392 },
+				deliveredAt: t(3911),
+				createdAt: t(3911),
 			}),
 		];
 	})();

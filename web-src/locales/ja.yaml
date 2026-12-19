@@ -3784,3 +3784,78 @@ palette:
     new: 新規作成（対応ページのみ）
     help: キーボードショートカット
     esc: 閉じる · 検索をクリア
+outcome:
+  title: 実行結果
+  kind:
+    success: 成功
+    needs_human: 人の対応が必要
+    failed: 失敗
+    pruned: 枝刈り済み
+    running: 実行中
+    pending: 待機中
+    stopped: 停止済み
+    unknown: 結果を判別できません
+    multi: 複数の結果
+  summary:
+    success: 正常に完了しました
+    success_artifacts: 正常に完了しました（成果物 {n} 件）
+    needs_human: 人に引き継がれました
+    failed: '失敗：{reason}'
+    failed_no_reason: 失敗
+    pruned: '枝刈り済み：{reason}'
+    pruned_no_reason: 枝刈り済み
+    running: 実行中（試行 {a}/{m}）
+    running_plain: 実行中
+    pending: '待機中：{reason}'
+    pending_plain: 実行待ち
+    stopped: '停止済み：{phase}'
+    unknown: 現在の情報からは結果を判断できません
+    multi: '{n} 件のルートタスク：{parts}'
+  multi_part: '{kind} ×{n}'
+  link_pr: 'PR #{n}'
+  link_issue: 'Issue #{n}'
+  label:
+    counts: タスク集計
+    trigger: トリガー元
+    attempts: 試行回数
+    duration: 所要時間
+    trace_id: トレース ID
+    events: イベント
+    pruned: 枝刈り
+    findings: 主な所見
+    error: エラー原因
+    result: 結果の概要
+    links: 関連リンク
+    artifacts: 成果物
+    attention: 対応が必要なタスク
+    roots: ルートタスクの結果
+    outcome: 結果パラメータ
+    task_phase: タスク記録
+  task_counts: '全 {total} タスク：成功 {succeeded}、失敗 {failed}、実行中 {running}、待機中 {pending}'
+  attention_more: 他に {n} 件の対応が必要なタスクがあります
+  duration_ms: '{n} ms'
+  duration_s: '{n} 秒'
+  action:
+    logs: ログを見る
+    rerun: 再実行
+    capability: 能力を開く
+    task: タスクを開く
+    jump: タスク行に移動
+    pruned: 枝刈り理由を見る
+    source: ソースを開く
+  value:
+    merge_escalate: レビューは通過しましたがマージが完了できませんでした。人の対応が必要です
+    escalate: レビューが上限回数までに通過しませんでした。人の対応が必要です
+    stuck: 実行体が完了できませんでした。人の対応が必要です
+    interrupted: 処理が中断されました。人の対応が必要です
+    approved: 修正が完了しレビューが通過しました
+    closed: 対象外として自動判定されました
+    covered: 既存のオープン PR で対応中です
+    noop: 変更は不要です
+    failure: このステップは完了できませんでした
+    clean: チェックは通過しました
+    valid: 有効と判定されました
+    invalid: 無効と判定されました
+    released: リリース済み
+    not_green: マージ前チェックがすべて緑ではないため未マージ
+    conflict: PR をマージできません。人の対応で競合を解消する必要があります
