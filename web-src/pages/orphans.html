@@ -6,6 +6,7 @@
   .orp-list { display: grid; min-width: 0; }
   .orp-row { display: grid; gap: 8px; padding: 14px 16px; border-top: 1px solid var(--line); min-width: 0; }
   .orp-row:first-child { border-top: 0; }
+  .orp-row.is-selected { background: var(--surface-2); }
   .orp-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; }
   .orp-id { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
   .orp-chips { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -17,6 +18,29 @@
   .orp-skel-chip { width: 48ch; max-width: 80%; height: 12px; }
   .orp-tabs { margin-top: 8px; }
   .orp-age-wrap { display: inline-flex; align-items: center; gap: 8px; }
+  .orp-batch { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 16px; border-top: 1px solid var(--line); background: var(--surface-1); }
+  .orp-batch-check { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+  .orp-batch-count { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .orp-batch-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+  .orp-check { margin: 0; accent-color: var(--accent); }
+  .orp-result { font-size: 12px; line-height: 1.6; color: var(--muted); overflow-wrap: anywhere; }
+  .orp-result.is-error { color: var(--pill-error-fg); }
+  .orp-result a { color: var(--accent-strong); text-decoration: none; overflow-wrap: anywhere; }
+  .orp-result a:hover { text-decoration: underline; }
+  .orp-batch-panel { width: min(680px, calc(100vw - 24px)); }
+  .orp-batch-body { display: grid; gap: 12px; align-content: start; }
+  .orp-batch-warning { padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--warn) 32%, transparent); border-radius: var(--r-sm); background: var(--warn-soft); color: var(--pill-warn-fg); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+  .orp-batch-section { display: grid; gap: 8px; }
+  .orp-batch-heading { margin: 0; font-size: 12px; font-weight: 600; color: var(--text); }
+  .orp-batch-items { display: grid; gap: 8px; min-width: 0; }
+  .orp-batch-item { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 12px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface-1); min-width: 0; }
+  .orp-batch-item-main, .orp-batch-item-side { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; font-size: 12px; }
+  .orp-batch-item-side { color: var(--muted); overflow-wrap: anywhere; }
+  .orp-batch-item-side a, .orp-batch-item-main a { color: var(--accent-strong); text-decoration: none; overflow-wrap: anywhere; }
+  .orp-batch-item-side a:hover, .orp-batch-item-main a:hover { text-decoration: underline; }
+  .orp-batch-status-text.is-error { color: var(--pill-error-fg); }
+  .orp-batch-item.is-skipped { border-style: dashed; }
+  .orp-batch-item.is-failed { border-color: color-mix(in srgb, var(--error) 36%, transparent); }
 </style>
 {{end}}
 {{define "content"}}
@@ -44,19 +68,53 @@
   </div>
   <section class="card" aria-live="polite">
     <div id="orp-summary" class="orp-note orp-message">{{t "orphans.loading"}}</div>
+    <div id="orp-batch" class="orp-batch" hidden>
+      <label class="orp-batch-check" for="orp-select-all">
+        <input id="orp-select-all" class="orp-check" type="checkbox">
+        <span>{{t "orphans.select_all"}}</span>
+      </label>
+      <span id="orp-batch-count" class="orp-batch-count"></span>
+      <div class="orp-batch-actions">
+        <button id="orp-batch-rerun" class="btn btn-sm" type="button" disabled>{{t "orphans.batch_rerun"}}</button>
+        <button id="orp-batch-abandon" class="btn btn-ghost btn-sm" type="button" disabled>{{t "orphans.batch_abandon"}}</button>
+      </div>
+    </div>
     <div id="orp-list" class="orp-list" aria-busy="true">
       <div class="orp-row" aria-hidden="true"><span class="skeleton orp-skel-id"></span><span class="skeleton orp-skel-chip"></span></div>
       <div class="orp-row" aria-hidden="true"><span class="skeleton orp-skel-id"></span><span class="skeleton orp-skel-chip"></span></div>
       <div class="orp-row" aria-hidden="true"><span class="skeleton orp-skel-id"></span><span class="skeleton orp-skel-chip"></span></div>
     </div>
   </section>
-</div></div>
+</div>
+<div id="orp-batch-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="orp-batch-title">
+  <div class="modal-panel orp-batch-panel">
+    <div class="modal-head">
+      <h3 id="orp-batch-title" class="card-title"></h3>
+      <button id="orp-batch-x" type="button" class="btn btn-ghost btn-icon" aria-label="{{t "common.action.close"}}">×</button>
+    </div>
+    <div class="modal-body orp-batch-body">
+      <p id="orp-batch-summary" class="card-sub"></p>
+      <div id="orp-batch-warning" class="orp-batch-warning" hidden></div>
+      <div id="orp-batch-skipped" class="orp-batch-section" hidden></div>
+      <div id="orp-batch-items" class="orp-batch-items"></div>
+      <div id="orp-batch-status" class="field-hint" role="status"></div>
+    </div>
+    <div class="modal-foot">
+      <button id="orp-batch-cancel" type="button" class="btn btn-ghost">{{t "common.dialog.cancel"}}</button>
+      <button id="orp-batch-retry" type="button" class="btn btn-ghost" hidden>{{t "orphans.batch_retry_failed"}}</button>
+      <button id="orp-batch-confirm" type="button" class="btn btn-primary"></button>
+      <button id="orp-batch-close" type="button" class="btn btn-primary" hidden>{{t "common.close"}}</button>
+    </div>
+  </div>
+</div>
+</div>
 {{end}}
 {{define "script"}}
 <script>
 (() => {
   const A = Anotify, $ = id => document.getElementById(id);
   const t = (key, vars, fallback) => A.t("orphans." + key, vars, fallback);
+  const shared = (key, vars, fallback) => A.t(key, vars, fallback);
   const NS_PARAM = (() => {
     try {
       return (new URLSearchParams(location.search).get("namespace") || "").trim();
@@ -83,6 +141,8 @@
   let generation = 0;
   const LIMIT = 100;
   const FAILED_LIMIT = 500;
+  const BATCH_PACE_MS = 80;
+  const TERMINAL = new Set(["succeeded", "failed", "cancelled", "abandoned"]);
   const state = A.listState({
     page: "orphans.html",
     keys: ["age", "view"],
@@ -91,6 +151,25 @@
   });
   const EMPTY_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5V12l3 1.8"/></svg>';
   const tabPending = $("orp-tab-pending"), tabFailed = $("orp-tab-failed"), ageWrap = $("orp-age-wrap");
+  const batchBar = $("orp-batch"), selectAll = $("orp-select-all"), batchCount = $("orp-batch-count");
+  const batchRerunBtn = $("orp-batch-rerun"), batchAbandonBtn = $("orp-batch-abandon");
+  const batchModal = $("orp-batch-modal"), batchTitle = $("orp-batch-title"), batchX = $("orp-batch-x");
+  const batchSummary = $("orp-batch-summary"), batchWarning = $("orp-batch-warning");
+  const batchSkipped = $("orp-batch-skipped"), batchItems = $("orp-batch-items"), batchStatus = $("orp-batch-status");
+  const batchCancel = $("orp-batch-cancel"), batchConfirm = $("orp-batch-confirm");
+  const batchRetry = $("orp-batch-retry"), batchClose = $("orp-batch-close");
+  const selection = new Set();
+  const rowBusy = new Map();
+  const rowResults = new Map();
+  let failedByKey = new Map();
+  let failedOrder = [];
+  let failedNodes = new Map();
+  let failedLoading = false;
+  let batchBusy = false;
+  let batch = null;
+
+  const keyOf = (ns, id) => String(ns || "") + "/" + String(id || "");
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
   const reasonLabel = code => (code ? t("reason." + code, code) : "—");
   const nodeReasonLabel = code => (code ? t("node_reason." + code, code) : null);
@@ -132,9 +211,37 @@
 
   function switchView(name) {
     const view = name === "failed" ? "failed" : "pending";
-    if (currentView() !== view) state.set("view", view);
+    if (currentView() !== view) {
+      state.set("view", view);
+      selection.clear();
+      rowResults.clear();
+    }
     syncView(view);
     load();
+  }
+
+  function errorDetail(error) {
+    const facts = A.errorFacts(error);
+    const obj = error && typeof error === "object" ? error : {};
+    const reason = obj.reason != null ? String(obj.reason) : "";
+    const message = obj.message != null ? String(obj.message) : (typeof error === "string" ? error : "");
+    const parts = [];
+    if (reason) parts.push(reason);
+    if (message && message !== reason) parts.push(message);
+    if (!parts.length) parts.push(facts.title || "error");
+    return parts.join(" · ");
+  }
+
+  function canRerun(item) {
+    if (!item || !item.id || !item.ns) return { ok: false, reason: t("batch_skip_missing_target", null, "任务缺少 ID 或命名空间，无法执行") };
+    if (!item.capability) return { ok: false, reason: t("rerun_no_capability", null, "缺少能力名，无法重跑") };
+    return { ok: true, reason: "" };
+  }
+
+  function canAbandon(item) {
+    if (!item || !item.id || !item.ns) return { ok: false, reason: t("batch_skip_missing_target", null, "任务缺少 ID 或命名空间，无法执行") };
+    if (TERMINAL.has(item.phase)) return { ok: false, reason: t("abandon_terminal", { phase: item.phase || "—" }, "任务已处于终态（{phase}），无法放弃") };
+    return { ok: true, reason: "" };
   }
 
   function fix(row, scope) {
@@ -194,41 +301,187 @@
     return box;
   }
 
-  function failedRow(task, scope) {
+  function normalizeFailedTask(task, scope) {
     const meta = (task && task.metadata) || {};
     const spec = (task && task.spec) || {};
     const status = (task && task.status) || {};
     const ns = meta.namespace || (scope === "*" ? "" : scope);
     const id = meta.name || "";
-    const cap = spec.capability || {};
+    const cap = typeof spec.capability === "string" ? { name: spec.capability } : (spec.capability || {});
+    return {
+      key: keyOf(ns, id),
+      ns,
+      id,
+      phase: String(status.phase || "failed").toLowerCase(),
+      capability: cap.name || "",
+      capabilityVersion: cap.version == null ? null : cap.version,
+      idempotent: status.idempotent === true,
+      traceUID: spec.traceUID || "",
+      createdAt: meta.creationTimestamp || "",
+      error: (status.result && status.result.error) || null,
+    };
+  }
+
+  function syncRowControls() {
+    for (const [key, node] of failedNodes) {
+      const item = failedByKey.get(key);
+      if (!item) continue;
+      const busy = batchBusy || rowBusy.has(key);
+      const rerun = canRerun(item);
+      const abandon = canAbandon(item);
+      if (node.checkbox) {
+        node.checkbox.checked = selection.has(key);
+        node.checkbox.disabled = busy;
+      }
+      if (node.rerun) {
+        node.rerun.disabled = busy || !rerun.ok;
+        node.rerun.textContent = rowBusy.get(key) === "rerun"
+          ? t("rerun_running", null, "重跑中…")
+          : shared("task.v4.rerun", null, "重跑");
+        if (rerun.ok) {
+          node.rerun.removeAttribute("title");
+          node.rerun.removeAttribute("aria-label");
+        } else {
+          node.rerun.title = rerun.reason;
+          node.rerun.setAttribute("title", rerun.reason);
+          node.rerun.setAttribute("aria-label", rerun.reason);
+        }
+      }
+      if (node.abandon) {
+        node.abandon.disabled = busy || !abandon.ok;
+        node.abandon.textContent = rowBusy.get(key) === "abandon"
+          ? t("abandon_running", null, "放弃中…")
+          : shared("task.v4.abandon", null, "放弃任务");
+        if (abandon.ok) {
+          node.abandon.removeAttribute("title");
+          node.abandon.removeAttribute("aria-label");
+        } else {
+          node.abandon.title = abandon.reason;
+          node.abandon.setAttribute("title", abandon.reason);
+          node.abandon.setAttribute("aria-label", abandon.reason);
+        }
+      }
+    }
+  }
+
+  function paintOutcome(node, key) {
+    if (!node || !node.outcome) return;
+    const outcome = rowResults.get(key);
+    node.outcome.replaceChildren();
+    node.outcome.classList.toggle("is-error", !!outcome && !outcome.ok);
+    if (!outcome) {
+      node.outcome.hidden = true;
+      node.outcome.removeAttribute("data-orp-result");
+      return;
+    }
+    node.outcome.hidden = false;
+    node.outcome.dataset.orpResult = outcome.ok ? "ok" : "error";
+    if (outcome.ok && outcome.action === "rerun") {
+      node.outcome.append(make("span", null, t("row_rerun_created", null, "已创建重跑任务") + " "));
+      const link = make("a", "mono", outcome.newTaskId || "—");
+      if (outcome.ns && outcome.newTaskId) link.href = taskHref(outcome.ns, outcome.newTaskId);
+      node.outcome.append(link);
+      return;
+    }
+    if (outcome.ok && outcome.action === "abandon") {
+      node.outcome.append(make("span", null, t("row_abandoned", null, "已放弃")));
+      return;
+    }
+    node.outcome.append(make("span", null, t("row_action_failed", { message: errorDetail(outcome.error) }, "操作失败：{message}")));
+  }
+
+  function failedRow(item) {
     const box = make("div", "orp-row");
-    box.dataset.task = id;
+    box.dataset.task = item.id;
+    if (item.ns) box.dataset.ns = item.ns;
+    box.dataset.phase = item.phase;
+    box.dataset.idempotent = item.idempotent ? "true" : "false";
+    if (selection.has(item.key)) box.classList.add("is-selected");
+    const entry = { box, checkbox: null, rerun: null, abandon: null, outcome: null };
     const head = make("div", "orp-head");
-    const idNode = make(ns ? "a" : "span", "orp-id mono", id || "—");
-    if (ns && id) idNode.href = taskHref(ns, id);
+    const checkbox = make("input", "orp-check");
+    checkbox.type = "checkbox";
+    checkbox.dataset.orpSelect = item.key;
+    checkbox.setAttribute("aria-label", t("select_row", { id: item.id || "—" }, "选择任务 {id}"));
+    checkbox.checked = selection.has(item.key);
+    checkbox.addEventListener("change", () => {
+      if (checkbox.checked) selection.add(item.key);
+      else selection.delete(item.key);
+      box.classList.toggle("is-selected", checkbox.checked);
+      updateBatchBar();
+      syncRowControls();
+    });
+    entry.checkbox = checkbox;
+    head.append(checkbox);
+    const idNode = make(item.ns ? "a" : "span", "orp-id mono", item.id || "—");
+    if (item.ns && item.id) idNode.href = taskHref(item.ns, item.id);
     head.append(idNode);
-    if (id) {
+    if (item.id) {
       const copy = make("button", "btn btn-ghost btn-sm", t("copy_id", "复制任务 ID"));
       copy.type = "button";
-      copy.addEventListener("click", () => A.copyText(copy, () => String(id)));
+      copy.addEventListener("click", () => A.copyText(copy, () => String(item.id)));
       head.append(copy);
     }
-    if (cap.name) head.append(make("span", "card-sub", cap.name + (cap.version != null ? "@" + cap.version : "")));
+    if (item.capability) head.append(make("span", "card-sub", item.capability + (item.capabilityVersion != null ? "@" + item.capabilityVersion : "")));
     box.append(head);
     const chips = make("div", "orp-chips");
-    if (scope === "*" && ns) chips.append(chip(A.t("common.notfound.ns_label", null, "命名空间"), ns));
-    const error = (status.result && status.result.error) || null;
+    if (ALL_NS && item.ns) chips.append(chip(A.t("common.notfound.ns_label", null, "命名空间"), item.ns));
+    const error = item.error;
     const reason = [error && error.reason, error && error.message].filter(Boolean).join(" · ") || "—";
     chips.append(chip(A.t("common.field.reason", null, "失败原因"), reason));
     box.append(chips);
     const actions = make("div", "orp-actions");
-    if (ns && id) {
+    if (item.ns && item.id) {
       const open = make("a", "btn btn-ghost btn-sm", t("failed_open", "查看任务"));
-      open.href = taskHref(ns, id);
+      open.href = taskHref(item.ns, item.id);
       actions.append(open);
     }
-    box.append(actions);
+    const rerun = make("button", "btn btn-sm", "");
+    rerun.type = "button";
+    rerun.dataset.orpAction = "rerun";
+    rerun.addEventListener("click", () => runSingleAction(item, "rerun"));
+    actions.append(rerun);
+    entry.rerun = rerun;
+    const abandon = make("button", "btn btn-ghost btn-sm", "");
+    abandon.type = "button";
+    abandon.dataset.orpAction = "abandon";
+    abandon.addEventListener("click", () => runSingleAction(item, "abandon"));
+    actions.append(abandon);
+    entry.abandon = abandon;
+    const outcome = make("div", "orp-result");
+    outcome.hidden = true;
+    entry.outcome = outcome;
+    failedNodes.set(item.key, entry);
+    paintOutcome(entry, item.key);
+    box.append(actions, outcome);
     return box;
+  }
+
+  function updateBatchBar() {
+    const visible = currentView() === "failed" && failedOrder.length > 0;
+    if (batchBar) batchBar.hidden = !visible;
+    if (!visible) {
+      if (selectAll) {
+        selectAll.checked = false;
+        selectAll.indeterminate = false;
+        selectAll.disabled = true;
+      }
+      if (batchCount) batchCount.textContent = "";
+      if (batchRerunBtn) batchRerunBtn.disabled = true;
+      if (batchAbandonBtn) batchAbandonBtn.disabled = true;
+      return;
+    }
+    const total = failedOrder.length;
+    const selected = selection.size;
+    if (selectAll) {
+      selectAll.checked = total > 0 && selected === total;
+      selectAll.indeterminate = selected > 0 && selected < total;
+      selectAll.disabled = batchBusy || failedLoading;
+    }
+    if (batchCount) batchCount.textContent = t("selected_count", { n: String(selected) }, "已选 {n} 条");
+    const disabled = batchBusy || failedLoading || selected === 0;
+    if (batchRerunBtn) batchRerunBtn.disabled = disabled;
+    if (batchAbandonBtn) batchAbandonBtn.disabled = disabled;
   }
 
   function truncatedNote(allScopes) {
@@ -263,6 +516,299 @@
     return { items, truncated };
   }
 
+  async function rerunRequest(item) {
+    const doc = await A.api("/v1/namespaces/" + encodeURIComponent(item.ns) + "/tasks/" + encodeURIComponent(item.id) + "/rerun", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    const created = doc && doc.metadata ? doc.metadata.name : "";
+    if (!created) throw new Error("malformed Task");
+    return created;
+  }
+
+  async function abandonRequest(item) {
+    const doc = await A.api("/v1/namespaces/" + encodeURIComponent(item.ns) + "/tasks/" + encodeURIComponent(item.id) + "/abandon", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    if (!doc || !doc.metadata) throw new Error("malformed Task");
+    return (doc.status && doc.status.phase) || "abandoned";
+  }
+
+  async function runSingleAction(item, action) {
+    if (!item || batchBusy || rowBusy.has(item.key)) return;
+    const capability = action === "rerun" ? canRerun(item) : canAbandon(item);
+    if (!capability.ok) {
+      syncRowControls();
+      return;
+    }
+    const nonIdem = action === "rerun" && item.idempotent === false;
+    const body = action === "rerun"
+      ? t("row_rerun_confirm_body", null, "确认重跑此任务？将创建一个新任务并沿用原链路，原任务保持不变。")
+      : shared("task.v4.confirm_abandon", null, "确认放弃此任务？停止执行且不自动重试。");
+    const note = action === "rerun"
+      ? shared("task.v4.rerun_note", null, "这会新建一个任务，原任务保持不变。") + (nonIdem ? " " + t("row_rerun_non_idempotent", null, "该任务不是幂等任务（idempotent:false），重跑可能重复副作用。") : "")
+      : shared("task.v4.confirm_abandon", null, "确认放弃此任务？停止执行且不自动重试。");
+    const label = action === "rerun" ? shared("task.v4.rerun", null, "重跑") : shared("task.v4.abandon", null, "放弃任务");
+    const ok = await A.confirmDanger({ title: label, body, note, confirmLabel: label, danger: action === "abandon" || nonIdem });
+    if (!ok) return;
+    rowBusy.set(item.key, action);
+    syncRowControls();
+    try {
+      if (action === "rerun") {
+        const created = await rerunRequest(item);
+        rowResults.set(item.key, { action: "rerun", ok: true, newTaskId: created, ns: item.ns });
+      } else {
+        const phase = await abandonRequest(item);
+        rowResults.set(item.key, { action: "abandon", ok: true, phase, ns: item.ns });
+      }
+      paintOutcome(failedNodes.get(item.key), item.key);
+      await load();
+    } catch (error) {
+      rowResults.set(item.key, { action, ok: false, error, ns: item.ns });
+      paintOutcome(failedNodes.get(item.key), item.key);
+    } finally {
+      rowBusy.delete(item.key);
+      syncRowControls();
+      updateBatchBar();
+    }
+  }
+
+  function batchCounts() {
+    const counts = { pending: 0, running: 0, skipped: 0, ok: 0, failed: 0 };
+    for (const entry of batch ? batch.entries : []) counts[entry.status] = (counts[entry.status] || 0) + 1;
+    return counts;
+  }
+
+  function batchItemRow(entry) {
+    const item = entry.item;
+    const row = make("div", "orp-batch-item");
+    row.classList.add("is-" + entry.status);
+    const main = make("div", "orp-batch-item-main");
+    if (item.ns && item.id) {
+      const link = make("a", "mono", item.id);
+      link.href = taskHref(item.ns, item.id);
+      main.append(link);
+    } else {
+      main.append(make("span", "mono", item.id || "—"));
+    }
+    if (item.capability) main.append(make("span", "card-sub", item.capability + (item.capabilityVersion != null ? "@" + item.capabilityVersion : "")));
+    main.append(make("span", "badge badge-neutral badge-sm", A.codeLabel("phase", item.phase)));
+    if (item.idempotent === false) main.append(make("span", "badge badge-warn badge-sm", t("non_idempotent_badge", null, "非幂等")));
+    row.append(main);
+    const side = make("div", "orp-batch-item-side");
+    let statusText = "";
+    if (entry.status === "pending") statusText = t("batch_result_pending", null, "待执行");
+    else if (entry.status === "running") statusText = t("batch_result_running", null, "执行中…");
+    else if (entry.status === "skipped") statusText = t("batch_result_skipped", null, "已跳过") + (entry.reason ? "：" + entry.reason : "");
+    else if (entry.status === "failed") statusText = t("batch_result_failed", null, "失败") + (entry.error ? "：" + errorDetail(entry.error) : "");
+    else if (entry.status === "ok") {
+      if (entry.action === "rerun") {
+        side.append(make("span", null, t("batch_result_ok_rerun", null, "已创建重跑任务") + " "));
+        const link = make("a", "mono", entry.newTaskId || "—");
+        if (item.ns && entry.newTaskId) link.href = taskHref(item.ns, entry.newTaskId);
+        side.append(link);
+      } else {
+        statusText = t("batch_result_ok_abandon", null, "已放弃");
+      }
+    }
+    if (statusText) {
+      const node = make("span", "orp-batch-status-text", statusText);
+      if (entry.status === "failed") node.classList.add("is-error");
+      side.append(node);
+    }
+    row.append(side);
+    return row;
+  }
+
+  function renderBatchModal() {
+    if (!batch) return;
+    const { action, entries } = batch;
+    const counts = batchCounts();
+    const confirmPhase = batch.phase === "confirm";
+    if (batchTitle) batchTitle.textContent = action === "rerun"
+      ? t("batch_title_rerun", null, "重跑所选任务")
+      : t("batch_title_abandon", null, "放弃所选任务");
+    if (batchSummary) batchSummary.textContent = t(
+      "batch_summary",
+      { total: String(entries.length), eligible: String(batch.eligibleTotal), skipped: String(batch.skippedTotal) },
+      "已选 {total} 条：可执行 {eligible} 条，将跳过 {skipped} 条",
+    );
+    if (batchWarning) {
+      if (batch.nonIdempotent.length) {
+        batchWarning.hidden = false;
+        batchWarning.replaceChildren(make("p", null,
+          t("batch_non_idempotent", { n: String(batch.nonIdempotent.length) }, "其中 {n} 条任务不是幂等任务（idempotent:false），重跑可能重复副作用。") +
+          " " + batch.nonIdempotent.map(item => item.id).join(", ")));
+      } else {
+        batchWarning.hidden = true;
+        batchWarning.replaceChildren();
+      }
+    }
+    if (batchSkipped) {
+      const skipped = entries.filter(entry => entry.status === "skipped");
+      if (skipped.length) {
+        batchSkipped.hidden = false;
+        batchSkipped.replaceChildren(make("p", "orp-batch-heading",
+          t("batch_skipped_title", { n: String(skipped.length) }, "将跳过以下 {n} 条")));
+        for (const entry of skipped) batchSkipped.append(batchItemRow(entry));
+      } else {
+        batchSkipped.hidden = true;
+        batchSkipped.replaceChildren();
+      }
+    }
+    if (batchItems) {
+      batchItems.replaceChildren();
+      if (confirmPhase) {
+        batchItems.append(make("p", "orp-batch-heading", t("batch_items_title", null, "所选任务")));
+        for (const entry of entries.filter(e => e.status === "pending")) batchItems.append(batchItemRow(entry));
+      } else {
+        batchItems.append(make("p", "orp-batch-heading", t("batch_results_title", null, "逐项结果")));
+        for (const entry of entries) batchItems.append(batchItemRow(entry));
+      }
+    }
+    if (batchStatus) {
+      let statusText = "";
+      if (batch.phase === "confirm") {
+        statusText = batch.eligibleTotal === 0 ? t("batch_no_eligible", null, "没有可执行的任务；所选任务都将跳过。") : "";
+      } else if (batch.phase === "running" || batchBusy) {
+        statusText = t("batch_running", { done: String(counts.ok + counts.failed), total: String(batch.eligibleTotal) }, "正在逐条执行 {done}/{total}…");
+      } else {
+        statusText = t("batch_done", { ok: String(counts.ok), failed: String(counts.failed), skipped: String(counts.skipped) }, "已完成：成功 {ok} 条，失败 {failed} 条，跳过 {skipped} 条");
+      }
+      batchStatus.textContent = statusText;
+    }
+    if (batchCancel) batchCancel.hidden = !confirmPhase;
+    if (batchConfirm) {
+      batchConfirm.hidden = !confirmPhase;
+      batchConfirm.disabled = batchBusy || batch.eligibleTotal === 0;
+      batchConfirm.textContent = action === "rerun"
+        ? t("batch_rerun_confirm", null, "确认重跑")
+        : t("batch_abandon_confirm", null, "确认放弃");
+      batchConfirm.className = action === "abandon" ? "btn btn-danger" : "btn btn-primary";
+    }
+    if (batchRetry) {
+      batchRetry.hidden = !(batch.phase === "results" && counts.failed > 0 && !batchBusy);
+      batchRetry.disabled = batchBusy;
+    }
+    if (batchClose) {
+      batchClose.hidden = !(batch.phase === "results");
+      batchClose.disabled = batchBusy;
+    }
+    if (batchX) batchX.disabled = batchBusy;
+  }
+
+  function buildBatch(action) {
+    const items = failedOrder.filter(item => selection.has(item.key));
+    const entries = items.map(item => {
+      const capability = action === "rerun" ? canRerun(item) : canAbandon(item);
+      return {
+        item,
+        key: item.key,
+        action,
+        status: capability.ok ? "pending" : "skipped",
+        reason: capability.ok ? "" : capability.reason,
+        error: null,
+        newTaskId: "",
+      };
+    });
+    const eligibleTotal = entries.filter(entry => entry.status === "pending").length;
+    const skippedTotal = entries.length - eligibleTotal;
+    const nonIdempotent = action === "rerun" ? items.filter(item => item.idempotent === false) : [];
+    batch = { action, entries, eligibleTotal, skippedTotal, nonIdempotent, phase: "confirm" };
+    return batch;
+  }
+
+  function openBatchConfirm(action) {
+    if (batchBusy || failedLoading || selection.size === 0) return;
+    buildBatch(action);
+    renderBatchModal();
+    if (batchModal) A.openModal(batchModal);
+  }
+
+  function closeBatchModal() {
+    if (batchBusy) return;
+    if (batchModal) A.closeModal(batchModal);
+    batch = null;
+  }
+
+  async function executeBatchEntries(entries) {
+    let anySuccess = false;
+    let dispatched = 0;
+    for (const entry of entries) {
+      if (entry.status !== "pending") continue;
+      if (dispatched > 0) await sleep(BATCH_PACE_MS);
+      dispatched += 1;
+      entry.status = "running";
+      rowBusy.set(entry.key, entry.action);
+      renderBatchModal();
+      syncRowControls();
+      try {
+        if (entry.action === "rerun") {
+          const created = await rerunRequest(entry.item);
+          entry.status = "ok";
+          entry.newTaskId = created;
+          rowResults.set(entry.key, { action: "rerun", ok: true, newTaskId: created, ns: entry.item.ns });
+        } else {
+          const phase = await abandonRequest(entry.item);
+          entry.status = "ok";
+          rowResults.set(entry.key, { action: "abandon", ok: true, phase, ns: entry.item.ns });
+        }
+        anySuccess = true;
+      } catch (error) {
+        entry.status = "failed";
+        entry.error = error;
+        rowResults.set(entry.key, { action: entry.action, ok: false, error, ns: entry.item.ns });
+      } finally {
+        rowBusy.delete(entry.key);
+      }
+      paintOutcome(failedNodes.get(entry.key), entry.key);
+      renderBatchModal();
+      syncRowControls();
+    }
+    return anySuccess;
+  }
+
+  async function runBatch(mode) {
+    if (batchBusy || !batch) return;
+    if (mode === "confirm") {
+      if (batch.phase !== "confirm" || batch.eligibleTotal === 0) return;
+      batch.phase = "running";
+      batchBusy = true;
+      selection.clear();
+      updateBatchBar();
+      syncRowControls();
+    } else {
+      if (batch.phase !== "results") return;
+      const failed = batch.entries.filter(entry => entry.status === "failed");
+      if (!failed.length) return;
+      for (const entry of failed) {
+        entry.status = "pending";
+        entry.error = null;
+      }
+      batch.phase = "running";
+      batchBusy = true;
+    }
+    renderBatchModal();
+    let anySuccess = false;
+    try {
+      const targets = batch.entries.filter(entry => entry.status === "pending");
+      anySuccess = await executeBatchEntries(targets);
+    } finally {
+      if (batch) batch.phase = "results";
+      batchBusy = false;
+      for (const entry of batch ? batch.entries : []) rowBusy.delete(entry.key);
+      if (anySuccess) {
+        try { await load(); } catch (error) { summary.textContent = errorDetail(error); }
+      }
+      renderBatchModal();
+      syncRowControls();
+      updateBatchBar();
+    }
+  }
+
   async function load() {
     const current = ++generation;
     const view = currentView();
@@ -272,6 +818,14 @@
       await A.ready();
     } catch (error) {
       if (current === generation) {
+        if (view === "failed") {
+          failedOrder = [];
+          failedByKey = new Map();
+          failedNodes = new Map();
+          selection.clear();
+        }
+        failedLoading = false;
+        updateBatchBar();
         summary.textContent = "";
         list.replaceChildren(A.loadErrorNode(error, load));
         list.removeAttribute("aria-busy");
@@ -282,24 +836,42 @@
     const age = state.get("age");
     refresh.disabled = true;
     refresh.setAttribute("aria-busy", "true");
+    if (view === "failed") {
+      failedLoading = true;
+      updateBatchBar();
+    }
     summary.textContent = t("loading", "正在读取…");
     try {
       if (view === "failed") {
         const result = await failedTasks(scope);
         if (current !== generation) return;
-        summary.textContent = t("failed_count", { n: String(result.items.length) }, "失败任务 {n} 条") + (result.truncated ? " · " + t("failed_truncated", { n: String(FAILED_LIMIT) }, "仅显示前 {n} 条失败任务") : "") + (TRACE_ID ? " · " + A.t("events.v4.trace_id", null, "链路 ID") + " " + TRACE_ID : "");
+        const items = result.items.map(task => normalizeFailedTask(task, scope));
+        failedOrder = items;
+        failedByKey = new Map(items.map(item => [item.key, item]));
+        failedNodes = new Map();
+        const present = new Set(items.map(item => item.key));
+        for (const key of [...selection]) if (!present.has(key)) selection.delete(key);
+        for (const key of [...rowResults.keys()]) if (!present.has(key)) rowResults.delete(key);
+        summary.textContent = t("failed_count", { n: String(items.length) }, "失败任务 {n} 条") + (result.truncated ? " · " + t("failed_truncated", { n: String(FAILED_LIMIT) }, "仅显示前 {n} 条失败任务") : "") + (TRACE_ID ? " · " + A.t("events.v4.trace_id", null, "链路 ID") + " " + TRACE_ID : "");
         list.replaceChildren();
-        if (!result.items.length) {
+        if (!items.length) {
           list.append(A.emptyNode({
             icon: EMPTY_ICON,
             title: A.t("index.kpi.failed_none", null, "没有失败任务"),
             desc: t("failed_empty_hint", "任务失败后会保留在这里，点任务 ID 查看日志与重试。"),
           }));
+          updateBatchBar();
           return;
         }
-        for (const task of result.items) list.append(failedRow(task, scope));
+        for (const item of items) list.append(failedRow(item));
+        updateBatchBar();
+        syncRowControls();
         return;
       }
+      failedOrder = [];
+      failedByKey = new Map();
+      failedNodes = new Map();
+      updateBatchBar();
       const params = new URLSearchParams({ namespace: scope, olderThan: age, limit: String(LIMIT) });
       const namespaces = ALL_NS ? A.api("/v1/namespaces") : null;
       const [doc, nsDoc] = await Promise.all([
@@ -329,6 +901,12 @@
       for (const res of rows) list.append(row(res, ALL_NS ? (slugs[res.namespaceId] || "") : scope));
     } catch (error) {
       if (current !== generation) return;
+      if (view === "failed") {
+        failedOrder = [];
+        failedByKey = new Map();
+        failedNodes = new Map();
+        selection.clear();
+      }
       summary.textContent = "";
       list.replaceChildren(A.loadErrorNode(error, load));
     } finally {
@@ -336,9 +914,40 @@
         refresh.disabled = false;
         refresh.removeAttribute("aria-busy");
         list.removeAttribute("aria-busy");
+        if (view === "failed") failedLoading = false;
+        updateBatchBar();
+        syncRowControls();
         state.restoreScroll();
       }
     }
+  }
+
+  if (selectAll) {
+    selectAll.addEventListener("change", () => {
+      if (selectAll.checked) {
+        for (const item of failedOrder) selection.add(item.key);
+      } else {
+        selection.clear();
+      }
+      syncRowControls();
+      updateBatchBar();
+    });
+  }
+  if (batchRerunBtn) batchRerunBtn.addEventListener("click", () => openBatchConfirm("rerun"));
+  if (batchAbandonBtn) batchAbandonBtn.addEventListener("click", () => openBatchConfirm("abandon"));
+  if (batchCancel) batchCancel.addEventListener("click", closeBatchModal);
+  if (batchX) batchX.addEventListener("click", closeBatchModal);
+  if (batchClose) batchClose.addEventListener("click", closeBatchModal);
+  if (batchConfirm) batchConfirm.addEventListener("click", () => runBatch("confirm"));
+  if (batchRetry) batchRetry.addEventListener("click", () => runBatch("retry"));
+  if (batchModal) {
+    batchModal.addEventListener("click", event => {
+      if (event.target === batchModal) closeBatchModal();
+    });
+    batchModal.addEventListener("modal:dismiss", event => {
+      event.preventDefault();
+      closeBatchModal();
+    });
   }
 
   const initialView = state.get("view") === "failed" ? "failed" : "pending";
@@ -351,6 +960,7 @@
     state.set("age", $("orp-age").value);
     load();
   });
+  updateBatchBar();
   load();
 })();
 </script>
