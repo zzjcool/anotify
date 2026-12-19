@@ -105,7 +105,7 @@ common:
       namespace: 命名空间
   nav:
     overview: 总览
-    orphans: 阻塞任务
+    orphans: 任务异常
     events: 事件流
     tasks: 任务
     capabilities: 能力
@@ -119,8 +119,8 @@ common:
     logout: 退出登录
     menu: 菜单
     notification: 通知
-    notification_count: '通知：{n} 条新阻塞任务'
-    notification_quiet: '通知：没有新的阻塞任务'
+    notification_count: '通知：{n} 条未读失败任务'
+    notification_quiet: '通知：没有未读失败任务'
     notification_unavailable: 通知暂时取不到
     admin_section: 管理
     admin: 管理后台
@@ -241,7 +241,7 @@ index:
     running: 进行中
     running_sub: "排队中 + 执行中 · 本命名空间"
     running_sub_all: "全部命名空间的排队中 + 执行中"
-    failed: 阻塞任务
+    failed: 失败任务
     failed_sub: "执行失败 · 本命名空间"
     failed_sub_all: "全部命名空间的执行失败"
     failed_none: 没有失败任务
@@ -410,7 +410,7 @@ task:
   task_title: 任务详情
   chain_title: 链路
   back_events: '返回事件流'
-  back_orphans: '返回阻塞任务'
+  back_orphans: '返回任务异常'
   back_capability: '返回能力详情'
   back_node: '返回节点详情'
   back_source: '返回源详情'
@@ -3721,7 +3721,8 @@ site:
     docs: 打开接入文档
     entries: 常用入口
 orphans:
-  title: 阻塞任务
+  title: 任务异常
+  tab_pending: 阻塞任务
   tab_failed: 失败任务
   failed_count: "失败任务 {n} 条"
   failed_truncated: "仅显示前 {n} 条失败任务"

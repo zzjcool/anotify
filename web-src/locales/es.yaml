@@ -104,7 +104,7 @@ common:
       namespace: espacio de nombres
   nav:
     overview: Resumen
-    orphans: Tareas bloqueadas
+    orphans: Anomalías de tareas
     events: Flujo de eventos
     tasks: Tareas
     capabilities: Capacidades
@@ -118,8 +118,8 @@ common:
     logout: Cerrar sesión
     menu: Menú
     notification: Notificaciones
-    notification_count: 'Notificaciones: {n} tareas bloqueadas nuevas'
-    notification_quiet: 'Notificaciones: sin tareas bloqueadas nuevas'
+    notification_count: 'Notificaciones: {n} tareas fallidas sin leer'
+    notification_quiet: 'Notificaciones: sin tareas fallidas sin leer'
     notification_unavailable: Notificaciones no disponibles ahora
     admin_section: Admin
     admin: Consola Admin
@@ -240,7 +240,7 @@ index:
     running: En curso
     running_sub: "En cola + en curso en este espacio"
     running_sub_all: "En cola + en curso en todos los espacios"
-    failed: Tareas bloqueadas
+    failed: Tareas fallidas
     failed_sub: "Ejecuciones fallidas en este espacio"
     failed_sub_all: "Ejecuciones fallidas en todos los espacios"
     failed_none: No hay tareas fallidas
@@ -409,7 +409,7 @@ task:
   task_title: Detalle de tarea
   chain_title: Traza
   back_events: 'Volver a eventos'
-  back_orphans: 'Volver a tareas bloqueadas'
+  back_orphans: 'Volver a anomalías de tareas'
   back_capability: 'Volver a la capacidad'
   back_node: 'Volver al nodo'
   back_source: 'Volver al origen'
@@ -3720,7 +3720,8 @@ site:
     docs: Abrir la documentación de integración
     entries: Páginas frecuentes
 orphans:
-  title: Tareas bloqueadas
+  title: Anomalías de tareas
+  tab_pending: Tareas bloqueadas
   tab_failed: Tareas fallidas
   failed_count: "{n} tareas fallidas"
   failed_truncated: "Solo se muestran las primeras {n} tareas fallidas"

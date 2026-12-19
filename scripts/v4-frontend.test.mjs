@@ -2936,7 +2936,7 @@ test('#1305 详情页最小面包屑：crumbBar 结构、task/trace 按 from 分
 		['?namespace=default&id=tsk_mock_5&from=source&name=deploy-hook', 'source-detail.html?namespace=default&name=deploy-hook', '源'],
 		['?namespace=default&id=tsk_mock_5&from=trace&name=trace_mock_t1', 'trace.html?namespace=default&traceUID=trace_mock_t1', '链路'],
 		['?namespace=default&id=tsk_mock_5&from=events', 'events.html?namespace=default', '事件流'],
-		['?namespace=default&id=tsk_mock_5&from=orphans', 'orphans.html?namespace=default', '阻塞任务'],
+		['?namespace=default&id=tsk_mock_5&from=orphans', 'orphans.html?namespace=default', '任务异常'],
 		['?namespace=default&id=tsk_mock_5&from=index', 'index.html?namespace=default', '总览'],
 	];
 	for (const [search, href, crumb] of taskCrumbs) {
@@ -9924,6 +9924,27 @@ test('#1063 通知铃：落点是阻塞任务页，不是全量事件流', async
   } finally { for (const id of h.timers) clearInterval(id); }
 });
 
+test('#1396 通知铃文案按失败任务命名，本机 seen 后显示未读失败任务的安静文案', async () => {
+  const fresh = await layoutHarness();
+  try {
+    fresh.run.A.mountLayout({ active: 'index' });
+    const bell = await settleBell(fresh);
+    assert.equal(bell.dataset.failed, '2');
+    assert.equal(bell.title, '通知：2 条未读失败任务', '未读数按失败任务命名');
+    assert.equal(bell.getAttribute('aria-label'), '通知：2 条未读失败任务', '读屏标签与 title 一致');
+    assert.equal(bell.title.includes('阻塞'), false, '铃铛不得把累计失败称作阻塞任务');
+  } finally { for (const id of fresh.timers) clearInterval(id); }
+  const quiet = await layoutHarness({ storage: { 'anotify.notify.seen-failed.default': '2' } });
+  try {
+    quiet.run.A.mountLayout({ active: 'index' });
+    const bell = await settleBell(quiet);
+    assert.equal(bell.dataset.failed, '2');
+    assert.equal(bell.title, '通知：没有未读失败任务', '已读后文案说明没有未读失败任务');
+    assert.equal(bell.getAttribute('aria-label'), '通知：没有未读失败任务');
+    assert.equal(bell.title.includes('阻塞'), false);
+  } finally { for (const id of quiet.timers) clearInterval(id); }
+});
+
 test('#1085 通知铃 / 面包屑：全部模式的落点带 ?namespace=*，范围行写全部命名空间', async () => {
   const h = await layoutHarness({ search: '?namespace=*' });
   try {
@@ -12234,8 +12255,8 @@ test('#1102 orphans 时间窗进 URL 且可恢复、任务链接带 from=orphans
   const fromOrphans = await b2Page('task', '?namespace=prod&id=tsk_mock_2&from=orphans');
   const orphanBack = b2Find(fromOrphans.get('msg-error'), n => n.getAttribute && n.getAttribute('data-notfound-action') === 'back')[0];
   assert.ok(orphanBack, '任务 404 仍给返回入口');
-  assert.equal(orphanBack.getAttribute('href'), 'orphans.html?namespace=prod', '从阻塞任务页进来就回阻塞任务页并保留当前范围，不是一律回事件流');
-  assert.equal(orphanBack.textContent, '返回阻塞任务');
+  assert.equal(orphanBack.getAttribute('href'), 'orphans.html?namespace=prod', '从任务异常页进来就回任务异常页并保留当前范围，不是一律回事件流');
+  assert.equal(orphanBack.textContent, '返回任务异常');
 
   const fromEvents = await b2Page('task', '?namespace=prod&id=tsk_mock_2');
   const eventsBack = b2Find(fromEvents.get('msg-error'), n => n.getAttribute && n.getAttribute('data-notfound-action') === 'back')[0];
@@ -23571,10 +23592,10 @@ test('#1290 术语与导航一致性：orphans 四语言同名、docs 目录对�
   const read = (lang) => parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
   const val = (entries, key) => entries.get(key)?.value ?? '';
   const orphans = {
-    'zh-CN': { label: '阻塞任务', count: '通知：{n} 条新阻塞任务', quiet: '通知：没有新的阻塞任务', back: '返回阻塞任务' },
-    en: { label: 'Blocked tasks', count: 'Notifications: {n} new blocked tasks', quiet: 'Notifications: no new blocked tasks', back: 'Back to blocked tasks' },
-    es: { label: 'Tareas bloqueadas', count: 'Notificaciones: {n} tareas bloqueadas nuevas', quiet: 'Notificaciones: sin tareas bloqueadas nuevas', back: 'Volver a tareas bloqueadas' },
-    ja: { label: '滞留タスク', count: '通知：新規の滞留タスク {n} 件', quiet: '通知：新しい滞留タスクはありません', back: '滞留タスクに戻る' },
+    'zh-CN': { umbrella: '任务异常', pending: '阻塞任务', failed: '失败任务', count: '通知：{n} 条未读失败任务', quiet: '通知：没有未读失败任务', back: '返回任务异常' },
+    en: { umbrella: 'Task issues', pending: 'Blocked tasks', failed: 'Failed tasks', count: 'Notifications: {n} unread failed tasks', quiet: 'Notifications: no unread failed tasks', back: 'Back to task issues' },
+    es: { umbrella: 'Anomalías de tareas', pending: 'Tareas bloqueadas', failed: 'Tareas fallidas', count: 'Notificaciones: {n} tareas fallidas sin leer', quiet: 'Notificaciones: sin tareas fallidas sin leer', back: 'Volver a anomalías de tareas' },
+    ja: { umbrella: 'タスク異常', pending: '滞留タスク', failed: '失敗したタスク', count: '通知：未読の失敗タスク {n} 件', quiet: '通知：未読の失敗タスクはありません', back: 'タスク異常に戻る' },
   };
   const docsNode = {
     'zh-CN': 'anode：本机执行与配置',
@@ -23584,15 +23605,24 @@ test('#1290 术语与导航一致性：orphans 四语言同名、docs 目录对�
   };
   for (const lang of LANGS) {
     const entries = read(lang);
-    assert.equal(val(entries, 'common.nav.orphans'), orphans[lang].label, lang + ': sidebar orphans label');
-    assert.equal(val(entries, 'orphans.title'), orphans[lang].label, lang + ': orphans page title');
-    assert.equal(val(entries, 'index.kpi.failed'), orphans[lang].label, lang + ': home failed KPI label');
+    assert.equal(val(entries, 'common.nav.orphans'), orphans[lang].umbrella, lang + ': sidebar umbrella label');
+    assert.equal(val(entries, 'orphans.title'), orphans[lang].umbrella, lang + ': orphans page umbrella title');
+    assert.equal(val(entries, 'orphans.tab_pending'), orphans[lang].pending, lang + ': pending tab label');
+    assert.equal(val(entries, 'orphans.tab_failed'), orphans[lang].failed, lang + ': failed tab label');
+    assert.equal(val(entries, 'index.kpi.failed'), orphans[lang].failed, lang + ': home failed KPI label');
     assert.equal(val(entries, 'common.nav.notification_count'), orphans[lang].count, lang + ': bell fresh label');
     assert.equal(val(entries, 'common.nav.notification_quiet'), orphans[lang].quiet, lang + ': bell quiet label');
+    for (const key of ['common.nav.notification_count', 'common.nav.notification_quiet']) {
+      assert.equal(val(entries, key).includes(orphans[lang].pending), false, lang + ' ' + key + ' 不得把失败称为阻塞');
+    }
     assert.equal(val(entries, 'task.back_orphans'), orphans[lang].back, lang + ': task back-to-orphans label');
     assert.equal(val(entries, 'docs.toc.node'), docsNode[lang], lang + ': docs TOC node entry');
     assert.equal(val(entries, 'docs.v4.node'), docsNode[lang], lang + ': docs node section title matches TOC');
   }
+  const orphansHtml = readFileSync(path.join(ROOT, 'web-src/pages/orphans.html'), 'utf8');
+  assert.ok(orphansHtml.includes('{{t "orphans.tab_pending"}}'), 'pending tab 用专属阻塞任务文案');
+  assert.ok(orphansHtml.includes('{{t "orphans.tab_failed"}}'), 'failed tab 用失败任务文案');
+  assert.ok(orphansHtml.includes('class="page-title">{{t "orphans.title"}}'), '页面标题用总称');
   const zh = read('zh-CN');
   const wireFree = [];
   for (const [key, entry] of zh) {
