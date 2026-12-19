@@ -3590,6 +3590,7 @@ orphans:
   batch_title_rerun: "Run selected tasks again"
   batch_title_abandon: "Abandon selected tasks"
   batch_summary: "{total} selected: {eligible} can run, {skipped} will be skipped"
+  batch_distribution: "Status distribution: {phases}; capability distribution: {capabilities}"
   batch_non_idempotent: "{n} of these tasks are non-idempotent (idempotent:false); running them again may repeat side effects."
   batch_skipped_title: "Skipping {n}"
   batch_items_title: "Selected tasks"

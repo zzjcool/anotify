@@ -3591,6 +3591,7 @@ orphans:
   batch_title_rerun: "重跑所选任务"
   batch_title_abandon: "放弃所选任务"
   batch_summary: "已选 {total} 条：可执行 {eligible} 条，将跳过 {skipped} 条"
+  batch_distribution: "状态分布：{phases}；能力分布：{capabilities}"
   batch_non_idempotent: "其中 {n} 条任务可能重复产生副作用（idempotent:false），重跑前请确认。"
   batch_skipped_title: "将跳过以下 {n} 条"
   batch_items_title: "所选任务"

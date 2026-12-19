@@ -94,6 +94,7 @@
     </div>
     <div class="modal-body orp-batch-body">
       <p id="orp-batch-summary" class="card-sub"></p>
+      <p id="orp-batch-distribution" class="orp-note"></p>
       <div id="orp-batch-warning" class="orp-batch-warning" hidden></div>
       <div id="orp-batch-skipped" class="orp-batch-section" hidden></div>
       <div id="orp-batch-items" class="orp-batch-items"></div>
@@ -154,7 +155,7 @@
   const batchBar = $("orp-batch"), selectAll = $("orp-select-all"), batchCount = $("orp-batch-count");
   const batchRerunBtn = $("orp-batch-rerun"), batchAbandonBtn = $("orp-batch-abandon");
   const batchModal = $("orp-batch-modal"), batchTitle = $("orp-batch-title"), batchX = $("orp-batch-x");
-  const batchSummary = $("orp-batch-summary"), batchWarning = $("orp-batch-warning");
+  const batchSummary = $("orp-batch-summary"), batchDistribution = $("orp-batch-distribution"), batchWarning = $("orp-batch-warning");
   const batchSkipped = $("orp-batch-skipped"), batchItems = $("orp-batch-items"), batchStatus = $("orp-batch-status");
   const batchCancel = $("orp-batch-cancel"), batchConfirm = $("orp-batch-confirm");
   const batchRetry = $("orp-batch-retry"), batchClose = $("orp-batch-close");
@@ -636,6 +637,22 @@
       { total: String(entries.length), eligible: String(batch.eligibleTotal), skipped: String(batch.skippedTotal) },
       "已选 {total} 条：可执行 {eligible} 条，将跳过 {skipped} 条",
     );
+    if (batchDistribution) {
+      const phases = new Map();
+      const caps = new Map();
+      for (const { item } of entries) {
+        const phase = item.phase || "—";
+        phases.set(phase, (phases.get(phase) || 0) + 1);
+        const cap = item.capability || "—";
+        caps.set(cap, (caps.get(cap) || 0) + 1);
+      }
+      const fmt = map => [...map.entries()].map(([name, count]) => name + " ×" + count).join(" · ");
+      batchDistribution.textContent = t(
+        "batch_distribution",
+        { phases: fmt(phases), capabilities: fmt(caps) },
+        "状态分布：{phases}；能力分布：{capabilities}",
+      );
+    }
     if (batchWarning) {
       if (batch.nonIdempotent.length) {
         batchWarning.hidden = false;

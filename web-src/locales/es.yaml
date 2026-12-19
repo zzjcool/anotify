@@ -3590,6 +3590,7 @@ orphans:
   batch_title_rerun: "Reejecutar tareas seleccionadas"
   batch_title_abandon: "Abandonar tareas seleccionadas"
   batch_summary: "{total} seleccionadas: {eligible} se pueden ejecutar, {skipped} se omitirán"
+  batch_distribution: "Distribución de estados: {phases}; distribución de capacidades: {capabilities}"
   batch_non_idempotent: "{n} de estas tareas no son idempotentes (idempotent:false); reejecutarlas puede repetir efectos secundarios."
   batch_skipped_title: "Se omitirán {n}"
   batch_items_title: "Tareas seleccionadas"

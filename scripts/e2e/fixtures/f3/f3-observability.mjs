@@ -387,6 +387,8 @@ export async function observability(d, mode) {
     await page.locator('#orp-batch-rerun').click();
     await page.locator('#orp-batch-modal').waitFor({ state: 'visible' });
     assert.match(await page.locator('#orp-batch-summary').innerText(), /1 selected: 1 can run, 0 will be skipped/);
+    assert.match(await page.locator('#orp-batch-distribution').innerText(), /failed ×1/);
+    assert.match(await page.locator('#orp-batch-distribution').innerText(), /chain-root ×1/);
     await page.locator('#orp-batch-confirm').click();
     await page.waitForFunction(() => /Done: 1 succeeded, 0 failed, 0 skipped/.test(document.querySelector('#orp-batch-status')?.textContent || ''), null, { timeout: 15000 });
     const outcomeLink = failedRow.locator('[data-orp-result="ok"] a');
@@ -504,6 +506,8 @@ export async function observability(d, mode) {
       await page.locator('#orp-batch-rerun').click();
       await page.locator('#orp-batch-modal').waitFor({ state: 'visible' });
       assert.match(await page.locator('#orp-batch-summary').innerText(), /4 selected: 3 can run, 1 will be skipped/);
+      assert.match(await page.locator('#orp-batch-distribution').innerText(), /failed ×4/);
+      assert.match(await page.locator('#orp-batch-distribution').innerText(), /fixer ×1/);
       assert.match(await page.locator('#orp-batch-warning').innerText(), /idempotent:false/);
       assert.match(await page.locator('#orp-batch-warning').innerText(), /tsk_mock_failed_nd/);
       assert.match(await page.locator('#orp-batch-skipped').innerText(), /tsk_mock_failed_nocap/);

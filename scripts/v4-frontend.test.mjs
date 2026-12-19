@@ -9881,6 +9881,12 @@ test('#1390 orphans failed batch rerun: all-ns merge, select-all, skip/non-idemp
   await run.settle();
   assert.equal(run.get('orp-batch-modal').classList.contains('hidden'), false);
   assert.match(b2Text(run.get('orp-batch-summary')), /已选 4 条：可执行 3 条，将跳过 1 条/);
+  const distribution = String(run.get('orp-batch-distribution').textContent);
+  assert.match(distribution, /failed ×4/);
+  assert.match(distribution, /run-tests ×1/);
+  assert.match(distribution, /fixer ×1/);
+  assert.match(distribution, /report\.send ×1/);
+  assert.match(distribution, /— ×1/);
   assert.match(b2Text(run.get('orp-batch-warning')), /idempotent:false/);
   assert.match(b2Text(run.get('orp-batch-warning')), /tsk_mock_failed_nd/);
   assert.match(b2Text(run.get('orp-batch-skipped')), /tsk_mock_failed_nocap/);

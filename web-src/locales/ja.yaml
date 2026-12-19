@@ -3590,6 +3590,7 @@ orphans:
   batch_title_rerun: "選択したタスクを再実行"
   batch_title_abandon: "選択したタスクを放棄"
   batch_summary: "{total} 件選択：実行可能 {eligible} 件、スキップ {skipped} 件"
+  batch_distribution: "状態分布：{phases}；能力分布：{capabilities}"
   batch_non_idempotent: "うち {n} 件は非冪等タスク（idempotent:false）で、再実行すると副作用が重複する可能性があります。"
   batch_skipped_title: "次の {n} 件をスキップします"
   batch_items_title: "選択したタスク"

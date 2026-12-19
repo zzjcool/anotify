@@ -269,6 +269,7 @@
 		{"kind": "id", "token": "orp-batch-close"},
 		{"kind": "id", "token": "orp-batch-confirm"},
 		{"kind": "id", "token": "orp-batch-count"},
+		{"kind": "id", "token": "orp-batch-distribution"},
 		{"kind": "id", "token": "orp-batch-modal"},
 		{"kind": "id", "token": "orp-batch-rerun"},
 		{"kind": "id", "token": "orp-batch-retry"},
