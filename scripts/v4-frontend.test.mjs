@@ -25532,6 +25532,45 @@ test("#1392 runOutcome classifies success, hand-back, crash, prune, active, stop
 	const approved = out(outcomeTaskRes({ phase: "succeeded", params: { outcome: "approved" } }));
 	assert.equal(approved.kind, "success");
 	assert.equal(approved.summary, zh["outcome.value.approved"]);
+	for (const value of ["approved", "covered", "released"]) {
+		const failed = out(
+			outcomeTaskRes({
+				phase: "failed",
+				params: { outcome: value, findings: "review 通过但派发 merge 失败" },
+				result: { summary: "脚本执行失败", artifacts: [], error: { reason: "script_failed", message: "脚本退出码 1" } },
+			}),
+		);
+		assert.equal(failed.kind, "failed", "failed task with outcome=" + value + " must not be reported as success");
+		assert.equal(failed.tone, "error");
+		assert.equal(failed.label, zh["outcome.kind.failed"]);
+		assert.equal(failed.rawOutcome, value);
+		assert.ok(failed.summary.includes(zh["outcome.value." + value]));
+		assert.ok(failed.summary.includes(zh["code.task_reason.script_failed"]));
+	}
+	const released = out(outcomeTaskRes({ phase: "succeeded", params: { outcome: "released" } }));
+	assert.equal(released.kind, "success");
+	assert.equal(released.summary, zh["outcome.value.released"]);
+	for (const value of ["not_green", "conflict"]) {
+		const handBack = out(
+			outcomeTaskRes({
+				phase: "failed",
+				params: { outcome: value, findings: "发布前复核未通过" },
+				result: { summary: "发布失败", artifacts: [], error: { reason: "script_failed", message: "exit 1" } },
+			}),
+		);
+		assert.equal(handBack.kind, "needs_human", value + " needs a person");
+		assert.equal(handBack.summary, zh["outcome.value." + value]);
+	}
+	const failedWithOutcomeFailure = out(
+		outcomeTaskRes({
+			phase: "failed",
+			params: { outcome: "failure", findings: "agent 没写裁决文件" },
+			result: { summary: "失败", artifacts: [], error: { reason: "script_failed", message: "exit 1" } },
+		}),
+	);
+	assert.equal(failedWithOutcomeFailure.kind, "failed");
+	assert.ok(failedWithOutcomeFailure.summary.includes(zh["outcome.value.failure"]));
+	assert.ok(failedWithOutcomeFailure.summary.includes(zh["code.task_reason.script_failed"]));
 	const mystery = out(outcomeTaskRes({ phase: "succeeded", params: { outcome: "mystery_value" } }));
 	assert.equal(mystery.kind, "unknown");
 	assert.equal(mystery.unknown, true);
@@ -25764,7 +25803,7 @@ test("#1392 outcome locale keys keep four-language parity, placeholders and bann
 		const keys = [...entries.keys()].filter((key) => key.startsWith("outcome.")).sort();
 		if (!baseline) baseline = keys;
 		else assert.deepEqual(keys, baseline, lang + " shares the exact outcome key set");
-		for (const value of ["merge_escalate", "escalate", "stuck", "interrupted", "approved", "closed", "covered", "noop", "failure", "clean", "valid", "invalid"]) {
+		for (const value of ["merge_escalate", "escalate", "stuck", "interrupted", "approved", "closed", "covered", "noop", "failure", "clean", "valid", "invalid", "released", "not_green", "conflict"]) {
 			const entry = entries.get("outcome.value." + value);
 			assert.ok(entry && entry.value.trim().length > 0, `${lang} missing outcome.value.${value}`);
 		}
@@ -25846,11 +25885,12 @@ test("#1392 trace page escalation shows needs-human instead of crash while prese
 	assert.ok(b2Text(findings).includes("review 已通过，合并门禁红、轮数耗尽，需要人接手"));
 	const rawFindings = b2Find(findings, (node) => node.getAttribute && node.getAttribute("data-raw-content") === "")[0];
 	assert.equal(rawFindings.tagName, "SPAN");
-	assert.ok(rawFindings.textContent.includes("https://github.com/acme/api/issues/1392"));
+	assert.ok(rawFindings.textContent.includes("https://github.com/acme/api/pull/77，需人接手"));
 	const links = run.get("trace-outcome-links");
-	const pr = b2Find(links, (node) => node.getAttribute && node.getAttribute("data-outcome-link") === "pr")[0];
-	assert.equal(pr.getAttribute("href"), "https://github.com/acme/api/pull/77");
-	assert.equal(b2Text(pr).trim(), zh["outcome.link_pr"].replace("{n}", "77"));
+	const pr = b2Find(links, (node) => node.getAttribute && node.getAttribute("data-outcome-link") === "pr");
+	assert.equal(pr.length, 1);
+	assert.equal(pr[0].getAttribute("href"), "https://github.com/acme/api/pull/77");
+	assert.equal(b2Text(pr[0]).trim(), zh["outcome.link_pr"].replace("{n}", "77"));
 	const issue = b2Find(links, (node) => node.getAttribute && node.getAttribute("data-outcome-link") === "issue")[0];
 	assert.equal(issue.getAttribute("href"), "https://github.com/acme/api/issues/1392");
 	const artifacts = run.get("trace-outcome-artifacts");
@@ -26011,6 +26051,161 @@ test("#1392 trace page renders pruned, unknown, success and multi-root outcomes 
 	assert.match(b2Text(multiRun.get("trace-outcome-facts")), /trace_mock_multi/);
 });
 
+test("#1392 runOutcome handles full-width punctuation, repo links, generic links, active priority and attention size", () => {
+	const zh = zhDict();
+	const { A, sandbox } = loadAnotify();
+	sandbox.AnotifyI18n = zh;
+	const out = (input, opts) => plain(A.runOutcome(input, opts));
+	const chinese = out(
+		outcomeTaskRes({
+			phase: "failed",
+			params: {
+				outcome: "merge_escalate",
+				findings: "详见 https://github.com/acme/api/pull/77，或 https://github.com/acme/api/issues/1392。需要人接手；报告 https://example.com/reports/42。",
+			},
+			result: { summary: null, artifacts: [], error: { reason: "script_failed", message: "exit 1" } },
+		}),
+	);
+	assert.deepEqual(
+		chinese.links.map((link) => link.url),
+		[
+			"https://github.com/acme/api/pull/77",
+			"https://github.com/acme/api/issues/1392",
+			"https://example.com/reports/42",
+		],
+	);
+	assert.deepEqual(chinese.links.map((link) => link.kind), ["pr", "issue", "link"]);
+	assert.equal(chinese.links[2].text, "https://example.com/reports/42");
+	const adjacent = out(
+		outcomeTaskRes({
+			phase: "failed",
+			params: { outcome: "merge_escalate", findings: "见 https://github.com/acme/api/pull/77，需人接手" },
+		}),
+	);
+	assert.deepEqual(adjacent.links.map((link) => link.url), ["https://github.com/acme/api/pull/77"]);
+	const built = out(outcomeTaskRes({ phase: "succeeded", params: { repo: "acme/api", issue: 1392, pr: 77 } }));
+	assert.deepEqual(built.links.map((link) => link.url), [
+		"https://github.com/acme/api/pull/77",
+		"https://github.com/acme/api/issues/1392",
+	]);
+	assert.deepEqual(built.links.map((link) => link.kind), ["pr", "issue"]);
+	assert.equal(built.links[0].text, zh["outcome.link_pr"].replace("{n}", "77"));
+	assert.equal(built.links[1].text, zh["outcome.link_issue"].replace("{n}", "1392"));
+	const dedup = out(
+		outcomeTaskRes({
+			phase: "succeeded",
+			params: { repo: "acme/api", issue: "#1392", pr: "https://github.com/acme/api/pull/77", findings: "https://github.com/acme/api/issues/1392" },
+		}),
+	);
+	assert.equal(dedup.links.length, 2);
+	const active = out({
+		events: [],
+		tasks: [
+			outcomeTaskRes({ name: "tsk_root_run", phase: "running" }),
+			outcomeTaskRes({ name: "tsk_child_unknown", parentTaskId: "tsk_root_run", phase: "succeeded", params: { outcome: "mystery_value" } }),
+		],
+	});
+	assert.equal(active.kind, "running");
+	assert.deepEqual(active.attention.map((item) => item.taskId), ["tsk_child_unknown"]);
+	const waiting = out({
+		events: [],
+		tasks: [
+			outcomeTaskRes({ name: "tsk_root_wait", phase: "pending", waitingReason: "retry_backoff" }),
+			outcomeTaskRes({ name: "tsk_child_unknown", parentTaskId: "tsk_root_wait", phase: "succeeded", params: { outcome: "mystery_value" } }),
+		],
+	});
+	assert.equal(waiting.kind, "pending");
+	const many = out({
+		events: [],
+		tasks: [
+			outcomeTaskRes({ name: "tsk_many_root", phase: "succeeded" }),
+			...Array.from({ length: 6 }, (_, i) =>
+				outcomeTaskRes({
+					name: "tsk_many_" + i,
+					parentTaskId: "tsk_many_root",
+					phase: "failed",
+					result: { summary: "boom", artifacts: [], error: { reason: "script_failed", message: "exit 1" } },
+				}),
+			),
+		],
+	});
+	assert.equal(many.kind, "failed");
+	assert.equal(many.attention.length, 6);
+});
+
+test("#1392 trace outcome renders Chinese-adjacent URLs, generic links, bounded attention and only jumpable anchors", async () => {
+	const zh = zhDict();
+	const base = {
+		ns: "default",
+		capability: "fixer",
+		capabilityVersion: 1,
+		attempt: 1,
+		maxAttempts: 2,
+		createdAt: new Date(Date.now() - 5000).toISOString(),
+		startedAt: new Date(Date.now() - 5000).toISOString(),
+		finishedAt: new Date(Date.now() - 4000).toISOString(),
+	};
+	const urlRun = await b2Page("trace", "?namespace=default&traceUID=trace_mock_urls", ({ Mock, sandbox }) => {
+		sandbox.AnotifyI18n = zh;
+		Mock.state.tasks.push({
+			...base,
+			name: "tsk_mock_urls",
+			traceUID: "trace_mock_urls",
+			params: {
+				repo: "acme/api",
+				issue: 1392,
+				pr: 77,
+				outcome: "merge_escalate",
+				findings: "详见 https://github.com/acme/api/pull/77，或 https://example.com/reports/42。需要人接手",
+			},
+			phase: "failed",
+			result: { summary: null, artifacts: [], error: { reason: "script_failed", message: "exit 1" } },
+		});
+	});
+	assert.equal(urlRun.get("trace-outcome").getAttribute("data-outcome-kind"), "needs_human");
+	const links = b2Find(urlRun.get("trace-outcome-links"), (node) => node.getAttribute && node.getAttribute("data-outcome-link"));
+	assert.deepEqual(
+		Object.fromEntries(links.map((node) => [node.getAttribute("href"), node.getAttribute("data-outcome-link")])),
+		{
+			"https://github.com/acme/api/pull/77": "pr",
+			"https://example.com/reports/42": "link",
+			"https://github.com/acme/api/issues/1392": "issue",
+		},
+	);
+	const generic = links.find((node) => node.getAttribute("data-outcome-link") === "link");
+	assert.equal(b2Find(generic, (node) => node.getAttribute && node.getAttribute("data-raw-content") === "")[0].textContent, "https://example.com/reports/42");
+
+	const anchorRun = await b2Page("trace", "?namespace=default&traceUID=trace_mock_anchor&taskStatus=failed", ({ Mock, sandbox }) => {
+		sandbox.AnotifyI18n = zh;
+		Mock.state.tasks.push(
+			{ ...base, name: "tsk_anchor_root", traceUID: "trace_mock_anchor", phase: "succeeded", params: {}, result: { summary: "done", artifacts: [], error: null } },
+			{ ...base, name: "tsk_anchor_fail", traceUID: "trace_mock_anchor", parentTaskId: "tsk_anchor_root", phase: "failed", params: {}, result: { summary: "boom", artifacts: [], error: { reason: "script_failed", message: "exit 1" } } },
+			{ ...base, name: "tsk_anchor_unknown", traceUID: "trace_mock_anchor", parentTaskId: "tsk_anchor_root", phase: "succeeded", params: { outcome: "mystery_value" }, result: { summary: "looks fine", artifacts: [], error: null } },
+		);
+	});
+	assert.equal(anchorRun.get("trace-outcome").getAttribute("data-outcome-kind"), "failed");
+	assert.equal(anchorRun.get("trace-tasks").children.length, 1);
+	const attention = anchorRun.get("trace-outcome-attention");
+	const failRow = b2Find(attention, (node) => node.getAttribute && node.getAttribute("data-outcome-task") === "tsk_anchor_fail")[0];
+	const unknownRow = b2Find(attention, (node) => node.getAttribute && node.getAttribute("data-outcome-task") === "tsk_anchor_unknown")[0];
+	assert.ok(failRow);
+	assert.ok(unknownRow);
+	assert.equal(b2Find(failRow, (node) => node.getAttribute && node.getAttribute("data-outcome-jump"))[0].getAttribute("href"), "#trace-task-tsk_anchor_fail");
+	assert.equal(b2Find(unknownRow, (node) => node.getAttribute && node.getAttribute("data-outcome-jump")).length, 0);
+	assert.equal(b2Find(unknownRow, (node) => node.getAttribute && node.getAttribute("data-outcome-task-link"))[0].getAttribute("href"), "task.html?namespace=default&id=tsk_anchor_unknown&from=trace&name=trace_mock_anchor");
+
+	const manyRun = await b2Page("trace", "?namespace=default&traceUID=trace_mock_many", ({ Mock, sandbox }) => {
+		sandbox.AnotifyI18n = zh;
+		Mock.state.tasks.push({ ...base, name: "tsk_many_root", traceUID: "trace_mock_many", phase: "succeeded", params: {}, result: { summary: "done", artifacts: [], error: null } });
+		for (let i = 0; i < 6; i++) {
+			Mock.state.tasks.push({ ...base, name: "tsk_many_" + i, traceUID: "trace_mock_many", parentTaskId: "tsk_many_root", phase: "failed", params: {}, result: { summary: "boom", artifacts: [], error: { reason: "script_failed", message: "exit 1" } } });
+		}
+	});
+	const manyAttention = manyRun.get("trace-outcome-attention");
+	assert.equal(b2Find(manyAttention, (node) => node.getAttribute && node.getAttribute("data-outcome-task")).length, 5);
+	assert.ok(b2Text(manyAttention).includes(zh["outcome.attention_more"].replace("{n}", "1")));
+});
+
 test("#1392 mock seeds a prod hand-back trace and runOutcome reads it as needs_human", async () => {
 	const { req, sandbox } = loadMock();
 	const zh = zhDict();
@@ -26022,6 +26217,8 @@ test("#1392 mock seeds a prod hand-back trace and runOutcome reads it as needs_h
 	assert.equal(outcome.summary, zh["outcome.value.merge_escalate"]);
 	assert.equal(outcome.attention[0].taskId, "tsk_mock_21");
 	assert.equal(outcome.links.some((link) => link.kind === "pr" && link.url === "https://github.com/acme/api/pull/77"), true);
+	assert.equal(outcome.links.some((link) => link.kind === "issue" && link.url === "https://github.com/acme/api/issues/1392"), true);
+	assert.equal(outcome.links.some((link) => link.url.includes("需人接手")), false);
 	assert.equal(outcome.artifacts.length, 1);
 	const task = (await req("/v1/namespaces/prod/tasks/tsk_mock_21")).body;
 	assert.equal(task.status.result.error.reason, "script_failed");

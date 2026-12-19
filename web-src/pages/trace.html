@@ -544,6 +544,12 @@
         const task = model.task(resource);
         if (task.name) taskByName.set(task.name, task);
       }
+      const hasTaskRow = (taskId) => {
+        if (!taskId) return false;
+        const task = taskByName.get(taskId);
+        if (!task) return false;
+        return taskStatus !== "failed" || task.phase === "failed";
+      };
       const box = el("section", {
         id: "trace-outcome",
         class: "card card-pad grid gap-4 tr-outcome",
@@ -627,12 +633,14 @@
           row.append(outcomeBadge(item.kind, item.label));
           if (item.capability) row.append(el("span", { class: "tr-meta tr-mono", text: item.capability }));
           if (item.taskId) {
-            row.append(el("a", {
-              class: "tr-id",
-              href: "#trace-task-" + encodeURIComponent(item.taskId),
-              "data-outcome-jump": item.taskId,
-              text: t("outcome.action.jump", "跳到任务行"),
-            }));
+            if (hasTaskRow(item.taskId)) {
+              row.append(el("a", {
+                class: "tr-id",
+                href: "#trace-task-" + encodeURIComponent(item.taskId),
+                "data-outcome-jump": item.taskId,
+                text: t("outcome.action.jump", "跳到任务行"),
+              }));
+            }
             row.append(el("a", {
               class: "tr-id",
               href: taskLink(item.taskId),

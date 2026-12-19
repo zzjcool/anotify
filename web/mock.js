@@ -1210,7 +1210,7 @@
 				issue: 1392,
 				outcome: "merge_escalate",
 				pr: "https://github.com/acme/api/pull/77",
-				findings: "review 已通过，合并门禁红、轮数耗尽，需要人接手；见 https://github.com/acme/api/issues/1392",
+				findings: "review 已通过，合并门禁红、轮数耗尽，需要人接手；详见 https://github.com/acme/api/pull/77，需人接手",
 			},
 			phase: "failed",
 			attempt: 1,

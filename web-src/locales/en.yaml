@@ -3803,3 +3803,6 @@ outcome:
     clean: Check passed
     valid: Confirmed valid
     invalid: Confirmed invalid
+    released: Released
+    not_green: Pre-merge checks are not all green; not merged
+    conflict: PR cannot be merged — a person must resolve the conflicts

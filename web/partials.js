@@ -390,10 +390,26 @@
 		};
 	}
 
-	const OUTCOME_HUMAN = new Set(["merge_escalate", "escalate", "stuck", "interrupted"]);
+	const OUTCOME_HUMAN = new Set([
+		"merge_escalate",
+		"escalate",
+		"stuck",
+		"interrupted",
+		"not_green",
+		"conflict",
+	]);
 	const OUTCOME_FAILED = new Set(["failure", "invalid"]);
-	const OUTCOME_SUCCESS = new Set(["approved", "clean", "valid", "covered", "closed", "noop"]);
-	const OUTCOME_URL_RE = /https?:\/\/[^\s"'<>)\]]+/g;
+	const OUTCOME_SUCCESS = new Set([
+		"approved",
+		"clean",
+		"valid",
+		"covered",
+		"closed",
+		"noop",
+		"released",
+	]);
+	const OUTCOME_URL_RE =
+		/https?:\/\/[^\s"'\x60<>)\]}，。；：！？、（）【】「」『』《》〈〉…”’]+/gi;
 
 	function outcomeKindTone(kind) {
 		if (kind === "success") return "success";
@@ -449,9 +465,16 @@
 		OUTCOME_URL_RE.lastIndex = 0;
 		let m;
 		while ((m = OUTCOME_URL_RE.exec(raw))) {
-			const url = m[0].replace(/[.,;:!?]+$/, "");
+			const url = m[0].replace(/[.,;:!?)\]}\x22\x27。，；：！？…”’]+$/g, "");
 			if (url) out.add(url);
 		}
+	}
+
+	function outcomeFailedSummary(valueText, reasonLabel) {
+		const reason = reasonLabel
+			? t("outcome.summary.failed", { reason: reasonLabel }, "执行失败：{reason}")
+			: t("outcome.summary.failed_no_reason", "执行失败");
+		return valueText ? valueText + " · " + reason : reason;
 	}
 
 	function outcomeCollectUrls(value, out, depth) {
@@ -549,6 +572,19 @@
 		outcomeUrlsIn(f.findings, urls);
 		outcomeUrlsIn(f.resultSummary, urls);
 		outcomeUrlsIn(f.errorMessage, urls);
+		const params = isObj(f.params) ? f.params : {};
+		const repo = outcomeText(params.repo).trim();
+		if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) {
+			for (const [kind, raw] of [
+				["pull", params.pr],
+				["issues", params.issue],
+			]) {
+				if (raw == null) continue;
+				const match = /^#?(\d+)$/.exec(String(raw).trim());
+				if (!match) continue;
+				urls.add("https://github.com/" + repo + "/" + kind + "/" + match[1]);
+			}
+		}
 		const links = [];
 		for (const url of urls) {
 			const kind = /\/pull\/\d+/.test(url) ? "pr" : /\/issues\/\d+/.test(url) ? "issue" : "link";
@@ -603,22 +639,23 @@
 				summary = valueText || t("outcome.summary.needs_human", "已交回人处理");
 			} else if (OUTCOME_FAILED.has(value)) {
 				kind = "failed";
-				summary =
-					valueText ||
-					(reasonLabel
-						? t("outcome.summary.failed", { reason: reasonLabel }, "执行失败：{reason}")
-						: t("outcome.summary.failed_no_reason", "执行失败"));
+				summary = outcomeFailedSummary(valueText, reasonLabel);
 			} else if (OUTCOME_SUCCESS.has(value)) {
-				kind = "success";
-				summary =
-					valueText ||
-					(artifacts.length
-						? t(
-								"outcome.summary.success_artifacts",
-								{ n: String(artifacts.length) },
-								"已成功完成，生成 {n} 个产物",
-							)
-						: t("outcome.summary.success", "已成功完成"));
+				if (f.phase === "failed") {
+					kind = "failed";
+					summary = outcomeFailedSummary(valueText, reasonLabel);
+				} else {
+					kind = "success";
+					summary =
+						valueText ||
+						(artifacts.length
+							? t(
+									"outcome.summary.success_artifacts",
+									{ n: String(artifacts.length) },
+									"已成功完成，生成 {n} 个产物",
+								)
+							: t("outcome.summary.success", "已成功完成"));
+				}
 			} else {
 				kind = "unknown";
 				summary = t("outcome.summary.unknown", "无法从现有事实判断这次运行的结局");
@@ -634,9 +671,7 @@
 				: t("outcome.summary.success", "已成功完成");
 		} else if (f.phase === "failed") {
 			kind = "failed";
-			summary = reasonLabel
-				? t("outcome.summary.failed", { reason: reasonLabel }, "执行失败：{reason}")
-				: t("outcome.summary.failed_no_reason", "执行失败");
+			summary = outcomeFailedSummary("", reasonLabel);
 		} else {
 			kind = "unknown";
 			summary = t("outcome.summary.unknown", "无法从现有事实判断这次运行的结局");
@@ -703,9 +738,9 @@
 		const primary =
 			pick("needs_human") ||
 			pick("failed") ||
-			pick("unknown") ||
 			pick("running") ||
 			pick("pending") ||
+			pick("unknown") ||
 			pick("stopped") ||
 			list[0];
 		let kind = primary.kind;
@@ -1042,7 +1077,7 @@
 				),
 			)
 			.join(" · ");
-		const ranked = ["needs_human", "failed", "unknown", "running", "pending", "stopped", "success"];
+		const ranked = ["needs_human", "failed", "running", "pending", "unknown", "stopped", "success"];
 		const topKind = ranked.find((k) => kindCounts.has(k)) || "unknown";
 		const overall = outcomeAggregate(
 			facts.map((f, i) => ({ f, o: per[i] })),

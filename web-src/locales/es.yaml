@@ -3803,3 +3803,6 @@ outcome:
     clean: Comprobación superada
     valid: Confirmado válido
     invalid: Confirmado no válido
+    released: Publicado
+    not_green: Las comprobaciones previas a la fusión no están todas en verde; no se fusionó
+    conflict: El PR no se puede fusionar; una persona debe resolver los conflictos
