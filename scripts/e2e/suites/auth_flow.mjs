@@ -391,9 +391,9 @@ async function firstRunCase() {
 		JSON.stringify(["capability", "node", "deploy", "source"]),
 	);
 	H.eq(
-		"首跑：每步都链到真实页面",
+		"首跑：每步都链到动作深链",
 		JSON.stringify(steps.links),
-		JSON.stringify(["capabilities.html", "nodes.html", "capabilities.html", "sources.html"]),
+		JSON.stringify(["capabilities.html?new=1", "nodes.html?register=1", "capabilities.html", "sources.html?new=1"]),
 	);
 	H.check(
 		"首跑：空实例四步全亮",

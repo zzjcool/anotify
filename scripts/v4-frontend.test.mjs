@@ -8265,6 +8265,195 @@ test('#1293 首条事件：首页、接入文档与复制 prompt 统一为五步
   }
 });
 
+test('#1387 index 首条事件：五步按状态直达动作深链', async () => {
+  const source = readFileSync(path.join(ROOT, 'web-src/pages/index.html'), 'utf8');
+  const stepsMarkup = /<ol class="fe-steps" id="fe-steps">([\s\S]*?)<\/ol>/.exec(source);
+  assert.ok(stepsMarkup, '首页步骤清单必须存在');
+  assert.match(stepsMarkup[1], /data-step="capability"[\s\S]*?<a class="fe-link" href="capabilities\.html\?new=1"/, '无能力默认直链新建向导');
+  assert.match(stepsMarkup[1], /data-step="node"[\s\S]*?<a class="fe-link" href="nodes\.html\?register=1"/, '无节点默认直链登记向导');
+  assert.match(stepsMarkup[1], /data-step="source"[\s\S]*?<a class="fe-link" href="sources\.html\?new=1"/, '无源默认直链新建源弹层');
+  assert.match(source, /<a id="fe-done-run" href="sources\.html">/, '收官行保留立即运行入口');
+  assert.match(source, /<a id="fe-done-events">/, '收官行提供事件流入入口');
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+    const events = entries.get('index.steps.all_done_events')?.value || '';
+    assert.ok(events.trim().length > 0, `${lang} 缺 index.steps.all_done_events`);
+  }
+
+  const makePage = async (data) => {
+    const control = { fail: false };
+    const run = await b2Page('index', '?namespace=default', (run) => {
+      const real = run.A.api;
+      run.A.api = async (url, opts) => {
+        const u = String(url);
+        if (u.startsWith('/v1/stats')) return { total: 0, today: 0, succeededTasks: 0, finishedTasks: 0, daily: [] };
+        if (control.fail && (u.includes('/capabilities') || u.startsWith('/v1/nodes') || u.includes('/sources'))) throw new Error('offline');
+        if (u.includes('/capabilities')) return { kind: 'CapabilityList', items: data.caps };
+        if (u.startsWith('/v1/nodes')) return { kind: 'NodeList', items: data.nodes };
+        if (u.includes('/sources')) return { kind: 'SourceList', items: data.sources };
+        return real(url, opts);
+      };
+      const steps = new Map();
+      run.sandbox.document.querySelector = (sel) => {
+        const m = /^\.fe-step\[data-step="([\w-]+)"\]$/.exec(String(sel));
+        if (!m) return null;
+        if (!steps.has(m[1])) {
+          const li = run.sandbox.document.createElement('li');
+          li.setAttribute('data-step', m[1]);
+          const link = run.sandbox.document.createElement('a');
+          link.setAttribute('class', 'fe-link');
+          li.querySelector = (q) => String(q) === 'a.fe-link' ? link : null;
+          li.append(link);
+          steps.set(m[1], li);
+        }
+        return steps.get(m[1]);
+      };
+      run.sandbox.steps = steps;
+    });
+    run.failNext = () => { control.fail = true; };
+    return run;
+  };
+  const hrefs = (run) => Object.fromEntries(['capability', 'node', 'deploy', 'source'].map((step) => [
+    step,
+    run.sandbox.steps.get(step).querySelector('a.fe-link').getAttribute('href'),
+  ]));
+  const states = (run) => Object.fromEntries(['capability', 'node', 'deploy', 'source'].map((step) => [
+    step,
+    run.sandbox.steps.get(step).dataset.state,
+  ]));
+
+  const empty = await makePage({ caps: [], nodes: [], sources: [] });
+  assert.deepEqual(hrefs(empty), {
+    capability: 'capabilities.html?new=1',
+    node: 'nodes.html?register=1',
+    deploy: 'capabilities.html',
+    source: 'sources.html?new=1',
+  }, '空实例每步按缺失状态直达动作入口');
+  assert.deepEqual(states(empty), {
+    capability: 'current', node: 'todo', deploy: 'todo', source: 'todo',
+  }, 'href 目标变化不改变既有状态判定');
+
+  const undeployed = await makePage({
+    caps: [{ metadata: { name: 'cap', version: 1 }, status: { conditions: [{ type: 'Deployed', status: 'False' }] } }],
+    nodes: [{ status: { online: true } }],
+    sources: [{ metadata: { name: 'agent' } }],
+  });
+  assert.deepEqual(states(undeployed), {
+    capability: 'done', node: 'done', deploy: 'current', source: 'done',
+  }, '未部署状态判定保持原样');
+  assert.deepEqual(hrefs(undeployed), {
+    capability: 'capabilities.html',
+    node: 'nodes.html',
+    deploy: 'capability.html?namespace=default&name=cap',
+    source: 'sources.html',
+  }, '部署步骤直达待部署能力并保留命名空间');
+  assert.equal(undeployed.get('fe-done').hidden, true, '未部署时不能显示收官入口');
+  assert.equal(undeployed.get('fe-done-events').getAttribute('href'), null, '未收官时隐藏的事件流入口不带 href，避免抢占页内入口');
+  undeployed.failNext();
+  await undeployed.get('ev-refresh').fire('click');
+  await undeployed.settle();
+  assert.deepEqual(hrefs(undeployed), {
+    capability: 'capabilities.html',
+    node: 'nodes.html',
+    deploy: 'capabilities.html',
+    source: 'sources.html',
+  }, '刷新取数失败后清除旧部署深链');
+  assert.deepEqual(states(undeployed), {
+    capability: 'unknown', node: 'unknown', deploy: 'unknown', source: 'unknown',
+  }, '刷新失败后状态回到 unknown');
+
+  const complete = await makePage({
+    caps: [{ metadata: { name: 'cap', version: 1 }, status: { conditions: [{ type: 'Deployed', status: 'True' }] } }],
+    nodes: [{ status: { online: true } }],
+    sources: [{ metadata: { name: 'agent' } }],
+  });
+  assert.deepEqual(hrefs(complete), {
+    capability: 'capabilities.html',
+    node: 'nodes.html',
+    deploy: 'capabilities.html',
+    source: 'sources.html',
+  }, '全部就绪后步骤回落到列表页');
+  assert.equal(complete.get('fe-done').hidden, false, '全部就绪显示收官入口');
+  assert.equal(complete.get('fe-done-events').getAttribute('href'), 'events.html?namespace=default', '收官事件流保留当前命名空间');
+
+  const unknown = await b2Page('index', '?namespace=default', (run) => {
+    const real = run.A.api;
+    run.A.api = async (url, opts) => {
+      const u = String(url);
+      if (u.startsWith('/v1/stats')) return { total: 0, today: 0, succeededTasks: 0, finishedTasks: 0, daily: [] };
+      if (u.includes('/capabilities') || u.startsWith('/v1/nodes') || u.includes('/sources')) throw new Error('offline');
+      return real(url, opts);
+    };
+    const steps = new Map();
+    run.sandbox.document.querySelector = (sel) => {
+      const m = /^\.fe-step\[data-step="([\w-]+)"\]$/.exec(String(sel));
+      if (!m) return null;
+      if (!steps.has(m[1])) {
+        const li = run.sandbox.document.createElement('li');
+        li.setAttribute('data-step', m[1]);
+        const link = run.sandbox.document.createElement('a');
+        link.setAttribute('class', 'fe-link');
+        li.querySelector = (q) => String(q) === 'a.fe-link' ? link : null;
+        li.append(link);
+        steps.set(m[1], li);
+      }
+      return steps.get(m[1]);
+    };
+    run.sandbox.steps = steps;
+  });
+  assert.deepEqual(states(unknown), {
+    capability: 'unknown', node: 'unknown', deploy: 'unknown', source: 'unknown',
+  }, '取不到状态时仍为 unknown');
+  assert.deepEqual(hrefs(unknown), {
+    capability: 'capabilities.html',
+    node: 'nodes.html',
+    deploy: 'capabilities.html',
+    source: 'sources.html',
+  }, '状态未知时不编造动作深链');
+
+  const allNs = await b2Page('index', '?namespace=*', (run) => {
+    const real = run.A.api;
+    run.A.api = async (url, opts) => {
+      const u = String(url);
+      if (u.startsWith('/v1/stats')) return { total: 0, today: 0, succeededTasks: 0, finishedTasks: 0, daily: [] };
+      if (u === '/v1/namespaces') return {
+        kind: 'NamespaceList',
+        items: [{ metadata: { name: 'prod' }, status: { counts: { sources: 1, capabilities: 1, nodes: 0, tasks: 0 } } }],
+      };
+      if (u === '/v1/nodes?limit=500') return { kind: 'NodeList', items: [{ status: { online: true } }] };
+      if (u === '/v1/namespaces/prod/capabilities?limit=500') return {
+        kind: 'CapabilityList',
+        items: [{ metadata: { name: 'cap-prod', version: 1 }, status: { conditions: [{ type: 'Deployed', status: 'False' }] } }],
+      };
+      return real(url, opts);
+    };
+    const steps = new Map();
+    run.sandbox.document.querySelector = (sel) => {
+      const m = /^\.fe-step\[data-step="([\w-]+)"\]$/.exec(String(sel));
+      if (!m) return null;
+      if (!steps.has(m[1])) {
+        const li = run.sandbox.document.createElement('li');
+        li.setAttribute('data-step', m[1]);
+        const link = run.sandbox.document.createElement('a');
+        link.setAttribute('class', 'fe-link');
+        li.querySelector = (q) => String(q) === 'a.fe-link' ? link : null;
+        li.append(link);
+        steps.set(m[1], li);
+      }
+      return steps.get(m[1]);
+    };
+    run.sandbox.steps = steps;
+  });
+  assert.deepEqual(states(allNs), {
+    capability: 'done', node: 'done', deploy: 'current', source: 'done',
+  }, '全部模式状态判定保持原样');
+  assert.equal(
+    allNs.sandbox.steps.get('deploy').querySelector('a.fe-link').getAttribute('href'),
+    'capability.html?namespace=prod&name=cap-prod',
+    '全部模式的部署深链指向有未部署能力的命名空间',
+  );
+});
+
 test('#1387 capabilities: ?new=1 深链打开新建向导并清理 URL，刷新不重复弹', async () => {
   const writes = [];
   const run = await b2Page('capabilities', '?namespace=default&new=1&q=fixer', ({ sandbox }) => {
