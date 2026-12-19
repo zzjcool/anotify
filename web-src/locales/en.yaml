@@ -2710,7 +2710,14 @@ trace:
   task_actions:
     logs: View logs
     rerun: Rerun
+    abandon: Abandon
     capability: Open capability
+    rerun_confirm: A rerun creates a new task on the same trace; the original task stays unchanged.
+    abandon_confirm: Abandon this task? Execution stops without an automatic retry.
+    rerun_risk: This task is not declared repeatable; rerunning may repeat side effects.
+    rerun_created: Rerun task created
+    abandon_done: Task abandoned
+    abandon_requested: "Abandon requested; stopping"
   observation:
     fallback_label: Fallback task
     resume_label: Resumed task

@@ -5243,8 +5243,15 @@ test("F2b2 Task facts: waiting preserves attempt, dual revisions, masked env/att
   assert.equal(cancel.body.status.waitingReason, null);
   assert.equal((await req(url + '/abandon', { method: 'POST', body: '{}' })).status, 409);
   const abandon = await req('/v1/namespaces/default/tasks/tsk_mock_6/abandon', { method: 'POST', body: '{}' });
-  assert.equal(abandon.body.status.phase, 'abandoned');
-  assert.ok(abandon.body.status.result.error.reason);
+  assert.equal(abandon.body.status.phase, 'running');
+  assert.ok(abandon.body.status.cancelRequestedAt);
+  assert.equal(abandon.body.status.stopIntent, 'abandon');
+  assert.equal(abandon.body.status.finishedAt, null);
+  assert.equal(abandon.body.status.result.error, null);
+  const abandonAgain = await req('/v1/namespaces/default/tasks/tsk_mock_6/abandon', { method: 'POST', body: '{}' });
+  assert.equal(abandonAgain.status, 200);
+  assert.equal(abandonAgain.body.status.phase, 'running');
+  assert.equal(abandonAgain.body.status.cancelRequestedAt, abandon.body.status.cancelRequestedAt);
 });
 
 test("F2b2 stats: daily uses actual events; delivery not task terminal count; no deviceCount field", async () => {
@@ -6958,6 +6965,16 @@ test("F2b2 task controller: diagnostics mask env, actual previous logs/emission 
   assert.equal(waiting.get('task-abandon').disabled, true);
   const running = await b2Page('task', '?namespace=default&id=tsk_mock_6');
   await running.get('task-abandon').fire('click'); await running.settle();
+  assert.equal(running.get('task-phase').getAttribute('data-phase'), 'running');
+  assert.equal(running.get('task-abandon').disabled, true);
+  assert.equal(running.get('task-cancel').disabled, true);
+  const stoppingBadge = b2Find(running.get('msg-content'), n => n.getAttribute && n.getAttribute('data-intent') === 'abandon')[0];
+  assert.ok(stoppingBadge, 'running abandon shows the stopping badge');
+  const runningRow = running.Mock.state.tasks.find(t => t.name === 'tsk_mock_6');
+  runningRow.phase = 'abandoned';
+  runningRow.finishedAt = new Date().toISOString();
+  runningRow.result = { summary: '用户放弃', artifacts: [], error: { reason: 'abandoned_by_user', message: '用户放弃' } };
+  await running.get('msg-refresh').fire('click'); await running.settle();
   assert.equal(running.get('task-phase').getAttribute('data-phase'), 'abandoned');
   const emitted = await b2Page('task', '?namespace=default&id=tsk_mock_2', ({ Mock }) => {
     Mock.state.tasks.find(t => t.name === 'tsk_mock_2').result.artifacts.push({ path: '../private', sha256: 'b'.repeat(64) });
@@ -7618,7 +7635,7 @@ test("F2b2 trace/index controllers: actual namespace Trace graph and task deep l
   assert.equal(trace.get('trace-tasks').children.length, 7, 'three attempts still one logical task');
   assert.match(b2Text(trace.get('trace-pruned')), /param_schema/);
   const links = b2Find(trace.get('trace-tasks'), n => n.tagName === 'A' && /^task\.html\?/.test(String(n.getAttribute('href'))));
-  assert.ok(links.length >= 9);
+  assert.equal(links.length, 14, '7 task id links + 6 parent task links + the failed row logs link; rerun is an inline button');
   assert.ok(links.every(n => n.getAttribute('href').includes('namespace=default&id=tsk_mock_')));
   const capLinks = b2Find(trace.get('trace-tasks'), n => n.tagName === 'A' && /^capability\.html\?/.test(String(n.getAttribute('href'))));
   assert.ok(capLinks.length >= 8);
@@ -7829,16 +7846,297 @@ test("#1304 trace 观察行：本地化人话、链接受影响/兜底/续跑任
   assert.ok(capText.includes(zh["trace.task_failure_label"]));
   assert.ok(capText.includes(zh["code.task_reason.max_attempts_exceeded"]));
   const actions = Object.fromEntries(
-    b2Find(failedTask, n => n.tagName === "A" && n.getAttribute("data-task-action") != null)
-      .map(n => [n.getAttribute("data-task-action"), [n.getAttribute("href"), n.textContent]]),
+    b2Find(failedTask, n => n.getAttribute && n.getAttribute("data-task-action") != null)
+      .map(n => [n.getAttribute("data-task-action"), [n.tagName, n.getAttribute("href"), n.textContent]]),
   );
   assert.deepEqual(actions, {
-    logs: ["task.html?namespace=default&id=tsk_mock_4&from=trace&name=trace_mock_t1#task-logs", zh["trace.task_actions.logs"]],
-    rerun: ["task.html?namespace=default&id=tsk_mock_4&from=trace&name=trace_mock_t1#task-rerun", zh["trace.task_actions.rerun"]],
-    capability: ["capability.html?namespace=default&name=run-tests", zh["trace.task_actions.capability"]],
+    logs: ["A", "task.html?namespace=default&id=tsk_mock_4&from=trace&name=trace_mock_t1#task-logs", zh["trace.task_actions.logs"]],
+    rerun: ["BUTTON", null, zh["trace.task_actions.rerun"]],
+    capability: ["A", "capability.html?namespace=default&name=run-tests", zh["trace.task_actions.capability"]],
   });
   const succeededTask = b2Find(run.get("trace-tasks"), n => n.getAttribute && n.getAttribute("data-task") === "tsk_mock_1")[0];
   assert.equal(b2Find(succeededTask, n => n.getAttribute && n.getAttribute("data-task-action") != null).length, 0);
+});
+
+test("#1390 trace 任务行内联重跑/放弃：状态门控、二次确认、结果反馈与刷新", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const rowOf = (run, name) => b2Find(run.get("trace-tasks"), n => n.getAttribute && n.getAttribute("data-task") === name)[0];
+  const actionOf = (row, action) => b2Find(row, n => n.getAttribute && n.getAttribute("data-task-action") === action)[0];
+  const phaseOf = row => b2Find(row, n => n.getAttribute && n.getAttribute("data-phase"))[0];
+
+  const run = await b2Page("trace", "?namespace=default&traceUID=trace_mock_t1", ({ Mock }) => {
+    const cap = Mock.state.capabilities.find(c => c.ns === "default" && c.name === "run-tests");
+    cap.spec.lifecycle.idempotent = false;
+  });
+  const failed = rowOf(run, "tsk_mock_4");
+  const rerunButton = actionOf(failed, "rerun");
+  assert.ok(rerunButton, "failed task offers inline rerun");
+  assert.equal(rerunButton.tagName, "BUTTON");
+  assert.equal(actionOf(failed, "logs").tagName, "A");
+  assert.equal(actionOf(failed, "capability").tagName, "A");
+  assert.equal(actionOf(failed, "abandon"), undefined, "terminal failed task cannot be abandoned");
+  const pending = rowOf(run, "tsk_mock_5");
+  assert.ok(actionOf(pending, "abandon"), "pending task offers inline abandon");
+  assert.equal(actionOf(pending, "rerun"), undefined, "pending task cannot be rerun");
+  const running = rowOf(run, "tsk_mock_6");
+  assert.ok(actionOf(running, "abandon"), "running task offers inline abandon");
+  assert.equal(actionOf(running, "rerun"), undefined);
+  assert.equal(b2Find(rowOf(run, "tsk_mock_1"), n => n.getAttribute && n.getAttribute("data-task-action") != null).length, 0, "succeeded task has no inline actions");
+
+  const traceCallsBefore = run.calls.filter(c => /\/traces\//.test(String(c.url))).length;
+  let confirmAnswer = false;
+  run.A.confirmDanger = async opts => {
+    run.confirmCalls.push(opts || {});
+    return confirmAnswer;
+  };
+  await rerunButton.fire("click"); await run.settle();
+  assert.equal(run.confirmCalls.length, 1, "rerun asks for confirmation before posting");
+  assert.ok(run.confirmCalls[0].body.includes(zh["trace.task_actions.rerun_confirm"]), "rerun confirmation explains same-trace new task");
+  assert.ok(run.confirmCalls[0].body.includes(zh["trace.task_actions.rerun_risk"]), "non-idempotent task warns about repeated side effects");
+  assert.equal(run.calls.some(c => /\/tasks\/tsk_mock_4\/rerun$/.test(String(c.url))), false, "cancelled confirmation sends no POST");
+  assert.equal(run.calls.filter(c => /\/traces\//.test(String(c.url))).length, traceCallsBefore, "cancelled confirmation does not reload the trace");
+  assert.equal(actionOf(rowOf(run, "tsk_mock_4"), "rerun").disabled, false, "cancel path re-enables the button");
+  assert.equal(b2Find(rowOf(run, "tsk_mock_4"), n => n.getAttribute && n.getAttribute("data-task-feedback") != null).length, 0, "cancel path leaves no feedback");
+
+  confirmAnswer = true;
+  await actionOf(rowOf(run, "tsk_mock_4"), "rerun").fire("click"); await run.settle();
+  assert.equal(run.confirmCalls.length, 2);
+  const rerunPosts = run.calls.filter(c => /\/tasks\/tsk_mock_4\/rerun$/.test(String(c.url)));
+  assert.equal(rerunPosts.length, 1);
+  assert.equal(rerunPosts[0].opts.method, "POST");
+  assert.equal(rerunPosts[0].opts.body, "{}");
+  const failedAfter = rowOf(run, "tsk_mock_4");
+  const okFeedback = b2Find(failedAfter, n => n.getAttribute && n.getAttribute("data-task-feedback") === "ok")[0];
+  assert.ok(okFeedback, "successful rerun leaves inline feedback on the original row");
+  assert.ok(b2Text(okFeedback).includes(zh["trace.task_actions.rerun_created"]));
+  const newLink = b2Find(okFeedback, n => n.tagName === "A")[0];
+  assert.ok(newLink, "feedback links to the new task");
+  const newTaskId = newLink.textContent;
+  assert.equal(newLink.getAttribute("href"), "task.html?namespace=default&id=" + newTaskId + "&from=trace&name=trace_mock_t1");
+  const newRow = rowOf(run, newTaskId);
+  assert.ok(newRow, "trace reload renders the new task row");
+  assert.equal(phaseOf(newRow).getAttribute("data-phase"), "pending");
+  assert.equal(b2Find(newRow, n => n.tagName === "A" && n.textContent === "tsk_mock_4").length, 1, "new task links back to rerunOf");
+  assert.ok(actionOf(newRow, "abandon"), "new pending task can be abandoned inline");
+  assert.equal(actionOf(failedAfter, "rerun").disabled, false, "success path leaves the row actionable");
+
+  const filtered = await b2Page("trace", "?namespace=default&traceUID=trace_mock_t1&taskStatus=failed");
+  assert.equal(filtered.get("trace-tasks").children.length, 1, "taskStatus=failed renders only the failed row");
+  await actionOf(rowOf(filtered, "tsk_mock_4"), "rerun").fire("click"); await filtered.settle();
+  assert.equal(filtered.get("trace-tasks").children.length, 1, "reload keeps the failed-only filter and hides the new pending row");
+  const filteredFeedback = b2Find(rowOf(filtered, "tsk_mock_4"), n => n.getAttribute && n.getAttribute("data-task-feedback") === "ok")[0];
+  assert.ok(filteredFeedback && b2Find(filteredFeedback, n => n.tagName === "A").length === 1, "filtered view still shows the new task link");
+  assert.match(filtered.sandbox.location.search, /taskStatus=failed/, "reload preserves the taskStatus query");
+
+  const abandonRun = await b2Page("trace", "?namespace=default&traceUID=trace_mock_t1");
+  await actionOf(rowOf(abandonRun, "tsk_mock_5"), "abandon").fire("click"); await abandonRun.settle();
+  assert.equal(abandonRun.confirmCalls.length, 1);
+  assert.ok(abandonRun.confirmCalls[0].body.includes(zh["trace.task_actions.abandon_confirm"]));
+  const abandonPosts = abandonRun.calls.filter(c => /\/tasks\/tsk_mock_5\/abandon$/.test(String(c.url)));
+  assert.equal(abandonPosts.length, 1);
+  assert.equal(abandonPosts[0].opts.method, "POST");
+  assert.equal(abandonPosts[0].opts.body, "{}");
+  const abandonedRow = rowOf(abandonRun, "tsk_mock_5");
+  assert.equal(phaseOf(abandonedRow).getAttribute("data-phase"), "abandoned", "abandon reloads the row into its actual terminal phase");
+  const abandonFeedback = b2Find(abandonedRow, n => n.getAttribute && n.getAttribute("data-task-feedback") === "ok")[0];
+  assert.ok(abandonFeedback && b2Text(abandonFeedback).includes(zh["trace.task_actions.abandon_done"]));
+  assert.equal(actionOf(abandonedRow, "abandon"), undefined, "terminal row no longer offers abandon");
+
+  const stopping = await b2Page("trace", "?namespace=default&traceUID=trace_mock_t1", ({ Mock }) => {
+    const task = Mock.state.tasks.find(t => t.name === "tsk_mock_5");
+    task.cancelRequestedAt = new Date().toISOString();
+    task.stopIntent = "cancel";
+  });
+  const stoppingButton = actionOf(rowOf(stopping, "tsk_mock_5"), "abandon");
+  assert.equal(stoppingButton.disabled, true, "stopping task disables abandon");
+  assert.equal(stoppingButton.getAttribute("title"), zh["task.v4.cancelling_hint"], "disabled action explains why");
+
+  let rejectRerun = true;
+  const failing = await b2Page("trace", "?namespace=default&traceUID=trace_mock_t1", page => {
+    const real = page.A.api;
+    page.A.api = async (url, opts) => {
+      if (rejectRerun && /\/tasks\/tsk_mock_4\/rerun$/.test(String(url))) {
+        rejectRerun = false;
+        throw Object.assign(new Error("upstream exploded"), { status: 500, reason: "InternalError" });
+      }
+      return real(url, opts);
+    };
+  });
+  await actionOf(rowOf(failing, "tsk_mock_4"), "rerun").fire("click"); await failing.settle();
+  const errorFeedback = b2Find(rowOf(failing, "tsk_mock_4"), n => n.getAttribute && n.getAttribute("data-task-feedback") === "error")[0];
+  assert.ok(errorFeedback, "server rejection is shown inline");
+  assert.ok(b2Text(errorFeedback).includes(zh["common.err.title.server"]), "inline error uses the shared server title");
+  assert.ok(b2Text(errorFeedback).includes(zh["common.err.hint.server"]), "inline error includes the next-step hint");
+  assert.equal(b2Text(errorFeedback).includes("upstream exploded"), false, "inline server error does not paste the raw message");
+  assert.equal(b2Text(errorFeedback).includes("HTTP 500"), false, "inline error never exposes a bare HTTP code");
+  assert.equal(actionOf(rowOf(failing, "tsk_mock_4"), "rerun").disabled, false, "failure path clears busy and re-enables the button");
+  const retry = b2Find(errorFeedback, n => n.tagName === "BUTTON" && n.textContent === zh["common.retry"])[0];
+  assert.ok(retry, "retryable failure offers an inline retry");
+  await retry.fire("click"); await failing.settle();
+  const retriedFeedback = b2Find(rowOf(failing, "tsk_mock_4"), n => n.getAttribute && n.getAttribute("data-task-feedback") === "ok")[0];
+  assert.ok(retriedFeedback, "retrying from the feedback succeeds");
+
+  let releaseRerun;
+  const heldRerun = new Promise(resolve => { releaseRerun = resolve; });
+  const busy = await b2Page("trace", "?namespace=default&traceUID=trace_mock_t1", page => {
+    const real = page.A.api;
+    let hold = true;
+    page.A.api = async (url, opts) => {
+      if (hold && /\/tasks\/tsk_mock_4\/rerun$/.test(String(url))) {
+        hold = false;
+        await heldRerun;
+      }
+      return real(url, opts);
+    };
+  });
+  const busyButton = actionOf(rowOf(busy, "tsk_mock_4"), "rerun");
+  const firstClick = busyButton.fire("click");
+  await busy.settle();
+  assert.equal(busyButton.disabled, true, "in-flight action disables the row button");
+  await busyButton.fire("click");
+  assert.equal(busy.confirmCalls.length, 1, "second click while busy neither re-confirms nor duplicates the POST");
+  releaseRerun();
+  await firstClick; await busy.settle();
+  assert.equal(busy.calls.filter(c => /\/tasks\/tsk_mock_4\/rerun$/.test(String(c.url))).length, 1, "busy guard sends exactly one rerun POST");
+  assert.equal(actionOf(rowOf(busy, "tsk_mock_4"), "rerun").disabled, false, "busy clears after reload");
+});
+
+test("#1390 trace 行内动作：running 放弃保持停止中、自动刷新恢复、失败按类型分流", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const rowOf = (run, name) => b2Find(run.get("trace-tasks"), n => n.getAttribute && n.getAttribute("data-task") === name)[0];
+  const actionOf = (row, action) => b2Find(row, n => n.getAttribute && n.getAttribute("data-task-action") === action)[0];
+  const phaseOf = row => b2Find(row, n => n.getAttribute && n.getAttribute("data-phase"))[0];
+
+  const idempotentRun = await b2Page("trace", "?namespace=default&traceUID=trace_mock_t1");
+  idempotentRun.A.confirmDanger = async opts => {
+    idempotentRun.confirmCalls.push(opts || {});
+    return false;
+  };
+  await actionOf(rowOf(idempotentRun, "tsk_mock_4"), "rerun").fire("click"); await idempotentRun.settle();
+  assert.equal(idempotentRun.confirmCalls.length, 1);
+  assert.equal(idempotentRun.confirmCalls[0].body.includes(zh["trace.task_actions.rerun_risk"]), false, "idempotent task omits the rerun risk warning");
+  assert.equal(idempotentRun.calls.some(c => /\/tasks\/tsk_mock_4\/rerun$/.test(String(c.url))), false, "cancelled confirmation sends no POST");
+
+  const runningAbandon = await b2Page("trace", "?namespace=default&traceUID=trace_mock_t1");
+  runningAbandon.sandbox.document.visibilityState = "visible";
+  const runningClock = fakeClock(runningAbandon);
+  await runningAbandon.fireDoc("visibilitychange");
+  assert.deepEqual(runningClock.scheduled(), [5000], "active trace schedules auto refresh");
+  await actionOf(rowOf(runningAbandon, "tsk_mock_6"), "abandon").fire("click"); await runningAbandon.settle();
+  assert.equal(runningAbandon.calls.filter(c => /\/tasks\/tsk_mock_6\/abandon$/.test(String(c.url))).length, 1);
+  const stoppingRow = rowOf(runningAbandon, "tsk_mock_6");
+  assert.equal(phaseOf(stoppingRow).getAttribute("data-phase"), "running", "running abandon only records the stop intent");
+  const stoppingAbandon = actionOf(stoppingRow, "abandon");
+  assert.ok(stoppingAbandon);
+  assert.equal(stoppingAbandon.disabled, true);
+  assert.equal(stoppingAbandon.getAttribute("title"), zh["task.v4.cancelling_hint"]);
+  const stoppingFeedback = b2Find(stoppingRow, n => n.getAttribute && n.getAttribute("data-task-feedback") === "ok")[0];
+  assert.ok(stoppingFeedback);
+  assert.ok(b2Text(stoppingFeedback).includes(zh["trace.task_actions.abandon_requested"]));
+  assert.equal(b2Text(stoppingFeedback).includes(zh["trace.task_actions.abandon_done"]), false, "running abandon must not claim terminal success");
+  assert.deepEqual(runningClock.scheduled(), [5000], "running abandon keeps auto refresh scheduled");
+  assert.equal(runningAbandon.get("trace-auto").hidden, false);
+  const acked = runningAbandon.Mock.state.tasks.find(t => t.name === "tsk_mock_6");
+  acked.phase = "abandoned";
+  acked.finishedAt = new Date().toISOString();
+  acked.result = { summary: "用户放弃", artifacts: [], error: { reason: "abandoned_by_user", message: "用户放弃" } };
+  await runningAbandon.get("trace-refresh").fire("click"); await runningAbandon.settle();
+  const ackedRow = rowOf(runningAbandon, "tsk_mock_6");
+  assert.equal(phaseOf(ackedRow).getAttribute("data-phase"), "abandoned");
+  assert.equal(actionOf(ackedRow, "abandon"), undefined);
+  const ackedFeedback = b2Find(ackedRow, n => n.getAttribute && n.getAttribute("data-task-feedback") === "ok")[0];
+  assert.ok(ackedFeedback && b2Text(ackedFeedback).includes(zh["trace.task_actions.abandon_done"]));
+
+  let failReload = false;
+  const reloadFailure = await b2Page("trace", "?namespace=default&traceUID=trace_mock_t1", page => {
+    const real = page.A.api;
+    page.A.api = async (url, opts) => {
+      if (failReload && !(opts && opts.method) && /\/traces\/trace_mock_t1$/.test(String(url))) {
+        throw Object.assign(new Error("trace reload failed"), { status: 500, reason: "InternalError" });
+      }
+      return real(url, opts);
+    };
+  });
+  reloadFailure.sandbox.document.visibilityState = "visible";
+  const reloadClock = fakeClock(reloadFailure);
+  await reloadFailure.fireDoc("visibilitychange");
+  assert.deepEqual(reloadClock.scheduled(), [5000]);
+  failReload = true;
+  await actionOf(rowOf(reloadFailure, "tsk_mock_6"), "abandon").fire("click"); await reloadFailure.settle();
+  failReload = false;
+  assert.equal(reloadFailure.calls.filter(c => /\/tasks\/tsk_mock_6\/abandon$/.test(String(c.url))).length, 1);
+  assert.deepEqual(reloadClock.scheduled(), [5000], "failed reload after a successful action restores auto refresh");
+  assert.equal(reloadFailure.get("trace-auto").hidden, false);
+
+  let failAction = true;
+  let notFoundPosts = 0;
+  const notFound = await b2Page("trace", "?namespace=default&traceUID=trace_mock_t1", page => {
+    const real = page.A.api;
+    page.A.api = async (url, opts) => {
+      if (failAction && /\/tasks\/tsk_mock_4\/rerun$/.test(String(url))) {
+        failAction = false;
+        notFoundPosts += 1;
+        throw Object.assign(new Error("HTTP 404"), { status: 404, reason: "NotFound" });
+      }
+      return real(url, opts);
+    };
+  });
+  await actionOf(rowOf(notFound, "tsk_mock_4"), "rerun").fire("click"); await notFound.settle();
+  const feedback404 = b2Find(rowOf(notFound, "tsk_mock_4"), n => n.getAttribute && n.getAttribute("data-task-feedback") === "error")[0];
+  assert.ok(feedback404);
+  assert.ok(b2Text(feedback404).includes(zh["common.err.title.not_found"]));
+  assert.equal(b2Text(feedback404).includes("HTTP 404"), false, "inline error does not expose a bare HTTP code");
+  const reload404 = b2Find(feedback404, n => n.tagName === "BUTTON" && n.textContent === zh["common.err.reload"])[0];
+  assert.ok(reload404, "404 offers reload instead of retry");
+  const reloadTraceBefore = notFound.calls.filter(c => /\/traces\/trace_mock_t1$/.test(String(c.url))).length;
+  await reload404.fire("click"); await notFound.settle();
+  assert.equal(notFoundPosts, 1, "reload does not repeat the POST");
+  assert.equal(notFound.calls.filter(c => /\/traces\/trace_mock_t1$/.test(String(c.url))).length, reloadTraceBefore + 1, "reload fetches the trace again");
+  assert.equal(b2Find(rowOf(notFound, "tsk_mock_4"), n => n.getAttribute && n.getAttribute("data-task-feedback") != null).length, 0, "reload clears stale inline feedback");
+
+  let conflictPosts = 0;
+  const conflict = await b2Page("trace", "?namespace=default&traceUID=trace_mock_t1", page => {
+    const real = page.A.api;
+    page.A.api = async (url, opts) => {
+      if (/\/tasks\/tsk_mock_4\/rerun$/.test(String(url))) {
+        conflictPosts += 1;
+        throw Object.assign(new Error("task already abandoned"), { status: 409, reason: "Conflict" });
+      }
+      return real(url, opts);
+    };
+  });
+  await actionOf(rowOf(conflict, "tsk_mock_4"), "rerun").fire("click"); await conflict.settle();
+  const feedback409 = b2Find(rowOf(conflict, "tsk_mock_4"), n => n.getAttribute && n.getAttribute("data-task-feedback") === "error")[0];
+  assert.ok(feedback409);
+  const reload409 = b2Find(feedback409, n => n.tagName === "BUTTON" && n.textContent === zh["common.err.reload"])[0];
+  assert.ok(reload409, "409 offers reload instead of retry");
+  const conflictTraceBefore = conflict.calls.filter(c => /\/traces\/trace_mock_t1$/.test(String(c.url))).length;
+  await reload409.fire("click"); await conflict.settle();
+  assert.equal(conflictPosts, 1, "reload after 409 does not repeat the POST");
+  assert.equal(conflict.calls.filter(c => /\/traces\/trace_mock_t1$/.test(String(c.url))).length, conflictTraceBefore + 1, "reload after 409 fetches the trace again");
+
+  const paramRejected = await b2Page("trace", "?namespace=default&traceUID=trace_mock_t1", page => {
+    const real = page.A.api;
+    page.A.api = async (url, opts) => {
+      if (/\/tasks\/tsk_mock_4\/rerun$/.test(String(url))) {
+        throw Object.assign(new Error("missing param"), { status: 400, reason: "param_missing" });
+      }
+      return real(url, opts);
+    };
+  });
+  await actionOf(rowOf(paramRejected, "tsk_mock_4"), "rerun").fire("click"); await paramRejected.settle();
+  const feedback400 = b2Find(rowOf(paramRejected, "tsk_mock_4"), n => n.getAttribute && n.getAttribute("data-task-feedback") === "error")[0];
+  assert.ok(feedback400);
+  assert.ok(b2Text(feedback400).includes(zh["common.err.title.rejected"]));
+  assert.equal(b2Find(feedback400, n => n.tagName === "BUTTON" && n.textContent === zh["common.retry"]).length, 0, "param rejection suppresses blind retry");
+  const editLink = b2Find(feedback400, n => n.tagName === "A" && n.textContent === zh["task.v4.rerun_edit"])[0];
+  assert.ok(editLink && /task\.html\?namespace=default&id=tsk_mock_4/.test(String(editLink.getAttribute("href"))), "param rejection guides to the task page to edit params");
 });
 
 test("#1304 trace 观察词条四语言齐全且保留占位符", () => {
@@ -7849,6 +8147,9 @@ test("#1304 trace 观察词条四语言齐全且保留占位符", () => {
     );
     for (const key of [
       "trace.task_failure_label", "trace.task_actions.logs", "trace.task_actions.rerun", "trace.task_actions.capability",
+      "trace.task_actions.abandon", "trace.task_actions.rerun_confirm", "trace.task_actions.abandon_confirm",
+      "trace.task_actions.rerun_risk", "trace.task_actions.rerun_created", "trace.task_actions.abandon_done",
+      "trace.task_actions.abandon_requested",
       "trace.observation.fallback_label", "trace.observation.resume_label", "trace.observation.detail_label", "trace.observation.not_prune",
     ]) {
       assert.ok(dict[key] && dict[key].trim(), lang + " missing " + key);

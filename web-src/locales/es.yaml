@@ -2710,7 +2710,14 @@ trace:
   task_actions:
     logs: Ver registros
     rerun: Reejecutar
+    abandon: Abandonar
     capability: Abrir capacidad
+    rerun_confirm: Reejecutar crea una tarea nueva en la misma traza; la tarea original no cambia.
+    abandon_confirm: ¿Abandonar esta tarea? La ejecución se detiene sin reintento automático.
+    rerun_risk: Esta tarea no está declarada como repetible; reejecutar puede repetir efectos secundarios.
+    rerun_created: Tarea de reejecución creada
+    abandon_done: Tarea abandonada
+    abandon_requested: "Abandono solicitado; deteniéndose"
   observation:
     fallback_label: Tarea de respaldo
     resume_label: Tarea reanudada

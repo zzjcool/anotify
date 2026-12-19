@@ -2711,7 +2711,14 @@ trace:
   task_actions:
     logs: 看日志
     rerun: 重跑
+    abandon: 放弃
     capability: 打开能力
+    rerun_confirm: 重跑会新建任务并沿用原 trace，原任务保持不变。
+    abandon_confirm: 确认放弃此任务？停止执行且不自动重试。
+    rerun_risk: 该任务未声明可重复执行，重跑可能重复产生副作用。
+    rerun_created: 已创建重跑任务
+    abandon_done: 任务已放弃
+    abandon_requested: 已请求放弃，停止中
   observation:
     fallback_label: 兜底任务
     resume_label: 续跑任务
