@@ -7188,6 +7188,98 @@ test('#1304 task failure conclusion promotes primary logs action and reuses wait
   }
 });
 
+test('#1392 task outcome: handoff outcome separated from script crash with evidence actions', async () => {
+  const dict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const zhPage = (setup) => b2Page('task', '?namespace=default&id=tsk_mock_4', ({ Mock, sandbox }) => {
+    sandbox.AnotifyI18n = { ...dict };
+    if (setup) setup({ Mock, sandbox });
+  });
+  const handoff = await zhPage(({ Mock }) => {
+    const task = Mock.state.tasks.find(t => t.name === 'tsk_mock_4');
+    task.params = {
+      suite: 'unit',
+      repo: 'acme/api',
+      issue: 1392,
+      pr: 'https://github.com/acme/api/pull/42',
+      outcome: 'merge_escalate',
+      findings: '评审已通过，合并门禁红；另一条证据见 https://github.com/acme/api/pull/77。',
+    };
+    task.result.error = { reason: 'script_failed', message: 'exit status 1' };
+    task.result.summary = '结果证据：https://github.com/acme/api/issues/1392';
+  });
+  const conclusion = handoff.get('task-conclusion');
+  assert.ok(conclusion, 'handoff task renders the conclusion block');
+  assert.ok(String(conclusion.className).includes('is-handoff'), 'handoff uses its own tone');
+  assert.equal(String(conclusion.className).includes('is-error'), false, 'handoff is not painted as an ordinary failure');
+  assert.equal(conclusion.getAttribute('data-outcome'), 'merge_escalate');
+  const text = b2Text(conclusion);
+  assert.ok(text.includes(dict['task.v4.conclusion_handoff_reason'].replace('{reason}', dict['task.v4.outcome.merge_escalate'])));
+  assert.ok(text.includes(dict['task.v4.conclusion_handoff_hint']));
+  assert.ok(text.includes('评审已通过，合并门禁红'));
+  assert.equal(text.includes(dict['task.v4.conclusion_failed_reason'].replace('{reason}', dict['code.task_reason.script_failed'])), false, 'handoff does not lead with a script failure');
+  const links = b2Find(conclusion, n => n.tagName === 'A');
+  const hrefs = links.map(a => a.getAttribute('href'));
+  assert.ok(hrefs.includes('https://github.com/acme/api/pull/42'), 'PR URL from params is clickable');
+  assert.ok(hrefs.includes('https://github.com/acme/api/pull/77'), 'PR URL from findings is clickable');
+  assert.ok(hrefs.includes('https://github.com/acme/api/issues/1392'), 'issue URL from result and repo+issue are clickable');
+  const externalLinks = links.filter(a => /^https?:/.test(String(a.getAttribute('href') || '')));
+  assert.ok(externalLinks.length >= 3, 'handoff exposes PR, issue, and result links');
+  assert.ok(externalLinks.every(a => a.getAttribute('target') === '_blank' && /noopener/.test(String(a.getAttribute('rel') || ''))), 'external evidence opens safely');
+  assert.ok(handoff.get('task-view-logs'), 'handoff keeps the logs action');
+  assert.equal(handoff.get('msg-trace').href, 'trace.html?namespace=default&traceId=trace_mock_t1');
+  const evidenceTrace = b2Find(conclusion, n => n.tagName === 'A' && n.getAttribute('data-evidence') === 'trace')[0];
+  assert.ok(evidenceTrace && evidenceTrace.getAttribute('href').startsWith('trace.html?namespace=default&traceId=trace_mock_t1'));
+
+  for (const outcome of ['escalate', 'stuck', 'interrupted']) {
+    const page = await zhPage(({ Mock }) => {
+      const task = Mock.state.tasks.find(t => t.name === 'tsk_mock_4');
+      task.params = { suite: 'unit', outcome };
+      task.result.error = { reason: 'script_failed', message: 'exit status 1' };
+    });
+    const box = page.get('task-conclusion');
+    assert.ok(String(box.className).includes('is-handoff'), outcome + ' is a handoff outcome');
+    assert.ok(b2Text(box).includes(dict['task.v4.conclusion_handoff_reason'].replace('{reason}', dict['task.v4.outcome.' + outcome])));
+  }
+
+  const crashed = await zhPage(({ Mock }) => {
+    const task = Mock.state.tasks.find(t => t.name === 'tsk_mock_4');
+    task.params = { suite: 'unit' };
+    task.result.error = { reason: 'script_failed', message: 'exit status 1' };
+  });
+  const crashBox = crashed.get('task-conclusion');
+  assert.ok(String(crashBox.className).includes('is-error'), 'script crash keeps the failure tone');
+  assert.equal(String(crashBox.className).includes('is-handoff'), false);
+  assert.ok(b2Text(crashBox).includes(dict['task.v4.conclusion_failed_reason'].replace('{reason}', dict['code.task_reason.script_failed'])));
+  assert.equal(crashBox.getAttribute('data-outcome'), null);
+
+  const unknownOutcome = await zhPage(({ Mock }) => {
+    const task = Mock.state.tasks.find(t => t.name === 'tsk_mock_4');
+    task.params = { suite: 'unit', outcome: 'mystery_outcome' };
+    task.result.error = { reason: 'script_failed', message: 'exit status 1' };
+  });
+  assert.ok(String(unknownOutcome.get('task-conclusion').className).includes('is-error'), 'unrecognized outcome degrades to failure instead of guessing handoff');
+
+  const constructed = await zhPage(({ Mock }) => {
+    const task = Mock.state.tasks.find(t => t.name === 'tsk_mock_4');
+    task.params = { suite: 'unit', outcome: 'merge_escalate', repo: 'acme/api', pr: 42, issue: '#1392' };
+    task.result.error = { reason: 'script_failed', message: 'exit status 1' };
+  });
+  const constructedHrefs = b2Find(constructed.get('task-conclusion'), n => n.tagName === 'A').map(a => a.getAttribute('href'));
+  assert.ok(constructedHrefs.includes('https://github.com/acme/api/pull/42'));
+  assert.ok(constructedHrefs.includes('https://github.com/acme/api/issues/1392'));
+
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+    for (const key of ['task.v4.conclusion_handoff_reason', 'task.v4.conclusion_handoff_hint', 'task.v4.evidence_findings_label', 'task.v4.evidence_pr', 'task.v4.evidence_issue', 'task.v4.evidence_link', 'task.v4.outcome.merge_escalate', 'task.v4.outcome.escalate', 'task.v4.outcome.stuck', 'task.v4.outcome.interrupted']) {
+      assert.ok(entries.get(key)?.value, `${lang} missing ${key}`);
+    }
+    assert.match(entries.get('task.v4.conclusion_handoff_reason').value, /\{reason\}/, `${lang} handoff reason keeps its placeholder`);
+  }
+});
+
 test('#1283 task logs/emissions: human labels, distinct reload, aligned tail default, 20 per emissions page', async () => {
   const zh = () => Object.fromEntries(
     [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
