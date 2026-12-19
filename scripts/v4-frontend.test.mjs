@@ -5342,12 +5342,16 @@ async function b2Page(pageName, search, setup = () => {}, options = {}) {
   run.sandbox.document.createDocumentFragment = () => element('fragment');
   run.sandbox.document.getElementById = id => {
     if (!nodes.has(id)) {
-      const node = element(id === 'tasks-limit' ? 'select' : 'div');
+      const node = element(id === 'tasks-limit' || id === 'tasks-range' ? 'select' : 'div');
       node.setAttribute('id', id);
       if (id === 'ev-limit') node.value = '20';
       if (id === 'tasks-limit') {
         node.options = ['20', '50', '100', '200'].map(value => ({ value }));
         node.value = '50';
+      }
+      if (id === 'tasks-range') {
+        node.options = ['all', '1h', '24h', '7d', '30d'].map(value => ({ value }));
+        node.value = 'all';
       }
     }
     return nodes.get(id);
@@ -9816,7 +9820,7 @@ test('#1302 tasks 列表：status=failed 深链直接列出失败任务并链接
   });
   assert.equal(taskCalls.length, 1);
   const q = new URL(String(taskCalls[0].url), 'https://x.test').searchParams;
-  assert.equal(q.get('limit'), '500');
+  assert.equal(q.get('limit'), '50');
   assert.equal(q.get('status'), 'failed');
   assert.equal(q.get('capability'), null);
   assert.equal(q.get('traceId'), null);
@@ -9838,12 +9842,12 @@ test('#1302 tasks 列表：status=failed 深链直接列出失败任务并链接
   assert.equal(hrefOf(textLink('anode-1')), 'node.html?namespace=default&id=anode-1');
   assert.equal(hrefOf(textLink('trace_mock_t1')), 'trace.html?namespace=default&traceId=trace_mock_t1');
   assert.equal(run.get('tasks-clear').hidden, false, 'active filter exposes clear');
-  assert.equal(run.get('tasks-prev').disabled, true);
-  assert.equal(run.get('tasks-next').disabled, true);
+  assert.equal(run.get('tasks-more').hidden, true);
+  assert.equal(run.get('tasks-more').disabled, true);
   assert.equal(run.get('tasks-refresh').disabled, false);
   assert.equal(run.get('tasks-list').getAttribute('aria-busy'), null);
-  assert.equal(run.get('tasks-summary').textContent, '任务 1 条');
-  assert.equal(run.get('tasks-page').textContent, '第 1 / 1 页');
+  assert.equal(run.get('tasks-summary').textContent, '任务 1 条 · 已加载全部符合的任务');
+  assert.equal(run.get('tasks-page').textContent, '已加载 1 页');
 });
 
 test('#1302 tasks 过滤：URL 读回、能力/节点/trace/状态查询与清除筛选', async () => {
@@ -9868,7 +9872,7 @@ test('#1302 tasks 过滤：URL 读回、能力/节点/trace/状态查询与清�
   });
   const lastQuery = () => new URL(String(tasksCalls().at(-1).url), 'https://x.test').searchParams;
   let q = lastQuery();
-  assert.equal(q.get('limit'), '500');
+  assert.equal(q.get('limit'), '50');
   assert.equal(q.get('status'), 'failed');
   assert.equal(q.get('capability'), 'run-tests');
   assert.equal(q.get('traceId'), 'trace_mock_t1');
@@ -9886,7 +9890,7 @@ test('#1302 tasks 过滤：URL 读回、能力/节点/trace/状态查询与清�
   assert.equal(run.get('tasks-trace').value, '');
   assert.equal(run.get('tasks-clear').hidden, true);
   let cleared = new URL(urls.at(-1), 'https://x.test').searchParams;
-  for (const key of ['status', 'capability', 'nodeId', 'traceId', 'page']) assert.equal(cleared.get(key), null, key + ' is removed on clear');
+  for (const key of ['status', 'capability', 'nodeId', 'traceId', 'range', 'pages']) assert.equal(cleared.get(key), null, key + ' is removed on clear');
 
   run.get('tasks-capability').value = 'run-tests';
   await run.get('tasks-capability').fire('change');
@@ -9922,9 +9926,9 @@ test('#1302 tasks 过滤：URL 读回、能力/节点/trace/状态查询与清�
   assert.equal(run.get('tasks-clear').hidden, false);
 });
 
-test('#1302 tasks 分页：page/limit 读回、上下页切页、筛后回第一页、越界夹回末页', async () => {
+test('#1391 tasks 游标分页：加载更多、无重复、URL pages 恢复与筛选重置', async () => {
+  const urls = [];
   const seed = ({ Mock, sandbox }) => {
-    urls.push('');
     const now = Date.now();
     Mock.state.tasks = Array.from({ length: 25 }, (_, i) => ({
       ns: 'default',
@@ -9954,48 +9958,53 @@ test('#1302 tasks 分页：page/limit 读回、上下页切页、筛后回第一
       },
     };
   };
-  const urls = [];
-  const run = await b2Page('tasks', '?namespace=default&limit=20&page=2', seed, { pathname: '/tasks.html' });
+  const run = await b2Page('tasks', '?namespace=default&limit=20', seed, { pathname: '/tasks.html' });
   const rows = () => b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task).map(n => n.dataset.task);
   assert.equal(run.get('tasks-limit').value, '20');
-  assert.deepEqual(rows(), ['tsk_page_20', 'tsk_page_21', 'tsk_page_22', 'tsk_page_23', 'tsk_page_24'], 'page 2 shows the second slice');
-  assert.equal(run.get('tasks-page').textContent, '第 2 / 2 页');
-  assert.equal(run.get('tasks-prev').disabled, false);
-  assert.equal(run.get('tasks-next').disabled, true);
-  assert.equal(run.get('tasks-summary').textContent, '任务 25 条');
-  await run.get('tasks-prev').fire('click');
-  assert.equal(rows().length, 20);
-  assert.equal(rows()[0], 'tsk_page_0');
-  assert.equal(rows().at(-1), 'tsk_page_19');
-  assert.equal(run.get('tasks-page').textContent, '第 1 / 2 页');
-  assert.equal(run.get('tasks-prev').disabled, true);
-  assert.equal(run.get('tasks-next').disabled, false);
-  assert.equal(new URL(urls.at(-1), 'https://x.test').searchParams.has('page'), false, 'default page is removed from the URL');
-  await run.get('tasks-next').fire('click');
-  assert.deepEqual(rows(), ['tsk_page_20', 'tsk_page_21', 'tsk_page_22', 'tsk_page_23', 'tsk_page_24']);
-  assert.equal(new URL(urls.at(-1), 'https://x.test').searchParams.get('page'), '2');
+  assert.deepEqual(rows(), Array.from({ length: 20 }, (_, i) => 'tsk_page_' + i), 'first page comes from the server cursor');
+  assert.equal(run.get('tasks-page').textContent, '已加载 1 页');
+  assert.match(run.get('tasks-summary').textContent, /任务 20 条 · 还有更多任务/);
+  assert.equal(run.get('tasks-more').hidden, false);
+  assert.equal(run.get('tasks-more').disabled, false);
+  let request = new URL(String(run.calls.filter(c => /\/tasks\?/.test(String(c.url))).at(-1).url), 'https://x.test');
+  assert.equal(request.searchParams.get('limit'), '20');
+  assert.equal(request.searchParams.has('continue'), false);
+  await run.get('tasks-more').fire('click');
+  await run.settle();
+  assert.equal(rows().length, 25);
+  assert.equal(new Set(rows()).size, 25, 'no duplicates across cursor pages');
+  assert.match(run.get('tasks-summary').textContent, /任务 25 条 · 已加载全部符合的任务/);
+  assert.equal(run.get('tasks-more').hidden, true);
+  assert.equal(run.get('tasks-page').textContent, '已加载 2 页');
+  request = new URL(String(run.calls.filter(c => /\/tasks\?/.test(String(c.url))).at(-1).url), 'https://x.test');
+  assert.ok(request.searchParams.get('continue'), 'load more sends the server cursor');
+  assert.equal(new URL(urls.at(-1), 'https://x.test').searchParams.get('pages'), '2');
+
+  const deep = await b2Page('tasks', '?namespace=default&limit=20&pages=2', seed, { pathname: '/tasks.html' });
+  const deepRows = b2Find(deep.get('tasks-list'), n => n.dataset && n.dataset.task).map(n => n.dataset.task);
+  assert.equal(deepRows.length, 25, 'URL pages restores the cursor sequence without losing rows');
+  assert.equal(new Set(deepRows).size, 25);
+  assert.equal(deep.get('tasks-page').textContent, '已加载 2 页');
+  assert.equal(deep.get('tasks-more').hidden, true);
 
   run.get('tasks-capability').value = 'cap-a';
   await run.get('tasks-capability').fire('change');
   await run.settle();
-  assert.equal(rows().length, 20, 'filter change resets to page 1');
-  assert.equal(rows()[0], 'tsk_page_0');
-  assert.equal(run.get('tasks-page').textContent, '第 1 / 2 页');
-  assert.equal(run.get('tasks-summary').textContent, '任务 22 条');
-  const lastUrl = new URL(urls.at(-1), 'https://x.test');
-  assert.equal(lastUrl.searchParams.get('capability'), 'cap-a');
-  assert.equal(lastUrl.searchParams.has('page'), false, 'default page is removed from the URL');
-  await run.get('tasks-next').fire('click');
-  assert.deepEqual(rows(), ['tsk_page_20', 'tsk_page_21']);
-  assert.equal(run.get('tasks-page').textContent, '第 2 / 2 页');
-  assert.equal(run.get('tasks-next').disabled, true);
+  assert.equal(rows().length, 20, 'filter change resets cursor pagination');
+  assert.match(run.get('tasks-summary').textContent, /任务 20 条 · 还有更多任务/);
+  assert.equal(new URL(urls.at(-1), 'https://x.test').searchParams.has('pages'), false, 'reset removes pages from URL');
+  await run.get('tasks-more').fire('click');
+  await run.settle();
+  assert.equal(rows().length, 22);
+  assert.match(run.get('tasks-summary').textContent, /任务 22 条 · 已加载全部符合的任务/);
+  assert.equal(rows().at(-1), 'tsk_page_21');
 
   urls.length = 0;
-  const clamped = await b2Page('tasks', '?namespace=default&limit=20&page=99', seed, { pathname: '/tasks.html' });
+  const clamped = await b2Page('tasks', '?namespace=default&limit=20&pages=99', seed, { pathname: '/tasks.html' });
   const clampedRows = b2Find(clamped.get('tasks-list'), n => n.dataset && n.dataset.task).map(n => n.dataset.task);
-  assert.deepEqual(clampedRows, ['tsk_page_20', 'tsk_page_21', 'tsk_page_22', 'tsk_page_23', 'tsk_page_24']);
-  assert.equal(clamped.get('tasks-page').textContent, '第 2 / 2 页');
-  assert.equal(new URL(urls.at(-1), 'https://x.test').searchParams.get('page'), '2', 'out-of-range page clamps to the last page and writes back');
+  assert.equal(clampedRows.length, 25);
+  assert.equal(clamped.get('tasks-page').textContent, '已加载 2 页');
+  assert.equal(new URL(urls.at(-1), 'https://x.test').searchParams.get('pages'), '2', 'out-of-range pages clamps to the last loaded page');
 });
 
 test('#1302 tasks 非法 limit 回落默认选项并清理 URL', async () => {
@@ -10035,8 +10044,8 @@ test('#1302 tasks 非法 limit 回落默认选项并清理 URL', async () => {
   assert.equal(run.get('tasks-limit').value, '50', 'invalid limit falls back to select default');
   const rows = b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task);
   assert.equal(rows.length, 25, 'default page size shows all 25 rows');
-  assert.equal(run.get('tasks-page').textContent, '第 1 / 1 页');
-  assert.equal(run.get('tasks-summary').textContent, '任务 25 条');
+  assert.equal(run.get('tasks-page').textContent, '已加载 1 页');
+  assert.equal(run.get('tasks-summary').textContent, '任务 25 条 · 已加载全部符合的任务');
   assert.equal(new URL(urls.at(-1), 'https://x.test').searchParams.has('limit'), false, 'invalid limit is removed from URL');
 });
 
@@ -10105,10 +10114,10 @@ test('#1302 tasks 能力参数兼容：旧服务端 400 unknown_field 时重试�
   const retry = new URL(attempted[1], 'https://x.test').searchParams;
   assert.equal(first.get('capability'), 'run-tests');
   assert.equal(retry.get('capability'), null);
-  assert.equal(retry.get('limit'), '500');
+  assert.equal(retry.get('limit'), '50');
   assert.deepEqual(b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task).map(n => n.dataset.task).sort(), ['tsk_mock_4', 'tsk_mock_5']);
   assert.equal(b2Text(run.get('tasks-list')).includes('unknown query capability'), false);
-  assert.equal(run.get('tasks-summary').textContent, '任务 2 条');
+  assert.equal(run.get('tasks-summary').textContent, '任务 2 条 · 已加载全部符合的任务');
 });
 
 test('#1302 tasks 空态、无匹配与失败路径都收口 busy 且可重试', async () => {
@@ -10119,8 +10128,8 @@ test('#1302 tasks 空态、无匹配与失败路径都收口 busy 且可重试',
   assert.equal(empty.get('tasks-page').textContent, '');
   assert.equal(empty.get('tasks-list').getAttribute('aria-busy'), null);
   assert.equal(empty.get('tasks-refresh').disabled, false);
-  assert.equal(empty.get('tasks-prev').disabled, true);
-  assert.equal(empty.get('tasks-next').disabled, true);
+  assert.equal(empty.get('tasks-more').hidden, true);
+  assert.equal(empty.get('tasks-more').disabled, true);
 
   const noMatch = await b2Page('tasks', '?namespace=default&capability=no-such-capability');
   assert.match(b2Text(noMatch.get('tasks-list')), /没有符合筛选条件的条目/);
@@ -10142,8 +10151,8 @@ test('#1302 tasks 空态、无匹配与失败路径都收口 busy 且可重试',
   assert.match(b2Text(broken.get('tasks-list')), /tasks offline/);
   assert.equal(broken.get('tasks-refresh').disabled, false);
   assert.equal(broken.get('tasks-list').getAttribute('aria-busy'), null);
-  assert.equal(broken.get('tasks-prev').disabled, true);
-  assert.equal(broken.get('tasks-next').disabled, true);
+  assert.equal(broken.get('tasks-more').hidden, true);
+  assert.equal(broken.get('tasks-more').disabled, true);
   assert.equal(broken.get('tasks-summary').textContent, '');
   const retry = b2Find(broken.get('tasks-list'), n => n.tagName === 'BUTTON' && n.getAttribute('data-err-action') === 'retry')[0];
   assert.ok(retry, 'load failure offers retry');
@@ -10197,7 +10206,7 @@ test('#1302 tasks 全部命名空间：逐个命名空间取任务并合并、�
     assert.ok(taskUrls.some(u => new URL(u, 'https://x.test').pathname === `/v1/namespaces/${ns}/tasks`), 'requests tasks for ' + ns);
   }
   assert.equal(taskUrls.some(u => u.includes('/v1/namespaces/*/tasks')), false, 'never requests a wildcard namespace path');
-  for (const u of taskUrls) assert.equal(new URL(u, 'https://x.test').searchParams.get('limit'), '500');
+  for (const u of taskUrls) assert.equal(new URL(u, 'https://x.test').searchParams.get('limit'), '50');
   const rows = b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task);
   assert.equal(rows.length, run.Mock.state.tasks.length);
   const rowOf = id => rows.find(r => r.dataset.task === id);
@@ -10208,6 +10217,173 @@ test('#1302 tasks 全部命名空间：逐个命名空间取任务并合并、�
   const idLink = row => b2Find(row, n => String(n.className || '').split(/\s+/).includes('tasks-id'))[0];
   assert.equal(hrefOf(idLink(rowOf('tsk_mock_4'))), 'task.html?namespace=default&id=tsk_mock_4');
   assert.equal(hrefOf(idLink(rowOf('tsk_mock_9'))), 'task.html?namespace=prod&id=tsk_mock_9');
+});
+
+test('#1391 tasks 时间范围：range 读写 URL、since 生效与清理筛选', async () => {
+  const urls = [];
+  const now = Date.now();
+  const seed = ({ Mock, sandbox }) => {
+    const sample = Mock.state.tasks.find(t => t.ns === 'default' && t.phase === 'failed');
+    Mock.state.tasks = [
+      { ...sample, name: 'tsk_recent', traceUID: 'trace_recent', capability: 'run-tests', createdAt: new Date(now - 5 * 60 * 1000).toISOString() },
+      { ...sample, name: 'tsk_old', traceUID: 'trace_old', capability: 'run-tests', createdAt: new Date(now - 3 * 24 * 3600 * 1000).toISOString() },
+    ];
+    sandbox.history = {
+      replaceState: (_state, _title, url) => {
+        const written = String(url);
+        urls.push(written);
+        const at = written.indexOf('?');
+        sandbox.location.search = at >= 0 ? written.slice(at) : '';
+      },
+    };
+  };
+  const run = await b2Page('tasks', '?namespace=default&range=24h&limit=20', seed, { pathname: '/tasks.html' });
+  assert.equal(run.get('tasks-range').value, '24h');
+  assert.equal(run.get('tasks-clear').hidden, false, 'time range counts as an active filter');
+  const rows = () => b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task).map(n => n.dataset.task);
+  assert.deepEqual(rows(), ['tsk_recent'], 'tasks outside the range are hidden');
+  let q = new URL(String(run.calls.filter(c => /\/tasks\?/.test(String(c.url))).at(-1).url), 'https://x.test').searchParams;
+  assert.equal(q.get('limit'), '20');
+  const sinceMs = Date.parse(q.get('since'));
+  assert.ok(Number.isFinite(sinceMs), 'since is an RFC3339 timestamp');
+  const ago = Date.now() - sinceMs;
+  assert.ok(ago > 23.9 * 3600 * 1000 && ago < 24.1 * 3600 * 1000, '24h range sends a 24h since window: ' + ago);
+
+  run.get('tasks-range').value = '7d';
+  await run.get('tasks-range').fire('change');
+  await run.settle();
+  assert.deepEqual(rows().sort(), ['tsk_old', 'tsk_recent']);
+  assert.match(String(urls.at(-1)), /[?&]range=7d(&|$)/);
+  q = new URL(String(run.calls.filter(c => /\/tasks\?/.test(String(c.url))).at(-1).url), 'https://x.test').searchParams;
+  const weekAgo = Date.now() - Date.parse(q.get('since'));
+  assert.ok(weekAgo > 6.9 * 24 * 3600 * 1000 && weekAgo < 7.1 * 24 * 3600 * 1000);
+
+  run.get('tasks-range').value = 'all';
+  await run.get('tasks-range').fire('change');
+  await run.settle();
+  assert.equal(new URL(urls.at(-1), 'https://x.test').searchParams.has('range'), false, 'default all is removed from URL');
+  q = new URL(String(run.calls.filter(c => /\/tasks\?/.test(String(c.url))).at(-1).url), 'https://x.test').searchParams;
+  assert.equal(q.has('since'), false, 'all time sends no since');
+  assert.equal(run.get('tasks-clear').hidden, true);
+
+  run.get('tasks-range').value = '1h';
+  await run.get('tasks-range').fire('change');
+  await run.settle();
+  assert.deepEqual(rows(), ['tsk_recent']);
+  await run.get('tasks-clear').fire('click');
+  await run.settle();
+  assert.equal(run.get('tasks-range').value, 'all');
+  assert.equal(rows().length, 2);
+  assert.equal(run.get('tasks-clear').hidden, true);
+  const cleared = new URL(urls.at(-1), 'https://x.test').searchParams;
+  assert.equal(cleared.has('range'), false);
+  assert.equal(cleared.has('pages'), false);
+});
+
+test('#1391 tasks 旧服务端不支持 since/continue 时降级并给出截断文案', async () => {
+  const now = Date.now();
+  const attempts = [];
+  const run = await b2Page('tasks', '?namespace=default&range=24h&limit=20', ({ Mock, A }) => {
+    const sample = Mock.state.tasks.find(t => t.ns === 'default' && t.phase === 'failed');
+    Mock.state.tasks = Array.from({ length: 25 }, (_, i) => ({
+      ...sample,
+      name: 'tsk_legacy_' + i,
+      traceUID: 'trace_legacy',
+      capability: 'run-tests',
+      createdAt: new Date(now - i * 1000).toISOString(),
+    }));
+    const base = A.api;
+    A.api = async (url, opts) => {
+      const text = String(url);
+      if (/\/tasks\?/.test(text)) {
+        attempts.push(text);
+        const clean = new URL(text, 'https://x.test');
+        if (clean.searchParams.has('since') || clean.searchParams.has('continue')) {
+          throw Object.assign(new Error('unknown query'), { status: 400, reason: 'unknown_field' });
+        }
+        const doc = await base(clean.pathname + '?' + clean.searchParams.toString(), opts);
+        if (doc.metadata) delete doc.metadata.continue;
+        return doc;
+      }
+      return base(url, opts);
+    };
+  });
+  const rows = b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task).map(n => n.dataset.task);
+  assert.equal(rows.length, 20, 'legacy server falls back to the old parameter set');
+  assert.match(String(run.get('tasks-summary').textContent), /仅显示前 20 条任务/);
+  assert.ok(attempts[0].includes('since='), 'first attempt asks for the time window');
+  assert.ok(attempts.length >= 2 && attempts.some(u => !u.includes('since=')), 'retry drops unsupported since');
+  assert.equal(run.get('tasks-refresh').disabled, false);
+  assert.equal(run.get('tasks-list').getAttribute('aria-busy'), null);
+});
+
+test('#1391 tasks 全部命名空间：复合游标逐页补齐所有命名空间且不重不漏', async () => {
+  const now = Date.now();
+  const run = await b2Page('tasks', '?namespace=*&limit=20', ({ Mock }) => {
+    const sample = Mock.state.tasks.find(t => t.ns === 'default' && t.phase === 'failed');
+    const make = (ns, prefix, count) => Array.from({ length: count }, (_, i) => ({
+      ...sample,
+      ns,
+      name: prefix + i,
+      traceUID: 'trace_' + ns,
+      capability: 'run-tests',
+      createdAt: new Date(now - i * 1000).toISOString(),
+    }));
+    Mock.state.tasks = [...make('default', 'tsk_all_a_', 25), ...make('prod', 'tsk_all_b_', 22)];
+  });
+  const rows = () => b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task);
+  assert.equal(rows().length, 40, 'first page fetches limit from every namespace');
+  assert.match(run.get('tasks-summary').textContent, /任务 40 条 · 还有更多任务/);
+  assert.equal(run.get('tasks-more').hidden, false);
+  const firstCalls = run.calls.map(c => String(c.url)).filter(u => /\/tasks\?/.test(u));
+  for (const ns of ['default', 'prod', 'team-a']) {
+    assert.ok(firstCalls.some(u => new URL(u, 'https://x.test').pathname === `/v1/namespaces/${ns}/tasks`), 'first page requests ' + ns);
+  }
+  assert.equal(firstCalls.some(u => u.includes('/v1/namespaces/*/tasks')), false);
+  await run.get('tasks-more').fire('click');
+  await run.settle();
+  assert.equal(rows().length, 47, 'second page completes both namespaces');
+  const names = rows().map(n => n.dataset.task);
+  assert.equal(new Set(names).size, 47, 'no duplicate rows across composite cursor pages');
+  assert.ok(names.includes('tsk_all_a_24') && names.includes('tsk_all_b_21'), 'oldest rows in every namespace are reachable');
+  assert.match(run.get('tasks-summary').textContent, /任务 47 条 · 已加载全部符合的任务/);
+  assert.equal(run.get('tasks-more').hidden, true);
+  const allCalls = run.calls.map(c => String(c.url)).filter(u => /\/tasks\?/.test(u));
+  const moreCalls = allCalls.slice(firstCalls.length);
+  assert.equal(moreCalls.length, 2, 'second page only queries namespaces that still have rows');
+  assert.ok(moreCalls.every(u => new URL(u, 'https://x.test').searchParams.get('continue')), 'second page carries per-namespace cursors');
+});
+
+test('#1391 mock tasks：since/until 过滤与游标绑定筛选', async () => {
+  const { req, Mock } = loadMock();
+  const sample = Mock.state.tasks.find(t => t.ns === 'default' && t.phase === 'failed');
+  const base = Date.now();
+  const at = min => new Date(base - min * 60000).toISOString();
+  Mock.state.tasks = [
+    { ...sample, name: 'tsk_cur_1', capability: 'run-tests', createdAt: at(1) },
+    { ...sample, name: 'tsk_cur_2', capability: 'run-tests', createdAt: at(2) },
+    { ...sample, name: 'tsk_cur_3', capability: 'lint-fix', createdAt: at(3) },
+    { ...sample, name: 'tsk_cur_4', capability: 'run-tests', createdAt: at(10 * 24 * 60) },
+  ];
+  const since = new Date(base - 3600000).toISOString();
+  const first = await req('/v1/namespaces/default/tasks?limit=1&since=' + encodeURIComponent(since));
+  assert.equal(first.status, 200);
+  assert.equal(first.body.kind, 'TaskList');
+  assert.equal(first.body.items.length, 1);
+  assert.equal(first.body.items[0].metadata.name, 'tsk_cur_1');
+  assert.ok(first.body.metadata.continue, 'more rows expose a cursor');
+  const second = await req('/v1/namespaces/default/tasks?limit=1&since=' + encodeURIComponent(since) + '&continue=' + encodeURIComponent(first.body.metadata.continue));
+  assert.equal(second.status, 200);
+  assert.equal(second.body.items[0].metadata.name, 'tsk_cur_2');
+  const wrong = await req('/v1/namespaces/default/tasks?limit=1&capability=lint-fix&since=' + encodeURIComponent(since) + '&continue=' + encodeURIComponent(first.body.metadata.continue));
+  assert.equal(wrong.status, 400, 'cursor bound to filters is rejected when filters change');
+  assert.equal(wrong.body.reason, 'BadRequest');
+  const bad = await req('/v1/namespaces/default/tasks?since=not-a-time');
+  assert.equal(bad.status, 400);
+  assert.equal(bad.body.reason, 'value_invalid');
+  const until = new Date(base - 90000).toISOString();
+  const windowed = await req('/v1/namespaces/default/tasks?limit=50&since=' + encodeURIComponent(since) + '&until=' + encodeURIComponent(until));
+  assert.deepEqual(windowed.body.items.map(i => i.metadata.name), ['tsk_cur_2', 'tsk_cur_3']);
 });
 
 function resumeMemory(harness) {

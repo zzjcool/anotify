@@ -569,6 +569,12 @@ tasks:
   node_ph: ノード名または ID
   trace_label: トレース ID
   trace_ph: トレース ID
+  range_label: 期間
+  range_all: すべての期間
+  range_1h: 直近 1 時間
+  range_24h: 直近 24 時間
+  range_7d: 直近 7 日
+  range_30d: 直近 30 日
   limit_label: 1 ページの件数
   clear: 絞り込みを解除
   refresh: 更新
@@ -579,9 +585,10 @@ tasks:
   truncated_all: "一部の名前空間は先頭 {n} 件のタスクのみ表示しています。絞り込みで範囲を狭めてください"
   empty_title: タスクはまだありません
   empty_hint: 配信されたタスクがここに表示されます。
-  pager_prev: 前へ
-  pager_next: 次へ
-  page_of: "{page} / {pages} ページ"
+  more: さらに読み込む
+  more_available: さらにタスクがあります
+  all_loaded: 一致するタスクをすべて読み込みました
+  loaded_pages: "{n} ページ読み込み済み"
   attempt_label: 試行
   created_label: 作成
 
