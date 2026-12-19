@@ -637,25 +637,28 @@
       failedPending.clear();
     }
 
+    function failedTasksByTrace(items) {
+      const byTrace = new Map();
+      for (const item of items) {
+        const task = model.task(item);
+        if (task.phase !== "failed" || !task.traceUID) continue;
+        const list = byTrace.get(task.traceUID);
+        if (list) list.push(task);
+        else byTrace.set(task.traceUID, [task]);
+      }
+      return byTrace;
+    }
+
     async function fetchFailedSnapshot(ns) {
       const doc = await api("/v1/namespaces/" + encodeURIComponent(ns) + "/tasks?status=failed&limit=" + FAILED_TASK_LIMIT);
       if (doc.kind !== "TaskList" || !Array.isArray(doc.items)) throw new Error("malformed TaskList");
-      const byTrace = new Map();
-      for (const item of doc.items) {
-        const task = model.task(item);
-        if (task.phase !== "failed" || !task.traceUID) continue;
-        byTrace.set(task.traceUID, (byTrace.get(task.traceUID) || 0) + 1);
-      }
-      return { byTrace, complete: doc.items.length < FAILED_TASK_LIMIT, queried: new Set() };
+      return { byTrace: failedTasksByTrace(doc.items), complete: doc.items.length < FAILED_TASK_LIMIT, queried: new Set() };
     }
 
-    async function fetchFailedCount(ns, traceUID) {
+    async function fetchFailedTasks(ns, traceUID) {
       const doc = await api("/v1/namespaces/" + encodeURIComponent(ns) + "/tasks?status=failed&traceId=" + encodeURIComponent(traceUID) + "&limit=" + FAILED_TASK_LIMIT);
       if (doc.kind !== "TaskList" || !Array.isArray(doc.items)) throw new Error("malformed TaskList");
-      return doc.items.filter((item) => {
-        const task = model.task(item);
-        return task.phase === "failed" && task.traceUID === traceUID;
-      }).length;
+      return doc.items.map((item) => model.task(item)).filter((task) => task.phase === "failed" && task.traceUID === traceUID);
     }
 
     function loadFailedSnapshot(ns, gen) {
@@ -687,9 +690,9 @@
           const trace = item?.spec?.traceUID;
           if (!trace || snap.byTrace.has(trace) || snap.queried.has(trace)) continue;
           snap.queried.add(trace);
-          probes.push(fetchFailedCount(ns, trace).then((n) => {
+          probes.push(fetchFailedTasks(ns, trace).then((tasks) => {
             if (gen !== failedGeneration) return;
-            snap.byTrace.set(trace, n);
+            snap.byTrace.set(trace, tasks);
             changed = true;
           }, () => {
             if (gen === failedGeneration) snap.queried.delete(trace);
@@ -707,11 +710,15 @@
       }).catch(() => {});
     }
 
-    function failedCountOf(event) {
-      if (!event.traceUID || !event.namespace) return 0;
+    function failedTasksOf(event) {
+      if (!event.traceUID || !event.namespace) return [];
       const snap = failedSnapshots.get(event.namespace);
-      if (!snap) return 0;
-      return snap.byTrace.get(event.traceUID) || 0;
+      if (!snap) return [];
+      return snap.byTrace.get(event.traceUID) || [];
+    }
+
+    function failedCountOf(event) {
+      return failedTasksOf(event).length;
     }
 
     function failedChip(event) {
@@ -897,6 +904,107 @@
       return box;
     }
 
+    const HUMAN_OUTCOMES = new Set(["merge_escalate", "escalate", "stuck", "interrupted", "needs_human"]);
+
+    function taskParamsOf(task) {
+      return task && task.params && typeof task.params === "object" ? task.params : {};
+    }
+
+    function taskOutcomeOf(task) {
+      const raw = taskParamsOf(task).outcome;
+      return raw == null ? "" : String(raw).trim().toLowerCase();
+    }
+
+    function taskFindingsOf(task) {
+      const params = taskParamsOf(task);
+      const raw = params.findings != null ? params.findings : params.detail;
+      if (raw == null) return "";
+      if (typeof raw === "string") return raw.trim();
+      if (Array.isArray(raw)) return raw.map(String).join(" · ").trim();
+      if (typeof raw === "object") {
+        try {
+          return JSON.stringify(raw);
+        } catch (e) {
+          return "";
+        }
+      }
+      return String(raw).trim();
+    }
+
+    function taskReasonOf(task) {
+      const error = task && task.result && task.result.error;
+      return error && error.reason != null ? String(error.reason).trim() : "";
+    }
+
+    function failedOutcomeLabel(reason) {
+      if (!reason) return t("events.v4.run_outcome_failed", "执行失败");
+      if (reason === "script_failed") return t("events.v4.run_outcome_script_failed", "脚本失败");
+      return t("events.v4.run_outcome_failed_reason", { reason: A.codeLabel("taskReason", reason) || reason }, "失败：{reason}");
+    }
+
+    function prunedOutcomeLabel(reason) {
+      if (!reason) return t("events.v4.run_outcome_pruned", "已剪枝");
+      return t("events.v4.run_outcome_pruned_reason", { reason: pruneReason(reason) }, "已剪枝：{reason}");
+    }
+
+    function runOutcomeBadge(kind, label, title) {
+      const cls = {
+        needs_human: "badge badge-sm badge-warn",
+        failed: "badge badge-sm badge-error",
+        pruned: "badge badge-sm badge-warn",
+        running: "badge badge-sm badge-accent",
+        waiting: "badge badge-sm badge-accent",
+        success: "badge badge-sm badge-success",
+        unknown: "badge badge-sm badge-neutral",
+      }[kind] || "badge badge-sm badge-neutral";
+      return el("span", { class: cls, "data-ev-outcome": kind, title: title || label, text: label });
+    }
+
+    function eventRunOutcome(event) {
+      const failed = failedTasksOf(event);
+      const human = failed.find((task) => HUMAN_OUTCOMES.has(taskOutcomeOf(task)));
+      if (human && event.reason !== "Pruned") {
+        const outcome = taskOutcomeOf(human);
+        const findings = taskFindingsOf(human);
+        return {
+          kind: "needs_human",
+          label: t("events.v4.run_outcome_needs_human", "需人接手"),
+          title: [outcome, findings].filter(Boolean).join(" · ") || t("events.v4.run_outcome_needs_human", "需人接手"),
+        };
+      }
+      const ownPruned = event.reason === "Pruned" || (event.prunedCount > 0 && event.pruned && event.involvedObject && event.involvedObject.kind === "Task");
+      if (ownPruned) {
+        const reason = (event.pruned && event.pruned.reason) || event.eventType || "";
+        return { kind: "pruned", label: prunedOutcomeLabel(reason), title: (event.pruned && event.pruned.detail) || "" };
+      }
+      const failedCount = failed.length || event.failedCount || 0;
+      if (failedCount > 0) {
+        const reason = failed.map(taskReasonOf).find(Boolean) || "";
+        const primary = failed.find((task) => taskReasonOf(task)) || failed[0];
+        const reasonLabel = reason ? (A.codeLabel("taskReason", reason) || reason) : "";
+        const title = [reasonLabel, primary ? taskFindingsOf(primary) : ""].filter(Boolean).join(" · ");
+        return { kind: "failed", label: failedOutcomeLabel(reason), title };
+      }
+      if (event.eventType === "task_failed") {
+        const payload = event.payload && typeof event.payload === "object" ? event.payload : {};
+        const reason = payload.failureReason != null ? String(payload.failureReason).trim() : "";
+        return { kind: "failed", label: failedOutcomeLabel(reason), title: reason };
+      }
+      if (event.prunedCount > 0 && event.pruned) {
+        const reason = event.pruned.reason || "";
+        return { kind: "pruned", label: prunedOutcomeLabel(reason), title: event.pruned.detail || "" };
+      }
+      if (event.dispatched > 0 || event.traceUID) {
+        const facts = t("events.v4.run_outcome_facts", {
+          tasks: String(event.dispatched || 0),
+          events: "1",
+          pruned: String(event.prunedCount || 0),
+        }, "任务 {tasks} · 事件 {events} · 剪枝 {pruned}");
+        return { kind: "unknown", label: t("events.v4.run_outcome_unknown", "未识别结局"), title: facts };
+      }
+      return null;
+    }
+
     function outcomeChip(event, planSlot) {
       if (event.prunedCount > 0 && event.pruned) {
         const more = event.prunedCount > 1 ? " +" + (event.prunedCount - 1) : "";
@@ -937,11 +1045,13 @@
     }
     function eventRow(resource) {
       const event = model.event(resource);
+      const summary = eventRunOutcome(event);
       const row = el("article", { class: "card ev-row", "data-uid": event.uid, id: "ev-" + event.uid });
       const planSlot = el("div");
       const chips = el("div", { class: "ev-chips" },
         el("span", { class: "ev-chip ev-mono", text: event.eventType || "—" }),
         event.origin === "test" ? el("span", { class: "badge badge-neutral badge-sm", text: t("common.origin_test") }) : null,
+        summary ? runOutcomeBadge(summary.kind, summary.label, summary.title) : null,
         outcomeChip(event, planSlot),
         failedChip(event),
         /* 正常投递的 reason 恒为 Ingested（信息量为零），不占药丸位；
