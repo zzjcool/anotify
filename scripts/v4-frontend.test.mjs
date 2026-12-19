@@ -8273,7 +8273,7 @@ test('#1387 index 首条事件：五步按状态直达动作深链', async () =>
   assert.match(stepsMarkup[1], /data-step="node"[\s\S]*?<a class="fe-link" href="nodes\.html\?register=1"/, '无节点默认直链登记向导');
   assert.match(stepsMarkup[1], /data-step="source"[\s\S]*?<a class="fe-link" href="sources\.html\?new=1"/, '无源默认直链新建源弹层');
   assert.match(source, /<a id="fe-done-run" href="sources\.html">/, '收官行保留立即运行入口');
-  assert.match(source, /<a id="fe-done-events" href="events\.html">/, '收官行提供事件流入入口');
+  assert.match(source, /<a id="fe-done-events">/, '收官行提供事件流入入口');
   for (const lang of LANGS) {
     const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
     const events = entries.get('index.steps.all_done_events')?.value || '';
@@ -8348,6 +8348,7 @@ test('#1387 index 首条事件：五步按状态直达动作深链', async () =>
     source: 'sources.html',
   }, '部署步骤直达待部署能力并保留命名空间');
   assert.equal(undeployed.get('fe-done').hidden, true, '未部署时不能显示收官入口');
+  assert.equal(undeployed.get('fe-done-events').getAttribute('href'), null, '未收官时隐藏的事件流入口不带 href，避免抢占页内入口');
   undeployed.failNext();
   await undeployed.get('ev-refresh').fire('click');
   await undeployed.settle();
@@ -8374,6 +8375,7 @@ test('#1387 index 首条事件：五步按状态直达动作深链', async () =>
   }, '全部就绪后步骤回落到列表页');
   assert.equal(complete.get('fe-done').hidden, false, '全部就绪显示收官入口');
   assert.equal(complete.get('fe-done-events').getAttribute('href'), 'events.html?namespace=default', '收官事件流保留当前命名空间');
+  assert.equal(complete.get('fe-done-events').tagName, 'A', '收官事件流是真实链接元素');
 
   const unknown = await b2Page('index', '?namespace=default', (run) => {
     const real = run.A.api;

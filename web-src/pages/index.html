@@ -822,7 +822,7 @@
       <p class="fe-done" id="fe-done" hidden>
         {{t "index.steps.all_done"}}
         <a id="fe-done-run" href="sources.html">{{t "index.steps.all_done_link"}}</a>
-        <a id="fe-done-events" href="events.html">{{t "index.steps.all_done_events"}}</a>
+        <a id="fe-done-events">{{t "index.steps.all_done_events"}}</a>
       </p>
       <!-- 次路径收进折叠：#quickstart 锚点还在，深链由脚本按 hash 展开。 -->
       <details id="quickstart" class="fe-more">
@@ -1323,7 +1323,7 @@
     const eventsHref = ALL
       ? "events.html?namespace=*"
       : "events.html?namespace=" + encodeURIComponent(NS);
-    for (const id of ["events-open", "flow-open", "fe-done-events"]) {
+    for (const id of ["events-open", "flow-open"]) {
       const link = document.getElementById(id);
       if (link) link.setAttribute("href", eventsHref);
     }
@@ -1800,6 +1800,11 @@
       });
       const doneLine = document.getElementById("fe-done");
       if (doneLine) doneLine.hidden = !allDone;
+      const doneEvents = document.getElementById("fe-done-events");
+      if (doneEvents) {
+        if (allDone) doneEvents.setAttribute("href", eventsHref);
+        else doneEvents.removeAttribute("href");
+      }
       // 四步状态算完才置的「渲染已落地」标记：模板初始态是 todo，读得太早会把
       // 「还没算」当成「还没做」。e2e 靠它等待，不靠 sleep。
       // #385：data-complete 是手机档「收成一行」的开关（CSS 在页面 <style> 里）。
