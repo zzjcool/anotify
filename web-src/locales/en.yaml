@@ -580,6 +580,12 @@ tasks:
   node_ph: Node name or ID
   trace_label: Trace ID
   trace_ph: Trace ID
+  range_label: "Time range"
+  range_all: "All time"
+  range_1h: "Last hour"
+  range_24h: "Last 24 hours"
+  range_7d: "Last 7 days"
+  range_30d: "Last 30 days"
   limit_label: Per page
   clear: Clear filters
   refresh: Refresh
@@ -590,9 +596,10 @@ tasks:
   truncated_all: "Some namespaces show only the first {n} tasks; narrow the filters to see more"
   empty_title: No tasks yet
   empty_hint: Dispatched tasks will appear here.
-  pager_prev: Previous
-  pager_next: Next
-  page_of: "Page {page} of {pages}"
+  more: "Load more"
+  more_available: "More tasks available"
+  all_loaded: "All matching tasks loaded"
+  loaded_pages: "Loaded {n} page(s)"
   attempt_label: Attempt
   created_label: Created
   select_all_page: Select all on this page
