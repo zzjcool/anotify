@@ -287,7 +287,7 @@ export async function observability(d, mode) {
       assert.equal(await count('#trace-tasks [data-task]'), 7);
       assert.equal(await count('#trace-graph.flograph--silk'), 1);
       assert.ok(await count('#trace-graph svg'));
-      assert.equal(await count('#trace-graph .sl-node'), 6, '底图 = 触发器 + deploy-hook 拓扑里的 5 个能力（notify 不在拓扑里）；7 是任务卡数，不是节点数');
+      assert.equal(await count('#trace-graph .sl-node'), 7, '底图 = 触发器 + deploy-hook 拓扑里的 5 个能力 + 历史已执行能力 notify 补回节点（#1384）；7 个节点与 7 张任务卡各算各的');
       const cards = await page.$$eval('#trace-tasks [data-task] [data-phase]', (ns) => ns.map((n) => n.getAttribute('data-phase')));
       const open = cards.filter((p) => !['succeeded', 'failed', 'cancelled', 'abandoned'].includes(p)).length;
       assert.equal(open, 3, 'fixture：tsk_mock_5/7 pending + tsk_mock_6 running，实际 ' + JSON.stringify(cards));
