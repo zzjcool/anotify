@@ -1017,7 +1017,7 @@
           el("span", reasonAttrs)));
       }
       const note = task.result.summary || task.result.error?.message || "";
-      if (note) row.append(el("p", { class: "tr-meta" }, el("span", { "data-raw-content": "", text: note })));
+      if (note) row.append(el("p", { class: "tr-meta" }, ...A.linkify(note)));
       const actions = el("div", { class: "tr-actions" });
       const actionButtons = [];
       if (task.phase === "failed") {

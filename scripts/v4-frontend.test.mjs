@@ -19588,6 +19588,101 @@ test('#1061 toast is a live region and notice bars use component classes instead
   handle.close();
 });
 
+test("#1398 linkify renders only http(s) links and trims punctuation with balanced brackets", () => {
+  const { A } = loadAnotify();
+  const input = "见 https://github.com/acme/api/pull/77，或 https://example.com/a(b)。看 (https://example.com/x), javascript:alert(1) data:text/html,<b>x</b> ftp://example.com/y";
+  const nodes = A.linkify(input);
+  const box = fakeNode("div");
+  box.append(...nodes);
+  const anchors = b2Find(box, n => n.tagName === "A");
+  assert.deepEqual(anchors.map(a => a.getAttribute("href")), [
+    "https://github.com/acme/api/pull/77",
+    "https://example.com/a(b)",
+    "https://example.com/x",
+  ]);
+  for (const a of anchors) {
+    assert.equal(a.getAttribute("target"), "_blank");
+    assert.equal(a.getAttribute("rel"), "noopener noreferrer");
+  }
+  assert.equal(anchors.some(a => /^(javascript|data|ftp):/i.test(String(a.getAttribute("href") || ""))), false);
+  const flat = node => (node.textContent || "") + (node.children || []).map(flat).join("");
+  assert.equal(nodes.map(flat).join(""), input, "visible text stays identical to the source string");
+  const rawLeaves = b2Find(box, n => n.hasAttribute && n.hasAttribute("data-raw-content"));
+  assert.ok(rawLeaves.length >= anchors.length);
+  for (const leaf of rawLeaves) {
+    assert.equal(leaf.tagName, "SPAN");
+    assert.equal(leaf.children.length, 0, "raw marker must stay a text-only SPAN");
+  }
+  const unsafe = fakeNode("div");
+  unsafe.append(...A.linkify("javascript:alert(1) data:text/html,<b>x</b> https://"));
+  assert.equal(b2Find(unsafe, n => n.tagName === "A").length, 0, "unsafe schemes and bare schemes never become links");
+  assert.equal(b2Find(unsafe, n => n.hasAttribute && n.hasAttribute("data-raw-content")).length, 1);
+});
+
+test("#1398 task page linkifies params, findings, result summary and error while raw JSON stays plain", async () => {
+  const run = await b2Page("task", "?namespace=default&id=tsk_mock_4", ({ Mock }) => {
+    const task = Mock.state.tasks.find(t => t.name === "tsk_mock_4");
+    task.params = {
+      suite: "unit",
+      pr: "https://github.com/zzjcool/anotify/pull/1368",
+      nested: { issueUrl: "https://github.com/zzjcool/anotify/issues/1398。" },
+      outcome: "merge_escalate",
+      findings: "证据见 https://github.com/zzjcool/anotify/pull/77，需人接手",
+    };
+    task.result.summary = "汇总 https://example.com/reports/42). 完";
+    task.result.error = { reason: "script_failed", message: "失败详情 https://example.com/log/7" };
+  });
+  const flat = node => (node.textContent || "") + (node.children || []).map(flat).join("");
+  const params = run.get("task-params");
+  const prLinks = b2Find(params, n => n.tagName === "A" && n.getAttribute("href") === "https://github.com/zzjcool/anotify/pull/1368");
+  assert.equal(prLinks.length, 1);
+  assert.equal(prLinks[0].getAttribute("target"), "_blank");
+  assert.equal(prLinks[0].getAttribute("rel"), "noopener noreferrer");
+  assert.equal(flat(prLinks[0]), "https://github.com/zzjcool/anotify/pull/1368");
+  assert.ok(b2Find(params, n => n.tagName === "A" && n.getAttribute("href") === "https://github.com/zzjcool/anotify/issues/1398").length === 1, "nested JSON string URL is linkified and trailing punctuation trimmed");
+  assert.ok(b2Find(params, n => n.tagName === "A" && n.getAttribute("href") === "https://github.com/zzjcool/anotify/pull/77").length === 1, "findings URL in params is linkified");
+  const rawFold = b2Find(params, n => n.tagName === "DETAILS")[0];
+  assert.equal(b2Find(rawFold, n => n.tagName === "A").length, 0, "raw JSON fold keeps plain text");
+  const rawPre = b2Find(rawFold, n => n.tagName === "PRE")[0];
+  assert.ok(flat(rawPre).includes('"pr": "https://github.com/zzjcool/anotify/pull/1368"'));
+  assert.ok(flat(rawPre).includes("https://github.com/zzjcool/anotify/issues/1398。"));
+  for (const leaf of b2Find(params, n => n.hasAttribute && n.hasAttribute("data-raw-content"))) {
+    assert.equal(leaf.tagName, "SPAN");
+    assert.equal(leaf.children.length, 0);
+  }
+  const result = run.get("task-result");
+  const summaryLink = b2Find(result, n => n.tagName === "A" && n.getAttribute("href") === "https://example.com/reports/42")[0];
+  assert.ok(summaryLink, "result summary URL is clickable with trailing punctuation trimmed");
+  const summaryP = b2Find(result, n => n.tagName === "P" && flat(n).includes("汇总"))[0];
+  assert.equal(flat(summaryP), "汇总 https://example.com/reports/42). 完", "trailing punctuation stays in visible text");
+  assert.ok(b2Find(result, n => n.tagName === "A" && n.getAttribute("href") === "https://example.com/log/7").length === 1, "result error message URL is clickable");
+  const conclusion = run.get("task-conclusion");
+  assert.ok(b2Find(conclusion, n => n.tagName === "A" && n.getAttribute("href") === "https://github.com/zzjcool/anotify/pull/77").length >= 1, "findings URL in failure conclusion is clickable");
+});
+
+test("#1398 trace task rows linkify result summary and error message", async () => {
+  const run = await b2Page("trace", "?namespace=default&traceUID=trace_mock_t1", ({ Mock }) => {
+    const task = name => Mock.state.tasks.find(t => t.name === name);
+    task("tsk_mock_2").result.summary = "结果见 https://github.com/zzjcool/anotify/issues/1398，完成";
+    task("tsk_mock_4").result.summary = null;
+    task("tsk_mock_4").result.error.message = "日志 https://example.com/logs/9.";
+  });
+  const rows = run.get("trace-tasks");
+  const row2 = b2Find(rows, n => n.getAttribute && n.getAttribute("data-task") === "tsk_mock_2")[0];
+  const link2 = b2Find(row2, n => n.tagName === "A" && n.getAttribute("href") === "https://github.com/zzjcool/anotify/issues/1398")[0];
+  assert.ok(link2, "trace row summary URL is clickable");
+  assert.equal(link2.getAttribute("target"), "_blank");
+  assert.equal(link2.getAttribute("rel"), "noopener noreferrer");
+  const row4 = b2Find(rows, n => n.getAttribute && n.getAttribute("data-task") === "tsk_mock_4")[0];
+  assert.ok(b2Find(row4, n => n.tagName === "A" && n.getAttribute("href") === "https://example.com/logs/9").length === 1, "trace row error.message URL is clickable with trailing period trimmed");
+  for (const row of [row2, row4]) {
+    for (const leaf of b2Find(row, n => n.hasAttribute && n.hasAttribute("data-raw-content"))) {
+      assert.equal(leaf.tagName, "SPAN");
+      assert.equal(leaf.children.length, 0, "trace row raw markers stay text-only SPAN leaves");
+    }
+  }
+});
+
 // E1b regression: execute the real page controllers; no source-string PASS.
 for (const page of ['task', 'trace']) test('E1b raw leaf controller preserves service sentinel safely: ' + page, async () => {
   const sentinel = 'E1b 中文 service <img src=x onerror="bad()"> & "原文"';

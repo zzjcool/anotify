@@ -112,6 +112,61 @@
 		target_not_declared: "task",
 	};
 
+	const LINKIFY_URL_RE = /https?:\/\/[^\s<>\x22\x27\x60。，；：！？、（）【】「」『』《》〈〉“”‘’…]+/gi;
+
+	function trimLinkifyUrl(raw) {
+		let url = String(raw || "");
+		for (;;) {
+			const before = url;
+			url = url.replace(/[.,;:!?]+$/g, "").replace(/[。，；：！？、）】」』》〉”’…]+$/g, "");
+			for (const [open, close] of [["(", ")"], ["[", "]"], ["{", "}"]]) {
+				while (url.endsWith(close)) {
+					let opens = 0;
+					let closes = 0;
+					for (const ch of url) {
+						if (ch === open) opens += 1;
+						else if (ch === close) closes += 1;
+					}
+					if (closes <= opens) break;
+					url = url.slice(0, -1).replace(/[.,;:!?]+$/g, "").replace(/[。，；：！？、）】」』》〉”’…]+$/g, "");
+				}
+			}
+			if (url === before) break;
+		}
+		return url;
+	}
+
+	function linkifyTokens(text) {
+		const raw = text == null ? "" : String(text);
+		const tokens = [];
+		const re = new RegExp(LINKIFY_URL_RE.source, LINKIFY_URL_RE.flags);
+		let last = 0;
+		let match;
+		while ((match = re.exec(raw))) {
+			const url = trimLinkifyUrl(match[0]);
+			if (!/^https?:\/\/[^\s/?#]+/i.test(url)) continue;
+			const start = match.index;
+			const end = start + url.length;
+			if (start > last) tokens.push({ type: "text", text: raw.slice(last, start) });
+			tokens.push({ type: "link", url });
+			last = end;
+			re.lastIndex = end;
+		}
+		if (last < raw.length) tokens.push({ type: "text", text: raw.slice(last) });
+		return tokens;
+	}
+
+	function linkify(text, opts) {
+		const markRaw = !(opts && opts.raw === false);
+		return linkifyTokens(text).map((token) => {
+			if (token.type === "link") {
+				const inner = el("span", markRaw ? { "data-raw-content": "", text: token.url } : { text: token.url });
+				return el("a", { href: token.url, target: "_blank", rel: "noopener noreferrer" }, inner);
+			}
+			return markRaw ? el("span", { "data-raw-content": "", text: token.text }) : document.createTextNode(token.text);
+		});
+	}
+
 	function stateProjection(kind, state, ctx) {
 		if (kind && typeof kind === "object") {
 			ctx = state;
@@ -9078,6 +9133,7 @@
 		codeLabel,
 		codeTitle,
 		pruneReason,
+		linkify,
 		stateProjection,
 		runOutcome,
 		upgradeErrorCode,
