@@ -382,6 +382,14 @@ ${A.t("sources.v4.reload_draft")}
 </p>
 <p id="src-done-hint" class="field-hint hidden">
 </p>
+<div class="source-hints">
+<button id="src-done-run" class="btn btn-primary hidden" type="button">
+${A.t("sources.v4.fire")}
+</button>
+<a id="src-done-view" class="btn btn-ghost hidden">
+${A.t("sources.v4.view")}
+</a>
+</div>
 </div>
 </div>
 <div class="modal-foot">
@@ -404,9 +412,10 @@ ${A.t("sources.v4.done_finish")}
 </div>
 </div>`;
 
-  const CTX = { onSaved: null, onClose: null, namespace: "" };
+  const CTX = { onSaved: null, onClose: null, onRun: null, namespace: "" };
   let DOM = null;
   let EDITING = null;
+  let LAST_SAVED = null;
   let EVENTS = [];
   let CAPS = [];
   let CAPS_ERR = null;
@@ -1263,11 +1272,23 @@ function doneStep(title,body){
   box.append(head,el("pre","code-body mono",body));
   return box;
 }
+function sourceDetailHref(name,namespace){
+  const ns=namespace||CTX.namespace||(A.readScope ? A.readScope().namespace : "");
+  const parts=[];
+  if(ns)parts.push("namespace="+encodeURIComponent(ns));
+  if(name)parts.push("name="+encodeURIComponent(name));
+  return "source-detail.html"+(parts.length ? "?"+parts.join("&") : "");
+}
 function showDone(info){
   $("src-modal-body").classList.add("hidden");
   $("src-done").classList.remove("hidden");
   for(const id of ["modal-cancel","btn-dry","modal-save"])$(id).classList.add("hidden");
   for(const id of ["src-done-later","src-done-close"])$(id).classList.remove("hidden");
+  LAST_SAVED=info.resource||null;
+  const view=$("src-done-view");
+  view.setAttribute("href",sourceDetailHref(info.name,info.namespace));
+  view.classList.toggle("hidden",!info.name);
+  $("src-done-run").classList.toggle("hidden",!(LAST_SAVED&&typeof CTX.onRun==="function"));
   $("src-done-steps").replaceChildren(
     el("p","field-hint",t("done_steps")),
     doneStep(t("done_payload_url"),info.hookUrl),
@@ -1284,9 +1305,10 @@ function showDone(info){
 }
 function resetDoneView(){
   stopPing();
+  LAST_SAVED=null;
   $("src-done").classList.add("hidden");
   $("src-modal-body").classList.remove("hidden");
-  for(const id of ["src-done-later","src-done-close"])$(id).classList.add("hidden");
+  for(const id of ["src-done-later","src-done-close","src-done-run","src-done-view"])$(id).classList.add("hidden");
   for(const id of ["modal-cancel","btn-dry","modal-save"])$(id).classList.remove("hidden");
 }
 function watchPing(name,watermark){
@@ -1325,18 +1347,21 @@ function watchPing(name,watermark){
       const created=!EDITING;
       if(EDITING)body=A.withResourceVersion(body,EDITING.metadata.resourceVersion);
       const saved=await request(EDITING?.metadata.name,body,"",EDITING?"PATCH":"POST");
-      await (CTX.onSaved ? CTX.onSaved() : Promise.resolve());
       const savedCfg=(saved&&saved.spec&&saved.spec.config)||{
       };
       /* 完成页的「Secret 只显示一次」只在新建时是真的：编辑时省略 secret = 保留存储那份（#627 BLOCKER-2）。 */
-      if(created&&body.spec.kind==="webhook"&&senderNow()==="github"&&savedCfg.hookUrl){
+      const donePage=created&&body.spec.kind==="webhook"&&senderNow()==="github"&&savedCfg.hookUrl;
+      await (CTX.onSaved ? CTX.onSaved(saved, { created, done: !!donePage }) : Promise.resolve());
+      if(donePage){
         if(GUARD)GUARD.markClean();
         showDone({
           name:body.metadata.name,
+          namespace:(saved&&saved.metadata&&saved.metadata.namespace)||body.metadata.namespace,
           hookUrl:absoluteHook(savedCfg.hookUrl),
           secret:body.spec.config.secret||"",
           types:checkedTypes(),
-          watermark:EVENTS[0]?.metadata?.name||""
+          watermark:EVENTS[0]?.metadata?.name||"",
+          resource:saved
         });
         return;
       }
@@ -1415,6 +1440,8 @@ function watchPing(name,watermark){
   function closeEditor() {
     const done = CTX.onClose;
     CTX.onClose = null;
+    CTX.onSaved = null;
+    CTX.onRun = null;
     /* 关掉弹层只隐藏 DOM，标记不清就会活到下一次打开，在新表单上报上一轮的错。 */
     A.clearCauses($("src-modal-body"));
     A.closeModal($("src-modal"));
@@ -1479,6 +1506,13 @@ function syncScrollHint(){
     $("f-gh-secret-copy").onclick = () => A.copyText($("f-gh-secret-copy"), () => $("f-secret").value);
     $("src-done-close").onclick = () => closeEditor();
     $("src-done-later").onclick = () => closeEditor();
+    $("src-done-view").onclick = () => closeEditor();
+    $("src-done-run").onclick = () => {
+      const saved = LAST_SAVED;
+      const run = CTX.onRun;
+      closeEditor();
+      if (typeof run === "function" && saved) run(saved);
+    };
     $("add-target").onclick = () => $("f-targets").append(targetRow());
     $("add-poll-header").onclick = () => {
       if ($("f-poll-headers").children.length >= POLL_HEADER_MAX) return;
@@ -1519,6 +1553,7 @@ function syncScrollHint(){
     const o = opts || {};
     CTX.onSaved = typeof o.onSaved === "function" ? o.onSaved : null;
     CTX.onClose = typeof o.onClose === "function" ? o.onClose : null;
+    CTX.onRun = typeof o.onRun === "function" ? o.onRun : null;
     CTX.namespace = typeof o.namespace === "string" ? o.namespace : "";
     ensureDom();
     if (Array.isArray(o.caps)) { CAPS = o.caps; CAPS_ERR = null; CAPS_TRUNCATED = o.capsTruncated === true; }
