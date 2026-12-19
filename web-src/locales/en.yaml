@@ -104,7 +104,7 @@ common:
       namespace: namespace
   nav:
     overview: Overview
-    orphans: Blocked tasks
+    orphans: Task issues
     events: Event Stream
     tasks: Tasks
     capabilities: Capabilities
@@ -118,8 +118,8 @@ common:
     logout: Log out
     menu: Menu
     notification: Notifications
-    notification_count: 'Notifications: {n} new blocked tasks'
-    notification_quiet: 'Notifications: no new blocked tasks'
+    notification_count: 'Notifications: {n} unread failed tasks'
+    notification_quiet: 'Notifications: no unread failed tasks'
     notification_unavailable: Notifications unavailable right now
     admin_section: Admin
     admin: Admin Console
@@ -240,7 +240,7 @@ index:
     running: In progress
     running_sub: "Queued + running in this namespace"
     running_sub_all: "Queued + running across all namespaces"
-    failed: Blocked tasks
+    failed: Failed tasks
     failed_sub: "Failed runs in this namespace"
     failed_sub_all: "Failed runs across all namespaces"
     failed_none: No failed tasks
@@ -409,7 +409,7 @@ task:
   task_title: Task Detail
   chain_title: Trace
   back_events: 'Back to events'
-  back_orphans: 'Back to blocked tasks'
+  back_orphans: 'Back to task issues'
   back_capability: 'Back to capability'
   back_node: 'Back to node'
   back_source: 'Back to source'
@@ -3719,7 +3719,8 @@ site:
     docs: Open the integration docs
     entries: Common pages
 orphans:
-  title: Blocked tasks
+  title: Task issues
+  tab_pending: Blocked tasks
   tab_failed: Failed tasks
   failed_count: "{n} failed tasks"
   failed_truncated: "Showing the first {n} failed tasks"

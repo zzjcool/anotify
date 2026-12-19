@@ -104,7 +104,7 @@ common:
       namespace: ネームスペース
   nav:
     overview: 概要
-    orphans: 滞留タスク
+    orphans: タスク異常
     events: イベントストリーム
     tasks: タスク
     capabilities: 能力
@@ -118,8 +118,8 @@ common:
     logout: ログアウト
     menu: メニュー
     notification: 通知
-    notification_count: '通知：新規の滞留タスク {n} 件'
-    notification_quiet: '通知：新しい滞留タスクはありません'
+    notification_count: '通知：未読の失敗タスク {n} 件'
+    notification_quiet: '通知：未読の失敗タスクはありません'
     notification_unavailable: 通知を取得できません
     admin_section: 管理
     admin: 管理コンソール
@@ -240,7 +240,7 @@ index:
     running: 実行中
     running_sub: "待機中 + 実行中（このネームスペース）"
     running_sub_all: "全ネームスペースの待機中 + 実行中"
-    failed: 滞留タスク
+    failed: 失敗したタスク
     failed_sub: "実行に失敗（このネームスペース）"
     failed_sub_all: "全ネームスペースの実行失敗"
     failed_none: 失敗タスクはありません
@@ -409,7 +409,7 @@ task:
   task_title: タスク詳細
   chain_title: トレース
   back_events: 'イベント一覧に戻る'
-  back_orphans: '滞留タスクに戻る'
+  back_orphans: 'タスク異常に戻る'
   back_capability: '能力詳細へ戻る'
   back_node: 'ノード詳細へ戻る'
   back_source: 'ソース詳細へ戻る'
@@ -3719,7 +3719,8 @@ site:
     docs: 連携ドキュメントを開く
     entries: よく使うページ
 orphans:
-  title: 滞留タスク
+  title: タスク異常
+  tab_pending: 滞留タスク
   tab_failed: 失敗したタスク
   failed_count: "失敗タスク {n} 件"
   failed_truncated: "先頭 {n} 件の失敗タスクのみ表示しています"
