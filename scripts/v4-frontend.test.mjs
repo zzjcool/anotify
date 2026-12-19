@@ -22549,3 +22549,258 @@ test('#1305 source-detail referenced-by: empty states for self-only target and n
   assert.equal(b2Text(retrySec).includes('引用方加载失败'), false);
   assert.match(b2Text(retrySec), /analyze-pr/);
 });
+
+function fireSourceRow(page, name) {
+  return b2Find(page.get('src-list'), n => n && n.dataset && n.dataset.name === name)[0];
+}
+function fireSourceButton(page, name, dict) {
+  return b2Find(fireSourceRow(page, name), n => n.tagName === 'BUTTON' && n.textContent === dict['sources.v4.fire'])[0];
+}
+function zhDict() {
+  return Object.fromEntries([...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries].map(([k, v]) => [k, v.value]));
+}
+
+test('#1388 fire modal prefills config.payload, explains the source default, and blank submit still omits payload', async () => {
+  const zh = zhDict();
+  const run = await b2Page('sources', '?namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = zh; });
+  const fire = fireSourceButton(run, 'manual-smoke', zh);
+  assert.ok(fire, 'manual-smoke row exposes fire action');
+  await fire.onclick(); await run.settle();
+  assert.deepEqual(JSON.parse(run.get('fire-payload').value), { repo: 'acme/api' }, 'config.payload prefilled into the payload box');
+  assert.equal(run.get('fire-default-note').classList.contains('hidden'), false, 'source-default note visible when config.payload exists');
+  assert.equal(run.get('fire-save-default').classList.contains('hidden'), false, 'save-as-default offered for non-webhook');
+  await run.get('fire-dry').onclick(); await run.settle();
+  const dryCalls = () => run.calls.filter(c => String(c.url).endsWith('/dry-run'));
+  assert.deepEqual(JSON.parse(dryCalls().at(-1).opts.body), { payload: { repo: 'acme/api' } }, 'prefilled payload rides along as the override');
+  run.get('fire-payload').value = '   ';
+  await run.get('fire-dry').onclick(); await run.settle();
+  assert.equal(dryCalls().length, 2);
+  assert.deepEqual(JSON.parse(dryCalls().at(-1).opts.body), {}, 'empty textarea still omits payload');
+  await run.get('fire-close').onclick();
+  const hookFire = fireSourceButton(run, 'deploy-hook', zh);
+  await hookFire.onclick(); await run.settle();
+  assert.equal(run.get('fire-payload').value, '', 'webhook without config.payload opens blank');
+  assert.equal(run.get('fire-default-note').classList.contains('hidden'), true, 'no source-default note without config.payload');
+  assert.equal(run.get('fire-save-default').classList.contains('hidden'), true, 'webhook hides save-as-default');
+});
+
+test('#1388 fire modal fills the latest event payload and reports a source without events without error', async () => {
+  const zh = zhDict();
+  const run = await b2Page('sources', '?namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = zh; });
+  await fireSourceButton(run, 'deploy-hook', zh).onclick(); await run.settle();
+  await run.get('fire-fill-last').onclick(); await run.settle();
+  const fill = run.calls.filter(c => String(c.url).includes('/v1/console/events')).at(-1);
+  assert.ok(fill, 'fill-last queries the events read surface');
+  const query = new URL(fill.url, 'http://localhost').searchParams;
+  assert.equal(query.get('namespace'), 'default');
+  assert.equal(query.get('source'), 'deploy-hook');
+  assert.equal(query.get('limit'), '1');
+  assert.deepEqual(JSON.parse(run.get('fire-payload').value), { repo: 'acme/api', environment: 'prod', commit: '9f2a1b3' });
+  assert.ok(b2Text(run.get('fire-msg')).includes(zh['sources.v4.fire_last_filled'].replace('{event}', 'evt_mock_1')));
+  assert.equal(run.get('fire-fill-last').disabled, false);
+  await run.get('fire-close').onclick();
+  await fireSourceButton(run, 'manual-smoke', zh).onclick(); await run.settle();
+  const before = run.get('fire-payload').value;
+  const callsBefore = run.calls.filter(c => String(c.url).includes('/v1/console/events')).length;
+  await run.get('fire-fill-last').onclick(); await run.settle();
+  assert.equal(run.calls.filter(c => String(c.url).includes('/v1/console/events')).length, callsBefore + 1);
+  assert.equal(b2Text(run.get('fire-msg')).trim(), zh['sources.v4.fire_last_empty']);
+  assert.equal(run.get('fire-payload').value, before, 'no-event source leaves the payload box untouched');
+  assert.equal(run.get('fire-fill-last').disabled, false);
+  assert.equal(b2Find(run.get('fire-msg'), n => n.className && String(n.className).includes('source-error')).length, 0, 'missing events is a hint, not an error');
+});
+
+test('#1388 fire fill-last reports request failures and releases its busy flag for retry', async () => {
+  const zh = zhDict();
+  let fail = true;
+  const run = await b2Page('sources', '?namespace=default', ({ sandbox }) => {
+    sandbox.AnotifyI18n = zh;
+    const inner = sandbox.fetch;
+    sandbox.fetch = (url, init) => {
+      if (String(url).includes('/v1/console/events') && fail) {
+        fail = false;
+        return Promise.resolve(jsonResponse({ apiVersion: 'anotify/v1', kind: 'Status', status: 'Failure', code: 500, reason: 'internal', message: 'boom' }, 500));
+      }
+      return inner(url, init);
+    };
+  });
+  await fireSourceButton(run, 'manual-smoke', zh).onclick(); await run.settle();
+  const before = run.get('fire-payload').value;
+  await run.get('fire-fill-last').onclick(); await run.settle();
+  assert.equal(run.get('fire-fill-last').disabled, false, 'failure releases the button');
+  assert.ok(b2Text(run.get('fire-msg')).trim().length > 0, 'failure is surfaced');
+  assert.notEqual(b2Text(run.get('fire-msg')).trim(), zh['sources.v4.fire_last_empty']);
+  assert.equal(run.get('fire-payload').value, before, 'failure leaves the payload box untouched');
+  await run.get('fire-fill-last').onclick(); await run.settle();
+  assert.equal(run.calls.filter(c => String(c.url).includes('/v1/console/events')).length, 2, 'busy flag cleared after failure so the retry sends a request');
+  assert.equal(b2Text(run.get('fire-msg')).trim(), zh['sources.v4.fire_last_empty']);
+});
+
+test('#1388 fire save-default writes a full writable snapshot with CAS and preserves unknown config and secrets', async () => {
+  const zh = zhDict();
+  const run = await b2Page('sources', '?namespace=default', ({ sandbox, Mock }) => {
+    sandbox.AnotifyI18n = zh;
+    Mock.state.sources.push({
+      ns: 'default', name: 'feed-poll', displayName: 'feed', kind: 'poll', enabled: true, rv: '77',
+      createdAt: '2026-01-01T00:00:00Z', installedFrom: null, lastFiredAt: null, lastError: null, lastPollAt: null,
+      consecutiveFailures: 0, skippedOverlaps: 0, cursor: null, unapplied: false,
+      config: {
+        url: 'https://example.test/feed', secret: 's3cr3t-keep', secretRef: { name: 'gh-token', header: 'Authorization', prefix: 'Bearer ' },
+        headers: { 'X-Trace': '1' }, schedule: { expr: '*/5 * * * *', tz: 'UTC' }, timeoutMs: 5000, maxItems: 20,
+        envelope: { items: '.' }, payloadSchema: { type: 'object' }, payload: { old: true },
+      },
+      targets: [{ capability: 'fixer', params: { repo: '$(payload.repo)' } }],
+    });
+  });
+  await fireSourceButton(run, 'nightly', zh).onclick(); await run.settle();
+  assert.deepEqual(JSON.parse(run.get('fire-payload').value), { suite: 'e2e' });
+  run.get('fire-payload').value = '{"suite":"smoke"}';
+  await run.get('fire-save-default').onclick(); await run.settle();
+  assert.equal(run.confirmCalls.length, 1, 'saving the default asks for confirmation');
+  assert.ok(String(run.confirmCalls[0].body).includes('nightly'));
+  const nightlyPatches = () => run.calls.filter(c => /\/sources\/nightly$/.test(String(c.url)) && c.opts && c.opts.method === 'PATCH');
+  assert.equal(nightlyPatches().length, 1);
+  const body = JSON.parse(nightlyPatches()[0].opts.body);
+  assert.equal(body.metadata.resourceVersion, '32', 'CAS token carried');
+  assert.equal(body.spec.kind, 'cron');
+  assert.deepEqual(body.spec.config.payload, { suite: 'smoke' });
+  assert.equal(body.spec.config.expr, '0 3 * * *', 'other config fields ride along in the snapshot');
+  assert.equal(body.spec.config.tz, 'UTC');
+  assert.deepEqual(body.spec.config.payloadSchema, { type: 'object', properties: { suite: { type: 'string' } } });
+  assert.equal('hookUrl' in body.spec.config, false);
+  assert.equal('secretSet' in body.spec.config, false);
+  assert.equal(body.spec.config.secret, undefined);
+  assert.deepEqual(body.spec.targets, [{ capability: 'run-tests', params: { suite: '$(payload.suite)' } }]);
+  const savedNightly = run.Mock.state.sources.find(s => s.ns === 'default' && s.name === 'nightly');
+  assert.deepEqual(plain(savedNightly.config.payload), { suite: 'smoke' });
+  assert.deepEqual(plain(savedNightly.config.payloadSchema), { type: 'object', properties: { suite: { type: 'string' } } });
+  assert.ok(b2Text(run.get('fire-msg')).includes('下次打开将预填'));
+  assert.equal(run.get('fire-save-default').disabled, false);
+  const rvAfterFirst = String(savedNightly.rv);
+  run.get('fire-payload').value = '{"suite":"integration"}';
+  await run.get('fire-save-default').onclick(); await run.settle();
+  assert.equal(nightlyPatches().length, 2);
+  assert.equal(JSON.parse(nightlyPatches()[1].opts.body).metadata.resourceVersion, rvAfterFirst, 'next save uses the receipt resourceVersion');
+  assert.deepEqual(plain(run.Mock.state.sources.find(s => s.ns === 'default' && s.name === 'nightly').config.payload), { suite: 'integration' });
+  await run.get('fire-close').onclick();
+  await fireSourceButton(run, 'feed-poll', zh).onclick(); await run.settle();
+  assert.deepEqual(JSON.parse(run.get('fire-payload').value), { old: true });
+  run.get('fire-payload').value = '{"repo":"next/repo"}';
+  await run.get('fire-save-default').onclick(); await run.settle();
+  const pollPatch = run.calls.filter(c => /\/sources\/feed-poll$/.test(String(c.url)) && c.opts && c.opts.method === 'PATCH').at(-1);
+  const pollBody = JSON.parse(pollPatch.opts.body);
+  assert.deepEqual(pollBody.spec.config.secretRef, { name: 'gh-token', header: 'Authorization', prefix: 'Bearer ' });
+  assert.deepEqual(pollBody.spec.config.headers, { 'X-Trace': '1' });
+  assert.deepEqual(pollBody.spec.config.schedule, { expr: '*/5 * * * *', tz: 'UTC' });
+  assert.equal(pollBody.spec.config.timeoutMs, 5000);
+  assert.equal(pollBody.spec.config.maxItems, 20);
+  assert.deepEqual(pollBody.spec.config.envelope, { items: '.' });
+  assert.deepEqual(pollBody.spec.config.payloadSchema, { type: 'object' });
+  assert.deepEqual(pollBody.spec.config.payload, { repo: 'next/repo' });
+  assert.equal(pollBody.spec.config.secret, undefined, 'write-only secret is not echoed or sent back');
+  const savedPoll = run.Mock.state.sources.find(s => s.ns === 'default' && s.name === 'feed-poll');
+  assert.equal(savedPoll.config.secret, 's3cr3t-keep', 'credential preserved across the save');
+  assert.deepEqual(plain(savedPoll.config.secretRef), { name: 'gh-token', header: 'Authorization', prefix: 'Bearer ' });
+});
+
+test('#1388 fire save-default handles stale CAS with a readable prompt and reload, and cancel writes nothing', async () => {
+  const zh = zhDict();
+  const run = await b2Page('sources', '?namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = zh; });
+  await fireSourceButton(run, 'nightly', zh).onclick(); await run.settle();
+  run.get('fire-payload').value = '{"suite":"cas"}';
+  const bumped = await run.req('/v1/namespaces/default/sources/nightly', { method: 'PATCH', body: JSON.stringify({ apiVersion: 'anotify/v1', kind: 'Source', metadata: { name: 'nightly', namespace: 'default', resourceVersion: '32' }, spec: { enabled: true } }) });
+  assert.equal(bumped.status, 200);
+  await run.get('fire-save-default').onclick(); await run.settle();
+  const msg = run.get('fire-msg');
+  assert.ok(b2Text(msg).includes('已被别处修改'), 'conflict is human readable');
+  assert.equal(b2Text(msg).includes('resource_version_conflict'), false, 'wire reason is not printed on screen');
+  assert.ok(b2Find(msg, n => n.tagName === 'P' && n.title && n.title.includes('resource_version_conflict')).length, 'machine facts stay in the title');
+  assert.equal(run.Mock.state.sources.find(s => s.name === 'nightly').config.payload.suite, 'e2e', 'stale save wrote nothing');
+  assert.equal(run.get('fire-save-default').disabled, false, 'stale failure re-enables the button');
+  const reload = b2Find(msg, n => n.tagName === 'BUTTON')[0];
+  assert.ok(reload, 'stale conflict offers reload');
+  await reload.onclick(); await run.settle();
+  assert.ok(b2Text(run.get('fire-msg')).includes('已载入最新源配置'));
+  await run.get('fire-save-default').onclick(); await run.settle();
+  assert.equal(run.Mock.state.sources.find(s => s.name === 'nightly').config.payload.suite, 'cas', 'retry after reload saves');
+  await run.get('fire-close').onclick();
+  const cancelled = await b2Page('sources', '?namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = zh; });
+  cancelled.A.confirmDanger = async opts => { cancelled.confirmCalls.push(opts || {}); return false; };
+  await fireSourceButton(cancelled, 'nightly', zh).onclick(); await cancelled.settle();
+  cancelled.get('fire-payload').value = '{"suite":"nope"}';
+  await cancelled.get('fire-save-default').onclick(); await cancelled.settle();
+  assert.equal(cancelled.confirmCalls.length, 1);
+  assert.equal(cancelled.calls.filter(c => c.opts && c.opts.method === 'PATCH').length, 0, 'cancel sends no PATCH');
+  assert.equal(cancelled.Mock.state.sources.find(s => s.name === 'nightly').config.payload.suite, 'e2e');
+  assert.notEqual(cancelled.get('fire-save-default').disabled, true);
+  assert.equal(b2Text(cancelled.get('fire-msg')).trim(), '', 'cancelled save leaves the status box clear');
+  cancelled.get('fire-payload').value = '   ';
+  await cancelled.get('fire-save-default').onclick(); await cancelled.settle();
+  assert.equal(cancelled.confirmCalls.length, 1, 'empty payload asks no confirmation');
+  assert.equal(cancelled.calls.filter(c => c.opts && c.opts.method === 'PATCH').length, 0);
+  assert.equal(b2Text(cancelled.get('fire-msg')).trim(), zh['sources.v4.fire_save_empty']);
+  assert.notEqual(cancelled.get('fire-save-default').disabled, true);
+});
+
+test('#1388 fire modal keeps the last three submitted payloads locally and clears them permanently', async () => {
+  const zh = zhDict();
+  const run = await b2Page('sources', '?namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = zh; });
+  await fireSourceButton(run, 'manual-smoke', zh).onclick(); await run.settle();
+  const fireWith = async raw => {
+    run.get('fire-payload').value = raw;
+    await run.get('fire-submit').onclick();
+    await run.settle();
+  };
+  await fireWith('{"repo":"r1"}');
+  await fireWith('{"repo":"r2"}');
+  await fireWith('{"repo":"r3"}');
+  await fireWith('{"repo":"r4"}');
+  const stored = JSON.parse(run.sandbox.localStorage.getItem('anotify.fire.recent'));
+  assert.deepEqual(stored['default/manual-smoke'], ['{"repo":"r4"}', '{"repo":"r3"}', '{"repo":"r2"}'], 'newest three payloads kept for this source');
+  assert.equal(run.get('fire-recent').classList.contains('hidden'), false);
+  const entries = b2Find(run.get('fire-recent-list'), n => n.tagName === 'BUTTON');
+  assert.equal(entries.length, 3);
+  run.get('fire-payload').value = '';
+  await entries[0].onclick();
+  assert.equal(run.get('fire-payload').value, '{"repo":"r4"}', 'recent entry refills the payload box');
+  await run.get('fire-recent-clear').onclick();
+  await run.settle();
+  assert.equal(JSON.parse(run.sandbox.localStorage.getItem('anotify.fire.recent'))['default/manual-smoke'], undefined);
+  assert.equal(run.get('fire-recent').classList.contains('hidden'), true);
+  assert.equal(b2Find(run.get('fire-recent-list'), n => n.tagName === 'BUTTON').length, 0);
+  assert.equal(b2Text(run.get('fire-msg')).trim(), zh['sources.v4.fire_recent_cleared']);
+  await run.get('fire-close').onclick();
+  await fireSourceButton(run, 'manual-smoke', zh).onclick(); await run.settle();
+  assert.equal(run.get('fire-recent').classList.contains('hidden'), true, 'cleared recents stay gone on reopen');
+  assert.equal(b2Find(run.get('fire-recent-list'), n => n.tagName === 'BUTTON').length, 0);
+  const broken = await b2Page('sources', '?namespace=default', ({ sandbox }) => {
+    sandbox.AnotifyI18n = zh;
+    sandbox.localStorage.setItem('anotify.fire.recent', 'not json');
+  });
+  await fireSourceButton(broken, 'manual-smoke', zh).onclick(); await broken.settle();
+  assert.equal(broken.get('fire-recent').classList.contains('hidden'), true, 'corrupt local history is ignored');
+  await broken.get('fire-fill-last').onclick(); await broken.settle();
+  assert.equal(b2Text(broken.get('fire-msg')).trim(), zh['sources.v4.fire_last_empty']);
+});
+
+test('#1388 fire modal payload helpers keep four-language key parity and static UI hooks', () => {
+  const keys = ['fire_default_note', 'fire_fill_last', 'fire_last_filled', 'fire_last_empty', 'fire_save_default', 'fire_save_default_confirm', 'fire_save_default_done', 'fire_save_empty', 'fire_save_stale_reloaded', 'fire_recent', 'fire_recent_clear', 'fire_recent_cleared'];
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+    for (const key of keys) {
+      const entry = entries.get('sources.v4.' + key);
+      assert.ok(entry && entry.value.trim().length > 0, `${lang} missing sources.v4.${key}`);
+    }
+    assert.ok(entries.get('sources.v4.fire_last_filled').value.includes('{event}'), lang + ' fire_last_filled names the event placeholder');
+    assert.ok(entries.get('sources.v4.fire_save_default_confirm').value.includes('{name}'), lang + ' fire_save_default_confirm names the source');
+  }
+  const html = readFileSync(path.join(ROOT, 'web-src/pages/sources.html'), 'utf8');
+  for (const id of ['fire-default-note', 'fire-fill-last', 'fire-save-default', 'fire-recent', 'fire-recent-list', 'fire-recent-clear', 'fire-msg']) {
+    assert.match(html, new RegExp(`id="${id}"`), `fire modal declares #${id}`);
+  }
+  for (const key of ['fire_default_note', 'fire_fill_last', 'fire_save_default', 'fire_recent', 'fire_recent_clear']) {
+    assert.ok(html.includes(`{{t "sources.v4.${key}"}}`), `fire modal renders sources.v4.${key}`);
+  }
+  assert.match(html, /<div class="source-actions">[\s\S]*?id="fire-fill-last"[\s\S]*?id="fire-save-default"[\s\S]*?<\/div>/, 'payload helper buttons grouped');
+  assert.match(html, /id="fire-msg"[^>]*role="status"/, 'status box is announced');
+});
