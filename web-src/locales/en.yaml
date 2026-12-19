@@ -3157,6 +3157,7 @@ pb:
     reload_confirm: "Reload the whole playbook and discard unsaved files and parameter input?"
     reloaded: 'Latest raw playbook and version token loaded.'
     values_object: "Parameters must be a JSON object."
+    required_field: "Required parameter {field} is missing."
     json_selected: "The next action uses this complete parameters JSON."
     delete_confirm: "Delete only the manifest? Capabilities, sources, receipts and provenance remain. This is not an uninstall."
     deleted: "Manifest deleted; retained contents below."
