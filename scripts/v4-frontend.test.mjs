@@ -10041,7 +10041,9 @@ test('#1280 orphans 页签切换：写回 URL 并重新取对应视图，空态�
   assert.equal(run.get('orp-tab-pending').getAttribute('aria-pressed'), 'true');
   assert.ok(run.calls.filter(c => String(c.url).includes('/v1/orphans')).length >= 2);
 
-  const empty = await b2Page('orphans', '?namespace=prod&view=failed');
+  const empty = await b2Page('orphans', '?namespace=prod&view=failed', ({ Mock }) => {
+    Mock.state.tasks = Mock.state.tasks.filter(t => !(t.ns === 'prod' && t.phase === 'failed'));
+  });
   assert.match(String(empty.get('orp-summary').textContent), /失败任务\s*0\s*条/);
   const emptyNode = b2Find(empty.get('orp-list'), n => String(n.className || '').split(/\s+/).includes('empty-title'))[0];
   assert.ok(emptyNode, '没有失败任务时必须走共享空态');
@@ -10086,12 +10088,13 @@ test('#1280 orphans 失败视图全部模式：逐个命名空间取 failed 并�
   assert.ok(taskCalls.some(u => u.includes('/v1/namespaces/prod/tasks?status=failed')), '必须逐 ns 取 prod 的失败任务');
   assert.equal(taskCalls.some(u => u.includes('/v1/namespaces/*/tasks')), false, '真实任务列表接口不接受 * 路径，不得请求');
   const rows = b2Find(run.get('orp-list'), n => String(n.className || '').includes('orp-id'));
-  assert.deepEqual(rows.map(n => n.textContent).sort(), ['tsk_mock_12', 'tsk_mock_4'], '必须汇总各 ns 的失败任务');
+  assert.deepEqual(rows.map(n => n.textContent).sort(), ['tsk_mock_12', 'tsk_mock_21', 'tsk_mock_4'], '必须汇总各 ns 的失败任务');
   const hrefs = rows.map(n => String(n.href || n.getAttribute('href')));
   assert.ok(hrefs.some(h => /namespace=default&id=tsk_mock_4/.test(h)));
   assert.ok(hrefs.some(h => /namespace=prod&id=tsk_mock_12/.test(h)));
+  assert.ok(hrefs.some(h => /namespace=prod&id=tsk_mock_21/.test(h)));
   assert.match(b2Text(run.get('orp-list')), /prod boom/);
-  assert.match(String(run.get('orp-summary').textContent), /失败任务\s*2\s*条/);
+  assert.match(String(run.get('orp-summary').textContent), /失败任务\s*3\s*条/);
 });
 
 test('#1390 orphans failed view inline actions: rerun confirms, links new task, keeps filter, disables terminal abandon', async () => {
@@ -25108,3 +25111,580 @@ test("#1390 task actions: four locales keep full key/placeholder parity and ui.c
 function firstKeysOf(entries) {
 	return [...entries.keys()].filter((key) => key.startsWith("task_actions."));
 }
+
+function outcomeTaskRes(over = {}) {
+	const phase = over.phase || "succeeded";
+	const finishedDefault = phase === "running" || phase === "pending" ? null : "2026-12-19T00:00:10Z";
+	return {
+		apiVersion: "anotify/v1",
+		kind: "Task",
+		metadata: { name: over.name || "tsk_outcome", namespace: over.namespace || "default" },
+		spec: {
+			traceUID: over.traceUID || "trace_outcome",
+			parentTaskId: over.parentTaskId || null,
+			capability: { name: over.capability || "fixer", version: 1, digest: "sha256:test" },
+			params: over.params || {},
+		},
+		status: {
+			phase,
+			waitingReason: over.waitingReason || null,
+			attempt: over.attempt === undefined ? 1 : over.attempt,
+			maxAttempts: over.maxAttempts === undefined ? 3 : over.maxAttempts,
+			startedAt: over.startedAt === undefined ? "2026-12-19T00:00:00Z" : over.startedAt,
+			finishedAt: over.finishedAt === undefined ? finishedDefault : over.finishedAt,
+			result: over.result || { summary: null, artifacts: [], error: null },
+			attempts: over.attempts || [],
+		},
+	};
+}
+
+test("#1392 runOutcome classifies success, hand-back, crash, prune, active, stopped and unknown without guessing", () => {
+	const zh = zhDict();
+	const { A, sandbox } = loadAnotify();
+	sandbox.AnotifyI18n = zh;
+	const out = (input, opts) => plain(A.runOutcome(input, opts));
+	const success = out(outcomeTaskRes({ phase: "succeeded" }));
+	assert.equal(success.kind, "success");
+	assert.equal(success.tone, "success");
+	assert.equal(success.label, zh["outcome.kind.success"]);
+	assert.equal(success.summary, zh["outcome.summary.success"]);
+	assert.equal(success.needsHuman, false);
+	assert.equal(success.unknown, false);
+	const artifactRes = outcomeTaskRes({
+		name: "tsk_art",
+		params: { pr: "https://github.com/acme/api/pull/77" },
+		phase: "succeeded",
+		result: {
+			summary: "已生成报告 https://github.com/acme/api/issues/1392",
+			artifacts: [{ path: "artifacts/report.md", sha256: "a".repeat(64) }],
+			error: null,
+		},
+	});
+	const artifact = out(artifactRes);
+	assert.equal(artifact.kind, "success");
+	assert.equal(artifact.summary, zh["outcome.summary.success_artifacts"].replace("{n}", "1"));
+	assert.equal(artifact.artifacts.length, 1);
+	assert.equal(artifact.artifacts[0].href, "/v1/namespaces/default/tasks/tsk_art/artifacts/" + "a".repeat(64));
+	assert.equal(artifact.links.length, 2);
+	assert.equal(artifact.links[0].kind, "pr");
+	assert.equal(artifact.links[0].text, zh["outcome.link_pr"].replace("{n}", "77"));
+	assert.equal(artifact.links[1].kind, "issue");
+	assert.equal(artifact.links[1].text, zh["outcome.link_issue"].replace("{n}", "1392"));
+	for (const value of ["merge_escalate", "escalate", "stuck", "interrupted"]) {
+		const findings = "review 已通过，合并门禁红，需要人接手；PR https://github.com/acme/api/pull/77";
+		const handBack = out(outcomeTaskRes({
+			phase: "failed",
+			params: { outcome: value, findings, repo: "acme/api" },
+			result: { summary: "脚本执行失败", artifacts: [], error: { reason: "script_failed", message: "脚本退出码 1" } },
+		}));
+		assert.equal(handBack.kind, "needs_human", value + " must not collapse into script failure");
+		assert.equal(handBack.tone, "warn");
+		assert.equal(handBack.needsHuman, true);
+		assert.equal(handBack.label, zh["outcome.kind.needs_human"]);
+		assert.equal(handBack.summary, zh["outcome.value." + value]);
+		assert.notEqual(handBack.label, zh["outcome.kind.failed"]);
+		assert.equal(handBack.findings, findings);
+		assert.equal(handBack.error, "脚本退出码 1");
+		assert.equal(handBack.reasonCode, "script_failed");
+		assert.equal(handBack.reasonLabel, zh["code.task_reason.script_failed"]);
+		assert.equal(handBack.links[0].url, "https://github.com/acme/api/pull/77");
+		assert.equal(handBack.links[0].kind, "pr");
+	}
+	const approved = out(outcomeTaskRes({ phase: "succeeded", params: { outcome: "approved" } }));
+	assert.equal(approved.kind, "success");
+	assert.equal(approved.summary, zh["outcome.value.approved"]);
+	const mystery = out(outcomeTaskRes({ phase: "succeeded", params: { outcome: "mystery_value" } }));
+	assert.equal(mystery.kind, "unknown");
+	assert.equal(mystery.unknown, true);
+	assert.equal(mystery.needsHuman, false);
+	assert.equal(mystery.rawOutcome, "mystery_value");
+	assert.equal(mystery.summary, zh["outcome.summary.unknown"]);
+	for (const reason of ["script_failed", "timeout", "no_progress", "artifact_export_invalid", "max_attempts_exceeded"]) {
+		const failed = out(outcomeTaskRes({
+			phase: "failed",
+			result: { summary: "失败", artifacts: [], error: { reason, message: "boom" } },
+		}));
+		assert.equal(failed.kind, "failed", reason);
+		assert.equal(failed.tone, "error");
+		assert.ok(failed.summary.includes(zh["code.task_reason." + reason]), reason + " summary must humanize reason");
+		assert.equal(failed.reasonCode, reason);
+	}
+	const waiting = out(outcomeTaskRes({ phase: "pending", waitingReason: "retry_backoff", attempt: 2, maxAttempts: 3 }));
+	assert.equal(waiting.kind, "pending");
+	assert.ok(waiting.summary.includes(zh["task.v4.waiting_reason.retry_backoff"]));
+	const running = out(outcomeTaskRes({ phase: "running", attempt: 2, maxAttempts: 3 }));
+	assert.equal(running.kind, "running");
+	assert.equal(running.summary, zh["outcome.summary.running"].replace("{a}", "2").replace("{m}", "3"));
+	const cancelled = out(outcomeTaskRes({ phase: "cancelled" }));
+	assert.equal(cancelled.kind, "stopped");
+	assert.ok(cancelled.summary.includes(zh["task.v4.phase.cancelled"]));
+	const abandoned = out(outcomeTaskRes({ phase: "abandoned" }));
+	assert.equal(abandoned.kind, "stopped");
+	assert.ok(abandoned.summary.includes(zh["task.v4.phase.abandoned"]));
+	const activeEscalation = out(outcomeTaskRes({ phase: "running", params: { outcome: "merge_escalate" }, attempt: 1, maxAttempts: 2 }));
+	assert.equal(activeEscalation.kind, "running", "an unfinished record task is not a hand-back yet");
+	const mockPruned = out({ tasks: [], events: [], pruned: [{ reason: "no_target", detail: "源没有目标" }] });
+	assert.equal(mockPruned.kind, "pruned");
+	assert.equal(mockPruned.summary, zh["outcome.summary.pruned"].replace("{reason}", zh["prune.no_target"]));
+	assert.equal(mockPruned.detail, "源没有目标");
+	assert.equal(mockPruned.prunedCount, 1);
+	assert.deepEqual(plain(mockPruned.prunedReasons), ["no_target"]);
+	const realPrunedDoc = {
+		tasks: [],
+		pruned: [{
+			apiVersion: "anotify/v1",
+			kind: "Event",
+			metadata: { name: "evt_pruned", namespace: "default" },
+			spec: { reason: "Pruned", eventType: "capability_disabled", involvedObject: { kind: "Source", name: "route" } },
+			status: { pruned: { reason: "capability_disabled", detail: "目标能力已停用" } },
+		}],
+		events: [],
+	};
+	const realPruned = out(realPrunedDoc);
+	assert.equal(realPruned.kind, "pruned");
+	assert.ok(realPruned.summary.includes(zh["prune.capability_disabled"]));
+	assert.equal(realPruned.detail, "目标能力已停用");
+	const eventPruned = out({
+		tasks: [],
+		pruned: [],
+		events: [{
+			spec: { reason: "Pruned", eventType: "concurrency_active", involvedObject: { kind: "Source", name: "deploy-hook" }, traceUID: "tr_evt" },
+			status: { pruned: { reason: "concurrency_active", detail: "同一并发键的任务还在跑" } },
+		}],
+	});
+	assert.equal(eventPruned.kind, "pruned");
+	assert.ok(eventPruned.summary.includes(zh["prune.concurrency_active"]));
+	assert.equal(eventPruned.detail, "同一并发键的任务还在跑");
+	const empty = out({ tasks: [], events: [], pruned: [] });
+	assert.equal(empty.kind, "unknown");
+	assert.equal(empty.unknown, true);
+	assert.equal(empty.label, zh["outcome.kind.unknown"]);
+	assert.equal(empty.summary, zh["outcome.summary.unknown"]);
+	assert.equal(empty.counts.total, 0);
+	const garbage = out(null);
+	assert.equal(garbage.kind, "unknown");
+});
+
+test("#1392 runOutcome aggregates trace evidence, attention and explicit multi-root conclusions", () => {
+	const zh = zhDict();
+	const { A, sandbox } = loadAnotify();
+	sandbox.AnotifyI18n = zh;
+	const out = (input, opts) => plain(A.runOutcome(input, opts));
+	const sourceEvent = {
+		apiVersion: "anotify/v1",
+		kind: "Event",
+		metadata: { name: "evt_source", namespace: "default" },
+		spec: {
+			reason: "Ingested",
+			eventType: "deploy.succeeded",
+			involvedObject: { kind: "Source", name: "deploy-hook" },
+			traceUID: "trace_agg",
+			payload: {},
+		},
+		status: { dispatched: 4, pruned: null, prunedCount: 0 },
+	};
+	const trace = out({
+		events: [sourceEvent],
+		pruned: [{ reason: "param_schema", detail: "params 不合法" }],
+		tasks: [
+			outcomeTaskRes({ name: "tsk_root", traceUID: "trace_agg", phase: "succeeded", startedAt: "2026-12-19T00:00:00Z", finishedAt: "2026-12-19T00:00:05Z" }),
+			outcomeTaskRes({
+				name: "tsk_fail",
+				traceUID: "trace_agg",
+				parentTaskId: "tsk_root",
+				phase: "failed",
+				attempt: 3,
+				maxAttempts: 3,
+				startedAt: "2026-12-19T00:00:01Z",
+				finishedAt: "2026-12-19T00:00:20Z",
+				result: {
+					summary: "3 次尝试都失败",
+					artifacts: [{ path: "artifacts/tests.txt", sha256: "b".repeat(64) }],
+					error: { reason: "max_attempts_exceeded", message: "script_failed ×3" },
+				},
+			}),
+			outcomeTaskRes({ name: "tsk_wait", traceUID: "trace_agg", parentTaskId: "tsk_root", phase: "pending", waitingReason: "retry_backoff", startedAt: null, finishedAt: null }),
+			outcomeTaskRes({ name: "tsk_run", traceUID: "trace_agg", parentTaskId: "tsk_root", phase: "running", startedAt: "2026-12-19T00:00:02Z", finishedAt: null }),
+		],
+	});
+	assert.equal(trace.kind, "failed");
+	assert.equal(trace.label, zh["outcome.kind.failed"]);
+	assert.ok(trace.summary.includes(zh["code.task_reason.max_attempts_exceeded"]));
+	assert.equal(trace.source, "deploy-hook");
+	assert.equal(trace.eventType, "deploy.succeeded");
+	assert.equal(trace.traceUID, "trace_agg");
+	assert.equal(trace.counts.total, 4);
+	assert.equal(trace.counts.succeeded, 1);
+	assert.equal(trace.counts.failed, 1);
+	assert.equal(trace.counts.running, 1);
+	assert.equal(trace.counts.pending, 1);
+	assert.equal(trace.attempt, 3);
+	assert.equal(trace.maxAttempts, 3);
+	assert.ok(trace.durationMs >= 20000, "duration spans the slowest task");
+	assert.equal(trace.prunedCount, 1);
+	assert.equal(trace.prunedReasons[0], "param_schema");
+	assert.equal(trace.artifacts.length, 1);
+	assert.equal(trace.artifacts[0].taskId, "tsk_fail");
+	assert.equal(trace.attention.length, 1);
+	assert.equal(trace.attention[0].taskId, "tsk_fail");
+	assert.equal(trace.attention[0].kind, "failed");
+	assert.equal(trace.primaryTaskId, "tsk_fail");
+	assert.equal(trace.roots.length, 0);
+	assert.equal(trace.rootCount, 1);
+	const handBackTrace = out({
+		events: [],
+		tasks: [
+			outcomeTaskRes({ name: "tsk_a", phase: "failed", result: { summary: "crash", artifacts: [], error: { reason: "script_failed", message: "exit 1" } } }),
+			outcomeTaskRes({ name: "tsk_b", parentTaskId: "tsk_a", phase: "failed", params: { outcome: "stuck", findings: "执行体卡住" }, result: { summary: "crash", artifacts: [], error: { reason: "script_failed", message: "exit 1" } } }),
+		],
+	});
+	assert.equal(handBackTrace.kind, "needs_human");
+	assert.equal(handBackTrace.summary, zh["outcome.value.stuck"]);
+	assert.equal(handBackTrace.needsHuman, true);
+	assert.deepEqual(handBackTrace.attention.map((x) => x.taskId), ["tsk_b", "tsk_a"]);
+	assert.equal(handBackTrace.attention[0].kind, "needs_human");
+	const unknownTrace = out({
+		events: [],
+		tasks: [
+			outcomeTaskRes({ name: "tsk_ok", phase: "succeeded" }),
+			outcomeTaskRes({ name: "tsk_mystery", parentTaskId: "tsk_ok", phase: "succeeded", params: { outcome: "mystery_value" } }),
+		],
+	});
+	assert.equal(unknownTrace.kind, "unknown");
+	assert.equal(unknownTrace.unknown, true);
+	assert.equal(unknownTrace.summary, zh["outcome.summary.unknown"]);
+	assert.equal(unknownTrace.attention[0].taskId, "tsk_mystery");
+	const successTrace = out({
+		events: [],
+		pruned: [{ reason: "no_match", detail: "事件类型不在 match.types" }],
+		tasks: [
+			outcomeTaskRes({ name: "tsk_s1", phase: "succeeded", result: { summary: null, artifacts: [{ path: "a.txt", sha256: "c".repeat(64) }], error: null } }),
+			outcomeTaskRes({ name: "tsk_s2", parentTaskId: "tsk_s1", phase: "succeeded" }),
+		],
+	});
+	assert.equal(successTrace.kind, "success");
+	assert.equal(successTrace.summary, zh["outcome.summary.success_artifacts"].replace("{n}", "1"));
+	assert.equal(successTrace.artifactsCount, 1);
+	assert.equal(successTrace.prunedCount, 1);
+	assert.equal(successTrace.attention.length, 0);
+	const multi = out({
+		events: [],
+		tasks: [
+			outcomeTaskRes({ name: "tsk_root_fail", phase: "failed", result: { summary: "失败", artifacts: [], error: { reason: "script_failed", message: "exit 1" } } }),
+			outcomeTaskRes({ name: "tsk_root_ok", phase: "succeeded" }),
+			outcomeTaskRes({ name: "tsk_root_ok_child", parentTaskId: "tsk_root_ok", phase: "succeeded" }),
+			outcomeTaskRes({ name: "tsk_orphan", parentTaskId: "outside_task", phase: "succeeded" }),
+		],
+	});
+	assert.equal(multi.kind, "multi");
+	assert.equal(multi.label, zh["outcome.kind.multi"]);
+	assert.equal(multi.roots.length, 3);
+	assert.ok(multi.summary.includes(zh["outcome.kind.failed"]));
+	assert.ok(multi.summary.includes(zh["outcome.kind.success"]));
+	assert.equal(multi.primaryTaskId, "tsk_root_fail");
+	assert.equal(multi.needsHuman, false);
+	const multiRoots = Object.fromEntries(multi.roots.map((root) => [root.rootTaskId, root]));
+	assert.equal(multiRoots.tsk_root_fail.kind, "failed");
+	assert.equal(multiRoots.tsk_root_ok.kind, "success");
+	assert.equal(multiRoots.tsk_root_ok_child, undefined, "child task belongs to its root group");
+	assert.equal(multiRoots.tsk_orphan.kind, "success");
+	const sameKind = out({
+		events: [],
+		tasks: [
+			outcomeTaskRes({ name: "tsk_f1", phase: "failed", result: { summary: null, artifacts: [], error: { reason: "timeout", message: "t" } } }),
+			outcomeTaskRes({ name: "tsk_f2", phase: "failed", result: { summary: null, artifacts: [], error: { reason: "timeout", message: "t" } } }),
+		],
+	});
+	assert.equal(sameKind.kind, "multi");
+	assert.equal(sameKind.label, zh["outcome.kind.multi"]);
+	assert.ok(sameKind.summary.includes(zh["outcome.multi_part"].replace("{kind}", zh["outcome.kind.failed"]).replace("{n}", "2")));
+	assert.equal(sameKind.roots.length, 2);
+	assert.equal(sameKind.roots.every((root) => root.kind === "failed"), true);
+});
+
+test("#1392 outcome locale keys keep four-language parity, placeholders and banned-term hygiene", () => {
+	const placeholders = {
+		"outcome.summary.success_artifacts": ["{n}"],
+		"outcome.summary.failed": ["{reason}"],
+		"outcome.summary.pruned": ["{reason}"],
+		"outcome.summary.running": ["{a}", "{m}"],
+		"outcome.summary.pending": ["{reason}"],
+		"outcome.summary.stopped": ["{phase}"],
+		"outcome.summary.multi": ["{n}", "{parts}"],
+		"outcome.multi_part": ["{kind}", "{n}"],
+		"outcome.link_pr": ["{n}"],
+		"outcome.link_issue": ["{n}"],
+		"outcome.task_counts": ["{total}", "{succeeded}", "{failed}", "{running}", "{pending}"],
+		"outcome.attention_more": ["{n}"],
+		"outcome.duration_ms": ["{n}"],
+		"outcome.duration_s": ["{n}"],
+	};
+	let baseline = null;
+	for (const lang of LANGS) {
+		const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), "utf8"), lang).entries;
+		const keys = [...entries.keys()].filter((key) => key.startsWith("outcome.")).sort();
+		if (!baseline) baseline = keys;
+		else assert.deepEqual(keys, baseline, lang + " shares the exact outcome key set");
+		for (const value of ["merge_escalate", "escalate", "stuck", "interrupted", "approved", "closed", "covered", "noop", "failure", "clean", "valid", "invalid"]) {
+			const entry = entries.get("outcome.value." + value);
+			assert.ok(entry && entry.value.trim().length > 0, `${lang} missing outcome.value.${value}`);
+		}
+		for (const [key, list] of Object.entries(placeholders)) {
+			const entry = entries.get(key);
+			assert.ok(entry, `${lang} missing ${key}`);
+			for (const placeholder of list) assert.ok(entry.value.includes(placeholder), `${lang} ${key} keeps ${placeholder}`);
+		}
+		for (const key of keys) {
+			const bad = bannedTermHit(lang, key, entries.get(key).value);
+			assert.equal(bad, null, `${lang} ${key} avoids banned terms: ${bad && bad.why}`);
+		}
+	}
+});
+
+test("#1392 trace page renders the run outcome card before the graph with evidence, anchors and actions", async () => {
+	const zh = zhDict();
+	const run = await b2Page("trace", "?namespace=default&traceUID=trace_mock_t1", ({ sandbox }) => {
+		sandbox.AnotifyI18n = zh;
+	});
+	const content = run.get("trace-content");
+	assert.equal(content.children[0].getAttribute("id"), "trace-outcome", "outcome card must be the first section");
+	const card = run.get("trace-outcome");
+	assert.equal(card.getAttribute("data-outcome-kind"), "failed");
+	assert.equal(run.get("trace-outcome-badge").getAttribute("data-outcome-kind"), "failed");
+	assert.ok(b2Text(run.get("trace-outcome-badge")).includes(zh["outcome.kind.failed"]));
+	assert.equal(run.get("trace-outcome-summary").textContent, zh["outcome.summary.failed"].replace("{reason}", zh["code.task_reason.max_attempts_exceeded"]));
+	assert.match(b2Text(run.get("trace-outcome-error")), /script_failed ×3/);
+	const errorRaw = b2Find(run.get("trace-outcome-error"), (node) => node.getAttribute && node.getAttribute("data-raw-content") === "")[0];
+	assert.equal(errorRaw.tagName, "SPAN");
+	assert.equal(errorRaw.textContent, "script_failed ×3");
+	assert.match(b2Text(run.get("trace-outcome-result")), /3 次尝试都失败/);
+	const factsText = b2Text(run.get("trace-outcome-facts"));
+	assert.ok(factsText.includes(zh["outcome.label.trigger"]));
+	assert.ok(factsText.includes("deploy-hook"));
+	assert.ok(factsText.includes("deploy.succeeded"));
+	assert.ok(factsText.includes("3/3"));
+	assert.ok(factsText.includes("trace_mock_t1"));
+	assert.ok(factsText.includes(zh["outcome.task_counts"].replace("{total}", "7").replace("{succeeded}", "3").replace("{failed}", "1").replace("{running}", "1").replace("{pending}", "2")));
+	assert.ok(factsText.includes(zh["prune.param_schema"]));
+	const attention = run.get("trace-outcome-attention");
+	const attentionRow = b2Find(attention, (node) => node.getAttribute && node.getAttribute("data-outcome-task") === "tsk_mock_4")[0];
+	assert.ok(attentionRow, "failed task must be listed in attention");
+	assert.equal(attentionRow.getAttribute("data-outcome-task-kind"), "failed");
+	const jump = b2Find(attentionRow, (node) => node.getAttribute && node.getAttribute("data-outcome-jump") === "tsk_mock_4")[0];
+	assert.equal(jump.getAttribute("href"), "#trace-task-tsk_mock_4");
+	const taskRow = b2Find(run.get("trace-tasks"), (node) => node.getAttribute && node.getAttribute("data-task") === "tsk_mock_4")[0];
+	assert.equal(taskRow.getAttribute("id"), "trace-task-tsk_mock_4");
+	assert.equal(b2Find(taskRow, (node) => node.getAttribute && node.getAttribute("data-phase"))[0].getAttribute("data-phase"), "failed");
+	const actions = run.get("trace-outcome-actions");
+	const logs = b2Find(actions, (node) => node.getAttribute && node.getAttribute("data-outcome-action") === "logs")[0];
+	assert.equal(logs.getAttribute("href"), "task.html?namespace=default&id=tsk_mock_4&from=trace&name=trace_mock_t1#task-logs");
+	assert.ok(b2Find(actions, (node) => node.getAttribute && node.getAttribute("data-outcome-action") === "rerun")[0]);
+	assert.equal(b2Find(actions, (node) => node.getAttribute && node.getAttribute("data-outcome-action") === "capability")[0].getAttribute("href"), "capability.html?namespace=default&name=run-tests");
+	assert.equal(b2Find(actions, (node) => node.getAttribute && node.getAttribute("data-outcome-action") === "pruned")[0].getAttribute("href"), "#trace-pruned");
+	assert.equal(b2Find(actions, (node) => node.getAttribute && node.getAttribute("data-outcome-action") === "source")[0].getAttribute("href"), "source-detail.html?namespace=default&name=deploy-hook");
+	assert.ok(run.get("trace-graph"));
+	assert.equal(run.get("trace-tasks").children.length, 7);
+	assert.ok(b2Text(run.get("trace-pruned")).includes(zh["prune.param_schema"]));
+	assert.ok(run.get("trace-events").children.length > 0);
+	const before = run.Mock.state.tasks.length;
+	const rerunBtn = b2Find(actions, (node) => node.getAttribute && node.getAttribute("data-outcome-action") === "rerun")[0];
+	await rerunBtn.fire("click");
+	await b2WaitUntil(() => run.Mock.state.tasks.length > before, "outcome rerun creates a task");
+	assert.equal(run.confirmCalls.length, 1);
+});
+
+test("#1392 trace page escalation shows needs-human instead of crash while preserving PR/issue links and raw facts", async () => {
+	const zh = zhDict();
+	const run = await b2Page("trace", "?namespace=prod&traceUID=trace_mock_t3", ({ sandbox }) => {
+		sandbox.AnotifyI18n = zh;
+	});
+	assert.equal(run.get("trace-outcome").getAttribute("data-outcome-kind"), "needs_human");
+	const badge = run.get("trace-outcome-badge");
+	assert.ok(b2Text(badge).includes(zh["outcome.kind.needs_human"]));
+	assert.equal(b2Text(badge).includes(zh["outcome.kind.failed"]), false);
+	assert.equal(run.get("trace-outcome-summary").textContent, zh["outcome.value.merge_escalate"]);
+	const findings = run.get("trace-outcome-findings");
+	assert.ok(b2Text(findings).includes("review 已通过，合并门禁红、轮数耗尽，需要人接手"));
+	const rawFindings = b2Find(findings, (node) => node.getAttribute && node.getAttribute("data-raw-content") === "")[0];
+	assert.equal(rawFindings.tagName, "SPAN");
+	assert.ok(rawFindings.textContent.includes("https://github.com/acme/api/issues/1392"));
+	const links = run.get("trace-outcome-links");
+	const pr = b2Find(links, (node) => node.getAttribute && node.getAttribute("data-outcome-link") === "pr")[0];
+	assert.equal(pr.getAttribute("href"), "https://github.com/acme/api/pull/77");
+	assert.equal(b2Text(pr).trim(), zh["outcome.link_pr"].replace("{n}", "77"));
+	const issue = b2Find(links, (node) => node.getAttribute && node.getAttribute("data-outcome-link") === "issue")[0];
+	assert.equal(issue.getAttribute("href"), "https://github.com/acme/api/issues/1392");
+	const artifacts = run.get("trace-outcome-artifacts");
+	const artifactLink = b2Find(artifacts, (node) => node.getAttribute && node.getAttribute("data-outcome-artifact"))[0];
+	assert.equal(artifactLink.getAttribute("href"), "/v1/namespaces/prod/tasks/tsk_mock_20/artifacts/989ce3c522ebc7bc74cb4c6c446cb68ab306ec45fa150e859dd4d36aee656a10");
+	const attentionRow = b2Find(run.get("trace-outcome-attention"), (node) => node.getAttribute && node.getAttribute("data-outcome-task") === "tsk_mock_21")[0];
+	assert.ok(attentionRow);
+	assert.equal(attentionRow.getAttribute("data-outcome-task-kind"), "needs_human");
+	const facts = run.get("trace-outcome-facts");
+	const outcomeFact = b2Find(facts, (node) => node.getAttribute && node.getAttribute("data-field") === "outcome")[0];
+	assert.equal(b2Text(outcomeFact).replace(/\s+/g, " ").trim(), zh["outcome.label.outcome"] + " merge_escalate");
+	const phaseFact = b2Find(facts, (node) => node.getAttribute && node.getAttribute("data-field") === "taskPhase")[0];
+	assert.ok(b2Text(phaseFact).includes(zh["task.v4.phase.failed"]));
+	assert.ok(b2Text(phaseFact).includes(zh["code.task_reason.script_failed"]));
+	const taskRow = b2Find(run.get("trace-tasks"), (node) => node.getAttribute && node.getAttribute("data-task") === "tsk_mock_21")[0];
+	assert.ok(taskRow, "raw failed task row stays in the task list");
+	assert.ok(b2Text(taskRow).includes(zh["trace.task_failure_label"]));
+	const actions = run.get("trace-outcome-actions");
+	assert.equal(b2Find(actions, (node) => node.getAttribute && node.getAttribute("data-outcome-action") === "logs")[0].getAttribute("href"), "task.html?namespace=prod&id=tsk_mock_21&from=trace&name=trace_mock_t3#task-logs");
+	assert.ok(b2Find(actions, (node) => node.getAttribute && node.getAttribute("data-outcome-action") === "rerun")[0]);
+});
+
+test("#1392 trace page renders pruned, unknown, success and multi-root outcomes from real read-model facts", async () => {
+	const zh = zhDict();
+	const prunedRun = await b2Page("trace", "?namespace=default&traceUID=trace_mock_pruned", ({ Mock, sandbox }) => {
+		sandbox.AnotifyI18n = zh;
+		const sample = Mock.state.events[0];
+		Mock.state.events.push({
+			...sample,
+			name: "evt_mock_pruned",
+			traceUID: "trace_mock_pruned",
+			reason: "Pruned",
+			eventType: "no_target",
+			involvedObject: { kind: "Source", name: "deploy-hook", uid: "src_mock_deploy_hook" },
+			payload: {},
+		});
+		Mock.state.prunes.push({ ns: "default", traceUID: "trace_mock_pruned", task: "", event: "evt_mock_pruned", to: "", reason: "no_target", detail: "源没有目标" });
+	});
+	assert.equal(prunedRun.get("trace-outcome").getAttribute("data-outcome-kind"), "pruned");
+	assert.equal(prunedRun.get("trace-outcome-summary").textContent, zh["outcome.summary.pruned"].replace("{reason}", zh["prune.no_target"]));
+	const prunedActions = prunedRun.get("trace-outcome-actions");
+	assert.equal(b2Find(prunedActions, (node) => node.getAttribute && node.getAttribute("data-outcome-action") === "pruned")[0].getAttribute("href"), "#trace-pruned");
+	assert.ok(prunedRun.get("trace-tasks").children.length > 0, "empty task list state stays rendered");
+
+	const unknownRun = await b2Page("trace", "?namespace=default&traceUID=trace_mock_unknown", ({ Mock, sandbox }) => {
+		sandbox.AnotifyI18n = zh;
+		const sample = Mock.state.events[0];
+		Mock.state.events.push({
+			...sample,
+			name: "evt_mock_unknown",
+			traceUID: "trace_mock_unknown",
+			reason: "Ingested",
+			eventType: "deploy.succeeded",
+			payload: {},
+		});
+	});
+	assert.equal(unknownRun.get("trace-outcome").getAttribute("data-outcome-kind"), "unknown");
+	assert.equal(b2Text(unknownRun.get("trace-outcome-badge")).includes(zh["outcome.kind.unknown"]), true);
+	assert.equal(unknownRun.get("trace-outcome-summary").textContent, zh["outcome.summary.unknown"]);
+	const unknownFacts = unknownRun.get("trace-outcome-facts");
+	assert.ok(b2Text(unknownFacts).includes("trace_mock_unknown"));
+	assert.ok(b2Text(unknownFacts).includes(zh["outcome.label.events"]));
+
+	const explicitUnknown = await b2Page("trace", "?namespace=default&traceUID=trace_mock_mystery", ({ Mock, sandbox }) => {
+		sandbox.AnotifyI18n = zh;
+		Mock.state.tasks.push({
+			ns: "default",
+			name: "tsk_mock_mystery",
+			traceUID: "trace_mock_mystery",
+			capability: "fixer",
+			capabilityVersion: 1,
+			params: { outcome: "mystery_value" },
+			phase: "succeeded",
+			attempt: 1,
+			maxAttempts: 3,
+			createdAt: new Date(Date.now() - 5000).toISOString(),
+			startedAt: new Date(Date.now() - 5000).toISOString(),
+			finishedAt: new Date(Date.now() - 4000).toISOString(),
+			result: { summary: "looks fine", artifacts: [], error: null },
+		});
+	});
+	assert.equal(explicitUnknown.get("trace-outcome").getAttribute("data-outcome-kind"), "unknown");
+	assert.equal(explicitUnknown.get("trace-outcome-summary").textContent, zh["outcome.summary.unknown"]);
+	const mysteryFact = b2Find(explicitUnknown.get("trace-outcome-facts"), (node) => node.getAttribute && node.getAttribute("data-field") === "outcome")[0];
+	assert.ok(b2Text(mysteryFact).includes("mystery_value"));
+	const mysteryRaw = b2Find(mysteryFact, (node) => node.getAttribute && node.getAttribute("data-raw-content") === "")[0];
+	assert.equal(mysteryRaw.tagName, "SPAN");
+	assert.equal(mysteryRaw.textContent, "mystery_value");
+
+	const successRun = await b2Page("trace", "?namespace=default&traceUID=trace_mock_success", ({ Mock, sandbox }) => {
+		sandbox.AnotifyI18n = zh;
+		Mock.state.tasks.push({
+			ns: "default",
+			name: "tsk_mock_success",
+			traceUID: "trace_mock_success",
+			capability: "fixer",
+			capabilityVersion: 1,
+			params: { pr: "https://github.com/acme/api/pull/9" },
+			phase: "succeeded",
+			attempt: 1,
+			maxAttempts: 3,
+			createdAt: new Date(Date.now() - 8000).toISOString(),
+			startedAt: new Date(Date.now() - 8000).toISOString(),
+			finishedAt: new Date(Date.now() - 6000).toISOString(),
+			result: { summary: "done", artifacts: [{ path: "artifacts/out.md", sha256: "d".repeat(64) }], error: null },
+		});
+	});
+	assert.equal(successRun.get("trace-outcome").getAttribute("data-outcome-kind"), "success");
+	assert.ok(b2Text(successRun.get("trace-outcome-badge")).includes(zh["outcome.kind.success"]));
+	assert.equal(successRun.get("trace-outcome-summary").textContent, zh["outcome.summary.success_artifacts"].replace("{n}", "1"));
+	assert.equal(successRun.nodes.has("trace-outcome-attention"), false);
+	const successLink = b2Find(successRun.get("trace-outcome-links"), (node) => node.getAttribute && node.getAttribute("data-outcome-link") === "pr")[0];
+	assert.equal(successLink.getAttribute("href"), "https://github.com/acme/api/pull/9");
+	assert.equal(b2Find(successRun.get("trace-outcome-artifacts"), (node) => node.getAttribute && node.getAttribute("data-outcome-artifact"))[0].getAttribute("href"), "/v1/namespaces/default/tasks/tsk_mock_success/artifacts/" + "d".repeat(64));
+
+	const multiRun = await b2Page("trace", "?namespace=default&traceUID=trace_mock_multi", ({ Mock, sandbox }) => {
+		sandbox.AnotifyI18n = zh;
+		const base = {
+			ns: "default",
+			traceUID: "trace_mock_multi",
+			capability: "fixer",
+			capabilityVersion: 1,
+			params: {},
+			attempt: 1,
+			maxAttempts: 3,
+			createdAt: new Date(Date.now() - 5000).toISOString(),
+			startedAt: new Date(Date.now() - 5000).toISOString(),
+			finishedAt: new Date(Date.now() - 4000).toISOString(),
+			envDiagnostics: [],
+		};
+		Mock.state.tasks.push({
+			...base,
+			name: "tsk_mock_multi_fail",
+			phase: "failed",
+			result: { summary: "boom", artifacts: [], error: { reason: "script_failed", message: "exit 1" } },
+		});
+		Mock.state.tasks.push({
+			...base,
+			name: "tsk_mock_multi_ok",
+			capability: "analyze-pr",
+			phase: "succeeded",
+			result: { summary: "ok", artifacts: [], error: null },
+		});
+	});
+	assert.equal(multiRun.get("trace-outcome").getAttribute("data-outcome-kind"), "multi");
+	assert.equal(multiRun.get("trace-outcome-badge").getAttribute("data-outcome-kind"), "multi");
+	const multiSummary = multiRun.get("trace-outcome-summary").textContent;
+	assert.ok(multiSummary.includes(zh["outcome.kind.failed"]));
+	assert.ok(multiSummary.includes(zh["outcome.kind.success"]));
+	const roots = multiRun.get("trace-outcome-roots");
+	const rootRows = b2Find(roots, (node) => node.getAttribute && node.getAttribute("data-outcome-root"));
+	assert.deepEqual(rootRows.map((node) => node.getAttribute("data-outcome-root")).sort(), ["tsk_mock_multi_fail", "tsk_mock_multi_ok"]);
+	const rootKinds = Object.fromEntries(rootRows.map((node) => [node.getAttribute("data-outcome-root"), node.getAttribute("data-outcome-kind")]));
+	assert.equal(rootKinds.tsk_mock_multi_fail, "failed");
+	assert.equal(rootKinds.tsk_mock_multi_ok, "success");
+	const multiAttention = b2Find(multiRun.get("trace-outcome-attention"), (node) => node.getAttribute && node.getAttribute("data-outcome-task") === "tsk_mock_multi_fail")[0];
+	assert.ok(multiAttention, "failed root stays reachable from the attention anchor");
+	assert.match(b2Text(multiRun.get("trace-outcome-facts")), /trace_mock_multi/);
+});
+
+test("#1392 mock seeds a prod hand-back trace and runOutcome reads it as needs_human", async () => {
+	const { req, sandbox } = loadMock();
+	const zh = zhDict();
+	sandbox.AnotifyI18n = zh;
+	const doc = (await req("/v1/namespaces/prod/traces/trace_mock_t3")).body;
+	assert.equal(doc.tasks.length, 2);
+	const outcome = plain(sandbox.Anotify.runOutcome(doc, { namespace: "prod", traceUID: "trace_mock_t3" }));
+	assert.equal(outcome.kind, "needs_human");
+	assert.equal(outcome.summary, zh["outcome.value.merge_escalate"]);
+	assert.equal(outcome.attention[0].taskId, "tsk_mock_21");
+	assert.equal(outcome.links.some((link) => link.kind === "pr" && link.url === "https://github.com/acme/api/pull/77"), true);
+	assert.equal(outcome.artifacts.length, 1);
+	const task = (await req("/v1/namespaces/prod/tasks/tsk_mock_21")).body;
+	assert.equal(task.status.result.error.reason, "script_failed");
+	assert.equal(task.spec.params.outcome, "merge_escalate");
+});

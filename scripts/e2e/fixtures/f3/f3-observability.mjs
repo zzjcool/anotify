@@ -309,6 +309,24 @@ export async function observability(d, mode) {
       assert.match(await page.locator('#trace-events').innerText(), /capability.emit/);
       await assertSingleTraceRead('mock trace 页');
       assert.match(await page.locator('#trace-tasks [data-task="tsk_mock_4"]').innerText(), /3\/3/);
+      const outcomeCard = page.locator('#trace-outcome');
+      assert.equal(await outcomeCard.count(), 1);
+      assert.equal(await outcomeCard.getAttribute('data-outcome-kind'), 'failed');
+      assert.ok((await outcomeCard.innerText()).includes(mockPruneDict['outcome.kind.failed']));
+      assert.equal(await page.locator('#trace-outcome [data-outcome-jump="tsk_mock_4"]').getAttribute('href'), '#trace-task-tsk_mock_4');
+      assert.equal(await page.locator('#trace-tasks [data-task="tsk_mock_4"]').getAttribute('id'), 'trace-task-tsk_mock_4');
+      assert.equal(await page.locator('#trace-outcome [data-outcome-action="logs"]').getAttribute('href'), 'task.html?namespace=default&id=tsk_mock_4&from=trace&name=trace_mock_t1#task-logs');
+      assert.equal(await page.locator('#trace-outcome [data-outcome-action="rerun"]').count(), 1);
+      assert.equal(await page.$$eval('#trace-content > *', (ns) => ns[0] && ns[0].getAttribute('id')), 'trace-outcome');
+      await goto('trace', 'namespace=prod&traceUID=trace_mock_t3');
+      await page.locator('#trace-outcome').waitFor();
+      assert.equal(await page.locator('#trace-outcome').getAttribute('data-outcome-kind'), 'needs_human');
+      assert.ok((await page.locator('#trace-outcome').innerText()).includes(mockPruneDict['outcome.kind.needs_human']));
+      assert.equal(await page.locator('#trace-outcome [data-outcome-link="pr"]').getAttribute('href'), 'https://github.com/acme/api/pull/77');
+      assert.equal(await page.locator('#trace-outcome [data-outcome-link="issue"]').getAttribute('href'), 'https://github.com/acme/api/issues/1392');
+      assert.equal(await page.locator('#trace-outcome [data-outcome-task="tsk_mock_21"]').count(), 1);
+      await goto('trace', 'namespace=default&traceUID=trace_mock_t1');
+      await page.locator('#trace-tasks [data-task]').first().waitFor();
       await shot('nonempty-graph-pruned');
       await archiveCalls();
       await page.locator('#trace-tasks [data-task="tsk_mock_5"] .tr-head > a.tr-id').click();
@@ -354,6 +372,12 @@ export async function observability(d, mode) {
     const eventsText = await page.locator('#trace-events').innerText();
     for (const event of model.body.events) assert.ok(eventsText.includes(event.spec.eventType), '事件面板必须显示 ' + event.spec.eventType);
     await assertSingleTraceRead('real trace 页');
+    const realOutcomeCard = page.locator('#trace-outcome');
+    assert.equal(await realOutcomeCard.count(), 1);
+    assert.equal(await realOutcomeCard.getAttribute('data-outcome-kind'), 'success');
+    assert.ok((await realOutcomeCard.innerText()).includes(pruneDict['outcome.kind.success']));
+    assert.ok((await page.locator('#trace-outcome-facts').innerText()).includes(traceId));
+    assert.equal(await page.locator('#trace-outcome [data-outcome-action="pruned"]').getAttribute('href'), '#trace-pruned');
     const firstTask = model.body.tasks[0];
     assert.match(await page.locator('#trace-tasks [data-task="' + firstTask.metadata.name + '"]').innerText(),
       new RegExp(firstTask.status.attempt + '/' + firstTask.status.maxAttempts));

@@ -227,6 +227,111 @@
     line-height: 1.55;
     color: var(--muted);
   }
+  .tr-outcome {
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+  }
+  .tr-outcome-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .tr-outcome-summary {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.45;
+    color: var(--text);
+    overflow-wrap: anywhere;
+  }
+  .tr-outcome-section {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+  }
+  .tr-outcome-label {
+    font-size: 11px;
+    line-height: 1.4;
+    color: var(--muted);
+  }
+  .tr-outcome-text {
+    margin: 0;
+    font-size: 12.5px;
+    line-height: 1.6;
+    color: var(--text);
+    overflow-wrap: anywhere;
+  }
+  .tr-outcome-links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 14px;
+    min-width: 0;
+  }
+  .tr-outcome-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 24px;
+    font-size: 12.5px;
+    color: var(--accent-strong);
+    overflow-wrap: anywhere;
+  }
+  .tr-outcome-link:hover {
+    color: var(--text);
+  }
+  .tr-outcome-facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 18px;
+    margin: 0;
+  }
+  .tr-outcome-fact {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px;
+    min-width: 0;
+    font-size: 12px;
+    line-height: 1.55;
+  }
+  .tr-outcome-fact dt {
+    color: var(--muted);
+  }
+  .tr-outcome-fact dd {
+    margin: 0;
+    color: var(--text);
+    overflow-wrap: anywhere;
+  }
+  .tr-outcome-attention,
+  .tr-outcome-roots {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+  }
+  .tr-outcome-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .tr-outcome-root {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+  }
+  .tr-outcome-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .tr-outcome .tr-id {
+    min-width: 0;
+  }
 </style>
 {{end}}
 {{define "content"}}
@@ -407,6 +512,276 @@
         el("h3", { class: "card-title", text: title }), body);
       return { card, body };
     }
+    const OUTCOME_BADGE = {
+      success: "badge-success",
+      failed: "badge-error",
+      needs_human: "badge-warn",
+      pruned: "badge-warn",
+      running: "badge-accent",
+      pending: "badge-warn",
+      stopped: "badge-neutral",
+      unknown: "badge-neutral",
+      multi: "badge-neutral",
+    };
+    function outcomeBadge(kind, label) {
+      return el("span", {
+        class: "badge " + (OUTCOME_BADGE[kind] || "badge-neutral"),
+        text: label,
+      });
+    }
+    function outcomeRawSpan(text, extraClass) {
+      return el("span", { class: extraClass || "b2-wrap", "data-raw-content": "", text: text });
+    }
+    function outcomeDurationText(ms) {
+      if (ms == null || !Number.isFinite(ms)) return "";
+      if (ms < 1000) return t("outcome.duration_ms", { n: String(Math.round(ms)) }, "{n} ms");
+      const seconds = Math.round(ms / 100) / 10;
+      return t("outcome.duration_s", { n: String(seconds) }, "{n} s");
+    }
+    function outcomeCard(outcome, doc) {
+      const taskByName = new Map();
+      for (const resource of doc.tasks || []) {
+        const task = model.task(resource);
+        if (task.name) taskByName.set(task.name, task);
+      }
+      const box = el("section", {
+        id: "trace-outcome",
+        class: "card card-pad grid gap-4 tr-outcome",
+        "data-outcome-kind": outcome.kind,
+        "data-outcome-tone": outcome.tone,
+      });
+      box.append(el("div", { class: "tr-outcome-head" },
+        el("h3", { class: "card-title", text: t("outcome.title", "运行结论") }),
+        el("span", {
+          class: "badge " + (OUTCOME_BADGE[outcome.kind] || "badge-neutral"),
+          id: "trace-outcome-badge",
+          "data-outcome-kind": outcome.kind,
+          text: outcome.label,
+        })));
+      box.append(el("p", { id: "trace-outcome-summary", class: "tr-outcome-summary", text: outcome.summary }));
+      if (outcome.findings) {
+        box.append(el("div", { class: "tr-outcome-section", id: "trace-outcome-findings", "data-field": "findings" },
+          el("span", { class: "tr-outcome-label", text: t("outcome.label.findings", "关键事实") }),
+          el("p", { class: "tr-outcome-text" }, outcomeRawSpan(outcome.findings))));
+      }
+      if (outcome.error) {
+        box.append(el("div", { class: "tr-outcome-section", id: "trace-outcome-error", "data-field": "error" },
+          el("span", { class: "tr-outcome-label", text: t("outcome.label.error", "错误原因") }),
+          el("p", { class: "tr-outcome-text" }, outcomeRawSpan(outcome.error))));
+      }
+      if (outcome.resultSummary && outcome.resultSummary !== outcome.findings && outcome.resultSummary !== outcome.error) {
+        box.append(el("div", { class: "tr-outcome-section", id: "trace-outcome-result" },
+          el("span", { class: "tr-outcome-label", text: t("outcome.label.result", "结果摘要") }),
+          el("p", { class: "tr-outcome-text" }, outcomeRawSpan(outcome.resultSummary))));
+      }
+      if (outcome.links && outcome.links.length) {
+        const linksBox = el("div", { class: "tr-outcome-section", id: "trace-outcome-links" },
+          el("span", { class: "tr-outcome-label", text: t("outcome.label.links", "相关链接") }));
+        const row = el("div", { class: "tr-outcome-links" });
+        for (const link of outcome.links) {
+          const linkNode = el("a", {
+            class: "tr-outcome-link",
+            href: link.url,
+            target: "_blank",
+            rel: "noopener noreferrer",
+            "data-outcome-link": link.kind,
+          });
+          const text = el("span", { text: link.text });
+          if (link.kind === "link") text.setAttribute("data-raw-content", "");
+          linkNode.append(text);
+          row.append(linkNode);
+        }
+        linksBox.append(row);
+        box.append(linksBox);
+      }
+      if (outcome.artifacts && outcome.artifacts.length) {
+        const artBox = el("div", { class: "tr-outcome-section", id: "trace-outcome-artifacts" },
+          el("span", { class: "tr-outcome-label", text: t("outcome.label.artifacts", "产物") }));
+        const row = el("div", { class: "tr-outcome-links" });
+        for (const artifact of outcome.artifacts) {
+          if (!artifact.href) continue;
+          const linkNode = el("a", {
+            class: "tr-outcome-link",
+            href: artifact.href,
+            "data-outcome-artifact": artifact.sha256 || artifact.path,
+          });
+          linkNode.append(outcomeRawSpan(artifact.path || artifact.sha256, "tr-mono b2-wrap"));
+          row.append(linkNode);
+        }
+        if (row.children.length) {
+          artBox.append(row);
+          box.append(artBox);
+        }
+      }
+      if (outcome.attention && outcome.attention.length) {
+        const attBox = el("div", { class: "tr-outcome-section", id: "trace-outcome-attention" },
+          el("span", { class: "tr-outcome-label", text: t("outcome.label.attention", "需要关注的任务") }));
+        const listBox = el("div", { class: "tr-outcome-attention" });
+        const shown = outcome.attention.slice(0, 5);
+        for (const item of shown) {
+          const row = el("div", {
+            class: "tr-outcome-row",
+            "data-outcome-task": item.taskId || "",
+            "data-outcome-task-kind": item.kind,
+          });
+          row.append(outcomeBadge(item.kind, item.label));
+          if (item.capability) row.append(el("span", { class: "tr-meta tr-mono", text: item.capability }));
+          if (item.taskId) {
+            row.append(el("a", {
+              class: "tr-id",
+              href: "#trace-task-" + encodeURIComponent(item.taskId),
+              "data-outcome-jump": item.taskId,
+              text: t("outcome.action.jump", "跳到任务行"),
+            }));
+            row.append(el("a", {
+              class: "tr-id",
+              href: taskLink(item.taskId),
+              "data-outcome-task-link": item.taskId,
+              text: item.taskId,
+            }));
+          }
+          listBox.append(row);
+        }
+        if (outcome.attention.length > shown.length) {
+          listBox.append(el("p", {
+            class: "tr-meta",
+            text: t("outcome.attention_more", { n: String(outcome.attention.length - shown.length) }, "另有 {n} 个需要关注的任务"),
+          }));
+        }
+        attBox.append(listBox);
+        box.append(attBox);
+      }
+      if (outcome.roots && outcome.roots.length > 1) {
+        const rootsBox = el("div", { class: "tr-outcome-section", id: "trace-outcome-roots" },
+          el("span", { class: "tr-outcome-label", text: t("outcome.label.roots", "根任务结论") }));
+        const listBox = el("div", { class: "tr-outcome-roots" });
+        for (const root of outcome.roots) {
+          const row = el("div", {
+            class: "tr-outcome-root",
+            "data-outcome-root": root.rootTaskId || root.taskId || "",
+            "data-outcome-kind": root.kind,
+          });
+          const head = el("div", { class: "tr-outcome-row" });
+          head.append(outcomeBadge(root.kind, root.label));
+          if (root.rootTaskId) head.append(el("a", { class: "tr-id", href: taskLink(root.rootTaskId), text: root.rootTaskId }));
+          if (root.rootTaskCapability) head.append(el("span", { class: "tr-meta tr-mono", text: root.rootTaskCapability }));
+          row.append(head);
+          row.append(el("p", { class: "tr-outcome-text", text: root.summary }));
+          if (root.detail) row.append(el("p", { class: "tr-outcome-text" }, outcomeRawSpan(root.detail)));
+          listBox.append(row);
+        }
+        rootsBox.append(listBox);
+        box.append(rootsBox);
+      }
+      const facts = el("dl", { class: "tr-outcome-facts", id: "trace-outcome-facts" });
+      const addFact = (label, value, field, raw) => {
+        const dd = el("dd");
+        if (raw) dd.append(outcomeRawSpan(String(value), "tr-mono b2-wrap"));
+        else dd.append(el("span", { text: String(value) }));
+        facts.append(el("div", { class: "tr-outcome-fact", "data-field": field },
+          el("dt", { text: label }), dd));
+      };
+      if (outcome.source || outcome.eventType) {
+        addFact(t("outcome.label.trigger", "触发来源"), [outcome.source, outcome.eventType].filter(Boolean).join(" · "), "trigger", true);
+      }
+      if (outcome.attempt != null) {
+        const attempts = outcome.maxAttempts != null ? outcome.attempt + "/" + outcome.maxAttempts : String(outcome.attempt);
+        addFact(t("outcome.label.attempts", "尝试次数"), attempts, "attempts", false);
+      }
+      if (outcome.durationMs != null) {
+        addFact(t("outcome.label.duration", "耗时"), outcomeDurationText(outcome.durationMs), "duration", false);
+      }
+      if (outcome.traceUID) addFact(t("outcome.label.trace_id", "链路 ID"), outcome.traceUID, "traceId", true);
+      if (outcome.prunedCount > 0) {
+        const reasonText = (outcome.prunedItems || [])
+          .map((item) => (item.code ? A.pruneReason(item.code) || item.code : ""))
+          .filter(Boolean)
+          .join(" · ");
+        addFact(t("outcome.label.pruned", "剪枝"), String(outcome.prunedCount) + (reasonText ? " · " + reasonText : ""), "pruned", false);
+      }
+      if (outcome.rawOutcome) addFact(t("outcome.label.outcome", "结局参数"), outcome.rawOutcome, "outcome", true);
+      if (outcome.phase) {
+        const phaseLabel = A.codeLabel("phase", outcome.phase) || outcome.phase;
+        const reason = outcome.reasonLabel && outcome.reasonCode && outcome.reasonCode !== outcome.rawOutcome
+          ? " · " + outcome.reasonLabel
+          : "";
+        addFact(t("outcome.label.task_phase", "任务状态"), phaseLabel + reason, "taskPhase", false);
+      }
+      if (outcome.eventsCount > 0 && outcome.kind === "unknown") {
+        addFact(t("outcome.label.events", "事件"), String(outcome.eventsCount), "events", false);
+      }
+      if (outcome.counts && outcome.counts.total > 0) {
+        const c = outcome.counts;
+        addFact(
+          t("outcome.label.counts", "任务统计"),
+          t("outcome.task_counts", {
+            total: String(c.total),
+            succeeded: String(c.succeeded),
+            failed: String(c.failed),
+            running: String(c.running),
+            pending: String(c.pending),
+          }, "共 {total} 个任务：成功 {succeeded}、失败 {failed}、运行中 {running}、等待中 {pending}"),
+          "taskCounts",
+          false,
+        );
+      }
+      if (facts.children.length) box.append(facts);
+      const actions = el("div", { class: "tr-outcome-actions", id: "trace-outcome-actions" });
+      const primaryId = outcome.primaryTaskId || (outcome.attention && outcome.attention[0] ? outcome.attention[0].taskId : "") || "";
+      const primaryTask = primaryId ? taskByName.get(primaryId) : null;
+      if (primaryId) {
+        actions.append(el("a", {
+          class: "btn btn-ghost btn-sm",
+          href: taskLink(primaryId) + "#task-logs",
+          "data-outcome-action": "logs",
+          text: t("trace.task_actions.logs", "看日志"),
+        }));
+      }
+      if (primaryTask && primaryTask.phase === "failed" && primaryTask.capability && primaryTask.capability.name) {
+        const rerun = el("button", {
+          type: "button",
+          class: "btn btn-ghost btn-sm",
+          "data-outcome-action": "rerun",
+          text: t("trace.task_actions.rerun", "重跑"),
+        });
+        rerun.addEventListener("click", () => runTaskAction(primaryTask, "rerun"));
+        actions.append(rerun);
+      }
+      if (primaryTask && primaryTask.capability && primaryTask.capability.name) {
+        actions.append(el("a", {
+          class: "btn btn-ghost btn-sm",
+          href: capabilityLink(primaryTask.capability.name),
+          "data-outcome-action": "capability",
+          text: t("trace.task_actions.capability", "打开能力"),
+        }));
+      }
+      if (primaryId) {
+        actions.append(el("a", {
+          class: "btn btn-ghost btn-sm",
+          href: taskLink(primaryId),
+          "data-outcome-action": "task",
+          text: t("outcome.action.task", "打开任务"),
+        }));
+      }
+      if (outcome.prunedCount > 0) {
+        actions.append(el("a", {
+          class: "btn btn-ghost btn-sm",
+          href: "#trace-pruned",
+          "data-outcome-action": "pruned",
+          text: t("outcome.action.pruned", "查看剪枝原因"),
+        }));
+      }
+      if (outcome.source && outcome.namespace) {
+        actions.append(el("a", {
+          class: "btn btn-ghost btn-sm",
+          href: "source-detail.html?namespace=" + encodeURIComponent(outcome.namespace) + "&name=" + encodeURIComponent(outcome.source),
+          "data-outcome-action": "source",
+          text: t("outcome.action.source", "打开源"),
+        }));
+      }
+      if (actions.children.length) box.append(actions);
+      return box;
+    }
     /* 任务行的状态是 .badge（TR-2）：成功=success / 失败=error / 等待=warn /
        执行中=accent / 终止型（取消·放弃）=neutral。能力@版本拆成 name + @序号 chip，
        任务 id 单独成链接 —— 三者不再拼成一串 'fixer@1 · tsk_mock_1'。 */
@@ -579,7 +954,7 @@
     }
     function taskRow(resource) {
       const task = model.task(resource);
-      const row = el("div", { class: "tr-task", "data-task": task.name, "data-parent": task.parentTaskId || "" });
+      const row = el("div", { id: "trace-task-" + task.name, class: "tr-task", "data-task": task.name, "data-parent": task.parentTaskId || "" });
       const attemptIndex = task.attemptIndex == null ? 1 : task.attemptIndex;
       row.append(el("div", { class: "tr-head" },
         el("a", { class: "tr-cap tr-cap-link", href: capabilityLink(task.capability.name),
@@ -905,9 +1280,13 @@
             return rel.card;
           })()
         : null;
+      const outcome = A.runOutcome(
+        { events: doc.events, tasks: doc.tasks, pruned: doc.pruned },
+        { traceUID: uid, namespace: readScope().namespace },
+      );
       // #375：剪枝/失败原因上移到事件事实之前（它回答的是「哪一步没走 / 为什么」），
       // 事件原始的 JSON 事实放后面并默认收起。
-      content.append(flow, ...(relatedCard ? [relatedCard] : []), tasks.card, pruned.card, events.card);
+      content.append(outcomeCard(outcome, doc), flow, ...(relatedCard ? [relatedCard] : []), tasks.card, pruned.card, events.card);
 
       let result = null;
       if (doc.tasks.length) {
