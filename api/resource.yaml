@@ -2155,10 +2155,28 @@ paths:
       operationId: listTasks
       tags: [tasks]
       security: [{session: []}]
-      summary: "列出命名空间内的任务（最新在前）"
+      summary: "列出命名空间内的任务（最新在前，keyset 游标分页 + 时间窗）"
       description: |
-        查询参数是**封闭集合**（`limit`/`status`/`traceId`/`nodeId`/`capability`），未知参数 →
-        400 `unknown_field`（不静默忽略）。`limit` 缺省 50、>500 折回 50。
+        查询参数是**封闭集合**（`limit`/`status`/`traceId`/`nodeId`/`capability`/`range`/`since`/
+        `until`/`from`/`to`/`continue`），未知参数 → 400 `unknown_field`（不静默忽略）。
+
+        `limit` 缺省 50；非整数 → 400；`<=0` 或 `>500` 折回缺省 50（pageLimitFold）。
+
+        分页是 **keyset**（不是 OFFSET）：按 `(created_at DESC, id DESC)` 取更旧的行，
+        `metadata.continue` 只在还有更旧的行时出现，末页省略。`continue` 是不透明游标，
+        **绑定命名空间 + 全部筛选条件（status/traceId/nodeId/capability）+ 时间窗**：
+        换条件或换命名空间带旧游标 → 400 `bad_request`（不静默回退成第一页）；坏令牌 → 400。
+        游标里的时间窗还固化首屏的绝对上下界，`range` 随时间推移不会让翻页跳行/重复。
+        页面边界以 `(created_at, id)` 破平局，同秒插入/删除不会让同一行重复或漏掉。
+
+        时间窗按任务的 `metadata.creationTimestamp`（`tasks.created_at`，Unix 秒）闭区间过滤：
+        `range` = 相对时长 `1h` / `24h` / `7d` / `30d` 或 `all`；`since` = 下界（含，
+        Unix 秒 / RFC3339 / 相对时长）；`until` = 上界（含，Unix 秒 / RFC3339）；
+        `range` 与 `since` 同时给时取更严格的下界；非法值或 `until` 早于 `since` → 400
+        `value_invalid`。`from`/`to` 是 `since`/`until` 的已弃用别名（`since`/`until` 优先）。
+
+        本端点只列**单个命名空间**。跨命名空间视图由调用方按命名空间分别请求，
+        每个命名空间各用各的 `continue`（游标绑定命名空间，不能跨命名空间复用）。
       parameters:
         - name: limit
           in: query
@@ -2182,6 +2200,39 @@ paths:
           required: false
           description: "按能力名过滤（spec.capability.name）"
           schema: {type: string}
+        - name: range
+          in: query
+          required: false
+          description: |
+            相对时间范围：`1h` / `24h` / `7d` / `30d` 或 `all`。按 `metadata.creationTimestamp`
+            过滤（>= now - range）。非法值 → 400 `value_invalid`。
+          schema: {type: string}
+        - name: since
+          in: query
+          required: false
+          description: |
+            时间下界（含）：Unix 秒 / RFC3339，或相对时长（如 `24h`、`7d`）。与 `range`
+            同时给时取更严格的下界。非法值 → 400 `value_invalid`。
+          schema: {type: string}
+        - name: until
+          in: query
+          required: false
+          description: |
+            时间上界（含）：Unix 秒 / RFC3339。非法值或早于 `since` → 400 `value_invalid`。
+          schema: {type: string}
+        - name: from
+          in: query
+          required: false
+          deprecated: true
+          description: "`since` 的历史别名（等价；`since` 优先）。"
+          schema: {type: string}
+        - name: to
+          in: query
+          required: false
+          deprecated: true
+          description: "`until` 的历史别名（等价；`until` 优先）。"
+          schema: {type: string}
+        - $ref: '#/components/parameters/ContinueQuery'
       responses:
         '200':
           description: "TaskList"

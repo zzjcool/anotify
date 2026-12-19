@@ -572,13 +572,12 @@ func TestAuthSessionsAndPasskeysPagingHTTP(t *testing.T) {
 }
 
 type listPageEndpoint struct {
-	name     string
-	rows     int
-	mode     pageLimitMode
-	field    string
-	plain    bool
-	noCursor bool
-	get      func(suffix string) *httptest.ResponseRecorder
+	name  string
+	rows  int
+	mode  pageLimitMode
+	field string
+	plain bool
+	get   func(suffix string) *httptest.ResponseRecorder
 }
 
 func TestListEndpointsPagingContract(t *testing.T) {
@@ -631,7 +630,7 @@ func TestListEndpointsPagingContract(t *testing.T) {
 			},
 		},
 		{
-			name: "tasks", rows: 60, mode: pageLimitFold, field: "items", noCursor: true,
+			name: "tasks", rows: 60, mode: pageLimitFold, field: "items",
 			get: func(suffix string) *httptest.ResponseRecorder {
 				return taskEnv.do(http.MethodGet, taskEnv.tasksPath()+suffix, nil)
 			},
@@ -699,10 +698,6 @@ func TestListEndpointsPagingContract(t *testing.T) {
 					t.Fatalf("%s: 响应不是 JSON 对象: %v (%s)", ep.name, err, rr.Body.String())
 				}
 				if g.status != http.StatusOK {
-					wantReason := reasonBadRequest
-					if ep.noCursor {
-						wantReason = reasonUnknownField
-					}
 					if ep.plain {
 						msg, _ := doc["error"].(string)
 						if !strings.Contains(msg, "continue token does not belong to this query") {
@@ -710,8 +705,8 @@ func TestListEndpointsPagingContract(t *testing.T) {
 						}
 						return
 					}
-					if doc["reason"] != wantReason {
-						t.Fatalf("%s: 400 的 reason 应为 %s，got %v", ep.name, wantReason, doc["reason"])
+					if doc["reason"] != reasonBadRequest {
+						t.Fatalf("%s: 400 的 reason 应为 %s，got %v", ep.name, reasonBadRequest, doc["reason"])
 					}
 					return
 				}
