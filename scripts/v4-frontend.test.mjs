@@ -12097,36 +12097,85 @@ test('#1387 nodes ?register=1 深链打开登记向导并从地址栏清掉', as
 	assert.equal(off.calls.some(c => c.url === '/v1/namespaces'), false, 'register=0 不打开登记向导（不读命名空间选项）');
 });
 
+function mountRegNextActions(run, source) {
+	const section = /<section id="reg-result"[\s\S]*?<\/section>/.exec(source)?.[0] || '';
+	const actions = {};
+	for (const m of section.matchAll(/<a id="(reg-next-[^"]+)"([^>]*)>/g)) {
+		const attrs = m[2];
+		actions[m[1]] = {
+			href: /href="([^"]*)"/.exec(attrs)?.[1] || '',
+			hidden: /(?:^|\s)hidden(?:\s|=|$)/.test(attrs),
+		};
+	}
+	const host = run.sandbox.document.getElementById('reg-result');
+	for (const [id, action] of Object.entries(actions)) {
+		const a = run.sandbox.document.createElement('a');
+		a.setAttribute('id', id);
+		a.setAttribute('href', action.href);
+		a.hidden = action.hidden;
+		host.append(a);
+	}
+	return actions;
+}
+
 test('#1387 节点登记完成态给出建能力与部署下一步', async () => {
 	const source = readFileSync(path.join(ROOT, 'web-src/pages/nodes.html'), 'utf8');
-	const actions = {};
-	for (const m of source.matchAll(/<a id="(reg-next-[^"]+)"[^>]*href="([^"]+)"[^>]*>/g)) actions[m[1]] = m[2];
-	assert.deepEqual(actions, {
-		'reg-next-capability': 'capabilities.html?new=1',
-		'reg-next-deploy': 'capabilities.html?filter=not-ready',
-	}, '完成态两个下一步分别落到建能力深链与待部署列表');
-	const page = await b2Page('nodes', '?namespace=default', ({ sandbox }) => {
-		sandbox.location.origin = 'https://hub.example';
-		for (const [id, href] of Object.entries(actions)) {
-			const a = sandbox.document.createElement('a');
-			a.setAttribute('id', id);
-			a.setAttribute('href', href);
-		}
+	let actions = {};
+	const page = await b2Page('nodes', '?namespace=default', (run) => {
+		run.sandbox.location.origin = 'https://hub.example';
+		actions = mountRegNextActions(run, source);
 	});
+	assert.deepEqual(actions, {
+		'reg-next-capability': { href: 'capabilities.html?new=1', hidden: true },
+		'reg-next-deploy': { href: 'capabilities.html?filter=not-ready', hidden: true },
+	}, '完成态两个下一步挂在 #reg-result 内、默认 hidden，并分别落到建能力深链与待部署列表');
 	await page.get('node-register-btn').onclick(); await page.settle();
 	assert.equal(page.get('reg-result').hidden, true, '登记前不显示完成态下一步');
+	assert.equal(page.get('reg-next-capability').hidden, true, '登记前建能力动作收起');
+	assert.equal(page.get('reg-next-deploy').hidden, true, '登记前部署动作收起');
 	page.get('reg-name').value = 'next-node'; page.get('reg-name').oninput();
 	await page.get('reg-submit').onclick(); await page.settle();
 	assert.equal(page.get('reg-result').hidden, false, '登记成功后显示完成态');
+	assert.equal(page.get('reg-next-capability').hidden, false, '登记成功后显示建能力主按钮');
+	assert.equal(page.get('reg-next-deploy').hidden, false, '登记成功后显示部署次按钮');
 	assert.equal(page.get('reg-next-capability').getAttribute('href'), 'capabilities.html?new=1');
 	assert.equal(page.get('reg-next-deploy').getAttribute('href'), 'capabilities.html?filter=not-ready');
+	assert.equal(page.get('reg-open-node').className, 'btn btn-ghost', '登记完成态查看节点是次按钮');
 	page.get('reg-close').onclick();
 	assert.equal(page.get('reg-result').hidden, true, '关闭完成态后下一步一并收起');
+	assert.equal(page.get('reg-next-capability').hidden, true, '关闭后建能力动作收起');
+	assert.equal(page.get('reg-next-deploy').hidden, true, '关闭后部署动作收起');
 	await page.get('node-register-btn').onclick(); await page.settle();
 	page.get('reg-name').value = 'anode-1'; page.get('reg-name').oninput();
 	await page.get('reg-submit').onclick(); await page.settle();
 	assert.equal(page.get('reg-result').hidden, true, '登记失败不得留下完成态下一步');
+	assert.equal(page.get('reg-next-capability').hidden, true, '登记失败不得留下建能力动作');
+	assert.equal(page.get('reg-next-deploy').hidden, true, '登记失败不得留下部署动作');
 	assert.equal(page.get('reg-submit').disabled, false, '登记失败后提交按钮恢复可用');
+});
+
+test('#1387 轮换令牌与重新安装复用令牌面板时不显示登记下一步', async () => {
+	const source = readFileSync(path.join(ROOT, 'web-src/pages/nodes.html'), 'utf8');
+	const setup = run => {
+		run.sandbox.location.origin = 'https://hub.example';
+		mountRegNextActions(run, source);
+	};
+	const rotated = await b2Page('nodes', '?namespace=default', setup);
+	await rotated.settle();
+	const row = b2Find(rotated.get('nodes-list'), n => n && n.dataset && n.dataset.node === 'anode-1')[0];
+	await b2Find(row, n => n && n.dataset && n.dataset.act === 'rotate')[0].onclick(); await rotated.settle();
+	assert.equal(rotated.get('reg-result').hidden, false, '轮换后仍复用令牌面板');
+	assert.equal(rotated.get('reg-next-capability').hidden, true, '轮换后不显示建能力动作');
+	assert.equal(rotated.get('reg-next-deploy').hidden, true, '轮换后不显示部署动作');
+	assert.equal(rotated.get('reg-open-node').className, 'btn btn-primary', '轮换后查看节点保留主按钮语义');
+	rotated.get('reg-close').onclick();
+	const reinstalled = await b2Page('nodes', '?reinstall=anode-1', setup);
+	await reinstalled.settle();
+	assert.equal(reinstalled.get('reg-result').hidden, false, '重新安装后仍复用令牌面板');
+	assert.equal(reinstalled.get('reg-next-capability').hidden, true, '重新安装后不显示建能力动作');
+	assert.equal(reinstalled.get('reg-next-deploy').hidden, true, '重新安装后不显示部署动作');
+	assert.equal(reinstalled.get('reg-open-node').className, 'btn btn-primary', '重新安装后查看节点保留主按钮语义');
+	reinstalled.get('reg-close').onclick();
 });
 
 /* ================================================================== *
