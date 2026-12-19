@@ -570,6 +570,12 @@ tasks:
   node_ph: 节点名或 ID
   trace_label: 链路 ID
   trace_ph: 链路 ID
+  range_label: 时间范围
+  range_all: 全部时间
+  range_1h: 近 1 小时
+  range_24h: 近 24 小时
+  range_7d: 近 7 天
+  range_30d: 近 30 天
   limit_label: 每页数量
   clear: 清除筛选
   refresh: 刷新
@@ -580,9 +586,10 @@ tasks:
   truncated_all: "部分命名空间仅显示前 {n} 条任务，请用筛选缩小范围"
   empty_title: 还没有任务
   empty_hint: 任务派发后会出现在这里。
-  pager_prev: 上一页
-  pager_next: 下一页
-  page_of: "第 {page} / {pages} 页"
+  more: 加载更多
+  more_available: 还有更多任务
+  all_loaded: 已加载全部符合的任务
+  loaded_pages: "已加载 {n} 页"
   attempt_label: 尝试
   created_label: 创建
   select_all_page: 全选当前页

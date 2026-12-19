@@ -569,6 +569,12 @@ tasks:
   node_ph: Nombre o ID del nodo
   trace_label: ID de traza
   trace_ph: ID de traza
+  range_label: Rango de tiempo
+  range_all: Todo el tiempo
+  range_1h: Última hora
+  range_24h: Últimas 24 horas
+  range_7d: Últimos 7 días
+  range_30d: Últimos 30 días
   limit_label: Por página
   clear: Limpiar filtros
   refresh: Actualizar
@@ -579,9 +585,10 @@ tasks:
   truncated_all: "Algunos espacios de nombres muestran solo las primeras {n} tareas; acota los filtros para ver más"
   empty_title: Aún no hay tareas
   empty_hint: Las tareas despachadas aparecerán aquí.
-  pager_prev: Anterior
-  pager_next: Siguiente
-  page_of: "Página {page} de {pages}"
+  more: Cargar más
+  more_available: Hay más tareas
+  all_loaded: Se cargaron todas las tareas coincidentes
+  loaded_pages: "{n} página(s) cargada(s)"
   attempt_label: Intento
   created_label: Creada
   select_all_page: Seleccionar todo en esta página

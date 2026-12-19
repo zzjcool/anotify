@@ -5187,11 +5187,11 @@
 
 	const continuations = new Map();
 	let continuationId = 0;
-	function pageFacts(list, query, binding) {
+	function pageFacts(list, query, binding, maxLimit = 100) {
 		const raw = query.get("limit");
 		const limit = raw == null ? 50 : Number(raw);
-		if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
-			return { err: badRequest("invalid_limit", "limit must be 1..100") };
+		if (!Number.isInteger(limit) || limit < 1 || limit > maxLimit) {
+			return { err: badRequest("invalid_limit", "limit must be 1.." + maxLimit) };
 		}
 		let offset = 0;
 		const token = query.get("continue");
@@ -5217,6 +5217,26 @@
 	const TASKS = /^\/v1\/namespaces\/([^/]+)\/tasks$/;
 	const TASK_ONE = /^\/v1\/namespaces\/([^/]+)\/tasks\/([^/]+)$/;
 
+	function taskTimeMs(raw, allowRelative) {
+		const text = String(raw == null ? "" : raw).trim();
+		if (!text) return null;
+		if (/^\d+$/.test(text)) {
+			let n = Number(text);
+			if (n > 1e12) n = Math.floor(n / 1000);
+			return n > 0 ? n * 1000 : NaN;
+		}
+		if (allowRelative) {
+			const rel = /^(\d+)([smhd])$/.exec(text.toLowerCase());
+			if (rel) {
+				const mult = { s: 1000, m: 60000, h: 3600000, d: 86400000 }[rel[2]];
+				const n = Number(rel[1]);
+				return n > 0 ? Date.now() - n * mult : NaN;
+			}
+		}
+		const parsed = Date.parse(text);
+		return Number.isFinite(parsed) ? parsed : NaN;
+	}
+
 	on("GET", TASKS, (ctx) => {
 		const ns = decodeURIComponent(ctx.m[1]);
 		const miss = nsMissing(ns);
@@ -5232,12 +5252,31 @@
 		if (nodeID) list = list.filter((t) => (t.nodeId || mockNodeUID(t.nodeName)) === nodeID);
 		const node = ctx.query.get("nodeName");
 		if (node) list = list.filter((t) => t.nodeName === node);
-		const limit = Number(ctx.query.get("limit") || 100);
+		const rawSince = ctx.query.get("since");
+		const rawUntil = ctx.query.get("until");
+		const sinceMs = taskTimeMs(rawSince, true);
+		if (rawSince != null && rawSince !== "" && !Number.isFinite(sinceMs)) {
+			return badRequest("value_invalid", "since must be Unix seconds or RFC3339, got " + rawSince);
+		}
+		const untilMs = taskTimeMs(rawUntil, false);
+		if (rawUntil != null && rawUntil !== "" && !Number.isFinite(untilMs)) {
+			return badRequest("value_invalid", "until must be Unix seconds or RFC3339, got " + rawUntil);
+		}
+		if (Number.isFinite(sinceMs) && Number.isFinite(untilMs) && untilMs < sinceMs) {
+			return badRequest("value_invalid", "until must not be earlier than since");
+		}
+		if (Number.isFinite(sinceMs)) list = list.filter((t) => Date.parse(t.createdAt || "") >= sinceMs);
+		if (Number.isFinite(untilMs)) list = list.filter((t) => Date.parse(t.createdAt || "") <= untilMs);
 		list = list
 			.slice()
-			.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
-			.slice(0, limit);
-		return json(listOf("TaskList", list.map(taskResource)));
+			.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)) || String(b.name || "").localeCompare(String(a.name || "")));
+		const binding = JSON.stringify(["tasks", ns, trace || "", phase || "", cap || "", nodeID || "", node || "",
+			rawSince || "", rawUntil || ""]);
+		const paged = pageFacts(list, ctx.query, binding, 500);
+		if (paged.err) return paged.err;
+		const out = listOf("TaskList", paged.items.map(taskResource));
+		if (paged.metadata && paged.metadata.continue) out.metadata.continue = paged.metadata.continue;
+		return json(out);
 	});
 
 	// Task 只读：不能 POST / DELETE（只由派发器 / ingress 产生）。

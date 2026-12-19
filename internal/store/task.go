@@ -538,14 +538,18 @@ func (d *DB) GetTask(ctx context.Context, namespaceID, id string) (*Task, error)
 
 // TaskFilter 是任务列表的过滤条件（零值 = 不过滤）。
 //
-// Limit 的语义与 api-conventions §7.6 一致：<=0 用默认 50，>500 夹到 500。
+// Limit 的语义与 api-conventions §7.6 一致：<=0 或 >500 用默认 50。
 type TaskFilter struct {
-	Phase      string
-	TraceID    string
-	NodeID     string
-	Capability string
-	Limit      int
-	Offset     int
+	Phase           string
+	TraceID         string
+	NodeID          string
+	Capability      string
+	Since           int64
+	Until           int64
+	BeforeCreatedAt int64
+	BeforeID        string
+	Limit           int
+	Offset          int
 }
 
 // ListTasks 列出命名空间内的任务（最新在前）；空列表返回 []。
@@ -560,6 +564,25 @@ func (d *DB) ListTasks(ctx context.Context, namespaceID string, f TaskFilter) ([
 	if f.Offset < 0 {
 		f.Offset = 0
 	}
+	q, args := taskListQuery(namespaceID, f, limit)
+
+	rows, err := d.cachedQueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list tasks: %w", err)
+	}
+	defer rows.Close()
+	out := []*Task{}
+	for rows.Next() {
+		t, err := scanTask(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+func taskListQuery(namespaceID string, f TaskFilter, limit int) (string, []any) {
 	q := `SELECT ` + taskColumns + ` FROM tasks WHERE namespace_id = ?`
 	args := []any{namespaceID}
 	if f.Phase != "" {
@@ -578,23 +601,21 @@ func (d *DB) ListTasks(ctx context.Context, namespaceID string, f TaskFilter) ([
 		q += ` AND capability = ?`
 		args = append(args, f.Capability)
 	}
+	if f.Since > 0 {
+		q += ` AND created_at >= ?`
+		args = append(args, f.Since)
+	}
+	if f.Until > 0 {
+		q += ` AND created_at <= ?`
+		args = append(args, f.Until)
+	}
+	if f.BeforeID != "" {
+		q += ` AND (created_at, id) < (?, ?)`
+		args = append(args, f.BeforeCreatedAt, f.BeforeID)
+	}
 	q += ` ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`
 	args = append(args, limit, f.Offset)
-
-	rows, err := d.cachedQueryContext(ctx, q, args...)
-	if err != nil {
-		return nil, fmt.Errorf("list tasks: %w", err)
-	}
-	defer rows.Close()
-	out := []*Task{}
-	for rows.Next() {
-		t, err := scanTask(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, t)
-	}
-	return out, rows.Err()
+	return q, args
 }
 
 // ListTasksByTrace 按 trace 列出全部任务（**建行顺序**，供 trace 视图按时间线展示）。
