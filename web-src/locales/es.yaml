@@ -1381,6 +1381,11 @@ caps:
   not_ready: 'No lista'
   ready_unknown: 'Estado desconocido'
   terminal_short: 'Capacidad terminal (termina al ejecutarse)'
+  created:
+    title: 'Capacidad {name} creada'
+    hint: 'Siguiente: despliégala en un nodo o ejecútala de verdad para comprobarla.'
+    deploy: 'Ir a desplegar'
+    test: 'Ir a ejecutar'
   act:
     enable: 'Habilitar'
     disable: 'Deshabilitar'
