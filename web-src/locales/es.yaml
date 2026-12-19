@@ -3806,3 +3806,78 @@ palette:
     new: Crear (en páginas que lo tengan)
     help: Atajos de teclado
     esc: Cerrar capas · limpiar la búsqueda
+outcome:
+  title: Resultado de la ejecución
+  kind:
+    success: Completado
+    needs_human: Requiere intervención
+    failed: Falló
+    pruned: Podado
+    running: En ejecución
+    pending: En espera
+    stopped: Detenido
+    unknown: Resultado no reconocido
+    multi: Varios resultados
+  summary:
+    success: Completado correctamente
+    success_artifacts: 'Completado · {n} artefacto(s) generado(s)'
+    needs_human: Se ha devuelto a una persona
+    failed: 'Falló: {reason}'
+    failed_no_reason: Falló
+    pruned: 'Podado: {reason}'
+    pruned_no_reason: Podado
+    running: 'En ejecución (intento {a}/{m})'
+    running_plain: En ejecución
+    pending: 'En espera: {reason}'
+    pending_plain: En espera de ejecución
+    stopped: 'Detenido: {phase}'
+    unknown: Los hechos disponibles no determinan el resultado
+    multi: '{n} tareas raíz: {parts}'
+  multi_part: '{kind} ×{n}'
+  link_pr: 'PR #{n}'
+  link_issue: 'Issue #{n}'
+  label:
+    counts: Recuento de tareas
+    trigger: Origen
+    attempts: Intentos
+    duration: Duración
+    trace_id: ID de traza
+    events: Eventos
+    pruned: Podado
+    findings: Hallazgos
+    error: Error
+    result: Resumen del resultado
+    links: Enlaces relacionados
+    artifacts: Artefactos
+    attention: Tareas que requieren atención
+    roots: Resultados de tareas raíz
+    outcome: Parámetro de resultado
+    task_phase: Registro de la tarea
+  task_counts: '{total} tareas: {succeeded} correctas, {failed} fallidas, {running} en ejecución, {pending} en espera'
+  attention_more: '{n} tarea(s) más requieren atención'
+  duration_ms: '{n} ms'
+  duration_s: '{n} s'
+  action:
+    logs: Ver registros
+    rerun: Reintentar
+    capability: Abrir capacidad
+    task: Abrir tarea
+    jump: Ir a la fila de la tarea
+    pruned: Ver motivos de poda
+    source: Abrir origen
+  value:
+    merge_escalate: La revisión pasó, pero la fusión no pudo completarse; requiere intervención
+    escalate: La revisión no pasó tras agotar las rondas; requiere intervención
+    stuck: La ejecución no pudo completarse; requiere intervención
+    interrupted: El proceso se interrumpió; requiere intervención
+    approved: Corrección completada y revisión superada
+    closed: Cerrado automáticamente como no aplicable
+    covered: Ya hay un PR abierto que lo cubre
+    noop: No se requieren cambios
+    failure: Este paso no se completó
+    clean: Comprobación superada
+    valid: Confirmado válido
+    invalid: Confirmado no válido
+    released: Publicado
+    not_green: Las comprobaciones previas a la fusión no están todas en verde; no se fusionó
+    conflict: El PR no se puede fusionar; una persona debe resolver los conflictos

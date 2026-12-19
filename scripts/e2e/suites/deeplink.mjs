@@ -965,6 +965,7 @@ async function main() {
 		const chip = page.locator("#trace-graph .n-attempts").first();
 		H.check("折叠节点带「重试 N 次」角标", (await chip.count()) === 1,
 			"nodes=" + nodeIds.join(",") + " | html=" + (await page.locator("#trace-graph").innerHTML()).slice(0, 400));
+		await chip.evaluate((el) => el.scrollIntoView({ block: "center", inline: "center" }));
 		const box = await chip.boundingBox();
 		const top = await page.evaluate(([x, y]) => {
 			const e = document.elementFromPoint(x, y);
@@ -1012,7 +1013,9 @@ async function main() {
 		const foldedId = nodeIds.find((id) => !id.startsWith("tsk_") && id !== "__trigger__");
 		H.check("折叠节点 id 是能力名", !!foldedId, nodeIds.join(","));
 		// 点卡片中部（角标在右上角，点它只弹层不跳转）
-		const nb = await page.locator('#trace-graph [data-node-id="' + foldedId + '"]').boundingBox();
+		const foldedNode = page.locator('#trace-graph [data-node-id="' + foldedId + '"]');
+		await foldedNode.evaluate((el) => el.scrollIntoView({ block: "center", inline: "center" }));
+		const nb = await foldedNode.boundingBox();
 		await page.mouse.click(nb.x + nb.width / 2, nb.y + nb.height / 2);
 		await page.waitForFunction(
 			() => location.pathname.endsWith("/task.html"),

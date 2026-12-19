@@ -3807,3 +3807,78 @@ palette:
     new: 新建（有这个动作的页面）
     help: 键盘快捷键
     esc: 关闭弹层 · 清空搜索
+outcome:
+  title: 运行结论
+  kind:
+    success: 成功完成
+    needs_human: 需要人接手
+    failed: 执行失败
+    pruned: 已剪枝
+    running: 运行中
+    pending: 等待中
+    stopped: 已终止
+    unknown: 未识别结局
+    multi: 多个结局
+  summary:
+    success: 已成功完成
+    success_artifacts: 已成功完成，生成 {n} 个产物
+    needs_human: 已交回人处理
+    failed: '执行失败：{reason}'
+    failed_no_reason: 执行失败
+    pruned: '已剪枝：{reason}'
+    pruned_no_reason: 已剪枝
+    running: 正在执行（第 {a}/{m} 次尝试）
+    running_plain: 正在执行
+    pending: '等待中：{reason}'
+    pending_plain: 等待执行
+    stopped: '已终止：{phase}'
+    unknown: 无法从现有事实判断这次运行的结局
+    multi: '共 {n} 个根任务：{parts}'
+  multi_part: '{kind} ×{n}'
+  link_pr: 'PR #{n}'
+  link_issue: 'Issue #{n}'
+  label:
+    counts: 任务统计
+    trigger: 触发来源
+    attempts: 尝试次数
+    duration: 耗时
+    trace_id: 链路 ID
+    events: 事件
+    pruned: 剪枝
+    findings: 关键事实
+    error: 错误原因
+    result: 结果摘要
+    links: 相关链接
+    artifacts: 产物
+    attention: 需要关注的任务
+    roots: 根任务结论
+    outcome: 结局参数
+    task_phase: 任务状态
+  task_counts: '共 {total} 个任务：成功 {succeeded}、失败 {failed}、运行中 {running}、等待中 {pending}'
+  attention_more: 另有 {n} 个需要关注的任务
+  duration_ms: '{n} ms'
+  duration_s: '{n} s'
+  action:
+    logs: 看日志
+    rerun: 重跑
+    capability: 打开能力
+    task: 打开任务
+    jump: 跳到任务行
+    pruned: 查看剪枝原因
+    source: 打开源
+  value:
+    merge_escalate: review 已通过，但合并未能完成，需要人接手
+    escalate: review 未通过，轮数用尽，需要人接手
+    stuck: 执行体未能完成，需要人接手
+    interrupted: 流程被中断，需要人接手
+    approved: 修复完成，review 通过
+    closed: 自动判定为不成立
+    covered: 已有 open PR 在修
+    noop: 无需改动
+    failure: 这一步未能完成
+    clean: 检查通过
+    valid: 判定成立
+    invalid: 判定不成立
+    released: 已发布
+    not_green: 合并前检查未全绿，未合并
+    conflict: PR 不可合并，需要人解冲突
