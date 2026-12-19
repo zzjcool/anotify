@@ -27082,7 +27082,9 @@ test("#1394 playbook drawer: baseline groups load from release detail groups", a
     const original = run.A.api;
     run.A.api = async (url, opts) => {
       const target = String(url);
-      if (target.includes("/installs?include=uninstalled")) return { total: 0, installs: [] };
+      if (target.includes("/installs?include=uninstalled")) {
+        return { total: 1, installs: [{ release: "project-chain", valuesDigest: "sha256:install-placeholder", values: { project: "stale" }, firstAt: "2026-01-01T00:00:00Z", lastAt: "2026-01-01T00:00:00Z", attempts: 99, lastInstallId: "ins_stale", capabilities: [], sources: [] }] };
+      }
       if (target.includes("/releases/project-chain?")) {
         releaseCalls.push(target);
         return {
@@ -27114,6 +27116,35 @@ test("#1394 playbook drawer: baseline groups load from release detail groups", a
   project.value = "x";
   await project.fire("input");
   assert.ok(b2Find(page.get("pb-baseline-diff"), n => n.dataset && n.dataset.diffSame !== undefined).length === 1);
+});
+
+test("#1394 playbook drawer: unknown release never requests release detail", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const releaseCalls = [];
+  const page = await b2Page("playbook", "?namespace=default&id=project-chain", async run => {
+    run.sandbox.AnotifyI18n = zh;
+    await pbCreate(run.req);
+    const original = run.A.api;
+    run.A.api = async (url, opts) => {
+      const target = String(url);
+      if (target.includes("/releases/")) releaseCalls.push(target);
+      return original(url, opts);
+    };
+  });
+  await page.get("pb-install-open").fire("click");
+  await page.settle();
+  const release = page.get("pb-release");
+  release.value = "ghost";
+  await release.fire("input");
+  await page.settle();
+  assert.deepEqual(releaseCalls, [], "release detail is never requested for releases with no installed or uninstalled groups");
+  const select = page.get("pb-baseline-select");
+  assert.equal(select.disabled, true);
+  assert.equal(select.value, "none");
+  assert.match(b2Text(page.get("pb-baseline-diff")), new RegExp(zh["pb.v4.baseline_empty"]));
 });
 
 test("#1394 playbook drawer: release detail failure falls back to installed groups", async () => {

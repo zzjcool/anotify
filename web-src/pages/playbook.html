@@ -810,6 +810,7 @@
     }
     function loadReleaseGroups(release) {
       if (!release || releaseGroups.has(release) || releaseGroupLoads.has(release)) return;
+      if (!installGroups.some(group => group && group.release === release)) return;
       const epoch = releaseGroupsEpoch;
       const request = api(nsPath("playbooks", name) + "/releases/" + encodeURIComponent(release) + "?include=uninstalled")
         .then(detail => {
