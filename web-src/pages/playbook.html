@@ -766,8 +766,8 @@
         } else {
           wrap.append(label, input, el("p", "field-hint", description || sub.type || ""));
         }
-        $("pb-values").append(wrap); fields.push({ parts, sub, input, wrap });
-        const onEdit = () => { jsonValues = null; clearFieldHint(input, wrap); invalidateInputFeedback(); refreshBaselineDiff(); };
+        $("pb-values").append(wrap); fields.push({ parts, sub, input, wrap, required: !!required });
+        const onEdit = () => { jsonValues = null; clearFieldHint(input, wrap); clearFieldHint($("pb-values-json"), $("pb-schema-state")); invalidateInputFeedback(); refreshBaselineDiff(); };
         input.addEventListener("input", onEdit);
         input.addEventListener("change", onEdit);
       };
@@ -797,6 +797,121 @@
         parent[parts.at(-1)] = value;
       }
       return result;
+    }
+    function missingRequired(currentSchema, currentValue, parts, out) {
+      if (!currentSchema || typeof currentSchema !== "object" || !currentSchema.properties || !currentValue || typeof currentValue !== "object" || Array.isArray(currentValue)) return out;
+      const required = Array.isArray(currentSchema.required) ? currentSchema.required : [];
+      for (const key of required) {
+        if (Object.prototype.hasOwnProperty.call(currentValue, key)) continue;
+        const property = currentSchema.properties[key];
+        if (!property || !Object.prototype.hasOwnProperty.call(property, "default")) {
+          out.push([...parts, key].join("."));
+        } else if (property.properties && property.default && typeof property.default === "object" && !Array.isArray(property.default)) {
+          missingRequired(property, property.default, [...parts, key], out);
+        }
+      }
+      for (const [key, property] of Object.entries(currentSchema.properties)) {
+        if (!Object.prototype.hasOwnProperty.call(currentValue, key)) continue;
+        if (!property || typeof property !== "object" || !property.properties) continue;
+        missingRequired(property, currentValue[key], [...parts, key], out);
+      }
+      return out;
+    }
+    function fieldForPath(path) {
+      const direct = fields.find(field => field.parts.join(".") === path);
+      if (direct) return direct;
+      const parts = String(path).split(".");
+      return fields.find(field => field.parts.length > parts.length && parts.every((part, index) => field.parts[index] === part)) || null;
+    }
+    function requiredMessage(path) {
+      return t("pb.v4.required_field", { field: path }, "必填参数「{field}」不能为空。");
+    }
+    function focusFirst(control) {
+      if (control && typeof control.focus === "function") control.focus();
+    }
+    function showRequiredErrors(paths) {
+      const jsonMode = !!jsonValues;
+      let first = null;
+      const unmapped = [];
+      for (const path of paths) {
+        const field = fieldForPath(path);
+        const message = requiredMessage(path);
+        if (field) {
+          showFieldHint(field.input, message, field.wrap);
+          if (!first) first = field.input;
+        } else {
+          unmapped.push(path);
+        }
+      }
+      if (jsonMode) {
+        const control = $("pb-values-json");
+        showFieldHint(control, paths.map(requiredMessage).join(" "), $("pb-schema-state"));
+        first = control;
+      }
+      if (unmapped.length && !jsonMode) {
+        const message = unmapped.map(requiredMessage).join(" ");
+        $("pb-action-state").replaceChildren(localHintNode(message));
+        $("pb-drawer-action-state").replaceChildren(localHintNode(message));
+      }
+      focusFirst(first);
+    }
+    function valuesErrorInfo(error) {
+      if (!error || typeof error !== "object" || error.status !== 400) return null;
+      const reason = typeof error.reason === "string" ? error.reason : "";
+      const message = errorMessage(error);
+      const causes = error.details && Array.isArray(error.details.causes) ? error.details.causes : [];
+      const valuesReason = reason === "values_missing" || reason === "values_invalid";
+      const rawFields = causes.filter(cause => cause && typeof cause === "object" && typeof cause.field === "string" && /^values\./.test(cause.field.trim()));
+      if (!valuesReason && !rawFields.length && !/(^|[\s:])values\.[A-Za-z0-9_-]/.test(message)) return null;
+      const entries = [];
+      const add = (path, detail) => {
+        if (!path) return;
+        const existing = entries.find(entry => entry.path === path);
+        if (existing) {
+          if (!existing.message && detail) existing.message = detail;
+          return;
+        }
+        entries.push({ path, message: detail || "" });
+      };
+      for (const cause of causes) {
+        if (!cause || typeof cause !== "object" || typeof cause.field !== "string") continue;
+        const field = cause.field.trim();
+        const path = field.startsWith("values.") ? field.slice(7) : valuesReason && !field.startsWith("spec.") ? field : "";
+        add(path, typeof cause.message === "string" ? cause.message : "");
+      }
+      for (const match of message.matchAll(/values\.([A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)/g)) add(match[1], "");
+      return { reason, message, entries };
+    }
+    function serverEntryMessage(info, entry) {
+      if (entry.message) return entry.message;
+      if (info.reason === "values_missing") return requiredMessage(entry.path) + (info.message ? " " + info.message : "");
+      return info.message || requiredMessage(entry.path);
+    }
+    function showServerValuesError(info) {
+      const jsonMode = !!jsonValues;
+      let first = null;
+      const unmapped = [];
+      for (const entry of info.entries) {
+        const field = fieldForPath(entry.path);
+        const message = serverEntryMessage(info, entry);
+        if (field) {
+          showFieldHint(field.input, message, field.wrap);
+          if (!first) first = field.input;
+        } else {
+          unmapped.push(entry);
+        }
+      }
+      const fallback = info.message || t("common.err.title.local", "输入有误");
+      if (jsonMode) {
+        const summary = info.entries.length ? info.entries.map(entry => serverEntryMessage(info, entry)).join(" ") : fallback;
+        showFieldHint($("pb-values-json"), summary, $("pb-schema-state"));
+        first = $("pb-values-json");
+      } else if (unmapped.length || !info.entries.length) {
+        const message = unmapped.length ? unmapped.map(entry => serverEntryMessage(info, entry)).join(" ") : fallback;
+        $("pb-action-state").replaceChildren(localHintNode(message));
+        $("pb-drawer-action-state").replaceChildren(localHintNode(message));
+      }
+      focusFirst(first);
     }
     function releaseName() {
       return ($("pb-release").value || "").trim() || name;
@@ -1076,6 +1191,7 @@
       const buttons = ["btn-dry-run", "btn-install"].map($);
       buttons.forEach(b => b.disabled = true);
       for (const field of fields) clearFieldHint(field.input, field.wrap);
+      clearFieldHint($("pb-values-json"), $("pb-schema-state"));
       let input;
       try {
         input = values();
@@ -1084,10 +1200,18 @@
         clearActionFeedback();
         if (errorFacts(error).kind === "local" && error && error.fieldWrap) {
           showFieldHint(error.field, errorMessage(error), error.fieldWrap);
+          focusFirst(error.field);
         } else {
           $("pb-action-state").replaceChildren(localHintNode(errorMessage(error)));
           $("pb-drawer-action-state").replaceChildren(localHintNode(errorMessage(error)));
         }
+        return;
+      }
+      const missing = missingRequired(schema, input, [], []);
+      if (missing.length) {
+        buttons.forEach(b => b.disabled = false);
+        clearActionFeedback();
+        showRequiredErrors(missing);
         return;
       }
       revealResult();
@@ -1112,7 +1236,11 @@
         }
         setActionState(t(mode === "dry" ? "pb.v4.dry_hint" : "pb.v4.installed_hint"));
       } catch (error) {
-        if (errorFacts(error).kind === "local") {
+        const valuesInfo = valuesErrorInfo(error);
+        if (valuesInfo) {
+          setActionState("");
+          showServerValuesError(valuesInfo);
+        } else if (errorFacts(error).kind === "local") {
           $("pb-action-state").replaceChildren(localHintNode(errorMessage(error)));
           $("pb-drawer-action-state").replaceChildren(localHintNode(errorMessage(error)));
         } else {
@@ -1617,12 +1745,14 @@
     });
     $("pb-values-json").addEventListener("input", () => {
       jsonValues = null;
+      for (const field of fields) clearFieldHint(field.input, field.wrap);
       clearFieldHint($("pb-values-json"), $("pb-schema-state"));
       invalidateInputFeedback();
       refreshBaselineDiff();
     });
     $("pb-use-json").addEventListener("click", () => {
       const control = $("pb-values-json");
+      for (const field of fields) clearFieldHint(field.input, field.wrap);
       clearFieldHint(control, $("pb-schema-state"));
       try {
         let value;

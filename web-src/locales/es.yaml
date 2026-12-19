@@ -3157,6 +3157,7 @@ pb:
     reload_confirm: "Recargar descarta archivos y valores sin guardar. ¿Continuar?"
     reloaded: 'Playbook original y token de versión actuales cargados.'
     values_object: "Los parámetros deben ser un objeto JSON."
+    required_field: "Falta el parámetro obligatorio {field}."
     json_selected: "La próxima acción usa este JSON completo de parámetros."
     delete_confirm: "¿Eliminar solo el manifiesto? Capacidades, orígenes, recibos y procedencia permanecen. No es desinstalar."
     deleted: "Manifiesto eliminado; contenido conservado a continuación."

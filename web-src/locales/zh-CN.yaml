@@ -3158,6 +3158,7 @@ pb:
     reload_confirm: "重新读取整份预案会丢弃未保存文件与安装参数输入，确定？"
     reloaded: '已读取最新原始预案与版本令牌。'
     values_object: "安装参数必须是 JSON 对象。"
+    required_field: "必填参数「{field}」不能为空。"
     json_selected: "本次动作将使用这份完整参数 JSON。"
     delete_confirm: "仅删除清单？能力、源、回执和来源记录全部保留，不是卸载。"
     deleted: "清单已删除；保留内容如下。"

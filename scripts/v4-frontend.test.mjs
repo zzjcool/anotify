@@ -14305,10 +14305,17 @@ test("#1298 playbook unified dry-run entry checks conflicts and clears stale fee
   assert.match(zh['pb.v4.actions_hint'], /冲突检查/);
   assert.match(zh['pb.v4.actions_hint'], /不写入/);
 
+  const callsBeforeEmpty = page.calls.filter(c => String(c.url).endsWith('/install')).length;
   await page.get('btn-dry-run').fire('click'); await page.settle();
-  assert.equal(page.get('pb-drawer-result').hidden, false, 'drawer result area opens on failure');
-  assert.ok(b2Find(page.get('pb-drawer-action-state'), n => n && n.getAttribute && n.getAttribute('data-raw-content') != null).length >= 1, 'drawer shows the error detail');
-  assert.ok(b2Text(page.get('pb-action-state')).trim().length > 0, 'page result keeps the error');
+  assert.equal(page.calls.filter(c => String(c.url).endsWith('/install')).length, callsBeforeEmpty, 'missing required fields never call /install');
+  const projectField = b2Find(page.get('pb-values'), n => n && n.id === 'pb-value-project')[0];
+  assert.ok(projectField, 'project field exists');
+  assert.equal(projectField.classList.contains('is-invalid'), true, 'missing required field is marked invalid');
+  assert.equal(projectField.getAttribute('aria-invalid'), 'true');
+  assert.ok(projectField.getAttribute('aria-describedby'), 'missing required field is linked to its hint');
+  assert.ok(b2Find(page.get('pb-values'), n => n.classList && n.classList.contains('field-error')).length >= 1, 'required hint renders beside the field');
+  assert.equal(b2Find(page.get('pb-drawer-action-state'), n => n && n.getAttribute && (n.getAttribute('data-raw-content') != null || n.getAttribute('data-err-action') != null)).length, 0, 'local required validation does not render server error UI');
+  assert.equal(page.get('btn-dry-run').disabled, false, 'dry-run button is re-enabled after local validation failure');
   assert.equal(page.calls.some(c => String(c.url).endsWith('/render')), false, 'unified entry never calls the old render endpoint');
 
   page.get('pb-values-json').value = JSON.stringify({ project: 'a' });
@@ -14328,12 +14335,31 @@ test("#1298 playbook unified dry-run entry checks conflicts and clears stale fee
 
   page.get('pb-values-json').value = '{}';
   await page.get('pb-use-json').fire('click');
+  const callsBeforeJsonMissing = page.calls.filter(c => String(c.url).endsWith('/install')).length;
   await page.get('btn-dry-run').fire('click'); await page.settle();
+  assert.equal(page.calls.filter(c => String(c.url).endsWith('/install')).length, callsBeforeJsonMissing, 'JSON missing required fields never call /install');
   assert.equal(page.get('pb-dry-summary').hidden, true, 'stale dry-run summary is hidden after failure');
   assert.equal(page.get('pb-dry-summary').textContent, '', 'stale dry-run summary is cleared after failure');
   assert.equal(b2Text(page.get('pb-drawer-receipt')).trim(), '', 'stale drawer receipt is cleared after failure');
-  assert.ok(b2Find(page.get('pb-drawer-action-state'), n => n && n.getAttribute && n.getAttribute('data-raw-content') != null).length >= 1, 'new failure lands in the drawer');
+  assert.ok(b2Find(page.get('pb-schema-state'), n => n.classList && n.classList.contains('field-error')).length >= 1, 'JSON missing required renders a field-level hint');
   assert.equal(page.get('btn-dry-run').disabled, false, 'dry-run button is re-enabled after failure');
+
+  page.get('pb-values-json').value = JSON.stringify({ project: 'a' });
+  await page.get('pb-use-json').fire('click');
+  const originalFetch = page.sandbox.fetch;
+  page.sandbox.fetch = async (url, opts) => {
+    if (String(url).endsWith('/install') && opts && opts.method === 'POST') {
+      return jsonResponse({ kind: 'Status', code: 500, reason: 'internal', message: 'dry-run exploded' }, 500);
+    }
+    return originalFetch(url, opts);
+  };
+  await page.get('btn-dry-run').fire('click'); await page.settle();
+  assert.equal(page.get('pb-drawer-result').hidden, false, 'drawer result area opens on server failure');
+  assert.ok(b2Find(page.get('pb-drawer-action-state'), n => n && n.getAttribute && n.getAttribute('data-raw-content') != null).length >= 1, 'drawer shows the server error detail');
+  assert.ok(b2Text(page.get('pb-action-state')).trim().length > 0, 'page result keeps the server error');
+  assert.equal(b2Text(page.get('pb-drawer-action-state')).includes('dry-run exploded'), true, 'server error stays visible in the drawer');
+  assert.equal(page.get('btn-dry-run').disabled, false, 'dry-run button is re-enabled after server failure');
+  page.sandbox.fetch = originalFetch;
 });
 
 test("#1294 playbook receipt/deploy-all: 回执与详情都给部署全部按钮，顺序部署逐能力反馈、失败可重试", async () => {
@@ -27357,4 +27383,212 @@ test("#1392 run outcome locale keys keep placeholder parity across four language
 			assert.equal(bad, null, `${lang} ${key} avoids banned terms: ${bad && bad.why}`);
 		}
 	}
+});
+
+test("#1397 playbook required fields validate locally for dry-run and install with field hints and focus", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const files = playbookFiles({ edit: d => {
+    const schema = d["playbook.yaml"].spec.values;
+    schema.required = ["project", "repo", "env"];
+    schema.properties.repo = { type: "string" };
+  } });
+  const page = await b2Page("playbook", "?namespace=default&id=project-chain", async run => {
+    run.sandbox.AnotifyI18n = zh;
+    await pbCreate(run.req, files);
+  });
+  await page.get("pb-install-open").fire("click");
+  await page.settle();
+  const valuesBox = page.get("pb-values");
+  const project = b2Find(valuesBox, n => n && n.id === "pb-value-project")[0];
+  const repo = b2Find(valuesBox, n => n && n.id === "pb-value-repo")[0];
+  const env = b2Find(valuesBox, n => n && n.id === "pb-value-env")[0];
+  assert.ok(project && repo && env, "required controls exist");
+  const focused = [];
+  project.focus = () => focused.push("project");
+  repo.focus = () => focused.push("repo");
+  const installCalls = () => page.calls.filter(c => String(c.url).endsWith("/install"));
+  const errors = () => b2Find(valuesBox, n => n && n.classList && n.classList.contains("field-error"));
+  const expected = field => zh["pb.v4.required_field"].replace("{field}", field);
+
+  await page.get("btn-install").fire("click");
+  await page.settle();
+  assert.equal(installCalls().length, 0, "install with missing required fields never calls the API");
+  assert.equal(project.classList.contains("is-invalid"), true);
+  assert.equal(repo.classList.contains("is-invalid"), true);
+  assert.equal(env.classList.contains("is-invalid"), false, "required field with a schema default is satisfied");
+  assert.equal(project.getAttribute("aria-invalid"), "true");
+  assert.equal(repo.getAttribute("aria-invalid"), "true");
+  const projectHint = page.get(project.getAttribute("aria-describedby"));
+  const repoHint = page.get(repo.getAttribute("aria-describedby"));
+  assert.ok(projectHint && repoHint, "field hints expose aria-describedby ids");
+  assert.equal(projectHint.getAttribute("role"), "alert");
+  assert.equal(b2Text(projectHint).trim(), expected("project"));
+  assert.equal(b2Text(repoHint).trim(), expected("repo"));
+  assert.equal(errors().length, 2, "one hint per missing required field");
+  assert.deepEqual(focused, ["project"], "focus moves to the first missing field");
+  assert.equal(page.get("btn-install").disabled, false);
+  assert.equal(page.get("btn-dry-run").disabled, false);
+  assert.equal(b2Find(page.get("pb-drawer-action-state"), n => n.getAttribute && (n.getAttribute("data-raw-content") || n.getAttribute("data-err-action"))).length, 0, "local required errors are not server failure UI");
+  assert.equal(b2Find(valuesBox, n => n.getAttribute && (n.getAttribute("data-raw-content") || n.getAttribute("data-err-action"))).length, 0);
+
+  project.value = "a";
+  await project.fire("input");
+  assert.equal(errors().length, 1, "editing a field clears only its hint");
+  assert.equal(project.classList.contains("is-invalid"), false);
+  assert.equal(repo.classList.contains("is-invalid"), true);
+  await page.get("btn-dry-run").fire("click");
+  await page.settle();
+  assert.equal(installCalls().length, 0, "still missing one required field never calls the API");
+  assert.equal(errors().length, 1);
+  assert.equal(b2Text(errors()[0]).trim(), expected("repo"));
+  assert.equal(repo.getAttribute("aria-invalid"), "true");
+  assert.equal(focused.at(-1), "repo", "focus moves to the next missing field");
+
+  repo.value = "acme/app";
+  await repo.fire("input");
+  assert.equal(errors().length, 0, "filling required fields clears hints");
+  await page.get("btn-dry-run").fire("click");
+  await page.settle();
+  assert.equal(installCalls().length, 1, "valid form performs a dry-run request");
+  const dryBody = JSON.parse(installCalls()[0].opts.body);
+  assert.equal(dryBody.dryRun, true);
+  assert.equal(dryBody.values.project, "a");
+  assert.equal(dryBody.values.repo, "acme/app");
+  assert.match(b2Text(page.get("pb-drawer-action-state")), /已做冲突检查/);
+
+  env.value = "";
+  await env.fire("input");
+  await page.get("btn-dry-run").fire("click");
+  await page.settle();
+  assert.equal(installCalls().length, 2, "required field with schema default may be omitted");
+  const defaultBody = JSON.parse(installCalls()[1].opts.body);
+  assert.equal(Object.prototype.hasOwnProperty.call(defaultBody.values, "env"), false);
+  assert.equal(defaultBody.dryRun, true);
+});
+
+test("#1397 playbook JSON values validate required keys locally and map backend values 400 to fields", async () => {
+  const zh = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, "web-src/locales/zh-CN.yaml"), "utf8"), "zh-CN").entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const files = playbookFiles({ edit: d => {
+    const schema = d["playbook.yaml"].spec.values;
+    schema.required = ["project", "repo"];
+    schema.properties.repo = { type: "string" };
+  } });
+  const page = await b2Page("playbook", "?namespace=default&id=project-chain", async run => {
+    run.sandbox.AnotifyI18n = zh;
+    await pbCreate(run.req, files);
+  });
+  await page.get("pb-install-open").fire("click");
+  await page.settle();
+  const jsonCtl = page.get("pb-values-json");
+  const schemaState = page.get("pb-schema-state");
+  const valuesBox = page.get("pb-values");
+  const project = b2Find(valuesBox, n => n && n.id === "pb-value-project")[0];
+  const repo = b2Find(valuesBox, n => n && n.id === "pb-value-repo")[0];
+  const installCalls = () => page.calls.filter(c => String(c.url).endsWith("/install"));
+  const jsonHints = () => b2Find(schemaState, n => n && n.classList && n.classList.contains("field-error"));
+  const fieldHints = () => b2Find(valuesBox, n => n && n.classList && n.classList.contains("field-error"));
+  const expected = field => zh["pb.v4.required_field"].replace("{field}", field);
+
+  jsonCtl.value = "{}";
+  await page.get("pb-use-json").fire("click");
+  await page.get("btn-dry-run").fire("click");
+  await page.settle();
+  assert.equal(installCalls().length, 0, "JSON missing required keys never call the API");
+  assert.equal(jsonHints().length, 1, "JSON area shows a required hint");
+  assert.match(b2Text(jsonHints()[0]), /project/);
+  assert.match(b2Text(jsonHints()[0]), /repo/);
+  assert.equal(jsonCtl.classList.contains("is-invalid"), true);
+  assert.equal(jsonCtl.getAttribute("aria-invalid"), "true");
+  assert.ok(page.get(jsonCtl.getAttribute("aria-describedby")), "JSON error is linked by aria-describedby");
+  assert.equal(project.getAttribute("aria-invalid"), "true");
+  assert.equal(repo.getAttribute("aria-invalid"), "true");
+  assert.equal(fieldHints().length, 2, "missing JSON keys also mark matching form fields");
+  assert.equal(page.get("btn-dry-run").disabled, false);
+  assert.equal(b2Find(page.get("pb-drawer-action-state"), n => n.getAttribute && (n.getAttribute("data-raw-content") || n.getAttribute("data-err-action"))).length, 0, "JSON required validation is not server failure UI");
+
+  jsonCtl.value = JSON.stringify({ project: "a" });
+  await page.get("pb-use-json").fire("click");
+  await page.settle();
+  assert.equal(jsonHints().length, 0, "valid JSON clears the previous required hint");
+  assert.equal(fieldHints().length, 0);
+  assert.equal(jsonCtl.getAttribute("aria-invalid"), null);
+  await page.get("btn-dry-run").fire("click");
+  await page.settle();
+  assert.equal(installCalls().length, 0, "JSON missing repo still blocks the request");
+  assert.equal(jsonHints().length, 1);
+  assert.ok(b2Text(jsonHints()[0]).includes(expected("repo")));
+  assert.equal(b2Text(jsonHints()[0]).includes("project"), false);
+  assert.equal(project.getAttribute("aria-invalid"), null);
+  assert.equal(repo.getAttribute("aria-invalid"), "true");
+
+  jsonCtl.value = JSON.stringify({ project: "a", repo: "" });
+  await page.get("pb-use-json").fire("click");
+  await page.settle();
+  await page.get("btn-dry-run").fire("click");
+  await page.settle();
+  assert.equal(installCalls().length, 1, "a present empty string satisfies JSON Schema required");
+  assert.equal(JSON.parse(installCalls()[0].opts.body).values.repo, "");
+
+  jsonCtl.value = JSON.stringify({ project: "BAD", repo: "ok" });
+  await page.get("pb-use-json").fire("click");
+  await page.settle();
+  await page.get("btn-dry-run").fire("click");
+  await page.settle();
+  assert.equal(installCalls().length, 2, "pattern-invalid values reach the backend");
+  assert.equal(project.classList.contains("is-invalid"), true, "backend values_invalid maps onto the project field");
+  assert.match(b2Text(page.get(project.getAttribute("aria-describedby"))), /pattern|project/i);
+  assert.equal(b2Find(page.get("pb-drawer-action-state"), n => n.getAttribute && (n.getAttribute("data-raw-content") || n.getAttribute("data-err-action"))).length, 0, "backend values_invalid is not shown as loadErrorNode");
+  assert.equal(b2Text(page.get("pb-drawer-action-state")).trim(), "", "mapped error clears the loading status");
+  assert.equal(page.get("btn-dry-run").disabled, false);
+
+  const originalFetch = page.sandbox.fetch;
+  let mode = "missing";
+  page.sandbox.fetch = async (url, opts) => {
+    if (String(url).endsWith("/install") && opts && opts.method === "POST") {
+      if (mode === "missing") return jsonResponse({ kind: "Status", code: 400, reason: "values_missing", message: "values.repo 没有默认值也没传：要么 install 时给，要么在 spec.values 里写 default" }, 400);
+      if (mode === "unmapped") return jsonResponse({ kind: "Status", code: 400, reason: "values_invalid", message: "values: schema validation failed" }, 400);
+      return jsonResponse({ kind: "Status", code: 500, reason: "internal", message: "backend exploded", details: { requestId: "rid-1397" } }, 500);
+    }
+    return originalFetch(url, opts);
+  };
+  jsonCtl.value = JSON.stringify({ project: "a", repo: "ok" });
+  await page.get("pb-use-json").fire("click");
+  await page.settle();
+  await page.get("btn-dry-run").fire("click");
+  await page.settle();
+  assert.equal(installCalls().length, 3, "backend values_missing request is sent after local validation passes");
+  assert.equal(repo.classList.contains("is-invalid"), true, "backend values_missing maps onto the repo field");
+  assert.ok(b2Text(page.get(repo.getAttribute("aria-describedby"))).includes(expected("repo")));
+  assert.ok(b2Text(page.get(repo.getAttribute("aria-describedby"))).includes("没有默认值"));
+  assert.equal(b2Find(page.get("pb-drawer-action-state"), n => n.getAttribute && (n.getAttribute("data-raw-content") || n.getAttribute("data-err-action"))).length, 0, "mapped backend values_missing is not loadErrorNode");
+  assert.equal(page.get("btn-dry-run").disabled, false);
+
+  mode = "unmapped";
+  project.value = "a";
+  await project.fire("input");
+  repo.value = "ok";
+  await repo.fire("input");
+  await page.get("btn-dry-run").fire("click");
+  await page.settle();
+  assert.equal(installCalls().length, 4, "unmapped backend values error request is sent");
+  assert.equal(b2Find(page.get("pb-drawer-action-state"), n => n.getAttribute && (n.getAttribute("data-raw-content") || n.getAttribute("data-err-action") || n.getAttribute("data-request-id"))).length, 0, "unmapped values 400 falls back to inline form error");
+  assert.equal(b2Text(page.get("pb-drawer-action-state")).includes("values: schema validation failed"), true);
+  assert.equal(page.get("btn-dry-run").disabled, false);
+
+  mode = "boom";
+  await page.get("btn-dry-run").fire("click");
+  await page.settle();
+  assert.equal(installCalls().length, 5, "5xx request is sent");
+  assert.ok(b2Find(page.get("pb-drawer-action-state"), n => n.getAttribute && n.getAttribute("data-raw-content") != null).length >= 1, "5xx keeps loadErrorNode raw detail");
+  assert.ok(b2Find(page.get("pb-drawer-action-state"), n => n.getAttribute && n.getAttribute("data-err-action") === "copy").length >= 1, "5xx keeps copy action");
+  assert.equal(b2Find(page.get("pb-drawer-action-state"), n => n.getAttribute && n.getAttribute("data-request-id") === "rid-1397").length, 1, "5xx keeps request id");
+  assert.match(b2Text(page.get("pb-drawer-action-state")), /backend exploded/);
+  assert.equal(page.get("btn-dry-run").disabled, false);
+  page.sandbox.fetch = originalFetch;
 });
