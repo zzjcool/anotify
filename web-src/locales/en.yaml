@@ -615,6 +615,51 @@ tasks:
   row_rerun_ok: "Created new task {name}"
   row_abandon_ok: Abandoned
 
+task_actions:
+  group_label: "Task actions"
+  rerun: "Run again"
+  abandon: "Abandon"
+  cancel: "Cancel task"
+  rerun_title: "Run selected tasks again"
+  abandon_title: "Abandon selected tasks"
+  cancel_title: "Cancel selected tasks"
+  confirm_rerun: "Run again"
+  confirm_abandon: "Abandon"
+  confirm_cancel: "Cancel tasks"
+  selected_total: "{n} task(s) selected"
+  eligible_count: "{n} can run"
+  skipped_count: "{n} skipped"
+  phase_distribution: "Status breakdown"
+  phase_item: "{phase} {n}"
+  non_idempotent_warning: "{n} task(s) are non-idempotent; running them again may repeat side effects (external calls, messages, and so on)."
+  skipped_title: "{n} task(s) will be skipped:"
+  skipped_item: "{id}: {reason}"
+  rerun_consequence: "Each task creates a new task on the same trace; the original task stays unchanged."
+  abandon_consequence: "Abandoning stops the tasks; they will not retry automatically. Running tasks end after the node confirms the process has exited."
+  cancel_consequence: "Cancelling revokes execution authorization and stops the tasks."
+  receipt_title: "Results"
+  receipt_progress: "Running {done}/{total}…"
+  receipt_complete: "Finished: {ok} succeeded · {fail} failed · {skip} skipped"
+  retry_failed: "Retry failed"
+  retry_item: "Retry"
+  close: "Close"
+  rerun_created: "Created {id}"
+  status_ok: "Succeeded"
+  status_failed: "Failed"
+  status_skipped: "Skipped"
+  status_pending: "Pending"
+  status_running: "Running"
+  error:
+    unknown: "Action failed"
+    malformed: "The server returned a task without a name"
+  reason:
+    unknown_action: "Unsupported action"
+    missing_task: "The task has no name or namespace"
+    capability_missing: "The task has no capability name, so it cannot be run again"
+    rerun_terminal: "Only finished tasks can be run again"
+    active_only: "Only unfinished tasks can be abandoned or cancelled"
+    stopping: "The task is stopping; wait for the node to confirm"
+
 login:
   title: Sign in
   welcome: Welcome back to

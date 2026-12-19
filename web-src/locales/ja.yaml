@@ -615,6 +615,51 @@ tasks:
   row_rerun_ok: "新しいタスク {name} を作成しました"
   row_abandon_ok: 放棄しました
 
+task_actions:
+  group_label: "タスク操作"
+  rerun: "再実行"
+  abandon: "放棄"
+  cancel: "タスクをキャンセル"
+  rerun_title: "選択したタスクを再実行"
+  abandon_title: "選択したタスクを放棄"
+  cancel_title: "選択したタスクをキャンセル"
+  confirm_rerun: "再実行を確認"
+  confirm_abandon: "放棄を確認"
+  confirm_cancel: "キャンセルを確認"
+  selected_total: "{n} 件のタスクを選択中"
+  eligible_count: "実行可能 {n} 件"
+  skipped_count: "スキップ {n} 件"
+  phase_distribution: "状態の内訳"
+  phase_item: "{phase} {n}"
+  non_idempotent_warning: "{n} 件のタスクは非べき等です。再実行すると外部呼び出しやメッセージ送信などの副作用が繰り返される可能性があります。"
+  skipped_title: "条件を満たさない {n} 件のタスクをスキップします"
+  skipped_item: "{id}：{reason}"
+  rerun_consequence: "再実行するとタスクごとに新しいタスクを作成し、元のトレースを引き継ぎます。元のタスクは変更されません。"
+  abandon_consequence: "放棄するとタスクは停止し、自動再試行されません。実行中のタスクはノードがプロセスの終了を確認した後に終了します。"
+  cancel_consequence: "キャンセルすると実行許可を取り消し、タスクを停止します。"
+  receipt_title: "実行結果"
+  receipt_progress: "実行中 {done}/{total}…"
+  receipt_complete: "完了：成功 {ok} · 失敗 {fail} · スキップ {skip}"
+  retry_failed: "失敗した項目を再試行"
+  retry_item: "再試行"
+  close: "閉じる"
+  rerun_created: "{id} を作成しました"
+  status_ok: "成功"
+  status_failed: "失敗"
+  status_skipped: "スキップ"
+  status_pending: "待機中"
+  status_running: "実行中"
+  error:
+    unknown: "操作に失敗しました"
+    malformed: "サーバーが名前のないタスクを返しました"
+  reason:
+    unknown_action: "サポートされていない操作です"
+    missing_task: "タスクの名前または名前空間がありません"
+    capability_missing: "タスクに能力名がないため再実行できません"
+    rerun_terminal: "終了したタスクのみ再実行できます"
+    active_only: "終了していないタスクのみ放棄またはキャンセルできます"
+    stopping: "タスクは停止処理中です。ノードの確認をお待ちください"
+
 login:
   title: ログイン
   welcome: おかえりなさい
