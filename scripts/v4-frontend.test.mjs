@@ -15874,6 +15874,12 @@ test('#1302 capability detail: observed taskId links to task page and recent tas
   const failedRow = b2Find(recent, n => n.getAttribute && n.getAttribute('data-task') === 'tsk_mock_4')[0];
   assert.ok(failedRow, 'failed task row must appear in recent tasks');
   assert.equal(failedRow.getAttribute('data-phase'), 'failed');
+  const taskTime = b2Find(failedRow, n => n.tagName === 'TIME')[0];
+  assert.ok(taskTime, 'recent task row renders a time element');
+  assert.ok(taskTime.getAttribute('datetime'), 'time element carries datetime');
+  assert.ok(taskTime.getAttribute('title'), 'time element carries full-time tooltip');
+  assert.ok(taskTime.textContent && !taskTime.textContent.includes('HTMLTimeElement'), 'time element shows readable local time');
+  assert.equal(b2Text(recent).includes('[object HTMLTimeElement]'), false, 'recent tasks must not stringify time nodes');
 });
 
 test('#1302 capability detail: recent tasks failure clears on retry', async () => {
