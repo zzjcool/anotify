@@ -2247,3 +2247,118 @@ func TestTaskResourceListTimeWindowAndKeysetCursor(t *testing.T) {
 	trReason(t, env.do(http.MethodGet, env.tasksPath()+"?range=24h&limit=1&continue="+rangeCursor, nil),
 		http.StatusBadRequest, reasonBadRequest)
 }
+
+func TestTaskResourceListRelativeWindowWithUntilContinuesAfterClockAdvance(t *testing.T) {
+	env := newTaskResEnv(t)
+	base := int64(1800000000)
+	now := base
+	env.deps.Now = func() int64 { return now * 1000 }
+	env.insertTask(seededTask{trace: "trace_old", phase: store.TaskFailed, createdAt: base - 7200})
+	a := env.insertTask(seededTask{trace: "trace_a", phase: store.TaskSucceeded, createdAt: base - 600})
+	b := env.insertTask(seededTask{trace: "trace_b", phase: store.TaskFailed, createdAt: base - 300})
+	c := env.insertTask(seededTask{trace: "trace_c", phase: store.TaskSucceeded, createdAt: base - 10})
+	idsOf := func(doc map[string]any) []string {
+		out := []string{}
+		for _, item := range trArray(t, doc, "items") {
+			out = append(out, trString(t, item.(map[string]any), "metadata", "name"))
+		}
+		return out
+	}
+	want := []string{c, b, a}
+	for _, win := range []string{
+		fmt.Sprintf("?range=1h&until=%d&limit=1", base),
+		fmt.Sprintf("?since=1h&until=%d&limit=1", base),
+	} {
+		now = base
+		path := env.tasksPath() + win
+		first := trWant(t, env.do(http.MethodGet, path, nil), http.StatusOK)
+		firstIDs := idsOf(first)
+		if fmt.Sprint(firstIDs) != fmt.Sprint(want[:1]) {
+			t.Fatalf("%s first page = %v, want %v", win, firstIDs, want[:1])
+		}
+		cur, _ := trObject(t, first, "metadata")["continue"].(string)
+		if cur == "" {
+			t.Fatalf("%s first page must emit continue", win)
+		}
+		now = base + 7200
+		got := append([]string{}, firstIDs...)
+		for page := 0; page < 5 && cur != ""; page++ {
+			doc := trWant(t, env.do(http.MethodGet, path+"&continue="+cur, nil), http.StatusOK)
+			pageIDs := idsOf(doc)
+			if len(pageIDs) != 1 {
+				t.Fatalf("%s page %d = %v, want 1 row after clock advance", win, page+1, pageIDs)
+			}
+			got = append(got, pageIDs...)
+			cur, _ = trObject(t, doc, "metadata")["continue"].(string)
+		}
+		if cur != "" {
+			t.Fatalf("%s emitted continue past the final row", win)
+		}
+		if fmt.Sprint(got) != fmt.Sprint(want) {
+			t.Fatalf("%s paged rows = %v, want %v", win, got, want)
+		}
+	}
+}
+
+func TestTaskResourceListCursorBindingEscapesFields(t *testing.T) {
+	env := newTaskResEnv(t)
+	now := int64(1800000000)
+	env.deps.Now = func() int64 { return now * 1000 }
+	for i := 0; i < 2; i++ {
+		created := now - int64(i)
+		env.insertTask(seededTask{trace: "x|y", phase: store.TaskFailed, createdAt: created})
+		env.insertTask(seededTask{trace: "y", phase: store.TaskFailed, createdAt: created})
+		env.insertTask(seededTask{capName: "x|range=1h", createdAt: created})
+	}
+	first := trWant(t, env.do(http.MethodGet, env.tasksPath()+"?status=failed&traceId=x%7Cy&limit=1", nil), http.StatusOK)
+	failedCursor, _ := trObject(t, first, "metadata")["continue"].(string)
+	if failedCursor == "" {
+		t.Fatal("filtered list must emit continue")
+	}
+	trReason(t, env.do(http.MethodGet, env.tasksPath()+"?status=failed%7Cx&traceId=y&limit=1&continue="+failedCursor, nil),
+		http.StatusBadRequest, reasonBadRequest)
+	capFirst := trWant(t, env.do(http.MethodGet, env.tasksPath()+"?capability=x%7Crange%3D1h&limit=1", nil), http.StatusOK)
+	capCursor, _ := trObject(t, capFirst, "metadata")["continue"].(string)
+	if capCursor == "" {
+		t.Fatal("capability list must emit continue")
+	}
+	trReason(t, env.do(http.MethodGet, env.tasksPath()+"?capability=x&range=1h&limit=1&continue="+capCursor, nil),
+		http.StatusBadRequest, reasonBadRequest)
+}
+
+func TestTaskResourceListLimitCapDoesNotEmitSpuriousContinue(t *testing.T) {
+	env := newTaskResEnv(t)
+	now := int64(1800000000)
+	env.deps.Now = func() int64 { return now * 1000 }
+	for i := 0; i < pageLimitCap; i++ {
+		env.insertTask(seededTask{createdAt: now - int64(i)})
+	}
+	doc := trWant(t, env.do(http.MethodGet, env.tasksPath()+"?limit=500", nil), http.StatusOK)
+	if got := len(trArray(t, doc, "items")); got != pageLimitCap {
+		t.Fatalf("limit=500 items = %d, want %d", got, pageLimitCap)
+	}
+	if _, has := trObject(t, doc, "metadata")["continue"]; has {
+		t.Fatal("limit=500 with exactly 500 rows must not emit metadata.continue")
+	}
+	oldest := env.insertTask(seededTask{createdAt: now - 1000})
+	doc = trWant(t, env.do(http.MethodGet, env.tasksPath()+"?limit=500", nil), http.StatusOK)
+	items := trArray(t, doc, "items")
+	if len(items) != pageLimitCap {
+		t.Fatalf("limit=500 items = %d, want %d", len(items), pageLimitCap)
+	}
+	cur, _ := trObject(t, doc, "metadata")["continue"].(string)
+	if cur == "" {
+		t.Fatal("limit=500 with 501 rows must emit metadata.continue")
+	}
+	next := trWant(t, env.do(http.MethodGet, env.tasksPath()+"?limit=500&continue="+cur, nil), http.StatusOK)
+	nextItems := trArray(t, next, "items")
+	if len(nextItems) != 1 {
+		t.Fatalf("next page items = %d, want 1", len(nextItems))
+	}
+	if got := trString(t, nextItems[0].(map[string]any), "metadata", "name"); got != oldest {
+		t.Fatalf("next page id = %s, want %s", got, oldest)
+	}
+	if _, has := trObject(t, next, "metadata")["continue"]; has {
+		t.Fatal("final page must not emit metadata.continue")
+	}
+}

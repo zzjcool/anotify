@@ -186,8 +186,13 @@ func (a *taskAPI) list(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
+	rawContinue := strings.TrimSpace(q.Get("continue"))
+	if rawContinue == "" && window.Since > 0 && window.Until > 0 && window.Until < window.Since {
+		writeAPIError(w, errStatus(http.StatusBadRequest, reasonValueInvalid, "until must not be earlier than since"))
+		return
+	}
 	stable := taskListQueryBinding(taskListCursorBinding(ns, phase, traceID, nodeID, capability), window)
-	binding, beforeID, beforeAt, since, until, err := decodeTaskListCursor(q.Get("continue"), stable, window.Since, window.Until)
+	binding, beforeID, beforeAt, since, until, err := decodeTaskListCursor(rawContinue, stable, window.Since, window.Until)
 	if err != nil {
 		writeAPIError(w, err)
 		return
@@ -196,7 +201,7 @@ func (a *taskAPI) list(w http.ResponseWriter, r *http.Request) {
 	if fetch < pageLimitCap {
 		fetch++
 	}
-	rows, err := a.d.DB.ListTasks(r.Context(), ns, store.TaskFilter{
+	filter := store.TaskFilter{
 		Phase:           phase,
 		TraceID:         traceID,
 		NodeID:          nodeID,
@@ -206,17 +211,27 @@ func (a *taskAPI) list(w http.ResponseWriter, r *http.Request) {
 		BeforeCreatedAt: beforeAt,
 		BeforeID:        beforeID,
 		Limit:           fetch,
-	})
+	}
+	rows, err := a.d.DB.ListTasks(r.Context(), ns, filter)
 	if err != nil {
 		writeAPIError(w, err)
 		return
 	}
 	more := len(rows) > limit
-	if !more && limit >= pageLimitCap {
-		more = len(rows) >= limit
-	}
 	if len(rows) > limit {
 		rows = rows[:limit]
+	}
+	if !more && limit >= pageLimitCap && len(rows) == limit {
+		last := rows[len(rows)-1]
+		filter.BeforeCreatedAt = last.CreatedAt
+		filter.BeforeID = last.ID
+		filter.Limit = 1
+		probe, perr := a.d.DB.ListTasks(r.Context(), ns, filter)
+		if perr != nil {
+			writeAPIError(w, perr)
+			return
+		}
+		more = len(probe) > 0
 	}
 	meta := listMeta{}
 	if more && len(rows) > 0 {
@@ -2162,25 +2177,30 @@ func parseTaskTimeWindow(r *http.Request, nowSec int64) (taskTimeWindow, error) 
 		out.Until = at
 		out.UntilRaw = strings.ToLower(rawUntil)
 	}
-	if out.Since > 0 && out.Until > 0 && out.Until < out.Since {
-		return out, errStatus(http.StatusBadRequest, reasonValueInvalid, "until must not be earlier than since")
-	}
 	return out, nil
 }
 
 func taskListCursorBinding(ns, phase, traceID, nodeID, capability string) string {
-	return "tasks|" + ns + "|" + phase + "|" + traceID + "|" + nodeID + "|" + capability
+	parts := []string{"tasks"}
+	for _, v := range []string{ns, phase, traceID, nodeID, capability} {
+		parts = append(parts, strconv.Itoa(len(v))+":"+v)
+	}
+	return strings.Join(parts, "|")
+}
+
+func appendTaskBindingField(binding, name, value string) string {
+	return binding + "|" + name + "=" + strconv.Itoa(len(value)) + ":" + value
 }
 
 func taskListQueryBinding(binding string, w taskTimeWindow) string {
 	if w.RangeRaw != "" {
-		binding += "|range=" + w.RangeRaw
+		binding = appendTaskBindingField(binding, "range", w.RangeRaw)
 	}
 	if w.SinceRaw != "" {
-		binding += "|since=" + w.SinceRaw
+		binding = appendTaskBindingField(binding, "since", w.SinceRaw)
 	}
 	if w.UntilRaw != "" {
-		binding += "|until=" + w.UntilRaw
+		binding = appendTaskBindingField(binding, "until", w.UntilRaw)
 	}
 	return binding
 }
