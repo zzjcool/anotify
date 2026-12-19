@@ -362,7 +362,7 @@ test("causeReport: 命中不到控件的 cause 落 rest[]，清单里画成不�
 	assert.equal(control.getAttribute("aria-invalid"), "true");
 });
 
-test("causeReport: 标题跟动作走（preview → 试运行失败 / 默认 → 保存失败），条数逐字入标题", () => {
+test("causeReport: 标题跟动作走（preview → 计划预览失败 / 默认 → 保存失败），条数逐字入标题", () => {
 	const A = loadAnotify();
 	const err = causesError([
 		{ field: "spec.config.url", reason: "value_invalid", message: "a" },
@@ -372,7 +372,7 @@ test("causeReport: 标题跟动作走（preview → 试运行失败 / 默认 →
 	const preview = A.causeReport(err, null, { action: "preview" });
 	const plain = A.causeReport(err);
 	assert.equal(save.querySelector(".cause-report-title").textContent, "保存失败：2 处需要修改");
-	assert.equal(preview.querySelector(".cause-report-title").textContent, "试运行失败：2 处需要修改");
+	assert.equal(preview.querySelector(".cause-report-title").textContent, "计划预览失败：2 处需要修改");
 	assert.equal(plain.querySelector(".cause-report-title").textContent, "保存失败：2 处需要修改", "不传 action 时的默认标题");
 });
 

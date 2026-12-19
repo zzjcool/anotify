@@ -581,20 +581,11 @@ function error(box, err, action){
 }
 
 function preview(box,res,note){
-  box.replaceChildren(el("h4","card-title",t("preview")));
-  if(note)box.append(el("p","field-hint",note));
-  if(!res.targets.length)box.append(el("p","card-sub",t("no_target")));
-  const shown=new Set();
-  for(const row of res.targets){
-    const p=el("div","source-target");
-    p.append(el("strong","source-wrap",row.capability+(row.version ? "@"+row.version : "")+" · "+row.state),el("pre","source-json mono",JSON.stringify(row.params,null,2)));
-    if(row.reason)p.append(el("p","source-error",row.reason+": "+row.detail));
-    shown.add([row.capability,row.reason,row.detail].join("\u0000"));
-    box.append(p);
-  }for(const row of res.pruned){
-    if(shown.has([row.capability,row.reason,row.detail].join("\u0000")))continue;
-    box.append(el("p","source-error",[row.capability,row.reason,row.detail].filter(Boolean).join(" · ")));
-  }
+  A.planPreview.render(box,{
+    preview:res,
+    note:note || "",
+    namespace:CTX.namespace || (A.readScope && typeof A.readScope==="function" ? (A.readScope().namespace || "") : "")
+  });
 }
 function targetRow(target={
   capability:"",params:{

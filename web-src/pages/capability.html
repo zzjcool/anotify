@@ -443,6 +443,19 @@
         background: transparent;
         color: var(--pill-warn-fg);
       }
+      .cap-test-warn {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin-bottom: 12px;
+        padding: 10px 12px;
+        border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
+        border-radius: var(--r-sm);
+        background: var(--warn-soft);
+        color: var(--pill-warn-fg);
+        font-size: 12px;
+        line-height: 1.55;
+      }
       .cap-banner.is-ok {
         flex-direction: row;
         flex-wrap: wrap;
@@ -843,6 +856,11 @@
     </div>
     <div class="modal-body">
       <p class="field-hint mb-3">{{t "caps.test.hint"}}</p>
+      <div class="cap-test-warn" role="note">
+        <strong id="test-not-preview">{{t "caps.test.not_preview"}}</strong>
+        <span>{{t "caps.test.plan_hint"}}</span>
+        <a id="test-plan-link" class="btn btn-ghost btn-sm" href="#cap-body">{{t "caps.test.plan_link"}}</a>
+      </div>
 
       <div class="field">
         <label class="field-label" for="test-version">{{t "caps.test.version"}}</label>
@@ -4381,6 +4399,12 @@
         $("test-submit").addEventListener("click", submitTest);
         $("test-close").addEventListener("click", closeTest);
         $("test-cancel").addEventListener("click", closeTest);
+        $("test-plan-link").addEventListener("click", (event) => {
+          if (event && typeof event.preventDefault === "function") event.preventDefault();
+          closeTest();
+          const target = document.querySelector('#cap-body [data-sec="conditions"]') || $("cap-body");
+          if (target && typeof target.scrollIntoView === "function") target.scrollIntoView({ block: "start" });
+        });
         $("test-modal").addEventListener("click", (e) => {
           if (e.target === e.currentTarget) closeTest();
         });

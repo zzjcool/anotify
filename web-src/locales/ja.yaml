@@ -427,6 +427,17 @@ task:
     diagnostics: "実行診断"
     conclusion_failed: "タスクに失敗しました"
     conclusion_failed_reason: "タスクに失敗しました：{reason}"
+    conclusion_handoff_reason: "人の対応が必要です：{reason}"
+    conclusion_handoff_hint: "スクリプトのクラッシュではなく、フローが意図的に人へ引き戻しました。証拠を確認して次の手順を決めてください。"
+    evidence_findings_label: "主な所見"
+    evidence_pr: "PR を開く"
+    evidence_issue: "Issue を開く"
+    evidence_link: "リンクを開く"
+    outcome:
+      merge_escalate: "レビューは通過、マージできず"
+      escalate: "レビュー未通過、人の対応へエスカレーション"
+      stuck: "実行体が完了できませんでした"
+      interrupted: "フローが中断されました"
     pending_title: "待機中 · まだ配信されていません"
     pending_checking: "原因を確認しています…"
     pending_reason_label: "原因："
@@ -569,6 +580,12 @@ tasks:
   node_ph: ノード名または ID
   trace_label: トレース ID
   trace_ph: トレース ID
+  range_label: 期間
+  range_all: すべての期間
+  range_1h: 直近 1 時間
+  range_24h: 直近 24 時間
+  range_7d: 直近 7 日
+  range_30d: 直近 30 日
   limit_label: 1 ページの件数
   clear: 絞り込みを解除
   refresh: 更新
@@ -579,9 +596,10 @@ tasks:
   truncated_all: "一部の名前空間は先頭 {n} 件のタスクのみ表示しています。絞り込みで範囲を狭めてください"
   empty_title: タスクはまだありません
   empty_hint: 配信されたタスクがここに表示されます。
-  pager_prev: 前へ
-  pager_next: 次へ
-  page_of: "{page} / {pages} ページ"
+  more: さらに読み込む
+  more_available: さらにタスクがあります
+  all_loaded: 一致するタスクをすべて読み込みました
+  loaded_pages: "{n} ページ読み込み済み"
   attempt_label: 試行
   created_label: 作成
   select_all_page: このページをすべて選択
@@ -1447,11 +1465,12 @@ events:
     status_filtered_title: "失敗タスクを含むイベントのみ表示中"
     status_filtered: "トレースに失敗タスクが 1 件以上あるイベントのみ表示しています。失敗状態フィルターを切り替えると全イベントを表示します。"
     replay: "再生"
-    replay_dry: "試行"
-    replay_dry_hint: "書き込まずに一致と剪枝だけを確認"
+    replay_dry: "計画プレビュー（書き込みなし）"
+    replay_dry_hint: "計画プレビュー（書き込みなし）：対象とパラメータを解決するだけで、イベントの書き込みもタスクの配信もしません"
     replay_confirm_title: "このイベントを再生しますか？"
     replay_confirm_body: "元のイベントを現在のソース設定でもう一度受理し、新しいタスクを作成する場合があります。元のイベントは変更されません。"
-    replay_dry_result: "試行：一致 {targets} 件、剪枝 {pruned} 件"
+    replay_dry_result: "計画プレビュー：一致 {targets} 件、剪枝 {pruned} 件"
+    replay_dry_details: "計画プレビューの詳細を表示"
     replay_done: "再生しました：新イベント {event}、新規タスク {tasks} 件"
     replay_failed: "再生に失敗しました：{msg}"
     replay_bad_response: "再生レスポンスの形式が不正です"
@@ -1871,6 +1890,9 @@ caps:
     title_named: '実際に実行：{name}'
     rerun_from: "タスク {task} のパラメータを読み込みました。バージョンは既定で現在のものです。"
     hint: '実際に実行は書き込みと配信を行います（プレビューではありません）。実際にタスクを作成して配信し、監査を 1 件記録します。イベントには origin=test が付き、統計には含まれません。'
+    not_preview: 'これは実際に実行（書き込みと配信）であり、計画プレビューではありません。'
+    plan_hint: 'パラメータの対応、剪枝理由、ターゲットノードのデプロイだけ先に確認したい場合は、ソース詳細で計画プレビューを実行するか、この能力の計画とデプロイ状態を確認してください。'
+    plan_link: '能力の計画とデプロイ状態を表示'
     version: 'バージョン'
     version_hint: '既定は現在の live バージョン。明示する場合は既存のバージョンである必要があります。'
     params: 'パラメータ（定義から描画）'
@@ -1996,6 +2018,34 @@ code:
     router_failed: ルーティングに失敗しました
     outcome_dropped: 結末に下流アクションがありません
     outcome_error: 結末の送出に失敗しました
+plan_preview:
+  title: '計画プレビュー（書き込みなし）'
+  summary: '一致 {targets} 件、剪枝 {pruned} 件'
+  copy_json: '計画 JSON をコピー'
+  targets: 'ターゲット'
+  pruned: '剪枝'
+  params: '解決済みパラメータ'
+  params_empty: 'このターゲットにパラメータはありません'
+  raw_json: '元の JSON'
+  state_ready: '準備完了'
+  state_pruned: '剪枝'
+  state_missing: 'ターゲットなし'
+  state_unknown: '状態不明'
+  state_label: '状態：{state}'
+  reason_label: '理由：{reason}'
+  detail_label: '詳細：{detail}'
+  field_label: 'フィールド：{field}'
+  deploy_checking: 'デプロイ状態を確認中…'
+  deploy_deployed: 'オンラインノードにデプロイ済み：{nodes}'
+  deploy_not_deployed: 'オンラインノードにデプロイされていません'
+  deploy_offline: 'デプロイ済みですがオンラインノードがありません：{nodes}'
+  deploy_unknown: 'デプロイ状態を確認できません'
+  deploy_missing: '未デプロイ（ターゲット能力が存在しません）'
+  deploy_version_mismatch: '確認できません：現在のバージョン v{current} がターゲットの v{target} と異なります'
+  deploy_read_failed: '確認できません：能力状態の読み取りに失敗しました（{reason}）'
+  deploy_no_facts: '確認できません：能力状態にデプロイの事実がありません'
+  no_target_legal: 'ターゲット未設定：有効な剪枝（no_target）です。イベントは保存されますがタスクは配信されません。'
+  no_target_config: 'ターゲットが解決されませんでしたが、設定またはペイロードに問題があります。ペイロードとパラメータを確認してください。'
 prune:
   no_target: 'ソースにターゲットがない'
   event_schema: 'イベントのペイロードがソースの宣言した契約に適合していません'
@@ -2414,12 +2464,12 @@ sources:
     override: "今回のペイロード上書き（JSON、任意）"
     omitted: "空なら payload を省略します。cron/manual は設定値に浅い上書きを適用し、webhook の既定値は {}、sample はヒントのみです。"
     suggestions: "ペイロード候補（クリックで参照をコピー）"
-    suggest_dry: "今回の試運転入力から"
+    suggest_dry: "今回の計画プレビュー入力から"
     suggest_event: "最新の実イベントから"
     suggest_sample: '例のペイロードから（ヒントのみ）'
     suggest_schema: '契約に書かれたフィールドから'
     suggest_payload: '静的ペイロードから'
-    preview: "試運転の結果（書き込みなし）"
+    preview: "計画プレビュー（書き込みなし）"
     receipt: "受付結果（イベント書き込み済み）"
     accepted: "イベントを受け付けました。タスク成功を意味しません。"
     duplicate: '重複排除キーの重複：元のイベントとトレースを返し、再配信せず、タスク成功も保証しません。'
@@ -2428,9 +2478,9 @@ sources:
     event_id: "イベント ID"
     fire: "今すぐ実行"
     fire_submit: "今すぐ実行（イベントを書き込んで配信）"
-    saved_dry: "試運転（書き込みなし）"
+    saved_dry: "計画プレビュー（書き込みなし）"
     more: "その他の操作"
-    saved_dry_hint: "「試運転」は対象とパラメータを解決するだけで、イベントの書き込みもタスクの配信もしません。「今すぐ実行」はイベントを書き込んでタスクを配信します。"
+    saved_dry_hint: "「計画プレビュー」は対象とパラメータを解決するだけで、イベントの書き込みもタスクの配信もしません。「今すぐ実行」はイベントを書き込んでタスクを配信します。"
     fire_default_note: "既定のペイロードはソース設定から取得し、事前入力しています。空にすると省略し、ソース設定の既定値を使います。"
     fire_fill_last: "直近のペイロードを入力"
     fire_last_filled: "直近のペイロードを入力しました（イベント {event}）"
@@ -2481,7 +2531,8 @@ sources:
     poll_secret_set: '書き込み専用です。空欄なら保存済みの値が維持され、空欄で上書きされることはありません'
     poll_cred_pair: '認証情報の名前とヘッダーは両方入力するか、両方空欄にしてください'
     poll_env_whole: '項目全体をペイロードにする'
-    draft_dry: "下書きを試運転（書き込みなし）"
+    draft_dry: "下書きの計画プレビュー（書き込みなし）"
+    preview_failed_fields: "計画プレビューに失敗しました：{n} か所の修正が必要です"
     draft_label: "下書き（未保存）"
     sender: "送信元"
     sender_hint: "外部システムの送り方と、こちらの読み取り方"
@@ -3592,6 +3643,15 @@ release:
   no_dependencies: 外部依存はありません。
   group_current: 'パラメータセット {n}'
   attempts: '{n} 回インストール'
+  diff_title: 'パラメータ比較'
+  diff_baseline: '比較の基準'
+  diff_same: '基準と一致'
+  diff_added: '追加'
+  diff_changed: '変更'
+  diff_removed: '削除'
+  diff_masked_set: '設定済み'
+  diff_masked_changed: '変更済み'
+  diff_unset: '（未設定）'
   yaml_title: インストールの YAML
   yaml_empty: このインストールにはエクスポートできるオブジェクトがありません。
   yaml_failed: エクスポートに失敗しました
@@ -3737,3 +3797,78 @@ palette:
     new: 新規作成（対応ページのみ）
     help: キーボードショートカット
     esc: 閉じる · 検索をクリア
+outcome:
+  title: 実行結果
+  kind:
+    success: 成功
+    needs_human: 人の対応が必要
+    failed: 失敗
+    pruned: 枝刈り済み
+    running: 実行中
+    pending: 待機中
+    stopped: 停止済み
+    unknown: 結果を判別できません
+    multi: 複数の結果
+  summary:
+    success: 正常に完了しました
+    success_artifacts: 正常に完了しました（成果物 {n} 件）
+    needs_human: 人に引き継がれました
+    failed: '失敗：{reason}'
+    failed_no_reason: 失敗
+    pruned: '枝刈り済み：{reason}'
+    pruned_no_reason: 枝刈り済み
+    running: 実行中（試行 {a}/{m}）
+    running_plain: 実行中
+    pending: '待機中：{reason}'
+    pending_plain: 実行待ち
+    stopped: '停止済み：{phase}'
+    unknown: 現在の情報からは結果を判断できません
+    multi: '{n} 件のルートタスク：{parts}'
+  multi_part: '{kind} ×{n}'
+  link_pr: 'PR #{n}'
+  link_issue: 'Issue #{n}'
+  label:
+    counts: タスク集計
+    trigger: トリガー元
+    attempts: 試行回数
+    duration: 所要時間
+    trace_id: トレース ID
+    events: イベント
+    pruned: 枝刈り
+    findings: 主な所見
+    error: エラー原因
+    result: 結果の概要
+    links: 関連リンク
+    artifacts: 成果物
+    attention: 対応が必要なタスク
+    roots: ルートタスクの結果
+    outcome: 結果パラメータ
+    task_phase: タスク記録
+  task_counts: '全 {total} タスク：成功 {succeeded}、失敗 {failed}、実行中 {running}、待機中 {pending}'
+  attention_more: 他に {n} 件の対応が必要なタスクがあります
+  duration_ms: '{n} ms'
+  duration_s: '{n} 秒'
+  action:
+    logs: ログを見る
+    rerun: 再実行
+    capability: 能力を開く
+    task: タスクを開く
+    jump: タスク行に移動
+    pruned: 枝刈り理由を見る
+    source: ソースを開く
+  value:
+    merge_escalate: レビューは通過しましたがマージが完了できませんでした。人の対応が必要です
+    escalate: レビューが上限回数までに通過しませんでした。人の対応が必要です
+    stuck: 実行体が完了できませんでした。人の対応が必要です
+    interrupted: 処理が中断されました。人の対応が必要です
+    approved: 修正が完了しレビューが通過しました
+    closed: 対象外として自動判定されました
+    covered: 既存のオープン PR で対応中です
+    noop: 変更は不要です
+    failure: このステップは完了できませんでした
+    clean: チェックは通過しました
+    valid: 有効と判定されました
+    invalid: 無効と判定されました
+    released: リリース済み
+    not_green: マージ前チェックがすべて緑ではないため未マージ
+    conflict: PR をマージできません。人の対応で競合を解消する必要があります

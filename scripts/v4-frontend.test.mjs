@@ -37,6 +37,7 @@ const VARS_SRC = readFileSync(path.join(ROOT, "web/vars-table.js"), "utf8");
 const VARS_VIEW_SRC = readFileSync(path.join(ROOT, "web/vars-view.js"), "utf8");
 const NAMESPACE_LIST_SRC = readFileSync(path.join(ROOT, "web/namespace-list.js"), "utf8");
 const TASK_ACTIONS_SRC = readFileSync(path.join(ROOT, "web/task-actions.js"), "utf8");
+const PLAN_PREVIEW_SRC = readFileSync(path.join(ROOT, "web/plan-preview.js"), "utf8");
 const MOCK_SRC = readFileSync(path.join(ROOT, "web/mock.js"), "utf8");
 const GRAPHS_SRC = readFileSync(path.join(ROOT, "web/graphs.js"), "utf8");
 const FLOGRAPH_SRC = readFileSync(path.join(ROOT, "web/flograph.js"), "utf8");
@@ -5350,12 +5351,16 @@ async function b2Page(pageName, search, setup = () => {}, options = {}) {
   run.sandbox.document.createDocumentFragment = () => element('fragment');
   run.sandbox.document.getElementById = id => {
     if (!nodes.has(id)) {
-      const node = element(id === 'tasks-limit' ? 'select' : 'div');
+      const node = element(id === 'tasks-limit' || id === 'tasks-range' ? 'select' : 'div');
       node.setAttribute('id', id);
       if (id === 'ev-limit') node.value = '20';
       if (id === 'tasks-limit') {
         node.options = ['20', '50', '100', '200'].map(value => ({ value }));
         node.value = '50';
+      }
+      if (id === 'tasks-range') {
+        node.options = ['all', '1h', '24h', '7d', '30d'].map(value => ({ value }));
+        node.value = 'all';
       }
     }
     return nodes.get(id);
@@ -5429,6 +5434,7 @@ async function b2Page(pageName, search, setup = () => {}, options = {}) {
   }
   const source = readFileSync(path.join(ROOT, 'web-src/pages/' + pageName + '.html'), 'utf8');
   if (source.includes('src="/namespace-list.js"')) vm.runInContext(NAMESPACE_LIST_SRC, run.ctx, { filename: 'web/namespace-list.js' });
+  if (source.includes('src="/plan-preview.js"')) vm.runInContext(PLAN_PREVIEW_SRC, run.ctx, { filename: 'web/plan-preview.js' });
   /* 步骤分组/步骤条是静态标记（真浏览器由 HTML 解析器建），页面脚本只对它们 toggle class：
      按源码里真实的 data-cap-step 值造同构节点挂进 #cap-modal，「非当前步带 hidden」才可断言。 */
   const stepBodies = [];
@@ -6131,6 +6137,9 @@ test("events prune chip: next-step actions and replay dry-run/replay endpoints",
   const dry = b2Find(delivery, (n) => n.getAttribute && n.getAttribute("data-ev-replay") === "dry")[0];
   const real = b2Find(delivery, (n) => n.getAttribute && n.getAttribute("data-ev-replay") === "run")[0];
   assert.ok(dry && real, "delivery row offers dry-run and replay");
+  const initialDetails = b2Find(delivery, (n) => n.tagName === "DETAILS");
+  assert.ok(initialDetails.length > 0 && initialDetails[0].className.includes("ev-details"), "initial first details in the row is the visible event details");
+  assert.equal(b2Find(delivery, (n) => n.getAttribute && n.getAttribute("data-ev-replay-plan") != null).length, 0, "plan details are not created before a successful dry-run");
   await dry.fire("click");
   await run.settle();
   const replayCalls = () => run.calls.filter((c) => /\/events\/.+\/replay$/.test(String(c.url)));
@@ -6140,7 +6149,14 @@ test("events prune chip: next-step actions and replay dry-run/replay endpoints",
   const status = b2Find(delivery, (n) => n.getAttribute && n.getAttribute("data-ev-replay-status") != null)[0];
   assert.ok(status, "replay status node exists");
   assert.equal(status.getAttribute("hidden"), null, "dry-run result visible");
-  assert.match(b2Text(status), /试运行/);
+  assert.match(b2Text(status), /计划预览/);
+  const plan = b2Find(delivery, (n) => n.getAttribute && n.getAttribute("data-ev-replay-plan") != null)[0];
+  assert.ok(plan, "dry-run renders the shared plan preview details");
+  assert.equal(plan.classList.contains("hidden"), false, "plan details visible after dry-run");
+  assert.equal(plan.getAttribute("open"), "", "plan details expanded after dry-run");
+  assert.ok(b2Find(plan, (n) => n.getAttribute && n.getAttribute("data-plan-preview") != null)[0], "event dry-run reuses the shared plan preview component");
+  const planTargets = b2Find(plan, (n) => n.getAttribute && n.getAttribute("data-plan-target") != null);
+  assert.ok(planTargets.length > 0, "plan preview details list targets");
   assert.equal(run.confirmCalls.length, 0, "dry run does not confirm");
   const eventCallsBefore = run.calls.filter((c) => String(c.url).includes("/console/events")).length;
   await real.fire("click");
@@ -6151,6 +6167,7 @@ test("events prune chip: next-step actions and replay dry-run/replay endpoints",
   const refreshed = rowOf("evt_mock_uid_evt_mock_1");
   const refreshedStatus = b2Find(refreshed, (n) => n.getAttribute && n.getAttribute("data-ev-replay-status") != null)[0];
   assert.ok(refreshedStatus && b2Text(refreshedStatus).includes("已重放"), "replay result survives refresh");
+  assert.equal(b2Find(refreshed, (n) => n.getAttribute && n.getAttribute("data-ev-replay-plan") != null).length, 0, "real replay result removes the dry-run plan details");
   assert.ok(run.calls.filter((c) => String(c.url).includes("/console/events")).length > eventCallsBefore, "real replay refreshes list");
 });
 
@@ -6236,6 +6253,7 @@ test("events replay invalid response shapes: inline error and busy flags clear",
   const status = b2Find(row, (n) => n.getAttribute && n.getAttribute("data-ev-replay-status") != null)[0];
   assert.equal(status.getAttribute("data-state"), "error");
   assert.match(b2Text(status), /重放响应形状不正确/);
+  assert.equal(b2Find(row, (n) => n.getAttribute && n.getAttribute("data-ev-replay-plan") != null).length, 0, "invalid dry-run response leaves no plan preview details");
   assert.equal(dry.disabled, false, "dry button re-enabled after invalid dry-run shape");
   await real.fire("click");
   await run.settle();
@@ -6298,7 +6316,7 @@ test("state projection locale keys exist in all four languages", () => {
     "state.route_outcome_dropped", "state.route_outcome_error", "state.route_no_decision",
     "state.route_router_failed", "state.route_observation",
     "events.v4.replay", "events.v4.replay_dry", "events.v4.replay_dry_hint", "events.v4.replay_confirm_title",
-    "events.v4.replay_confirm_body", "events.v4.replay_dry_result", "events.v4.replay_done",
+    "events.v4.replay_confirm_body", "events.v4.replay_dry_result", "events.v4.replay_dry_details", "events.v4.replay_done",
     "events.v4.replay_failed", "events.v4.replay_bad_response", "events.v4.prune_next",
     "code.route_reason.task_failed", "code.route_reason.downstream_missing", "code.route_reason.auto_resumed",
     "code.route_reason.outcome_not_declared", "code.route_reason.decision_already_taken",
@@ -7181,6 +7199,98 @@ test('#1304 task failure conclusion promotes primary logs action and reuses wait
     for (const key of ['task.v4.conclusion_failed', 'task.v4.conclusion_failed_reason', 'task.v4.pending_next_config']) {
       assert.ok(entries.get(key)?.value, `${lang} missing ${key}`);
     }
+  }
+});
+
+test('#1392 task outcome: handoff outcome separated from script crash with evidence actions', async () => {
+  const dict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const zhPage = (setup) => b2Page('task', '?namespace=default&id=tsk_mock_4', ({ Mock, sandbox }) => {
+    sandbox.AnotifyI18n = { ...dict };
+    if (setup) setup({ Mock, sandbox });
+  });
+  const handoff = await zhPage(({ Mock }) => {
+    const task = Mock.state.tasks.find(t => t.name === 'tsk_mock_4');
+    task.params = {
+      suite: 'unit',
+      repo: 'acme/api',
+      issue: 1392,
+      pr: 'https://github.com/acme/api/pull/42',
+      outcome: 'merge_escalate',
+      findings: '评审已通过，合并门禁红；另一条证据见 https://github.com/acme/api/pull/77。',
+    };
+    task.result.error = { reason: 'script_failed', message: 'exit status 1' };
+    task.result.summary = '结果证据：https://github.com/acme/api/issues/1392';
+  });
+  const conclusion = handoff.get('task-conclusion');
+  assert.ok(conclusion, 'handoff task renders the conclusion block');
+  assert.ok(String(conclusion.className).includes('is-handoff'), 'handoff uses its own tone');
+  assert.equal(String(conclusion.className).includes('is-error'), false, 'handoff is not painted as an ordinary failure');
+  assert.equal(conclusion.getAttribute('data-outcome'), 'merge_escalate');
+  const text = b2Text(conclusion);
+  assert.ok(text.includes(dict['task.v4.conclusion_handoff_reason'].replace('{reason}', dict['task.v4.outcome.merge_escalate'])));
+  assert.ok(text.includes(dict['task.v4.conclusion_handoff_hint']));
+  assert.ok(text.includes('评审已通过，合并门禁红'));
+  assert.equal(text.includes(dict['task.v4.conclusion_failed_reason'].replace('{reason}', dict['code.task_reason.script_failed'])), false, 'handoff does not lead with a script failure');
+  const links = b2Find(conclusion, n => n.tagName === 'A');
+  const hrefs = links.map(a => a.getAttribute('href'));
+  assert.ok(hrefs.includes('https://github.com/acme/api/pull/42'), 'PR URL from params is clickable');
+  assert.ok(hrefs.includes('https://github.com/acme/api/pull/77'), 'PR URL from findings is clickable');
+  assert.ok(hrefs.includes('https://github.com/acme/api/issues/1392'), 'issue URL from result and repo+issue are clickable');
+  const externalLinks = links.filter(a => /^https?:/.test(String(a.getAttribute('href') || '')));
+  assert.ok(externalLinks.length >= 3, 'handoff exposes PR, issue, and result links');
+  assert.ok(externalLinks.every(a => a.getAttribute('target') === '_blank' && /noopener/.test(String(a.getAttribute('rel') || ''))), 'external evidence opens safely');
+  assert.ok(handoff.get('task-view-logs'), 'handoff keeps the logs action');
+  assert.equal(handoff.get('msg-trace').href, 'trace.html?namespace=default&traceId=trace_mock_t1');
+  const evidenceTrace = b2Find(conclusion, n => n.tagName === 'A' && n.getAttribute('data-evidence') === 'trace')[0];
+  assert.ok(evidenceTrace && evidenceTrace.getAttribute('href').startsWith('trace.html?namespace=default&traceId=trace_mock_t1'));
+
+  for (const outcome of ['escalate', 'stuck', 'interrupted']) {
+    const page = await zhPage(({ Mock }) => {
+      const task = Mock.state.tasks.find(t => t.name === 'tsk_mock_4');
+      task.params = { suite: 'unit', outcome };
+      task.result.error = { reason: 'script_failed', message: 'exit status 1' };
+    });
+    const box = page.get('task-conclusion');
+    assert.ok(String(box.className).includes('is-handoff'), outcome + ' is a handoff outcome');
+    assert.ok(b2Text(box).includes(dict['task.v4.conclusion_handoff_reason'].replace('{reason}', dict['task.v4.outcome.' + outcome])));
+  }
+
+  const crashed = await zhPage(({ Mock }) => {
+    const task = Mock.state.tasks.find(t => t.name === 'tsk_mock_4');
+    task.params = { suite: 'unit' };
+    task.result.error = { reason: 'script_failed', message: 'exit status 1' };
+  });
+  const crashBox = crashed.get('task-conclusion');
+  assert.ok(String(crashBox.className).includes('is-error'), 'script crash keeps the failure tone');
+  assert.equal(String(crashBox.className).includes('is-handoff'), false);
+  assert.ok(b2Text(crashBox).includes(dict['task.v4.conclusion_failed_reason'].replace('{reason}', dict['code.task_reason.script_failed'])));
+  assert.equal(crashBox.getAttribute('data-outcome'), null);
+
+  const unknownOutcome = await zhPage(({ Mock }) => {
+    const task = Mock.state.tasks.find(t => t.name === 'tsk_mock_4');
+    task.params = { suite: 'unit', outcome: 'mystery_outcome' };
+    task.result.error = { reason: 'script_failed', message: 'exit status 1' };
+  });
+  assert.ok(String(unknownOutcome.get('task-conclusion').className).includes('is-error'), 'unrecognized outcome degrades to failure instead of guessing handoff');
+
+  const constructed = await zhPage(({ Mock }) => {
+    const task = Mock.state.tasks.find(t => t.name === 'tsk_mock_4');
+    task.params = { suite: 'unit', outcome: 'merge_escalate', repo: 'acme/api', pr: 42, issue: '#1392' };
+    task.result.error = { reason: 'script_failed', message: 'exit status 1' };
+  });
+  const constructedHrefs = b2Find(constructed.get('task-conclusion'), n => n.tagName === 'A').map(a => a.getAttribute('href'));
+  assert.ok(constructedHrefs.includes('https://github.com/acme/api/pull/42'));
+  assert.ok(constructedHrefs.includes('https://github.com/acme/api/issues/1392'));
+
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+    for (const key of ['task.v4.conclusion_handoff_reason', 'task.v4.conclusion_handoff_hint', 'task.v4.evidence_findings_label', 'task.v4.evidence_pr', 'task.v4.evidence_issue', 'task.v4.evidence_link', 'task.v4.outcome.merge_escalate', 'task.v4.outcome.escalate', 'task.v4.outcome.stuck', 'task.v4.outcome.interrupted']) {
+      assert.ok(entries.get(key)?.value, `${lang} missing ${key}`);
+    }
+    assert.match(entries.get('task.v4.conclusion_handoff_reason').value, /\{reason\}/, `${lang} handoff reason keeps its placeholder`);
   }
 });
 
@@ -10041,7 +10151,9 @@ test('#1280 orphans 页签切换：写回 URL 并重新取对应视图，空态�
   assert.equal(run.get('orp-tab-pending').getAttribute('aria-pressed'), 'true');
   assert.ok(run.calls.filter(c => String(c.url).includes('/v1/orphans')).length >= 2);
 
-  const empty = await b2Page('orphans', '?namespace=prod&view=failed');
+  const empty = await b2Page('orphans', '?namespace=prod&view=failed', ({ Mock }) => {
+    Mock.state.tasks = Mock.state.tasks.filter(t => !(t.ns === 'prod' && t.phase === 'failed'));
+  });
   assert.match(String(empty.get('orp-summary').textContent), /失败任务\s*0\s*条/);
   const emptyNode = b2Find(empty.get('orp-list'), n => String(n.className || '').split(/\s+/).includes('empty-title'))[0];
   assert.ok(emptyNode, '没有失败任务时必须走共享空态');
@@ -10086,12 +10198,13 @@ test('#1280 orphans 失败视图全部模式：逐个命名空间取 failed 并�
   assert.ok(taskCalls.some(u => u.includes('/v1/namespaces/prod/tasks?status=failed')), '必须逐 ns 取 prod 的失败任务');
   assert.equal(taskCalls.some(u => u.includes('/v1/namespaces/*/tasks')), false, '真实任务列表接口不接受 * 路径，不得请求');
   const rows = b2Find(run.get('orp-list'), n => String(n.className || '').includes('orp-id'));
-  assert.deepEqual(rows.map(n => n.textContent).sort(), ['tsk_mock_12', 'tsk_mock_4'], '必须汇总各 ns 的失败任务');
+  assert.deepEqual(rows.map(n => n.textContent).sort(), ['tsk_mock_12', 'tsk_mock_21', 'tsk_mock_4'], '必须汇总各 ns 的失败任务');
   const hrefs = rows.map(n => String(n.href || n.getAttribute('href')));
   assert.ok(hrefs.some(h => /namespace=default&id=tsk_mock_4/.test(h)));
   assert.ok(hrefs.some(h => /namespace=prod&id=tsk_mock_12/.test(h)));
+  assert.ok(hrefs.some(h => /namespace=prod&id=tsk_mock_21/.test(h)));
   assert.match(b2Text(run.get('orp-list')), /prod boom/);
-  assert.match(String(run.get('orp-summary').textContent), /失败任务\s*2\s*条/);
+  assert.match(String(run.get('orp-summary').textContent), /失败任务\s*3\s*条/);
 });
 
 test('#1390 orphans failed view inline actions: rerun confirms, links new task, keeps filter, disables terminal abandon', async () => {
@@ -10476,7 +10589,7 @@ test('#1302 tasks 列表：status=failed 深链直接列出失败任务并链接
   });
   assert.equal(taskCalls.length, 1);
   const q = new URL(String(taskCalls[0].url), 'https://x.test').searchParams;
-  assert.equal(q.get('limit'), '500');
+  assert.equal(q.get('limit'), '50');
   assert.equal(q.get('status'), 'failed');
   assert.equal(q.get('capability'), null);
   assert.equal(q.get('traceId'), null);
@@ -10498,12 +10611,12 @@ test('#1302 tasks 列表：status=failed 深链直接列出失败任务并链接
   assert.equal(hrefOf(textLink('anode-1')), 'node.html?namespace=default&id=anode-1');
   assert.equal(hrefOf(textLink('trace_mock_t1')), 'trace.html?namespace=default&traceId=trace_mock_t1');
   assert.equal(run.get('tasks-clear').hidden, false, 'active filter exposes clear');
-  assert.equal(run.get('tasks-prev').disabled, true);
-  assert.equal(run.get('tasks-next').disabled, true);
+  assert.equal(run.get('tasks-more').hidden, true);
+  assert.equal(run.get('tasks-more').disabled, true);
   assert.equal(run.get('tasks-refresh').disabled, false);
   assert.equal(run.get('tasks-list').getAttribute('aria-busy'), null);
-  assert.equal(run.get('tasks-summary').textContent, '任务 1 条');
-  assert.equal(run.get('tasks-page').textContent, '第 1 / 1 页');
+  assert.equal(run.get('tasks-summary').textContent, '任务 1 条 · 已加载全部符合的任务');
+  assert.equal(run.get('tasks-page').textContent, '已加载 1 页');
 });
 
 test('#1302 tasks 过滤：URL 读回、能力/节点/trace/状态查询与清除筛选', async () => {
@@ -10528,7 +10641,7 @@ test('#1302 tasks 过滤：URL 读回、能力/节点/trace/状态查询与清�
   });
   const lastQuery = () => new URL(String(tasksCalls().at(-1).url), 'https://x.test').searchParams;
   let q = lastQuery();
-  assert.equal(q.get('limit'), '500');
+  assert.equal(q.get('limit'), '50');
   assert.equal(q.get('status'), 'failed');
   assert.equal(q.get('capability'), 'run-tests');
   assert.equal(q.get('traceId'), 'trace_mock_t1');
@@ -10546,7 +10659,7 @@ test('#1302 tasks 过滤：URL 读回、能力/节点/trace/状态查询与清�
   assert.equal(run.get('tasks-trace').value, '');
   assert.equal(run.get('tasks-clear').hidden, true);
   let cleared = new URL(urls.at(-1), 'https://x.test').searchParams;
-  for (const key of ['status', 'capability', 'nodeId', 'traceId', 'page']) assert.equal(cleared.get(key), null, key + ' is removed on clear');
+  for (const key of ['status', 'capability', 'nodeId', 'traceId', 'range', 'pages']) assert.equal(cleared.get(key), null, key + ' is removed on clear');
 
   run.get('tasks-capability').value = 'run-tests';
   await run.get('tasks-capability').fire('change');
@@ -10582,9 +10695,9 @@ test('#1302 tasks 过滤：URL 读回、能力/节点/trace/状态查询与清�
   assert.equal(run.get('tasks-clear').hidden, false);
 });
 
-test('#1302 tasks 分页：page/limit 读回、上下页切页、筛后回第一页、越界夹回末页', async () => {
+test('#1391 tasks 游标分页：加载更多、无重复、URL pages 恢复与筛选重置', async () => {
+  const urls = [];
   const seed = ({ Mock, sandbox }) => {
-    urls.push('');
     const now = Date.now();
     Mock.state.tasks = Array.from({ length: 25 }, (_, i) => ({
       ns: 'default',
@@ -10614,48 +10727,53 @@ test('#1302 tasks 分页：page/limit 读回、上下页切页、筛后回第一
       },
     };
   };
-  const urls = [];
-  const run = await b2Page('tasks', '?namespace=default&limit=20&page=2', seed, { pathname: '/tasks.html' });
+  const run = await b2Page('tasks', '?namespace=default&limit=20', seed, { pathname: '/tasks.html' });
   const rows = () => b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task).map(n => n.dataset.task);
   assert.equal(run.get('tasks-limit').value, '20');
-  assert.deepEqual(rows(), ['tsk_page_20', 'tsk_page_21', 'tsk_page_22', 'tsk_page_23', 'tsk_page_24'], 'page 2 shows the second slice');
-  assert.equal(run.get('tasks-page').textContent, '第 2 / 2 页');
-  assert.equal(run.get('tasks-prev').disabled, false);
-  assert.equal(run.get('tasks-next').disabled, true);
-  assert.equal(run.get('tasks-summary').textContent, '任务 25 条');
-  await run.get('tasks-prev').fire('click');
-  assert.equal(rows().length, 20);
-  assert.equal(rows()[0], 'tsk_page_0');
-  assert.equal(rows().at(-1), 'tsk_page_19');
-  assert.equal(run.get('tasks-page').textContent, '第 1 / 2 页');
-  assert.equal(run.get('tasks-prev').disabled, true);
-  assert.equal(run.get('tasks-next').disabled, false);
-  assert.equal(new URL(urls.at(-1), 'https://x.test').searchParams.has('page'), false, 'default page is removed from the URL');
-  await run.get('tasks-next').fire('click');
-  assert.deepEqual(rows(), ['tsk_page_20', 'tsk_page_21', 'tsk_page_22', 'tsk_page_23', 'tsk_page_24']);
-  assert.equal(new URL(urls.at(-1), 'https://x.test').searchParams.get('page'), '2');
+  assert.deepEqual(rows(), Array.from({ length: 20 }, (_, i) => 'tsk_page_' + i), 'first page comes from the server cursor');
+  assert.equal(run.get('tasks-page').textContent, '已加载 1 页');
+  assert.match(run.get('tasks-summary').textContent, /任务 20 条 · 还有更多任务/);
+  assert.equal(run.get('tasks-more').hidden, false);
+  assert.equal(run.get('tasks-more').disabled, false);
+  let request = new URL(String(run.calls.filter(c => /\/tasks\?/.test(String(c.url))).at(-1).url), 'https://x.test');
+  assert.equal(request.searchParams.get('limit'), '20');
+  assert.equal(request.searchParams.has('continue'), false);
+  await run.get('tasks-more').fire('click');
+  await run.settle();
+  assert.equal(rows().length, 25);
+  assert.equal(new Set(rows()).size, 25, 'no duplicates across cursor pages');
+  assert.match(run.get('tasks-summary').textContent, /任务 25 条 · 已加载全部符合的任务/);
+  assert.equal(run.get('tasks-more').hidden, true);
+  assert.equal(run.get('tasks-page').textContent, '已加载 2 页');
+  request = new URL(String(run.calls.filter(c => /\/tasks\?/.test(String(c.url))).at(-1).url), 'https://x.test');
+  assert.ok(request.searchParams.get('continue'), 'load more sends the server cursor');
+  assert.equal(new URL(urls.at(-1), 'https://x.test').searchParams.get('pages'), '2');
+
+  const deep = await b2Page('tasks', '?namespace=default&limit=20&pages=2', seed, { pathname: '/tasks.html' });
+  const deepRows = b2Find(deep.get('tasks-list'), n => n.dataset && n.dataset.task).map(n => n.dataset.task);
+  assert.equal(deepRows.length, 25, 'URL pages restores the cursor sequence without losing rows');
+  assert.equal(new Set(deepRows).size, 25);
+  assert.equal(deep.get('tasks-page').textContent, '已加载 2 页');
+  assert.equal(deep.get('tasks-more').hidden, true);
 
   run.get('tasks-capability').value = 'cap-a';
   await run.get('tasks-capability').fire('change');
   await run.settle();
-  assert.equal(rows().length, 20, 'filter change resets to page 1');
-  assert.equal(rows()[0], 'tsk_page_0');
-  assert.equal(run.get('tasks-page').textContent, '第 1 / 2 页');
-  assert.equal(run.get('tasks-summary').textContent, '任务 22 条');
-  const lastUrl = new URL(urls.at(-1), 'https://x.test');
-  assert.equal(lastUrl.searchParams.get('capability'), 'cap-a');
-  assert.equal(lastUrl.searchParams.has('page'), false, 'default page is removed from the URL');
-  await run.get('tasks-next').fire('click');
-  assert.deepEqual(rows(), ['tsk_page_20', 'tsk_page_21']);
-  assert.equal(run.get('tasks-page').textContent, '第 2 / 2 页');
-  assert.equal(run.get('tasks-next').disabled, true);
+  assert.equal(rows().length, 20, 'filter change resets cursor pagination');
+  assert.match(run.get('tasks-summary').textContent, /任务 20 条 · 还有更多任务/);
+  assert.equal(new URL(urls.at(-1), 'https://x.test').searchParams.has('pages'), false, 'reset removes pages from URL');
+  await run.get('tasks-more').fire('click');
+  await run.settle();
+  assert.equal(rows().length, 22);
+  assert.match(run.get('tasks-summary').textContent, /任务 22 条 · 已加载全部符合的任务/);
+  assert.equal(rows().at(-1), 'tsk_page_21');
 
   urls.length = 0;
-  const clamped = await b2Page('tasks', '?namespace=default&limit=20&page=99', seed, { pathname: '/tasks.html' });
+  const clamped = await b2Page('tasks', '?namespace=default&limit=20&pages=99', seed, { pathname: '/tasks.html' });
   const clampedRows = b2Find(clamped.get('tasks-list'), n => n.dataset && n.dataset.task).map(n => n.dataset.task);
-  assert.deepEqual(clampedRows, ['tsk_page_20', 'tsk_page_21', 'tsk_page_22', 'tsk_page_23', 'tsk_page_24']);
-  assert.equal(clamped.get('tasks-page').textContent, '第 2 / 2 页');
-  assert.equal(new URL(urls.at(-1), 'https://x.test').searchParams.get('page'), '2', 'out-of-range page clamps to the last page and writes back');
+  assert.equal(clampedRows.length, 25);
+  assert.equal(clamped.get('tasks-page').textContent, '已加载 2 页');
+  assert.equal(new URL(urls.at(-1), 'https://x.test').searchParams.get('pages'), '2', 'out-of-range pages clamps to the last loaded page');
 });
 
 test('#1302 tasks 非法 limit 回落默认选项并清理 URL', async () => {
@@ -10695,8 +10813,8 @@ test('#1302 tasks 非法 limit 回落默认选项并清理 URL', async () => {
   assert.equal(run.get('tasks-limit').value, '50', 'invalid limit falls back to select default');
   const rows = b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task);
   assert.equal(rows.length, 25, 'default page size shows all 25 rows');
-  assert.equal(run.get('tasks-page').textContent, '第 1 / 1 页');
-  assert.equal(run.get('tasks-summary').textContent, '任务 25 条');
+  assert.equal(run.get('tasks-page').textContent, '已加载 1 页');
+  assert.equal(run.get('tasks-summary').textContent, '任务 25 条 · 已加载全部符合的任务');
   assert.equal(new URL(urls.at(-1), 'https://x.test').searchParams.has('limit'), false, 'invalid limit is removed from URL');
 });
 
@@ -10765,10 +10883,10 @@ test('#1302 tasks 能力参数兼容：旧服务端 400 unknown_field 时重试�
   const retry = new URL(attempted[1], 'https://x.test').searchParams;
   assert.equal(first.get('capability'), 'run-tests');
   assert.equal(retry.get('capability'), null);
-  assert.equal(retry.get('limit'), '500');
+  assert.equal(retry.get('limit'), '50');
   assert.deepEqual(b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task).map(n => n.dataset.task).sort(), ['tsk_mock_4', 'tsk_mock_5']);
   assert.equal(b2Text(run.get('tasks-list')).includes('unknown query capability'), false);
-  assert.equal(run.get('tasks-summary').textContent, '任务 2 条');
+  assert.equal(run.get('tasks-summary').textContent, '任务 2 条 · 已加载全部符合的任务');
 });
 
 test('#1302 tasks 空态、无匹配与失败路径都收口 busy 且可重试', async () => {
@@ -10779,8 +10897,8 @@ test('#1302 tasks 空态、无匹配与失败路径都收口 busy 且可重试',
   assert.equal(empty.get('tasks-page').textContent, '');
   assert.equal(empty.get('tasks-list').getAttribute('aria-busy'), null);
   assert.equal(empty.get('tasks-refresh').disabled, false);
-  assert.equal(empty.get('tasks-prev').disabled, true);
-  assert.equal(empty.get('tasks-next').disabled, true);
+  assert.equal(empty.get('tasks-more').hidden, true);
+  assert.equal(empty.get('tasks-more').disabled, true);
 
   const noMatch = await b2Page('tasks', '?namespace=default&capability=no-such-capability');
   assert.match(b2Text(noMatch.get('tasks-list')), /没有符合筛选条件的条目/);
@@ -10802,8 +10920,8 @@ test('#1302 tasks 空态、无匹配与失败路径都收口 busy 且可重试',
   assert.match(b2Text(broken.get('tasks-list')), /tasks offline/);
   assert.equal(broken.get('tasks-refresh').disabled, false);
   assert.equal(broken.get('tasks-list').getAttribute('aria-busy'), null);
-  assert.equal(broken.get('tasks-prev').disabled, true);
-  assert.equal(broken.get('tasks-next').disabled, true);
+  assert.equal(broken.get('tasks-more').hidden, true);
+  assert.equal(broken.get('tasks-more').disabled, true);
   assert.equal(broken.get('tasks-summary').textContent, '');
   const retry = b2Find(broken.get('tasks-list'), n => n.tagName === 'BUTTON' && n.getAttribute('data-err-action') === 'retry')[0];
   assert.ok(retry, 'load failure offers retry');
@@ -10857,7 +10975,7 @@ test('#1302 tasks 全部命名空间：逐个命名空间取任务并合并、�
     assert.ok(taskUrls.some(u => new URL(u, 'https://x.test').pathname === `/v1/namespaces/${ns}/tasks`), 'requests tasks for ' + ns);
   }
   assert.equal(taskUrls.some(u => u.includes('/v1/namespaces/*/tasks')), false, 'never requests a wildcard namespace path');
-  for (const u of taskUrls) assert.equal(new URL(u, 'https://x.test').searchParams.get('limit'), '500');
+  for (const u of taskUrls) assert.equal(new URL(u, 'https://x.test').searchParams.get('limit'), '50');
   const rows = b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task);
   assert.equal(rows.length, run.Mock.state.tasks.length);
   const rowOf = id => rows.find(r => r.dataset.task === id);
@@ -10868,6 +10986,336 @@ test('#1302 tasks 全部命名空间：逐个命名空间取任务并合并、�
   const idLink = row => b2Find(row, n => String(n.className || '').split(/\s+/).includes('tasks-id'))[0];
   assert.equal(hrefOf(idLink(rowOf('tsk_mock_4'))), 'task.html?namespace=default&id=tsk_mock_4');
   assert.equal(hrefOf(idLink(rowOf('tsk_mock_9'))), 'task.html?namespace=prod&id=tsk_mock_9');
+});
+
+test('#1391 tasks 时间范围：range 读写 URL、since 生效与清理筛选', async () => {
+  const urls = [];
+  const now = Date.now();
+  const seed = ({ Mock, sandbox }) => {
+    const sample = Mock.state.tasks.find(t => t.ns === 'default' && t.phase === 'failed');
+    Mock.state.tasks = [
+      { ...sample, name: 'tsk_recent', traceUID: 'trace_recent', capability: 'run-tests', createdAt: new Date(now - 5 * 60 * 1000).toISOString() },
+      { ...sample, name: 'tsk_old', traceUID: 'trace_old', capability: 'run-tests', createdAt: new Date(now - 3 * 24 * 3600 * 1000).toISOString() },
+    ];
+    sandbox.history = {
+      replaceState: (_state, _title, url) => {
+        const written = String(url);
+        urls.push(written);
+        const at = written.indexOf('?');
+        sandbox.location.search = at >= 0 ? written.slice(at) : '';
+      },
+    };
+  };
+  const run = await b2Page('tasks', '?namespace=default&range=24h&limit=20', seed, { pathname: '/tasks.html' });
+  assert.equal(run.get('tasks-range').value, '24h');
+  assert.equal(run.get('tasks-clear').hidden, false, 'time range counts as an active filter');
+  const rows = () => b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task).map(n => n.dataset.task);
+  assert.deepEqual(rows(), ['tsk_recent'], 'tasks outside the range are hidden');
+  let q = new URL(String(run.calls.filter(c => /\/tasks\?/.test(String(c.url))).at(-1).url), 'https://x.test').searchParams;
+  assert.equal(q.get('limit'), '20');
+  const sinceMs = Date.parse(q.get('since'));
+  assert.ok(Number.isFinite(sinceMs), 'since is an RFC3339 timestamp');
+  const ago = Date.now() - sinceMs;
+  assert.ok(ago > 23.9 * 3600 * 1000 && ago < 24.1 * 3600 * 1000, '24h range sends a 24h since window: ' + ago);
+
+  run.get('tasks-range').value = '7d';
+  await run.get('tasks-range').fire('change');
+  await run.settle();
+  assert.deepEqual(rows().sort(), ['tsk_old', 'tsk_recent']);
+  assert.match(String(urls.at(-1)), /[?&]range=7d(&|$)/);
+  q = new URL(String(run.calls.filter(c => /\/tasks\?/.test(String(c.url))).at(-1).url), 'https://x.test').searchParams;
+  const weekAgo = Date.now() - Date.parse(q.get('since'));
+  assert.ok(weekAgo > 6.9 * 24 * 3600 * 1000 && weekAgo < 7.1 * 24 * 3600 * 1000);
+
+  run.get('tasks-range').value = 'all';
+  await run.get('tasks-range').fire('change');
+  await run.settle();
+  assert.equal(new URL(urls.at(-1), 'https://x.test').searchParams.has('range'), false, 'default all is removed from URL');
+  q = new URL(String(run.calls.filter(c => /\/tasks\?/.test(String(c.url))).at(-1).url), 'https://x.test').searchParams;
+  assert.equal(q.has('since'), false, 'all time sends no since');
+  assert.equal(run.get('tasks-clear').hidden, true);
+
+  run.get('tasks-range').value = '1h';
+  await run.get('tasks-range').fire('change');
+  await run.settle();
+  assert.deepEqual(rows(), ['tsk_recent']);
+  await run.get('tasks-clear').fire('click');
+  await run.settle();
+  assert.equal(run.get('tasks-range').value, 'all');
+  assert.equal(rows().length, 2);
+  assert.equal(run.get('tasks-clear').hidden, true);
+  const cleared = new URL(urls.at(-1), 'https://x.test').searchParams;
+  assert.equal(cleared.has('range'), false);
+  assert.equal(cleared.has('pages'), false);
+});
+
+test('#1391 tasks 旧服务端不支持 since/continue 时降级并给出截断文案', async () => {
+  const now = Date.now();
+  const attempts = [];
+  const run = await b2Page('tasks', '?namespace=default&range=24h&limit=20', ({ Mock, A }) => {
+    const sample = Mock.state.tasks.find(t => t.ns === 'default' && t.phase === 'failed');
+    Mock.state.tasks = Array.from({ length: 25 }, (_, i) => ({
+      ...sample,
+      name: 'tsk_legacy_' + i,
+      traceUID: 'trace_legacy',
+      capability: 'run-tests',
+      createdAt: new Date(now - i * 1000).toISOString(),
+    }));
+    const base = A.api;
+    A.api = async (url, opts) => {
+      const text = String(url);
+      if (/\/tasks\?/.test(text)) {
+        attempts.push(text);
+        const clean = new URL(text, 'https://x.test');
+        if (clean.searchParams.has('since') || clean.searchParams.has('continue')) {
+          throw Object.assign(new Error('unknown query'), { status: 400, reason: 'unknown_field' });
+        }
+        const doc = await base(clean.pathname + '?' + clean.searchParams.toString(), opts);
+        if (doc.metadata) delete doc.metadata.continue;
+        return doc;
+      }
+      return base(url, opts);
+    };
+  });
+  const rows = b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task).map(n => n.dataset.task);
+  assert.equal(rows.length, 20, 'legacy server falls back to the old parameter set');
+  assert.match(String(run.get('tasks-summary').textContent), /仅显示前 20 条任务/);
+  assert.ok(attempts[0].includes('since='), 'first attempt asks for the time window');
+  assert.ok(attempts.length >= 2 && attempts.some(u => !u.includes('since=')), 'retry drops unsupported since');
+  assert.equal(run.get('tasks-refresh').disabled, false);
+  assert.equal(run.get('tasks-list').getAttribute('aria-busy'), null);
+});
+
+test('#1391 tasks 旧服务端 range=all 默认路径达到 limit 时仍给出截断文案', async () => {
+  const now = Date.now();
+  const attempts = [];
+  const run = await b2Page('tasks', '?namespace=default', ({ Mock, A }) => {
+    const sample = Mock.state.tasks.find(t => t.ns === 'default' && t.phase === 'failed');
+    Mock.state.tasks = Array.from({ length: 65 }, (_, i) => ({
+      ...sample,
+      name: 'tsk_legacy_all_' + i,
+      traceUID: 'trace_legacy_all',
+      capability: 'run-tests',
+      createdAt: new Date(now - i * 1000).toISOString(),
+    }));
+    const base = A.api;
+    A.api = async (url, opts) => {
+      const text = String(url);
+      if (/\/tasks\?/.test(text)) {
+        attempts.push(text);
+        const clean = new URL(text, 'https://x.test');
+        if (clean.searchParams.has('since') || clean.searchParams.has('continue')) {
+          throw Object.assign(new Error('unknown query'), { status: 400, reason: 'unknown_field' });
+        }
+        const doc = await base(text, opts);
+        if (doc.metadata) delete doc.metadata.continue;
+        return doc;
+      }
+      return base(url, opts);
+    };
+  });
+  const rows = b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task);
+  assert.equal(rows.length, 50, 'legacy server returns only the default limit');
+  assert.equal(attempts.length, 1, 'range=all first load needs no downgrade retry');
+  assert.match(run.get('tasks-summary').textContent, /任务 50 条 · 仅显示前 50 条任务/);
+  assert.equal(run.get('tasks-summary').textContent.includes('已加载全部'), false);
+  assert.equal(run.get('tasks-more').hidden, true);
+});
+
+test('#1391 tasks 刷新后时间窗与游标一致并可持续加载更多', async () => {
+  const now = Date.now();
+  const run = await b2Page('tasks', '?namespace=default&range=24h&limit=20', ({ Mock, sandbox }) => {
+    const sample = Mock.state.tasks.find(t => t.ns === 'default' && t.phase === 'failed');
+    Mock.state.tasks = Array.from({ length: 25 }, (_, i) => ({
+      ...sample,
+      name: 'tsk_refresh_range_' + i,
+      traceUID: 'trace_refresh_range',
+      capability: 'run-tests',
+      createdAt: new Date(now - i * 1000 - 60000).toISOString(),
+    }));
+    sandbox.history = { replaceState: () => {} };
+  });
+  const rows = () => b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task).map(n => n.dataset.task);
+  assert.equal(rows().length, 20);
+  assert.equal(run.get('tasks-more').hidden, false);
+  vm.runInContext("Date.now = ((real) => () => real() + 60000)(Date.now)", run.ctx);
+  await run.get('tasks-refresh').fire('click');
+  await run.settle();
+  assert.equal(rows().length, 20);
+  assert.match(run.get('tasks-summary').textContent, /任务 20 条 · 还有更多任务/);
+  assert.equal(run.get('tasks-more').hidden, false);
+  await run.get('tasks-more').fire('click');
+  await run.settle();
+  assert.equal(rows().length, 25);
+  assert.equal(new Set(rows()).size, 25);
+  assert.equal(run.get('tasks-page').textContent, '已加载 2 页');
+  assert.match(run.get('tasks-summary').textContent, /任务 25 条 · 已加载全部符合的任务/);
+  assert.equal(b2Text(run.get('tasks-error')).includes('continue token'), false);
+});
+
+test('#1391 tasks 已加载全部后刷新保持分页深度且新任务排到最前', async () => {
+  const now = Date.now();
+  const urls = [];
+  const run = await b2Page('tasks', '?namespace=default&limit=20', ({ Mock, sandbox }) => {
+    const sample = Mock.state.tasks.find(t => t.ns === 'default' && t.phase === 'failed');
+    Mock.state.tasks = Array.from({ length: 25 }, (_, i) => ({
+      ...sample,
+      name: 'tsk_refresh_order_' + i,
+      traceUID: 'trace_refresh_order',
+      capability: 'run-tests',
+      createdAt: new Date(now - i * 1000).toISOString(),
+    }));
+    sandbox.history = {
+      replaceState: (_state, _title, url) => {
+        const written = String(url);
+        urls.push(written);
+        const at = written.indexOf('?');
+        sandbox.location.search = at >= 0 ? written.slice(at) : '';
+      },
+    };
+  });
+  const rows = () => b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task).map(n => n.dataset.task);
+  await run.get('tasks-more').fire('click');
+  await run.settle();
+  assert.equal(rows().length, 25);
+  assert.equal(run.get('tasks-page').textContent, '已加载 2 页');
+  assert.equal(run.get('tasks-more').hidden, true);
+  assert.equal(new URL(urls.at(-1), 'https://x.test').searchParams.get('pages'), '2');
+  run.Mock.state.tasks.push({
+    ...run.Mock.state.tasks[0],
+    name: 'tsk_refresh_new',
+    traceUID: 'trace_refresh_new',
+    capability: 'run-tests',
+    createdAt: new Date(now + 1000).toISOString(),
+  });
+  await run.get('tasks-refresh').fire('click');
+  await run.settle();
+  assert.deepEqual(rows().slice(0, 2), ['tsk_refresh_new', 'tsk_refresh_order_0']);
+  assert.equal(rows().length, 26);
+  assert.equal(new Set(rows()).size, 26);
+  assert.equal(run.get('tasks-page').textContent, '已加载 2 页');
+  assert.equal(run.get('tasks-summary').textContent, '任务 26 条 · 已加载全部符合的任务');
+  assert.equal(run.get('tasks-more').hidden, true);
+  assert.equal(new URL(urls.at(-1), 'https://x.test').searchParams.get('pages'), '2');
+});
+
+test('#1391 tasks 行内动作刷新失败时清空分页器并可重试', async () => {
+  const now = Date.now();
+  let failList = false;
+  const run = await b2Page('tasks', '?namespace=default&limit=20', ({ Mock, A }) => {
+    const sample = Mock.state.tasks.find(t => t.ns === 'default' && t.phase === 'failed');
+    Mock.state.tasks = Array.from({ length: 25 }, (_, i) => ({
+      ...sample,
+      name: 'tsk_err_page_' + i,
+      traceUID: 'trace_err_page',
+      capability: 'run-tests',
+      phase: 'failed',
+      createdAt: new Date(now - i * 1000).toISOString(),
+    }));
+    const base = A.api;
+    A.api = async (url, opts) => {
+      if (failList && /\/tasks\?/.test(String(url))) {
+        throw Object.assign(new Error('tasks offline'), { status: 503 });
+      }
+      return base(url, opts);
+    };
+  });
+  const rows = () => b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task);
+  assert.equal(rows().length, 20);
+  assert.equal(run.get('tasks-page').textContent, '已加载 1 页');
+  assert.equal(run.get('tasks-more').hidden, false);
+  failList = true;
+  await tasksActionButton(tasksRow(run, 'tsk_err_page_0'), 'rerun').fire('click');
+  await run.settle();
+  assert.match(b2Text(run.get('tasks-list')), /tasks offline/);
+  assert.equal(run.get('tasks-summary').textContent, '');
+  assert.equal(run.get('tasks-page').textContent, '');
+  assert.equal(run.get('tasks-more').hidden, true);
+  assert.equal(run.get('tasks-more').disabled, true);
+  failList = false;
+  const retry = b2Find(run.get('tasks-list'), n => n.tagName === 'BUTTON' && n.getAttribute('data-err-action') === 'retry')[0];
+  assert.ok(retry);
+  await retry.fire('click');
+  await run.settle();
+  assert.equal(rows().length, 20);
+  assert.equal(run.get('tasks-page').textContent, '已加载 1 页');
+  assert.equal(run.get('tasks-more').hidden, false);
+});
+
+test('#1391 tasks 全部命名空间：复合游标逐页补齐所有命名空间且不重不漏', async () => {
+  const now = Date.now();
+  const run = await b2Page('tasks', '?namespace=*&limit=20', ({ Mock }) => {
+    const sample = Mock.state.tasks.find(t => t.ns === 'default' && t.phase === 'failed');
+    const make = (ns, prefix, count) => Array.from({ length: count }, (_, i) => ({
+      ...sample,
+      ns,
+      name: prefix + i,
+      traceUID: 'trace_' + ns,
+      capability: 'run-tests',
+      createdAt: new Date(now - i * 1000).toISOString(),
+    }));
+    Mock.state.tasks = [...make('default', 'tsk_all_a_', 25), ...make('prod', 'tsk_all_b_', 22)];
+  });
+  const rows = () => b2Find(run.get('tasks-list'), n => n.dataset && n.dataset.task);
+  assert.equal(rows().length, 40, 'first page fetches limit from every namespace');
+  assert.match(run.get('tasks-summary').textContent, /任务 40 条 · 还有更多任务/);
+  assert.equal(run.get('tasks-more').hidden, false);
+  const firstCalls = run.calls.map(c => String(c.url)).filter(u => /\/tasks\?/.test(u));
+  for (const ns of ['default', 'prod', 'team-a']) {
+    assert.ok(firstCalls.some(u => new URL(u, 'https://x.test').pathname === `/v1/namespaces/${ns}/tasks`), 'first page requests ' + ns);
+  }
+  assert.equal(firstCalls.some(u => u.includes('/v1/namespaces/*/tasks')), false);
+  await run.get('tasks-more').fire('click');
+  await run.settle();
+  assert.equal(rows().length, 47, 'second page completes both namespaces');
+  const names = rows().map(n => n.dataset.task);
+  assert.equal(new Set(names).size, 47, 'no duplicate rows across composite cursor pages');
+  assert.ok(names.includes('tsk_all_a_24') && names.includes('tsk_all_b_21'), 'oldest rows in every namespace are reachable');
+  assert.match(run.get('tasks-summary').textContent, /任务 47 条 · 已加载全部符合的任务/);
+  assert.equal(run.get('tasks-more').hidden, true);
+  const allCalls = run.calls.map(c => String(c.url)).filter(u => /\/tasks\?/.test(u));
+  const moreCalls = allCalls.slice(firstCalls.length);
+  assert.equal(moreCalls.length, 2, 'second page only queries namespaces that still have rows');
+  assert.ok(moreCalls.every(u => new URL(u, 'https://x.test').searchParams.get('continue')), 'second page carries per-namespace cursors');
+  await run.get('tasks-refresh').fire('click');
+  await run.settle();
+  assert.equal(rows().length, 47, 'refresh keeps all loaded rows across namespaces');
+  assert.equal(new Set(rows().map(n => n.dataset.task)).size, 47, 'refresh does not duplicate composite cursor pages');
+  assert.match(run.get('tasks-summary').textContent, /任务 47 条 · 已加载全部符合的任务/);
+  assert.equal(run.get('tasks-page').textContent, '已加载 2 页');
+  assert.equal(run.get('tasks-more').hidden, true);
+});
+
+test('#1391 mock tasks：since/until 过滤与游标绑定筛选', async () => {
+  const { req, Mock } = loadMock();
+  const sample = Mock.state.tasks.find(t => t.ns === 'default' && t.phase === 'failed');
+  const base = Date.now();
+  const at = min => new Date(base - min * 60000).toISOString();
+  Mock.state.tasks = [
+    { ...sample, name: 'tsk_cur_1', capability: 'run-tests', createdAt: at(1) },
+    { ...sample, name: 'tsk_cur_2', capability: 'run-tests', createdAt: at(2) },
+    { ...sample, name: 'tsk_cur_3', capability: 'lint-fix', createdAt: at(3) },
+    { ...sample, name: 'tsk_cur_4', capability: 'run-tests', createdAt: at(10 * 24 * 60) },
+  ];
+  const since = new Date(base - 3600000).toISOString();
+  const first = await req('/v1/namespaces/default/tasks?limit=1&since=' + encodeURIComponent(since));
+  assert.equal(first.status, 200);
+  assert.equal(first.body.kind, 'TaskList');
+  assert.equal(first.body.items.length, 1);
+  assert.equal(first.body.items[0].metadata.name, 'tsk_cur_1');
+  assert.ok(first.body.metadata.continue, 'more rows expose a cursor');
+  const second = await req('/v1/namespaces/default/tasks?limit=1&since=' + encodeURIComponent(since) + '&continue=' + encodeURIComponent(first.body.metadata.continue));
+  assert.equal(second.status, 200);
+  assert.equal(second.body.items[0].metadata.name, 'tsk_cur_2');
+  const wrong = await req('/v1/namespaces/default/tasks?limit=1&capability=lint-fix&since=' + encodeURIComponent(since) + '&continue=' + encodeURIComponent(first.body.metadata.continue));
+  assert.equal(wrong.status, 400, 'cursor bound to filters is rejected when filters change');
+  assert.equal(wrong.body.reason, 'BadRequest');
+  const bad = await req('/v1/namespaces/default/tasks?since=not-a-time');
+  assert.equal(bad.status, 400);
+  assert.equal(bad.body.reason, 'value_invalid');
+  const until = new Date(base - 90000).toISOString();
+  const windowed = await req('/v1/namespaces/default/tasks?limit=50&since=' + encodeURIComponent(since) + '&until=' + encodeURIComponent(until));
+  assert.deepEqual(windowed.body.items.map(i => i.metadata.name), ['tsk_cur_2', 'tsk_cur_3']);
 });
 
 function tasksRow(run, name) {
@@ -10883,7 +11331,7 @@ function tasksSelectBox(row) {
 }
 
 test('#1390 tasks 行内动作：终态失败可重跑，确认后给新任务链接并保留筛选分页与行状态', async () => {
-  const run = await b2Page('tasks', '?namespace=default&status=failed&limit=20&page=2', ({ Mock }) => {
+  const run = await b2Page('tasks', '?namespace=default&status=failed&limit=20&pages=2', ({ Mock }) => {
     const now = Date.now();
     const base = {
       ns: 'default', traceUID: 'trace_mock_t1', capability: 'run-tests', capabilityVersion: 3,
@@ -10906,7 +11354,7 @@ test('#1390 tasks 行内动作：终态失败可重跑，确认后给新任务�
   assert.ok(rows().includes('tsk_rerun_row'), 'deep link stays on filtered page 2');
   assert.equal(run.get('tasks-status').value, 'failed');
   assert.equal(run.get('tasks-limit').value, '20');
-  assert.match(run.get('tasks-page').textContent, /第 2 \/ 2 页/);
+  assert.equal(run.get('tasks-page').textContent, '已加载 2 页');
   const row = tasksRow(run, 'tsk_rerun_row');
   const rerun = tasksActionButton(row, 'rerun');
   const abandon = tasksActionButton(row, 'abandon');
@@ -10929,7 +11377,7 @@ test('#1390 tasks 行内动作：终态失败可重跑，确认后给新任务�
   assert.ok(rows().includes('tsk_rerun_row'), 'refresh keeps filter and page');
   assert.equal(run.get('tasks-status').value, 'failed');
   assert.equal(run.get('tasks-limit').value, '20');
-  assert.match(run.get('tasks-page').textContent, /第 2 \/ 2 页/);
+  assert.equal(run.get('tasks-page').textContent, '已加载 2 页');
   const refreshed = tasksRow(run, 'tsk_rerun_row');
   const notice = b2Find(refreshed, n => n.getAttribute && n.getAttribute('data-row-result') === 'rerun')[0];
   assert.ok(notice, 'row shows rerun result');
@@ -11156,7 +11604,7 @@ test('#1390 tasks 批量放弃：部分失败逐项回执与重试，保留筛�
   assert.equal(run.get('tasks-capability').value, 'run-tests');
   const listCalls = run.calls.filter(c => /\/v1\/namespaces\/default\/tasks\?/.test(String(c.url)));
   assert.match(String(listCalls.at(-1).url), /capability=run-tests/);
-  assert.equal(run.get('tasks-page').textContent, '第 1 / 1 页');
+  assert.equal(run.get('tasks-page').textContent, '已加载 1 页');
   await retry.fire('click');
   await run.settle();
   assert.deepEqual(attempts.slice(), [
@@ -11246,9 +11694,9 @@ test('#1390 tasks 当前页选择不跨页，翻页与改筛选会清空勾选',
   await run.get('tasks-select-all').fire('change');
   assert.equal(run.get('tasks-batch-count').textContent, '已选 20 个任务');
   assert.equal(run.get('tasks-select-all').checked, true);
-  await run.get('tasks-next').fire('click');
+  await run.get('tasks-more').fire('click');
   await run.settle();
-  assert.equal(rows().length, 7);
+  assert.equal(rows().length, 27);
   assert.equal(run.get('tasks-batch-count').textContent, '已选 0 个任务');
   assert.equal(run.get('tasks-select-all').checked, false);
   const firstBox = tasksSelectBox(rows()[0]);
@@ -16661,10 +17109,10 @@ test('R1b sources LIST real fire receipt opens Trace exact returned ID in same n
 });
 test('#1298 source fire modal and draft dry-run state write consequences and label draft results', async () => {
   const expected = {
-    'zh-CN': { dry: '试运行（不写入）', fire: '立即运行（写事件并派发）', preview: '试运行结果（不写入）', receipt: '接收回执（已写入事件）', draft: '试运行草稿（不写入）', draftLabel: '草稿（未保存）', hintActions: ['试运行', '立即运行'] },
-    en: { dry: 'Dry run (no writes)', fire: 'Run now (write event and dispatch)', preview: 'Dry run result (no writes)', receipt: 'Acceptance receipt (event written)', draft: 'Dry run draft (no writes)', draftLabel: 'Draft (unsaved)', hintActions: ['Dry run', 'Run now'] },
-    es: { dry: 'Simular (sin escrituras)', fire: 'Ejecutar ahora (escribe evento y despacha)', preview: 'Resultado de la simulación (sin escrituras)', receipt: 'Recibo de aceptación (evento escrito)', draft: 'Simular borrador (sin escrituras)', draftLabel: 'Borrador (sin guardar)', hintActions: ['Simular', 'Ejecutar ahora'] },
-    ja: { dry: '試運転（書き込みなし）', fire: '今すぐ実行（イベントを書き込んで配信）', preview: '試運転の結果（書き込みなし）', receipt: '受付結果（イベント書き込み済み）', draft: '下書きを試運転（書き込みなし）', draftLabel: '下書き（未保存）', hintActions: ['試運転', '今すぐ実行'] },
+    'zh-CN': { dry: '计划预览（不写入）', fire: '立即运行（写事件并派发）', preview: '计划预览（不写入）', receipt: '接收回执（已写入事件）', draft: '计划预览草稿（不写入）', draftLabel: '草稿（未保存）', hintActions: ['计划预览', '立即运行'] },
+    en: { dry: 'Plan preview (no writes)', fire: 'Run now (write event and dispatch)', preview: 'Plan preview (no writes)', receipt: 'Acceptance receipt (event written)', draft: 'Draft plan preview (no writes)', draftLabel: 'Draft (unsaved)', hintActions: ['Plan preview', 'Run now'] },
+    es: { dry: 'Vista previa del plan (sin escrituras)', fire: 'Ejecutar ahora (escribe evento y despacha)', preview: 'Vista previa del plan (sin escrituras)', receipt: 'Recibo de aceptación (evento escrito)', draft: 'Vista previa del plan (borrador, sin escrituras)', draftLabel: 'Borrador (sin guardar)', hintActions: ['Vista previa del plan', 'Ejecutar ahora'] },
+    ja: { dry: '計画プレビュー（書き込みなし）', fire: '今すぐ実行（イベントを書き込んで配信）', preview: '計画プレビュー（書き込みなし）', receipt: '受付結果（イベント書き込み済み）', draft: '下書きの計画プレビュー（書き込みなし）', draftLabel: '下書き（未保存）', hintActions: ['計画プレビュー', '今すぐ実行'] },
   };
   const locales = {};
   for (const lang of LANGS) {
@@ -22080,7 +22528,6 @@ const SUBTITLE_ALLOW = {
   "source_detail.poll_env_hint": "规则：四个指针缺省按下方的默认值",
   "source_detail.secret_set_yes": "状态：HMAC 签名已设置（只写不读）",
   "sources.v4.no_target": "空态：无目标合法，事件与 trace 保留",
-  "no_target": "空态：源没有目标",
   "dedup": "规则/口径：投递 ID 30 天去重",
   "task.v4.env_hint": "口径/后果：只展示名字与来源，不读取本机值",
   "scope.new_ns_name_hint": "校验规则：命名空间名的字符集、开头与长度",
@@ -23292,6 +23739,199 @@ test('#1291 release: 多参数组按钮显示可读名并用 aria-pressed 标出
   assert.equal(after[1].getAttribute('aria-pressed'), 'true', '切换后新组 aria-pressed=true');
   assert.equal(b2Text(page.get('rd-summary')).includes('222222222222'), false, '切换后仍不露裸摘要');
   assert.equal(copyBtn(page.get('rd-summary')).title, 'sha256:2222222222222222', '切换后复制按钮跟随所选组的完整摘要');
+});
+
+test('#1394 release: 参数对比显示新增/修改/删除与打码字段，切换基线即时更新且不发写请求', async () => {
+  const dict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const detail = {
+    playbook: { name: 'project-chain', version: 2 },
+    release: 'diff',
+    valuesDigest: 'sha256:aaaa',
+    installedAt: '2026-01-03T00:00:00Z',
+    lastInstallId: 'ins_a',
+    params: { digest: 'sha256:aaaa', groups: 3 },
+    objects: { capabilities: [], sources: [] },
+    dependencies: [],
+    groups: [
+      {
+        valuesDigest: 'sha256:aaaa',
+        values: {
+          rounds: 3,
+          model: 'opus',
+          legacy: true,
+          nested: { timeoutSec: 30, same: 'keep' },
+          token: '***',
+          addedSecret: '***',
+          changedToken: 'new-secret-value',
+          list: ['a', 'b'],
+        },
+        attempts: 3,
+        installedAt: '2026-01-03T00:00:00Z',
+        lastInstallId: 'ins_a',
+        objects: { capabilities: [], sources: [] },
+        dependencies: [],
+      },
+      {
+        valuesDigest: 'sha256:bbbb',
+        values: {
+          rounds: 2,
+          model: 'opus',
+          nested: { timeoutSec: 60, same: 'keep' },
+          token: '***',
+          removedSecret: '***',
+          changedToken: '***',
+          list: ['a', 'c'],
+          extra: 'baseline-only',
+        },
+        attempts: 2,
+        installedAt: '2026-01-02T00:00:00Z',
+        lastInstallId: 'ins_b',
+        objects: { capabilities: [], sources: [] },
+        dependencies: [],
+      },
+      {
+        valuesDigest: 'sha256:cccc',
+        values: {
+          rounds: 4,
+          model: 'sonnet',
+          nested: { timeoutSec: 30, same: 'keep' },
+          token: '***',
+          changedToken: '***',
+          list: ['a', 'b'],
+        },
+        attempts: 1,
+        installedAt: '2026-01-01T00:00:00Z',
+        lastInstallId: 'ins_c',
+        objects: { capabilities: [], sources: [] },
+        dependencies: [],
+      },
+    ],
+  };
+  const receipt = {
+    playbook: { name: 'project-chain', version: 2 },
+    created: { capabilities: [], sources: [] },
+    skipped: { capabilities: [], sources: [] },
+    upgraded: [],
+    dependencies: [],
+  };
+  const apiCalls = [];
+  const page = await b2Page('release', '?namespace=default&id=project-chain&release=diff', ({ A, sandbox }) => {
+    sandbox.AnotifyI18n = dict;
+    A.api = async (url, opts = {}) => {
+      apiCalls.push({ url: String(url), method: opts.method || 'GET', body: opts.body });
+      const target = String(url);
+      if (target.includes('/releases/diff?include=uninstalled')) return JSON.parse(JSON.stringify(detail));
+      if (target.includes('/installs/')) return JSON.parse(JSON.stringify(receipt));
+      throw new Error('unexpected api ' + target);
+    };
+  });
+  assert.equal(page.get('rd-diff').hidden, false, '多套参数时显示参数对比');
+  const chooser = page.get('rd-diff-baseline');
+  assert.equal(chooser.value, 'sha256:bbbb', '默认选中另一套参数作为基线');
+  const optionTexts = chooser.children.map(n => b2Text(n));
+  assert.equal(optionTexts.length, 2, '基线下拉只列非当前参数组');
+  assert.match(optionTexts[0], /第 2 套参数/);
+  assert.match(optionTexts[0], /安装 2 次/);
+  assert.match(optionTexts[1], /第 3 套参数/);
+  assert.match(optionTexts[1], /安装 1 次/);
+  const rows = () => b2Find(page.get('rd-diff-view'), n => n && n.dataset && n.dataset.diffKind);
+  const rowOf = path => rows().find(row => row.dataset.diffPath === path);
+  const sides = row => Object.fromEntries(b2Find(row, n => n && n.dataset && n.dataset.diffSide).map(n => [n.dataset.diffSide, b2Text(n).trim()]));
+  const diffText = b2Text(page.get('rd-diff-view'));
+  assert.equal(rowOf('rounds').dataset.diffKind, 'changed');
+  assert.deepEqual(sides(rowOf('rounds')), { baseline: '2', current: '3' }, '修改字段显示旧值 → 新值');
+  assert.equal(rowOf('legacy').dataset.diffKind, 'added');
+  assert.equal(rowOf('legacy').dataset.diffPath, 'legacy');
+  assert.deepEqual(sides(rowOf('legacy')), { baseline: dict['release.diff_unset'], current: 'true' }, '新增字段标未设置 → 新值');
+  assert.equal(rowOf('extra').dataset.diffKind, 'removed');
+  assert.deepEqual(sides(rowOf('extra')), { baseline: 'baseline-only', current: dict['release.diff_unset'] }, '删除字段显示旧值 → 未设置');
+  assert.equal(rowOf('nested.timeoutSec').dataset.diffKind, 'changed');
+  assert.deepEqual(sides(rowOf('nested.timeoutSec')), { baseline: '60', current: '30' }, '嵌套对象扁平成点路径');
+  assert.equal(rowOf('list.1').dataset.diffKind, 'changed');
+  assert.deepEqual(sides(rowOf('list.1')), { baseline: 'c', current: 'b' }, '数组逐项比较');
+  assert.equal(rowOf('addedSecret').dataset.diffKind, 'added');
+  assert.deepEqual(sides(rowOf('addedSecret')), { baseline: dict['release.diff_unset'], current: dict['release.diff_masked_set'] }, '新增打码字段只显示已设置');
+  assert.equal(rowOf('removedSecret').dataset.diffKind, 'removed');
+  assert.deepEqual(sides(rowOf('removedSecret')), { baseline: dict['release.diff_masked_set'], current: dict['release.diff_unset'] }, '删除打码字段只显示已设置');
+  assert.ok(rowOf('changedToken'), '打码字段变化要列入对比');
+  assert.deepEqual(sides(rowOf('changedToken')), { baseline: dict['release.diff_masked_set'], current: dict['release.diff_masked_changed'] }, '打码字段变化只显示已设置 → 已修改');
+  assert.equal(rowOf('token'), undefined, '两侧都打码且无可见差异的字段不算变更');
+  assert.equal(rowOf('model'), undefined, '未变化字段不列入对比');
+  assert.equal(diffText.includes('***'), false, '打码字段不露星号口径');
+  assert.equal(diffText.includes('new-secret-value'), false, '打码字段绝不显示明文');
+  const apiBefore = apiCalls.length;
+  chooser.value = 'sha256:cccc';
+  await chooser.fire('change');
+  await page.settle();
+  assert.equal(apiCalls.length, apiBefore, '切换对比基线不触发任何请求');
+  assert.equal(apiCalls.some(call => call.method !== 'GET'), false, '页面全程只发读请求');
+  assert.equal(chooser.value, 'sha256:cccc', '基线选择保持用户所选');
+  const roundRow = rowOf('rounds');
+  assert.deepEqual(sides(roundRow), { baseline: '4', current: '3' }, '切换基线后 diff 即时更新');
+  assert.deepEqual(sides(rowOf('model')), { baseline: 'sonnet', current: 'opus' });
+  assert.equal(rowOf('nested.timeoutSec'), undefined, '新基线中相同的嵌套字段不再列入');
+  assert.equal(rowOf('extra'), undefined, '新基线中不存在的字段不再列入');
+  await b2Find(page.get('rd-groups'), n => n.tagName === 'BUTTON')[2].fire('click');
+  await page.settle();
+  assert.equal(page.get('rd-diff-baseline').value, 'sha256:aaaa', '切换当前查看的参数组后基线回到可用项并更新');
+  assert.deepEqual(sides(rowOf('rounds')), { baseline: '3', current: '4' }, '切换当前组后按新当前组重算 diff');
+});
+
+test('#1394 release: 两套参数一致时提示与基线一致，单套参数时不显示对比区', async () => {
+  const dict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const makeDetail = groups => ({
+    playbook: { name: 'project-chain', version: 2 },
+    release: 'same',
+    valuesDigest: groups[0].valuesDigest,
+    installedAt: '2026-01-01T00:00:00Z',
+    lastInstallId: 'ins_first',
+    params: { digest: groups[0].valuesDigest, groups: groups.length },
+    objects: { capabilities: [], sources: [] },
+    dependencies: [],
+    groups,
+  });
+  const group = (digest, values) => ({
+    valuesDigest: digest,
+    values,
+    attempts: 1,
+    installedAt: '2026-01-01T00:00:00Z',
+    lastInstallId: 'ins_' + digest,
+    objects: { capabilities: [], sources: [] },
+    dependencies: [],
+  });
+  const receipt = {
+    playbook: { name: 'project-chain', version: 2 },
+    created: { capabilities: [], sources: [] },
+    skipped: { capabilities: [], sources: [] },
+    upgraded: [],
+    dependencies: [],
+  };
+  const makePage = groups => b2Page('release', '?namespace=default&id=project-chain&release=same', ({ A, sandbox }) => {
+    sandbox.AnotifyI18n = dict;
+    const detail = makeDetail(groups);
+    A.api = async url => {
+      const target = String(url);
+      if (target.includes('/releases/same?include=uninstalled')) return JSON.parse(JSON.stringify(detail));
+      if (target.includes('/installs/')) return JSON.parse(JSON.stringify(receipt));
+      throw new Error('unexpected api ' + target);
+    };
+  });
+  const same = await makePage([
+    group('sha256:same1', { rounds: 3, token: '***' }),
+    group('sha256:same2', { rounds: 3, token: '***' }),
+  ]);
+  assert.equal(same.get('rd-diff').hidden, false);
+  assert.equal(b2Text(same.get('rd-diff-view')).includes(dict['release.diff_same']), true, '无差异时明确提示与基线一致');
+  assert.equal(b2Find(same.get('rd-diff-view'), n => n && n.dataset && n.dataset.diffKind).length, 0);
+  assert.equal(b2Text(same.get('rd-diff-view')).includes('***'), false);
+  const single = await makePage([group('sha256:only', { rounds: 3 })]);
+  assert.equal(single.get('rd-diff').hidden, true, '只有一套参数时不显示对比区');
 });
 
 test('#1295 release: 安装详情隐藏裸摘要与内部安装 ID，参数组/回执先给人话，恢复术语统一为安装记录', async () => {
@@ -25108,6 +25748,997 @@ test("#1390 task actions: four locales keep full key/placeholder parity and ui.c
 function firstKeysOf(entries) {
 	return [...entries.keys()].filter((key) => key.startsWith("task_actions."));
 }
+
+function outcomeTaskRes(over = {}) {
+	const phase = over.phase || "succeeded";
+	const finishedDefault = phase === "running" || phase === "pending" ? null : "2026-12-19T00:00:10Z";
+	return {
+		apiVersion: "anotify/v1",
+		kind: "Task",
+		metadata: { name: over.name || "tsk_outcome", namespace: over.namespace || "default" },
+		spec: {
+			traceUID: over.traceUID || "trace_outcome",
+			parentTaskId: over.parentTaskId || null,
+			capability: { name: over.capability || "fixer", version: 1, digest: "sha256:test" },
+			params: over.params || {},
+		},
+		status: {
+			phase,
+			waitingReason: over.waitingReason || null,
+			attempt: over.attempt === undefined ? 1 : over.attempt,
+			maxAttempts: over.maxAttempts === undefined ? 3 : over.maxAttempts,
+			startedAt: over.startedAt === undefined ? "2026-12-19T00:00:00Z" : over.startedAt,
+			finishedAt: over.finishedAt === undefined ? finishedDefault : over.finishedAt,
+			result: over.result || { summary: null, artifacts: [], error: null },
+			attempts: over.attempts || [],
+		},
+	};
+}
+
+test("#1392 runOutcome classifies success, hand-back, crash, prune, active, stopped and unknown without guessing", () => {
+	const zh = zhDict();
+	const { A, sandbox } = loadAnotify();
+	sandbox.AnotifyI18n = zh;
+	const out = (input, opts) => plain(A.runOutcome(input, opts));
+	const success = out(outcomeTaskRes({ phase: "succeeded" }));
+	assert.equal(success.kind, "success");
+	assert.equal(success.tone, "success");
+	assert.equal(success.label, zh["outcome.kind.success"]);
+	assert.equal(success.summary, zh["outcome.summary.success"]);
+	assert.equal(success.needsHuman, false);
+	assert.equal(success.unknown, false);
+	const artifactRes = outcomeTaskRes({
+		name: "tsk_art",
+		params: { pr: "https://github.com/acme/api/pull/77" },
+		phase: "succeeded",
+		result: {
+			summary: "已生成报告 https://github.com/acme/api/issues/1392",
+			artifacts: [{ path: "artifacts/report.md", sha256: "a".repeat(64) }],
+			error: null,
+		},
+	});
+	const artifact = out(artifactRes);
+	assert.equal(artifact.kind, "success");
+	assert.equal(artifact.summary, zh["outcome.summary.success_artifacts"].replace("{n}", "1"));
+	assert.equal(artifact.artifacts.length, 1);
+	assert.equal(artifact.artifacts[0].href, "/v1/namespaces/default/tasks/tsk_art/artifacts/" + "a".repeat(64));
+	assert.equal(artifact.links.length, 2);
+	assert.equal(artifact.links[0].kind, "pr");
+	assert.equal(artifact.links[0].text, zh["outcome.link_pr"].replace("{n}", "77"));
+	assert.equal(artifact.links[1].kind, "issue");
+	assert.equal(artifact.links[1].text, zh["outcome.link_issue"].replace("{n}", "1392"));
+	for (const value of ["merge_escalate", "escalate", "stuck", "interrupted"]) {
+		const findings = "review 已通过，合并门禁红，需要人接手；PR https://github.com/acme/api/pull/77";
+		const handBack = out(outcomeTaskRes({
+			phase: "failed",
+			params: { outcome: value, findings, repo: "acme/api" },
+			result: { summary: "脚本执行失败", artifacts: [], error: { reason: "script_failed", message: "脚本退出码 1" } },
+		}));
+		assert.equal(handBack.kind, "needs_human", value + " must not collapse into script failure");
+		assert.equal(handBack.tone, "warn");
+		assert.equal(handBack.needsHuman, true);
+		assert.equal(handBack.label, zh["outcome.kind.needs_human"]);
+		assert.equal(handBack.summary, zh["outcome.value." + value]);
+		assert.notEqual(handBack.label, zh["outcome.kind.failed"]);
+		assert.equal(handBack.findings, findings);
+		assert.equal(handBack.error, "脚本退出码 1");
+		assert.equal(handBack.reasonCode, "script_failed");
+		assert.equal(handBack.reasonLabel, zh["code.task_reason.script_failed"]);
+		assert.equal(handBack.links[0].url, "https://github.com/acme/api/pull/77");
+		assert.equal(handBack.links[0].kind, "pr");
+	}
+	const approved = out(outcomeTaskRes({ phase: "succeeded", params: { outcome: "approved" } }));
+	assert.equal(approved.kind, "success");
+	assert.equal(approved.summary, zh["outcome.value.approved"]);
+	for (const value of ["approved", "covered", "released"]) {
+		const failed = out(
+			outcomeTaskRes({
+				phase: "failed",
+				params: { outcome: value, findings: "review 通过但派发 merge 失败" },
+				result: { summary: "脚本执行失败", artifacts: [], error: { reason: "script_failed", message: "脚本退出码 1" } },
+			}),
+		);
+		assert.equal(failed.kind, "failed", "failed task with outcome=" + value + " must not be reported as success");
+		assert.equal(failed.tone, "error");
+		assert.equal(failed.label, zh["outcome.kind.failed"]);
+		assert.equal(failed.rawOutcome, value);
+		assert.ok(failed.summary.includes(zh["outcome.value." + value]));
+		assert.ok(failed.summary.includes(zh["code.task_reason.script_failed"]));
+	}
+	const released = out(outcomeTaskRes({ phase: "succeeded", params: { outcome: "released" } }));
+	assert.equal(released.kind, "success");
+	assert.equal(released.summary, zh["outcome.value.released"]);
+	for (const value of ["not_green", "conflict"]) {
+		const handBack = out(
+			outcomeTaskRes({
+				phase: "failed",
+				params: { outcome: value, findings: "发布前复核未通过" },
+				result: { summary: "发布失败", artifacts: [], error: { reason: "script_failed", message: "exit 1" } },
+			}),
+		);
+		assert.equal(handBack.kind, "needs_human", value + " needs a person");
+		assert.equal(handBack.summary, zh["outcome.value." + value]);
+	}
+	const failedWithOutcomeFailure = out(
+		outcomeTaskRes({
+			phase: "failed",
+			params: { outcome: "failure", findings: "agent 没写裁决文件" },
+			result: { summary: "失败", artifacts: [], error: { reason: "script_failed", message: "exit 1" } },
+		}),
+	);
+	assert.equal(failedWithOutcomeFailure.kind, "failed");
+	assert.ok(failedWithOutcomeFailure.summary.includes(zh["outcome.value.failure"]));
+	assert.ok(failedWithOutcomeFailure.summary.includes(zh["code.task_reason.script_failed"]));
+	const mystery = out(outcomeTaskRes({ phase: "succeeded", params: { outcome: "mystery_value" } }));
+	assert.equal(mystery.kind, "unknown");
+	assert.equal(mystery.unknown, true);
+	assert.equal(mystery.needsHuman, false);
+	assert.equal(mystery.rawOutcome, "mystery_value");
+	assert.equal(mystery.summary, zh["outcome.summary.unknown"]);
+	for (const reason of ["script_failed", "timeout", "no_progress", "artifact_export_invalid", "max_attempts_exceeded"]) {
+		const failed = out(outcomeTaskRes({
+			phase: "failed",
+			result: { summary: "失败", artifacts: [], error: { reason, message: "boom" } },
+		}));
+		assert.equal(failed.kind, "failed", reason);
+		assert.equal(failed.tone, "error");
+		assert.ok(failed.summary.includes(zh["code.task_reason." + reason]), reason + " summary must humanize reason");
+		assert.equal(failed.reasonCode, reason);
+	}
+	const waiting = out(outcomeTaskRes({ phase: "pending", waitingReason: "retry_backoff", attempt: 2, maxAttempts: 3 }));
+	assert.equal(waiting.kind, "pending");
+	assert.ok(waiting.summary.includes(zh["task.v4.waiting_reason.retry_backoff"]));
+	const running = out(outcomeTaskRes({ phase: "running", attempt: 2, maxAttempts: 3 }));
+	assert.equal(running.kind, "running");
+	assert.equal(running.summary, zh["outcome.summary.running"].replace("{a}", "2").replace("{m}", "3"));
+	const cancelled = out(outcomeTaskRes({ phase: "cancelled" }));
+	assert.equal(cancelled.kind, "stopped");
+	assert.ok(cancelled.summary.includes(zh["task.v4.phase.cancelled"]));
+	const abandoned = out(outcomeTaskRes({ phase: "abandoned" }));
+	assert.equal(abandoned.kind, "stopped");
+	assert.ok(abandoned.summary.includes(zh["task.v4.phase.abandoned"]));
+	const activeEscalation = out(outcomeTaskRes({ phase: "running", params: { outcome: "merge_escalate" }, attempt: 1, maxAttempts: 2 }));
+	assert.equal(activeEscalation.kind, "running", "an unfinished record task is not a hand-back yet");
+	const mockPruned = out({ tasks: [], events: [], pruned: [{ reason: "no_target", detail: "源没有目标" }] });
+	assert.equal(mockPruned.kind, "pruned");
+	assert.equal(mockPruned.summary, zh["outcome.summary.pruned"].replace("{reason}", zh["prune.no_target"]));
+	assert.equal(mockPruned.detail, "源没有目标");
+	assert.equal(mockPruned.prunedCount, 1);
+	assert.deepEqual(plain(mockPruned.prunedReasons), ["no_target"]);
+	const realPrunedDoc = {
+		tasks: [],
+		pruned: [{
+			apiVersion: "anotify/v1",
+			kind: "Event",
+			metadata: { name: "evt_pruned", namespace: "default" },
+			spec: { reason: "Pruned", eventType: "capability_disabled", involvedObject: { kind: "Source", name: "route" } },
+			status: { pruned: { reason: "capability_disabled", detail: "目标能力已停用" } },
+		}],
+		events: [],
+	};
+	const realPruned = out(realPrunedDoc);
+	assert.equal(realPruned.kind, "pruned");
+	assert.ok(realPruned.summary.includes(zh["prune.capability_disabled"]));
+	assert.equal(realPruned.detail, "目标能力已停用");
+	const eventPruned = out({
+		tasks: [],
+		pruned: [],
+		events: [{
+			spec: { reason: "Pruned", eventType: "concurrency_active", involvedObject: { kind: "Source", name: "deploy-hook" }, traceUID: "tr_evt" },
+			status: { pruned: { reason: "concurrency_active", detail: "同一并发键的任务还在跑" } },
+		}],
+	});
+	assert.equal(eventPruned.kind, "pruned");
+	assert.ok(eventPruned.summary.includes(zh["prune.concurrency_active"]));
+	assert.equal(eventPruned.detail, "同一并发键的任务还在跑");
+	const empty = out({ tasks: [], events: [], pruned: [] });
+	assert.equal(empty.kind, "unknown");
+	assert.equal(empty.unknown, true);
+	assert.equal(empty.label, zh["outcome.kind.unknown"]);
+	assert.equal(empty.summary, zh["outcome.summary.unknown"]);
+	assert.equal(empty.counts.total, 0);
+	const garbage = out(null);
+	assert.equal(garbage.kind, "unknown");
+});
+
+test("#1392 runOutcome aggregates trace evidence, attention and explicit multi-root conclusions", () => {
+	const zh = zhDict();
+	const { A, sandbox } = loadAnotify();
+	sandbox.AnotifyI18n = zh;
+	const out = (input, opts) => plain(A.runOutcome(input, opts));
+	const sourceEvent = {
+		apiVersion: "anotify/v1",
+		kind: "Event",
+		metadata: { name: "evt_source", namespace: "default" },
+		spec: {
+			reason: "Ingested",
+			eventType: "deploy.succeeded",
+			involvedObject: { kind: "Source", name: "deploy-hook" },
+			traceUID: "trace_agg",
+			payload: {},
+		},
+		status: { dispatched: 4, pruned: null, prunedCount: 0 },
+	};
+	const trace = out({
+		events: [sourceEvent],
+		pruned: [{ reason: "param_schema", detail: "params 不合法" }],
+		tasks: [
+			outcomeTaskRes({ name: "tsk_root", traceUID: "trace_agg", phase: "succeeded", startedAt: "2026-12-19T00:00:00Z", finishedAt: "2026-12-19T00:00:05Z" }),
+			outcomeTaskRes({
+				name: "tsk_fail",
+				traceUID: "trace_agg",
+				parentTaskId: "tsk_root",
+				phase: "failed",
+				attempt: 3,
+				maxAttempts: 3,
+				startedAt: "2026-12-19T00:00:01Z",
+				finishedAt: "2026-12-19T00:00:20Z",
+				result: {
+					summary: "3 次尝试都失败",
+					artifacts: [{ path: "artifacts/tests.txt", sha256: "b".repeat(64) }],
+					error: { reason: "max_attempts_exceeded", message: "script_failed ×3" },
+				},
+			}),
+			outcomeTaskRes({ name: "tsk_wait", traceUID: "trace_agg", parentTaskId: "tsk_root", phase: "pending", waitingReason: "retry_backoff", startedAt: null, finishedAt: null }),
+			outcomeTaskRes({ name: "tsk_run", traceUID: "trace_agg", parentTaskId: "tsk_root", phase: "running", startedAt: "2026-12-19T00:00:02Z", finishedAt: null }),
+		],
+	});
+	assert.equal(trace.kind, "failed");
+	assert.equal(trace.label, zh["outcome.kind.failed"]);
+	assert.ok(trace.summary.includes(zh["code.task_reason.max_attempts_exceeded"]));
+	assert.equal(trace.source, "deploy-hook");
+	assert.equal(trace.eventType, "deploy.succeeded");
+	assert.equal(trace.traceUID, "trace_agg");
+	assert.equal(trace.counts.total, 4);
+	assert.equal(trace.counts.succeeded, 1);
+	assert.equal(trace.counts.failed, 1);
+	assert.equal(trace.counts.running, 1);
+	assert.equal(trace.counts.pending, 1);
+	assert.equal(trace.attempt, 3);
+	assert.equal(trace.maxAttempts, 3);
+	assert.ok(trace.durationMs >= 20000, "duration spans the slowest task");
+	assert.equal(trace.prunedCount, 1);
+	assert.equal(trace.prunedReasons[0], "param_schema");
+	assert.equal(trace.artifacts.length, 1);
+	assert.equal(trace.artifacts[0].taskId, "tsk_fail");
+	assert.equal(trace.attention.length, 1);
+	assert.equal(trace.attention[0].taskId, "tsk_fail");
+	assert.equal(trace.attention[0].kind, "failed");
+	assert.equal(trace.primaryTaskId, "tsk_fail");
+	assert.equal(trace.roots.length, 0);
+	assert.equal(trace.rootCount, 1);
+	const handBackTrace = out({
+		events: [],
+		tasks: [
+			outcomeTaskRes({ name: "tsk_a", phase: "failed", result: { summary: "crash", artifacts: [], error: { reason: "script_failed", message: "exit 1" } } }),
+			outcomeTaskRes({ name: "tsk_b", parentTaskId: "tsk_a", phase: "failed", params: { outcome: "stuck", findings: "执行体卡住" }, result: { summary: "crash", artifacts: [], error: { reason: "script_failed", message: "exit 1" } } }),
+		],
+	});
+	assert.equal(handBackTrace.kind, "needs_human");
+	assert.equal(handBackTrace.summary, zh["outcome.value.stuck"]);
+	assert.equal(handBackTrace.needsHuman, true);
+	assert.deepEqual(handBackTrace.attention.map((x) => x.taskId), ["tsk_b", "tsk_a"]);
+	assert.equal(handBackTrace.attention[0].kind, "needs_human");
+	const unknownTrace = out({
+		events: [],
+		tasks: [
+			outcomeTaskRes({ name: "tsk_ok", phase: "succeeded" }),
+			outcomeTaskRes({ name: "tsk_mystery", parentTaskId: "tsk_ok", phase: "succeeded", params: { outcome: "mystery_value" } }),
+		],
+	});
+	assert.equal(unknownTrace.kind, "unknown");
+	assert.equal(unknownTrace.unknown, true);
+	assert.equal(unknownTrace.summary, zh["outcome.summary.unknown"]);
+	assert.equal(unknownTrace.attention[0].taskId, "tsk_mystery");
+	const successTrace = out({
+		events: [],
+		pruned: [{ reason: "no_match", detail: "事件类型不在 match.types" }],
+		tasks: [
+			outcomeTaskRes({ name: "tsk_s1", phase: "succeeded", result: { summary: null, artifacts: [{ path: "a.txt", sha256: "c".repeat(64) }], error: null } }),
+			outcomeTaskRes({ name: "tsk_s2", parentTaskId: "tsk_s1", phase: "succeeded" }),
+		],
+	});
+	assert.equal(successTrace.kind, "success");
+	assert.equal(successTrace.summary, zh["outcome.summary.success_artifacts"].replace("{n}", "1"));
+	assert.equal(successTrace.artifactsCount, 1);
+	assert.equal(successTrace.prunedCount, 1);
+	assert.equal(successTrace.attention.length, 0);
+	const multi = out({
+		events: [],
+		tasks: [
+			outcomeTaskRes({ name: "tsk_root_fail", phase: "failed", result: { summary: "失败", artifacts: [], error: { reason: "script_failed", message: "exit 1" } } }),
+			outcomeTaskRes({ name: "tsk_root_ok", phase: "succeeded" }),
+			outcomeTaskRes({ name: "tsk_root_ok_child", parentTaskId: "tsk_root_ok", phase: "succeeded" }),
+			outcomeTaskRes({ name: "tsk_orphan", parentTaskId: "outside_task", phase: "succeeded" }),
+		],
+	});
+	assert.equal(multi.kind, "multi");
+	assert.equal(multi.label, zh["outcome.kind.multi"]);
+	assert.equal(multi.roots.length, 3);
+	assert.ok(multi.summary.includes(zh["outcome.kind.failed"]));
+	assert.ok(multi.summary.includes(zh["outcome.kind.success"]));
+	assert.equal(multi.primaryTaskId, "tsk_root_fail");
+	assert.equal(multi.needsHuman, false);
+	const multiRoots = Object.fromEntries(multi.roots.map((root) => [root.rootTaskId, root]));
+	assert.equal(multiRoots.tsk_root_fail.kind, "failed");
+	assert.equal(multiRoots.tsk_root_ok.kind, "success");
+	assert.equal(multiRoots.tsk_root_ok_child, undefined, "child task belongs to its root group");
+	assert.equal(multiRoots.tsk_orphan.kind, "success");
+	const sameKind = out({
+		events: [],
+		tasks: [
+			outcomeTaskRes({ name: "tsk_f1", phase: "failed", result: { summary: null, artifacts: [], error: { reason: "timeout", message: "t" } } }),
+			outcomeTaskRes({ name: "tsk_f2", phase: "failed", result: { summary: null, artifacts: [], error: { reason: "timeout", message: "t" } } }),
+		],
+	});
+	assert.equal(sameKind.kind, "multi");
+	assert.equal(sameKind.label, zh["outcome.kind.multi"]);
+	assert.ok(sameKind.summary.includes(zh["outcome.multi_part"].replace("{kind}", zh["outcome.kind.failed"]).replace("{n}", "2")));
+	assert.equal(sameKind.roots.length, 2);
+	assert.equal(sameKind.roots.every((root) => root.kind === "failed"), true);
+});
+
+test("#1392 outcome locale keys keep four-language parity, placeholders and banned-term hygiene", () => {
+	const placeholders = {
+		"outcome.summary.success_artifacts": ["{n}"],
+		"outcome.summary.failed": ["{reason}"],
+		"outcome.summary.pruned": ["{reason}"],
+		"outcome.summary.running": ["{a}", "{m}"],
+		"outcome.summary.pending": ["{reason}"],
+		"outcome.summary.stopped": ["{phase}"],
+		"outcome.summary.multi": ["{n}", "{parts}"],
+		"outcome.multi_part": ["{kind}", "{n}"],
+		"outcome.link_pr": ["{n}"],
+		"outcome.link_issue": ["{n}"],
+		"outcome.task_counts": ["{total}", "{succeeded}", "{failed}", "{running}", "{pending}"],
+		"outcome.attention_more": ["{n}"],
+		"outcome.duration_ms": ["{n}"],
+		"outcome.duration_s": ["{n}"],
+	};
+	let baseline = null;
+	for (const lang of LANGS) {
+		const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), "utf8"), lang).entries;
+		const keys = [...entries.keys()].filter((key) => key.startsWith("outcome.")).sort();
+		if (!baseline) baseline = keys;
+		else assert.deepEqual(keys, baseline, lang + " shares the exact outcome key set");
+		for (const value of ["merge_escalate", "escalate", "stuck", "interrupted", "approved", "closed", "covered", "noop", "failure", "clean", "valid", "invalid", "released", "not_green", "conflict"]) {
+			const entry = entries.get("outcome.value." + value);
+			assert.ok(entry && entry.value.trim().length > 0, `${lang} missing outcome.value.${value}`);
+		}
+		for (const [key, list] of Object.entries(placeholders)) {
+			const entry = entries.get(key);
+			assert.ok(entry, `${lang} missing ${key}`);
+			for (const placeholder of list) assert.ok(entry.value.includes(placeholder), `${lang} ${key} keeps ${placeholder}`);
+		}
+		for (const key of keys) {
+			const bad = bannedTermHit(lang, key, entries.get(key).value);
+			assert.equal(bad, null, `${lang} ${key} avoids banned terms: ${bad && bad.why}`);
+		}
+	}
+});
+
+test("#1392 trace page renders the run outcome card before the graph with evidence, anchors and actions", async () => {
+	const zh = zhDict();
+	const run = await b2Page("trace", "?namespace=default&traceUID=trace_mock_t1", ({ sandbox }) => {
+		sandbox.AnotifyI18n = zh;
+	});
+	const content = run.get("trace-content");
+	assert.equal(content.children[0].getAttribute("id"), "trace-outcome", "outcome card must be the first section");
+	const card = run.get("trace-outcome");
+	assert.equal(card.getAttribute("data-outcome-kind"), "failed");
+	assert.equal(run.get("trace-outcome-badge").getAttribute("data-outcome-kind"), "failed");
+	assert.ok(b2Text(run.get("trace-outcome-badge")).includes(zh["outcome.kind.failed"]));
+	assert.equal(run.get("trace-outcome-summary").textContent, zh["outcome.summary.failed"].replace("{reason}", zh["code.task_reason.max_attempts_exceeded"]));
+	assert.match(b2Text(run.get("trace-outcome-error")), /script_failed ×3/);
+	const errorRaw = b2Find(run.get("trace-outcome-error"), (node) => node.getAttribute && node.getAttribute("data-raw-content") === "")[0];
+	assert.equal(errorRaw.tagName, "SPAN");
+	assert.equal(errorRaw.textContent, "script_failed ×3");
+	assert.match(b2Text(run.get("trace-outcome-result")), /3 次尝试都失败/);
+	const factsText = b2Text(run.get("trace-outcome-facts"));
+	assert.ok(factsText.includes(zh["outcome.label.trigger"]));
+	assert.ok(factsText.includes("deploy-hook"));
+	assert.ok(factsText.includes("deploy.succeeded"));
+	assert.ok(factsText.includes("3/3"));
+	assert.ok(factsText.includes("trace_mock_t1"));
+	assert.ok(factsText.includes(zh["outcome.task_counts"].replace("{total}", "7").replace("{succeeded}", "3").replace("{failed}", "1").replace("{running}", "1").replace("{pending}", "2")));
+	assert.ok(factsText.includes(zh["prune.param_schema"]));
+	const attention = run.get("trace-outcome-attention");
+	const attentionRow = b2Find(attention, (node) => node.getAttribute && node.getAttribute("data-outcome-task") === "tsk_mock_4")[0];
+	assert.ok(attentionRow, "failed task must be listed in attention");
+	assert.equal(attentionRow.getAttribute("data-outcome-task-kind"), "failed");
+	const jump = b2Find(attentionRow, (node) => node.getAttribute && node.getAttribute("data-outcome-jump") === "tsk_mock_4")[0];
+	assert.equal(jump.getAttribute("href"), "#trace-task-tsk_mock_4");
+	const taskRow = b2Find(run.get("trace-tasks"), (node) => node.getAttribute && node.getAttribute("data-task") === "tsk_mock_4")[0];
+	assert.equal(taskRow.getAttribute("id"), "trace-task-tsk_mock_4");
+	assert.equal(b2Find(taskRow, (node) => node.getAttribute && node.getAttribute("data-phase"))[0].getAttribute("data-phase"), "failed");
+	const actions = run.get("trace-outcome-actions");
+	const logs = b2Find(actions, (node) => node.getAttribute && node.getAttribute("data-outcome-action") === "logs")[0];
+	assert.equal(logs.getAttribute("href"), "task.html?namespace=default&id=tsk_mock_4&from=trace&name=trace_mock_t1#task-logs");
+	assert.ok(b2Find(actions, (node) => node.getAttribute && node.getAttribute("data-outcome-action") === "rerun")[0]);
+	assert.equal(b2Find(actions, (node) => node.getAttribute && node.getAttribute("data-outcome-action") === "capability")[0].getAttribute("href"), "capability.html?namespace=default&name=run-tests");
+	assert.equal(b2Find(actions, (node) => node.getAttribute && node.getAttribute("data-outcome-action") === "pruned")[0].getAttribute("href"), "#trace-pruned");
+	assert.equal(b2Find(actions, (node) => node.getAttribute && node.getAttribute("data-outcome-action") === "source")[0].getAttribute("href"), "source-detail.html?namespace=default&name=deploy-hook");
+	assert.ok(run.get("trace-graph"));
+	assert.equal(run.get("trace-tasks").children.length, 7);
+	assert.ok(b2Text(run.get("trace-pruned")).includes(zh["prune.param_schema"]));
+	assert.ok(run.get("trace-events").children.length > 0);
+	const before = run.Mock.state.tasks.length;
+	const rerunBtn = b2Find(actions, (node) => node.getAttribute && node.getAttribute("data-outcome-action") === "rerun")[0];
+	await rerunBtn.fire("click");
+	await b2WaitUntil(() => run.Mock.state.tasks.length > before, "outcome rerun creates a task");
+	assert.equal(run.confirmCalls.length, 1);
+});
+
+test("#1392 trace page escalation shows needs-human instead of crash while preserving PR/issue links and raw facts", async () => {
+	const zh = zhDict();
+	const run = await b2Page("trace", "?namespace=prod&traceUID=trace_mock_t3", ({ sandbox }) => {
+		sandbox.AnotifyI18n = zh;
+	});
+	assert.equal(run.get("trace-outcome").getAttribute("data-outcome-kind"), "needs_human");
+	const badge = run.get("trace-outcome-badge");
+	assert.ok(b2Text(badge).includes(zh["outcome.kind.needs_human"]));
+	assert.equal(b2Text(badge).includes(zh["outcome.kind.failed"]), false);
+	assert.equal(run.get("trace-outcome-summary").textContent, zh["outcome.value.merge_escalate"]);
+	const findings = run.get("trace-outcome-findings");
+	assert.ok(b2Text(findings).includes("review 已通过，合并门禁红、轮数耗尽，需要人接手"));
+	const rawFindings = b2Find(findings, (node) => node.getAttribute && node.getAttribute("data-raw-content") === "")[0];
+	assert.equal(rawFindings.tagName, "SPAN");
+	assert.ok(rawFindings.textContent.includes("https://github.com/acme/api/pull/77，需人接手"));
+	const links = run.get("trace-outcome-links");
+	const pr = b2Find(links, (node) => node.getAttribute && node.getAttribute("data-outcome-link") === "pr");
+	assert.equal(pr.length, 1);
+	assert.equal(pr[0].getAttribute("href"), "https://github.com/acme/api/pull/77");
+	assert.equal(b2Text(pr[0]).trim(), zh["outcome.link_pr"].replace("{n}", "77"));
+	const issue = b2Find(links, (node) => node.getAttribute && node.getAttribute("data-outcome-link") === "issue")[0];
+	assert.equal(issue.getAttribute("href"), "https://github.com/acme/api/issues/1392");
+	const artifacts = run.get("trace-outcome-artifacts");
+	const artifactLink = b2Find(artifacts, (node) => node.getAttribute && node.getAttribute("data-outcome-artifact"))[0];
+	assert.equal(artifactLink.getAttribute("href"), "/v1/namespaces/prod/tasks/tsk_mock_20/artifacts/989ce3c522ebc7bc74cb4c6c446cb68ab306ec45fa150e859dd4d36aee656a10");
+	const attentionRow = b2Find(run.get("trace-outcome-attention"), (node) => node.getAttribute && node.getAttribute("data-outcome-task") === "tsk_mock_21")[0];
+	assert.ok(attentionRow);
+	assert.equal(attentionRow.getAttribute("data-outcome-task-kind"), "needs_human");
+	const facts = run.get("trace-outcome-facts");
+	const outcomeFact = b2Find(facts, (node) => node.getAttribute && node.getAttribute("data-field") === "outcome")[0];
+	assert.equal(b2Text(outcomeFact).replace(/\s+/g, " ").trim(), zh["outcome.label.outcome"] + " merge_escalate");
+	const phaseFact = b2Find(facts, (node) => node.getAttribute && node.getAttribute("data-field") === "taskPhase")[0];
+	assert.ok(b2Text(phaseFact).includes(zh["task.v4.phase.failed"]));
+	assert.ok(b2Text(phaseFact).includes(zh["code.task_reason.script_failed"]));
+	const taskRow = b2Find(run.get("trace-tasks"), (node) => node.getAttribute && node.getAttribute("data-task") === "tsk_mock_21")[0];
+	assert.ok(taskRow, "raw failed task row stays in the task list");
+	assert.ok(b2Text(taskRow).includes(zh["trace.task_failure_label"]));
+	const actions = run.get("trace-outcome-actions");
+	assert.equal(b2Find(actions, (node) => node.getAttribute && node.getAttribute("data-outcome-action") === "logs")[0].getAttribute("href"), "task.html?namespace=prod&id=tsk_mock_21&from=trace&name=trace_mock_t3#task-logs");
+	assert.ok(b2Find(actions, (node) => node.getAttribute && node.getAttribute("data-outcome-action") === "rerun")[0]);
+});
+
+test("#1392 trace page renders pruned, unknown, success and multi-root outcomes from real read-model facts", async () => {
+	const zh = zhDict();
+	const prunedRun = await b2Page("trace", "?namespace=default&traceUID=trace_mock_pruned", ({ Mock, sandbox }) => {
+		sandbox.AnotifyI18n = zh;
+		const sample = Mock.state.events[0];
+		Mock.state.events.push({
+			...sample,
+			name: "evt_mock_pruned",
+			traceUID: "trace_mock_pruned",
+			reason: "Pruned",
+			eventType: "no_target",
+			involvedObject: { kind: "Source", name: "deploy-hook", uid: "src_mock_deploy_hook" },
+			payload: {},
+		});
+		Mock.state.prunes.push({ ns: "default", traceUID: "trace_mock_pruned", task: "", event: "evt_mock_pruned", to: "", reason: "no_target", detail: "源没有目标" });
+	});
+	assert.equal(prunedRun.get("trace-outcome").getAttribute("data-outcome-kind"), "pruned");
+	assert.equal(prunedRun.get("trace-outcome-summary").textContent, zh["outcome.summary.pruned"].replace("{reason}", zh["prune.no_target"]));
+	const prunedActions = prunedRun.get("trace-outcome-actions");
+	assert.equal(b2Find(prunedActions, (node) => node.getAttribute && node.getAttribute("data-outcome-action") === "pruned")[0].getAttribute("href"), "#trace-pruned");
+	assert.ok(prunedRun.get("trace-tasks").children.length > 0, "empty task list state stays rendered");
+
+	const unknownRun = await b2Page("trace", "?namespace=default&traceUID=trace_mock_unknown", ({ Mock, sandbox }) => {
+		sandbox.AnotifyI18n = zh;
+		const sample = Mock.state.events[0];
+		Mock.state.events.push({
+			...sample,
+			name: "evt_mock_unknown",
+			traceUID: "trace_mock_unknown",
+			reason: "Ingested",
+			eventType: "deploy.succeeded",
+			payload: {},
+		});
+	});
+	assert.equal(unknownRun.get("trace-outcome").getAttribute("data-outcome-kind"), "unknown");
+	assert.equal(b2Text(unknownRun.get("trace-outcome-badge")).includes(zh["outcome.kind.unknown"]), true);
+	assert.equal(unknownRun.get("trace-outcome-summary").textContent, zh["outcome.summary.unknown"]);
+	const unknownFacts = unknownRun.get("trace-outcome-facts");
+	assert.ok(b2Text(unknownFacts).includes("trace_mock_unknown"));
+	assert.ok(b2Text(unknownFacts).includes(zh["outcome.label.events"]));
+
+	const explicitUnknown = await b2Page("trace", "?namespace=default&traceUID=trace_mock_mystery", ({ Mock, sandbox }) => {
+		sandbox.AnotifyI18n = zh;
+		Mock.state.tasks.push({
+			ns: "default",
+			name: "tsk_mock_mystery",
+			traceUID: "trace_mock_mystery",
+			capability: "fixer",
+			capabilityVersion: 1,
+			params: { outcome: "mystery_value" },
+			phase: "succeeded",
+			attempt: 1,
+			maxAttempts: 3,
+			createdAt: new Date(Date.now() - 5000).toISOString(),
+			startedAt: new Date(Date.now() - 5000).toISOString(),
+			finishedAt: new Date(Date.now() - 4000).toISOString(),
+			result: { summary: "looks fine", artifacts: [], error: null },
+		});
+	});
+	assert.equal(explicitUnknown.get("trace-outcome").getAttribute("data-outcome-kind"), "unknown");
+	assert.equal(explicitUnknown.get("trace-outcome-summary").textContent, zh["outcome.summary.unknown"]);
+	const mysteryFact = b2Find(explicitUnknown.get("trace-outcome-facts"), (node) => node.getAttribute && node.getAttribute("data-field") === "outcome")[0];
+	assert.ok(b2Text(mysteryFact).includes("mystery_value"));
+	const mysteryRaw = b2Find(mysteryFact, (node) => node.getAttribute && node.getAttribute("data-raw-content") === "")[0];
+	assert.equal(mysteryRaw.tagName, "SPAN");
+	assert.equal(mysteryRaw.textContent, "mystery_value");
+
+	const successRun = await b2Page("trace", "?namespace=default&traceUID=trace_mock_success", ({ Mock, sandbox }) => {
+		sandbox.AnotifyI18n = zh;
+		Mock.state.tasks.push({
+			ns: "default",
+			name: "tsk_mock_success",
+			traceUID: "trace_mock_success",
+			capability: "fixer",
+			capabilityVersion: 1,
+			params: { pr: "https://github.com/acme/api/pull/9" },
+			phase: "succeeded",
+			attempt: 1,
+			maxAttempts: 3,
+			createdAt: new Date(Date.now() - 8000).toISOString(),
+			startedAt: new Date(Date.now() - 8000).toISOString(),
+			finishedAt: new Date(Date.now() - 6000).toISOString(),
+			result: { summary: "done", artifacts: [{ path: "artifacts/out.md", sha256: "d".repeat(64) }], error: null },
+		});
+	});
+	assert.equal(successRun.get("trace-outcome").getAttribute("data-outcome-kind"), "success");
+	assert.ok(b2Text(successRun.get("trace-outcome-badge")).includes(zh["outcome.kind.success"]));
+	assert.equal(successRun.get("trace-outcome-summary").textContent, zh["outcome.summary.success_artifacts"].replace("{n}", "1"));
+	assert.equal(successRun.nodes.has("trace-outcome-attention"), false);
+	const successLink = b2Find(successRun.get("trace-outcome-links"), (node) => node.getAttribute && node.getAttribute("data-outcome-link") === "pr")[0];
+	assert.equal(successLink.getAttribute("href"), "https://github.com/acme/api/pull/9");
+	assert.equal(b2Find(successRun.get("trace-outcome-artifacts"), (node) => node.getAttribute && node.getAttribute("data-outcome-artifact"))[0].getAttribute("href"), "/v1/namespaces/default/tasks/tsk_mock_success/artifacts/" + "d".repeat(64));
+
+	const multiRun = await b2Page("trace", "?namespace=default&traceUID=trace_mock_multi", ({ Mock, sandbox }) => {
+		sandbox.AnotifyI18n = zh;
+		const base = {
+			ns: "default",
+			traceUID: "trace_mock_multi",
+			capability: "fixer",
+			capabilityVersion: 1,
+			params: {},
+			attempt: 1,
+			maxAttempts: 3,
+			createdAt: new Date(Date.now() - 5000).toISOString(),
+			startedAt: new Date(Date.now() - 5000).toISOString(),
+			finishedAt: new Date(Date.now() - 4000).toISOString(),
+			envDiagnostics: [],
+		};
+		Mock.state.tasks.push({
+			...base,
+			name: "tsk_mock_multi_fail",
+			phase: "failed",
+			result: { summary: "boom", artifacts: [], error: { reason: "script_failed", message: "exit 1" } },
+		});
+		Mock.state.tasks.push({
+			...base,
+			name: "tsk_mock_multi_ok",
+			capability: "analyze-pr",
+			phase: "succeeded",
+			result: { summary: "ok", artifacts: [], error: null },
+		});
+	});
+	assert.equal(multiRun.get("trace-outcome").getAttribute("data-outcome-kind"), "multi");
+	assert.equal(multiRun.get("trace-outcome-badge").getAttribute("data-outcome-kind"), "multi");
+	const multiSummary = multiRun.get("trace-outcome-summary").textContent;
+	assert.ok(multiSummary.includes(zh["outcome.kind.failed"]));
+	assert.ok(multiSummary.includes(zh["outcome.kind.success"]));
+	const roots = multiRun.get("trace-outcome-roots");
+	const rootRows = b2Find(roots, (node) => node.getAttribute && node.getAttribute("data-outcome-root"));
+	assert.deepEqual(rootRows.map((node) => node.getAttribute("data-outcome-root")).sort(), ["tsk_mock_multi_fail", "tsk_mock_multi_ok"]);
+	const rootKinds = Object.fromEntries(rootRows.map((node) => [node.getAttribute("data-outcome-root"), node.getAttribute("data-outcome-kind")]));
+	assert.equal(rootKinds.tsk_mock_multi_fail, "failed");
+	assert.equal(rootKinds.tsk_mock_multi_ok, "success");
+	const multiAttention = b2Find(multiRun.get("trace-outcome-attention"), (node) => node.getAttribute && node.getAttribute("data-outcome-task") === "tsk_mock_multi_fail")[0];
+	assert.ok(multiAttention, "failed root stays reachable from the attention anchor");
+	assert.match(b2Text(multiRun.get("trace-outcome-facts")), /trace_mock_multi/);
+});
+
+test("#1392 runOutcome handles full-width punctuation, repo links, generic links, active priority and attention size", () => {
+	const zh = zhDict();
+	const { A, sandbox } = loadAnotify();
+	sandbox.AnotifyI18n = zh;
+	const out = (input, opts) => plain(A.runOutcome(input, opts));
+	const chinese = out(
+		outcomeTaskRes({
+			phase: "failed",
+			params: {
+				outcome: "merge_escalate",
+				findings: "详见 https://github.com/acme/api/pull/77，或 https://github.com/acme/api/issues/1392。需要人接手；报告 https://example.com/reports/42。",
+			},
+			result: { summary: null, artifacts: [], error: { reason: "script_failed", message: "exit 1" } },
+		}),
+	);
+	assert.deepEqual(
+		chinese.links.map((link) => link.url),
+		[
+			"https://github.com/acme/api/pull/77",
+			"https://github.com/acme/api/issues/1392",
+			"https://example.com/reports/42",
+		],
+	);
+	assert.deepEqual(chinese.links.map((link) => link.kind), ["pr", "issue", "link"]);
+	assert.equal(chinese.links[2].text, "https://example.com/reports/42");
+	const adjacent = out(
+		outcomeTaskRes({
+			phase: "failed",
+			params: { outcome: "merge_escalate", findings: "见 https://github.com/acme/api/pull/77，需人接手" },
+		}),
+	);
+	assert.deepEqual(adjacent.links.map((link) => link.url), ["https://github.com/acme/api/pull/77"]);
+	const built = out(outcomeTaskRes({ phase: "succeeded", params: { repo: "acme/api", issue: 1392, pr: 77 } }));
+	assert.deepEqual(built.links.map((link) => link.url), [
+		"https://github.com/acme/api/pull/77",
+		"https://github.com/acme/api/issues/1392",
+	]);
+	assert.deepEqual(built.links.map((link) => link.kind), ["pr", "issue"]);
+	assert.equal(built.links[0].text, zh["outcome.link_pr"].replace("{n}", "77"));
+	assert.equal(built.links[1].text, zh["outcome.link_issue"].replace("{n}", "1392"));
+	const dedup = out(
+		outcomeTaskRes({
+			phase: "succeeded",
+			params: { repo: "acme/api", issue: "#1392", pr: "https://github.com/acme/api/pull/77", findings: "https://github.com/acme/api/issues/1392" },
+		}),
+	);
+	assert.equal(dedup.links.length, 2);
+	const active = out({
+		events: [],
+		tasks: [
+			outcomeTaskRes({ name: "tsk_root_run", phase: "running" }),
+			outcomeTaskRes({ name: "tsk_child_unknown", parentTaskId: "tsk_root_run", phase: "succeeded", params: { outcome: "mystery_value" } }),
+		],
+	});
+	assert.equal(active.kind, "running");
+	assert.deepEqual(active.attention.map((item) => item.taskId), ["tsk_child_unknown"]);
+	const waiting = out({
+		events: [],
+		tasks: [
+			outcomeTaskRes({ name: "tsk_root_wait", phase: "pending", waitingReason: "retry_backoff" }),
+			outcomeTaskRes({ name: "tsk_child_unknown", parentTaskId: "tsk_root_wait", phase: "succeeded", params: { outcome: "mystery_value" } }),
+		],
+	});
+	assert.equal(waiting.kind, "pending");
+	const many = out({
+		events: [],
+		tasks: [
+			outcomeTaskRes({ name: "tsk_many_root", phase: "succeeded" }),
+			...Array.from({ length: 6 }, (_, i) =>
+				outcomeTaskRes({
+					name: "tsk_many_" + i,
+					parentTaskId: "tsk_many_root",
+					phase: "failed",
+					result: { summary: "boom", artifacts: [], error: { reason: "script_failed", message: "exit 1" } },
+				}),
+			),
+		],
+	});
+	assert.equal(many.kind, "failed");
+	assert.equal(many.attention.length, 6);
+});
+
+test("#1392 trace outcome renders Chinese-adjacent URLs, generic links, bounded attention and only jumpable anchors", async () => {
+	const zh = zhDict();
+	const base = {
+		ns: "default",
+		capability: "fixer",
+		capabilityVersion: 1,
+		attempt: 1,
+		maxAttempts: 2,
+		createdAt: new Date(Date.now() - 5000).toISOString(),
+		startedAt: new Date(Date.now() - 5000).toISOString(),
+		finishedAt: new Date(Date.now() - 4000).toISOString(),
+	};
+	const urlRun = await b2Page("trace", "?namespace=default&traceUID=trace_mock_urls", ({ Mock, sandbox }) => {
+		sandbox.AnotifyI18n = zh;
+		Mock.state.tasks.push({
+			...base,
+			name: "tsk_mock_urls",
+			traceUID: "trace_mock_urls",
+			params: {
+				repo: "acme/api",
+				issue: 1392,
+				pr: 77,
+				outcome: "merge_escalate",
+				findings: "详见 https://github.com/acme/api/pull/77，或 https://example.com/reports/42。需要人接手",
+			},
+			phase: "failed",
+			result: { summary: null, artifacts: [], error: { reason: "script_failed", message: "exit 1" } },
+		});
+	});
+	assert.equal(urlRun.get("trace-outcome").getAttribute("data-outcome-kind"), "needs_human");
+	const links = b2Find(urlRun.get("trace-outcome-links"), (node) => node.getAttribute && node.getAttribute("data-outcome-link"));
+	assert.deepEqual(
+		Object.fromEntries(links.map((node) => [node.getAttribute("href"), node.getAttribute("data-outcome-link")])),
+		{
+			"https://github.com/acme/api/pull/77": "pr",
+			"https://example.com/reports/42": "link",
+			"https://github.com/acme/api/issues/1392": "issue",
+		},
+	);
+	const generic = links.find((node) => node.getAttribute("data-outcome-link") === "link");
+	assert.equal(b2Find(generic, (node) => node.getAttribute && node.getAttribute("data-raw-content") === "")[0].textContent, "https://example.com/reports/42");
+
+	const anchorRun = await b2Page("trace", "?namespace=default&traceUID=trace_mock_anchor&taskStatus=failed", ({ Mock, sandbox }) => {
+		sandbox.AnotifyI18n = zh;
+		Mock.state.tasks.push(
+			{ ...base, name: "tsk_anchor_root", traceUID: "trace_mock_anchor", phase: "succeeded", params: {}, result: { summary: "done", artifacts: [], error: null } },
+			{ ...base, name: "tsk_anchor_fail", traceUID: "trace_mock_anchor", parentTaskId: "tsk_anchor_root", phase: "failed", params: {}, result: { summary: "boom", artifacts: [], error: { reason: "script_failed", message: "exit 1" } } },
+			{ ...base, name: "tsk_anchor_unknown", traceUID: "trace_mock_anchor", parentTaskId: "tsk_anchor_root", phase: "succeeded", params: { outcome: "mystery_value" }, result: { summary: "looks fine", artifacts: [], error: null } },
+		);
+	});
+	assert.equal(anchorRun.get("trace-outcome").getAttribute("data-outcome-kind"), "failed");
+	assert.equal(anchorRun.get("trace-tasks").children.length, 1);
+	const attention = anchorRun.get("trace-outcome-attention");
+	const failRow = b2Find(attention, (node) => node.getAttribute && node.getAttribute("data-outcome-task") === "tsk_anchor_fail")[0];
+	const unknownRow = b2Find(attention, (node) => node.getAttribute && node.getAttribute("data-outcome-task") === "tsk_anchor_unknown")[0];
+	assert.ok(failRow);
+	assert.ok(unknownRow);
+	assert.equal(b2Find(failRow, (node) => node.getAttribute && node.getAttribute("data-outcome-jump"))[0].getAttribute("href"), "#trace-task-tsk_anchor_fail");
+	assert.equal(b2Find(unknownRow, (node) => node.getAttribute && node.getAttribute("data-outcome-jump")).length, 0);
+	assert.equal(b2Find(unknownRow, (node) => node.getAttribute && node.getAttribute("data-outcome-task-link"))[0].getAttribute("href"), "task.html?namespace=default&id=tsk_anchor_unknown&from=trace&name=trace_mock_anchor");
+
+	const manyRun = await b2Page("trace", "?namespace=default&traceUID=trace_mock_many", ({ Mock, sandbox }) => {
+		sandbox.AnotifyI18n = zh;
+		Mock.state.tasks.push({ ...base, name: "tsk_many_root", traceUID: "trace_mock_many", phase: "succeeded", params: {}, result: { summary: "done", artifacts: [], error: null } });
+		for (let i = 0; i < 6; i++) {
+			Mock.state.tasks.push({ ...base, name: "tsk_many_" + i, traceUID: "trace_mock_many", parentTaskId: "tsk_many_root", phase: "failed", params: {}, result: { summary: "boom", artifacts: [], error: { reason: "script_failed", message: "exit 1" } } });
+		}
+	});
+	const manyAttention = manyRun.get("trace-outcome-attention");
+	assert.equal(b2Find(manyAttention, (node) => node.getAttribute && node.getAttribute("data-outcome-task")).length, 5);
+	assert.ok(b2Text(manyAttention).includes(zh["outcome.attention_more"].replace("{n}", "1")));
+});
+
+test("#1392 mock seeds a prod hand-back trace and runOutcome reads it as needs_human", async () => {
+	const { req, sandbox } = loadMock();
+	const zh = zhDict();
+	sandbox.AnotifyI18n = zh;
+	const doc = (await req("/v1/namespaces/prod/traces/trace_mock_t3")).body;
+	assert.equal(doc.tasks.length, 2);
+	const outcome = plain(sandbox.Anotify.runOutcome(doc, { namespace: "prod", traceUID: "trace_mock_t3" }));
+	assert.equal(outcome.kind, "needs_human");
+	assert.equal(outcome.summary, zh["outcome.value.merge_escalate"]);
+	assert.equal(outcome.attention[0].taskId, "tsk_mock_21");
+	assert.equal(outcome.links.some((link) => link.kind === "pr" && link.url === "https://github.com/acme/api/pull/77"), true);
+	assert.equal(outcome.links.some((link) => link.kind === "issue" && link.url === "https://github.com/acme/api/issues/1392"), true);
+	assert.equal(outcome.links.some((link) => link.url.includes("需人接手")), false);
+	assert.equal(outcome.artifacts.length, 1);
+	const task = (await req("/v1/namespaces/prod/tasks/tsk_mock_21")).body;
+	assert.equal(task.status.result.error.reason, "script_failed");
+	assert.equal(task.spec.params.outcome, "merge_escalate");
+});
+
+test("#1393 plan preview: targets, folded params JSON, deployment truth and prune reasons", async () => {
+  const zh = zhDict();
+  const capFetches = [];
+  const run = await b2Page("sources", "?namespace=default", ({ sandbox }) => {
+    sandbox.AnotifyI18n = zh;
+    const inner = sandbox.fetch;
+    sandbox.fetch = (url, init) => {
+      const href = String(url);
+      if (href.endsWith("/sources/manual-smoke/dry-run")) {
+        return Promise.resolve(jsonResponse({
+          apiVersion: "anotify/v1",
+          kind: "SourcePreview",
+          targets: [
+            { capability: "alpha", version: 2, params: { repo: "acme/web", nested: { ref: 7 } }, state: "ready" },
+            { capability: "beta", version: 1, params: {}, state: "pruned", reason: "param_missing", detail: "参数 repo 取不到 payload.repo" },
+            { capability: "gamma", version: 1, params: {}, state: "ready" },
+            { capability: "delta", version: 1, params: {}, state: "ready" },
+            { capability: "eps", version: 1, params: {}, state: "ready" },
+            { capability: "ghost", params: {}, state: "missing", reason: "no_target", detail: "目标能力 ghost 不存在" },
+            { capability: "zeta", version: 4, params: {}, state: "ready" },
+          ],
+          pruned: [
+            { capability: "beta", reason: "param_missing", detail: "参数 repo 取不到 payload.repo" },
+            { reason: "event_schema", detail: "payload.repo 必填" },
+          ],
+        }));
+      }
+      const cap = /\/v1\/namespaces\/default\/capabilities\/(alpha|beta|gamma|delta|eps|ghost|zeta)$/.exec(href);
+      if (cap) {
+        capFetches.push(href);
+        const name = cap[1];
+        if (name === "delta") {
+          return Promise.resolve(jsonResponse({
+            apiVersion: "anotify/v1", kind: "Status", status: "Failure", code: 503,
+            reason: "unavailable", message: "node unreachable",
+          }, 503));
+        }
+        if (name === "zeta") {
+          return Promise.resolve(jsonResponse({
+            apiVersion: "anotify/v1", kind: "Status", status: "Failure", code: 404,
+            reason: "not_found", message: "capability not found",
+          }, 404));
+        }
+        const docs = {
+          alpha: { metadata: { name: "alpha", version: 2 }, status: { version: 2, nodes: [{ name: "n-alpha", state: "deployed" }], deployCandidates: [{ name: "n-alpha", online: true }, { name: "n-off", online: false }], conditions: [{ type: "Deployed", status: "True", reason: "Valid" }] } },
+          beta: { metadata: { name: "beta", version: 1 }, status: { version: 1, nodes: [{ name: "n-beta", state: "stale" }], deployCandidates: [{ name: "n-beta", online: true }], conditions: [{ type: "Deployed", status: "False", reason: "Stale", message: "节点上的版本已过期" }] } },
+          gamma: { metadata: { name: "gamma", version: 3 }, status: { version: 3, nodes: [{ name: "n-gamma", state: "deployed" }], deployCandidates: [{ name: "n-gamma", online: true }], conditions: [{ type: "Deployed", status: "True", reason: "Valid" }] } },
+          eps: { metadata: { name: "eps", version: 1 }, status: { version: 1, nodes: [{ name: "n-eps", state: "deployed" }], deployCandidates: [{ name: "n-off", online: false }], conditions: [{ type: "Deployed", status: "True", reason: "Valid" }] } },
+        };
+        return Promise.resolve(jsonResponse(docs[name]));
+      }
+      return inner(url, init);
+    };
+  });
+  const fire = fireSourceButton(run, "manual-smoke", zh);
+  assert.ok(fire, "manual-smoke row exposes fire action");
+  await fire.onclick();
+  await run.settle();
+  await run.get("fire-dry").onclick();
+  await run.settle();
+  const box = run.get("fire-result");
+  await b2WaitUntil(() => {
+    const deploys = b2Find(box, (n) => n.getAttribute && n.getAttribute("data-plan-deploy") != null);
+    return deploys.length > 0 && deploys.every((n) => n.getAttribute("data-state") !== "checking");
+  }, "plan preview deployment checks settle");
+  const root = b2Find(box, (n) => n.getAttribute && n.getAttribute("data-plan-preview") != null)[0];
+  assert.ok(root, "shared plan preview root rendered in fire modal");
+  assert.ok(b2Text(root).includes(zh["plan_preview.title"]), "preview shows the unified no-write heading");
+  const targets = b2Find(root, (n) => n.getAttribute && n.getAttribute("data-plan-target") != null);
+  assert.equal(targets.length, 7, "every preview target is rendered");
+  assert.deepEqual(targets.map((n) => n.getAttribute("data-plan-state")), ["ready", "pruned", "ready", "ready", "ready", "missing", "ready"]);
+  const deployOf = (node) => b2Find(node, (n) => n.getAttribute && n.getAttribute("data-plan-deploy") != null)[0];
+  const alpha = targets[0];
+  assert.match(b2Text(alpha), /alpha@2/);
+  assert.match(b2Text(alpha), /ready/);
+  assert.match(b2Text(alpha), /acme\/web/);
+  const alphaDetails = b2Find(alpha, (n) => n.tagName === "DETAILS" && n.className.includes("pp-json-details"))[0];
+  assert.ok(alphaDetails, "raw params JSON is foldable");
+  const alphaJson = b2Find(alpha, (n) => n.tagName === "PRE" && n.className.includes("source-json"))[0];
+  assert.ok(alphaJson && alphaJson.textContent.includes('"ref": 7'), "folded JSON preserves raw param values");
+  assert.equal(deployOf(alpha).getAttribute("data-state"), "deployed");
+  assert.match(b2Text(deployOf(alpha)), /n-alpha/);
+  const beta = targets[1];
+  assert.match(b2Text(beta), /param_missing/);
+  assert.match(b2Text(beta), /缺必填参数/);
+  assert.match(b2Text(beta), /参数 repo 取不到 payload\.repo/);
+  assert.equal(deployOf(beta).getAttribute("data-state"), "not_deployed");
+  assert.match(b2Text(deployOf(beta)), /Stale/);
+  assert.equal(deployOf(targets[2]).getAttribute("data-state"), "unknown");
+  assert.match(b2Text(deployOf(targets[2])), /v3/);
+  assert.match(b2Text(deployOf(targets[2])), /v1/);
+  assert.equal(deployOf(targets[3]).getAttribute("data-state"), "unknown");
+  assert.ok(b2Text(deployOf(targets[3])).includes(zh["plan_preview.deploy_read_failed"].split("{reason}")[0].trim()), "unreadable capability status says cannot confirm");
+  assert.equal(deployOf(targets[4]).getAttribute("data-state"), "offline");
+  assert.match(b2Text(deployOf(targets[4])), /n-eps/);
+  assert.equal(deployOf(targets[5]).getAttribute("data-state"), "not_deployed");
+  assert.ok(!capFetches.some((u) => u.endsWith("/ghost")), "missing target does not probe capability status");
+  assert.equal(deployOf(targets[6]).getAttribute("data-state"), "not_deployed");
+  assert.ok(b2Text(deployOf(targets[6])).includes(zh["plan_preview.deploy_missing"]), "404 capability status renders as missing deployment");
+  assert.ok(capFetches.some((u) => u.endsWith("/zeta")), "404 capability probe actually ran");
+  const prunedNodes = b2Find(root, (n) => n.getAttribute && n.getAttribute("data-plan-pruned") != null);
+  assert.equal(prunedNodes.length, 1, "prune facts already shown on a target are not repeated");
+  assert.match(b2Text(prunedNodes[0]), /event_schema/);
+  assert.match(b2Text(prunedNodes[0]), /payload\.repo 必填/);
+  let copied = "";
+  run.A.copyText = (btn, getText) => { copied = getText(); };
+  const copy = b2Find(root, (n) => n.tagName === "BUTTON" && n.className.includes("pp-copy"))[0];
+  assert.ok(copy, "copy plan JSON button exists");
+  await copy.fire("click");
+  const parsed = JSON.parse(copied);
+  assert.equal(parsed.targets.length, 7);
+  assert.equal(parsed.pruned.length, 2);
+  assert.equal(parsed.targets[0].params.repo, "acme/web");
+});
+
+test("#1393 plan preview: empty targets distinguish legal no-target pruning from payload errors", async () => {
+  const zh = zhDict();
+  async function renderPreview(preview) {
+    const run = await b2Page("sources", "?namespace=default", ({ sandbox }) => {
+      sandbox.AnotifyI18n = zh;
+      const inner = sandbox.fetch;
+      sandbox.fetch = (url, init) => {
+        if (String(url).endsWith("/sources/manual-smoke/dry-run")) return Promise.resolve(jsonResponse(preview));
+        return inner(url, init);
+      };
+    });
+    const fire = fireSourceButton(run, "manual-smoke", zh);
+    await fire.onclick();
+    await run.settle();
+    await run.get("fire-dry").onclick();
+    await run.settle();
+    return run.get("fire-result");
+  }
+  const legal = await renderPreview({
+    apiVersion: "anotify/v1", kind: "SourcePreview", targets: [],
+    pruned: [{ reason: "no_target", detail: "源没有配置 targets" }],
+  });
+  const legalText = b2Text(legal);
+  assert.ok(legalText.includes(zh["plan_preview.no_target_legal"]), "zero targets with no_target is explained as legal pruning");
+  assert.equal(legalText.includes(zh["plan_preview.no_target_config"]), false);
+  assert.match(legalText, /no_target/);
+  assert.ok(legalText.includes("源没有配置 targets"), "pruned detail is shown");
+  const broken = await renderPreview({
+    apiVersion: "anotify/v1", kind: "SourcePreview", targets: [],
+    pruned: [{ reason: "event_schema", detail: "payload.repo 必填" }],
+  });
+  const brokenText = b2Text(broken);
+  assert.ok(brokenText.includes(zh["plan_preview.no_target_config"]), "zero targets with schema error warns about config/payload");
+  assert.equal(brokenText.includes(zh["plan_preview.no_target_legal"]), false);
+  assert.match(brokenText, /event_schema/);
+});
+
+test("#1393 capability test modal states it is not a plan preview and links to plan/deployment status", async () => {
+  const zh = zhDict();
+  const markup = readFileSync(path.join(ROOT, "web-src/pages/capability.html"), "utf8");
+  const modalStart = markup.indexOf('<div id="test-modal"');
+  const modalEnd = markup.indexOf('{{define "script"}}', modalStart);
+  assert.ok(modalStart >= 0 && modalEnd > modalStart, "test modal markup exists");
+  const modal = markup.slice(modalStart, modalEnd);
+  assert.ok(modal.includes('{{t "caps.test.hint"}}'), "existing writes-and-dispatches warning stays");
+  assert.ok(modal.includes('<strong id="test-not-preview">{{t "caps.test.not_preview"}}</strong>'), "modal states it is not a plan preview");
+  assert.match(zh["caps.test.not_preview"], /不是计划预览/);
+  assert.ok(modal.includes('id="test-plan-link"') && modal.includes('href="#cap-body"'), "plan and deployment status link exists");
+  assert.ok(modal.includes('{{t "caps.test.plan_link"}}'), "plan link uses localized copy");
+  assert.ok(modal.includes('{{t "caps.test.plan_hint"}}'), "modal explains where to get a real preview");
+  const run = await b2Page("capability", "?namespace=default&name=analyze-pr", ({ sandbox }) => { sandbox.AnotifyI18n = zh; });
+  const testBtn = b2Find(run.get("cap-actions"), (n) => n.dataset && n.dataset.act === "test")[0];
+  assert.ok(testBtn, "capability action bar offers Run for real");
+  await testBtn.fire("click");
+  await run.settle();
+  assert.equal(run.get("test-modal").classList.contains("hidden"), false, "test modal opens");
+  const link = run.get("test-plan-link");
+  assert.ok(link, "plan and deployment status link is wired");
+  await link.fire("click");
+  await b2WaitUntil(() => run.get("test-modal").classList.contains("hidden"), "plan/deployment link closes the test modal");
+  assert.equal(run.get("test-modal").classList.contains("hidden"), true, "plan/deployment link closes the test modal");
+});
+
+test("#1393 plan preview naming, locale parity and shared component wiring", () => {
+  const keys = [
+    "plan_preview.title", "plan_preview.summary", "plan_preview.copy_json", "plan_preview.targets",
+    "plan_preview.pruned", "plan_preview.params", "plan_preview.params_empty", "plan_preview.raw_json",
+    "plan_preview.state_ready", "plan_preview.state_pruned", "plan_preview.state_missing", "plan_preview.state_unknown",
+    "plan_preview.state_label", "plan_preview.reason_label", "plan_preview.detail_label", "plan_preview.field_label",
+    "plan_preview.deploy_checking", "plan_preview.deploy_deployed", "plan_preview.deploy_not_deployed",
+    "plan_preview.deploy_offline", "plan_preview.deploy_unknown", "plan_preview.deploy_missing",
+    "plan_preview.deploy_version_mismatch", "plan_preview.deploy_read_failed", "plan_preview.deploy_no_facts",
+    "plan_preview.no_target_legal", "plan_preview.no_target_config",
+    "events.v4.replay_dry_details", "caps.test.not_preview", "caps.test.plan_hint", "caps.test.plan_link",
+    "sources.v4.preview_failed_fields",
+  ];
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, "web-src/locales", lang + ".yaml"), "utf8"), lang).entries;
+    for (const key of keys) assert.ok(entries.get(key)?.value?.trim(), `${lang} missing ${key}`);
+    const val = (key) => entries.get(key).value;
+    assert.match(val("sources.v4.saved_dry"), /no writes|書き込みなし|sin escrituras|不写入/i, lang + " source preview states no writes");
+    assert.equal(val("sources.v4.saved_dry"), val("events.v4.replay_dry"), lang + " source and event previews share one action name");
+    assert.equal(val("sources.v4.saved_dry"), val("sources.v4.preview"), lang + " preview result uses the unified name");
+    assert.equal(val("plan_preview.title"), val("sources.v4.preview"), lang + " shared component heading matches");
+    assert.match(val("sources.v4.suggest_dry"), /plan preview|計画プレビュー|vista previa del plan|计划预览/i, lang + " source editor suggestion hint uses the unified plan preview name");
+    assert.match(val("sources.v4.preview_failed_fields"), /plan preview|計画プレビュー|vista previa del plan|计划预览/i, lang + " source editor preview failure title uses the unified plan preview name");
+    assert.notEqual(val("sources.v4.preview_failed_fields"), val("common.preview_failed_fields"), lang + " playbook dry-run wording stays untouched");
+    assert.match(val("caps.test.not_preview"), /not a plan preview|計画プレビューではありません|no una vista previa del plan|不是计划预览/i, lang + " test modal denies being a preview");
+  }
+  const editor = readFileSync(path.join(ROOT, "web/source-editor.js"), "utf8");
+  assert.match(editor, /A\.planPreview\.render\(box,\{/, "source editor draft preview delegates to the shared component");
+  for (const page of ["sources", "source-detail"]) {
+    const html = readFileSync(path.join(ROOT, "web-src/pages", page + ".html"), "utf8");
+    const planAt = html.indexOf('src="/plan-preview.js"');
+    const editorAt = html.indexOf('src="/source-editor.js"');
+    assert.ok(planAt >= 0 && editorAt > planAt, page + " loads plan-preview before source-editor");
+  }
+  const events = readFileSync(path.join(ROOT, "web-src/pages/events.html"), "utf8");
+  assert.ok(events.includes('src="/plan-preview.js"'), "events page loads the shared plan preview component");
+});
+
 
 test("#1392 events cards show run outcome summaries distinct from failed counts", async () => {
 	const run = await b2Page('events', '?namespace=default&category=all', ({ Mock }) => {

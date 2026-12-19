@@ -427,6 +427,17 @@ task:
     diagnostics: "Diagnóstico de ejecución"
     conclusion_failed: "La tarea falló"
     conclusion_failed_reason: "La tarea falló: {reason}"
+    conclusion_handoff_reason: "Requiere intervención humana: {reason}"
+    conclusion_handoff_hint: "El flujo devolvió esta tarea a una persona a propósito; no es un fallo del script. Revisa la evidencia y decide el siguiente paso."
+    evidence_findings_label: "Hallazgos clave"
+    evidence_pr: "Abrir PR"
+    evidence_issue: "Abrir issue"
+    evidence_link: "Abrir enlace"
+    outcome:
+      merge_escalate: "Revisión aprobada, merge bloqueado"
+      escalate: "Revisión rechazada, escalada a una persona"
+      stuck: "El ejecutor no pudo completar"
+      interrupted: "Flujo interrumpido"
     pending_title: "En espera · aún sin despachar"
     pending_checking: "Comprobando el motivo…"
     pending_reason_label: "Motivo: "
@@ -569,6 +580,12 @@ tasks:
   node_ph: Nombre o ID del nodo
   trace_label: ID de traza
   trace_ph: ID de traza
+  range_label: Rango de tiempo
+  range_all: Todo el tiempo
+  range_1h: Última hora
+  range_24h: Últimas 24 horas
+  range_7d: Últimos 7 días
+  range_30d: Últimos 30 días
   limit_label: Por página
   clear: Limpiar filtros
   refresh: Actualizar
@@ -579,9 +596,10 @@ tasks:
   truncated_all: "Algunos espacios de nombres muestran solo las primeras {n} tareas; acota los filtros para ver más"
   empty_title: Aún no hay tareas
   empty_hint: Las tareas despachadas aparecerán aquí.
-  pager_prev: Anterior
-  pager_next: Siguiente
-  page_of: "Página {page} de {pages}"
+  more: Cargar más
+  more_available: Hay más tareas
+  all_loaded: Se cargaron todas las tareas coincidentes
+  loaded_pages: "{n} página(s) cargada(s)"
   attempt_label: Intento
   created_label: Creada
   select_all_page: Seleccionar todo en esta página
@@ -1447,11 +1465,12 @@ events:
     status_filtered_title: "Mostrando eventos con tareas fallidas"
     status_filtered: "Solo se muestran eventos cuya traza tiene al menos una tarea fallida; cambia el estado de fallo para ver todos los eventos."
     replay: "Reproducir"
-    replay_dry: "Simulación"
-    replay_dry_hint: "Previsualiza las coincidencias y podas sin escribir nada"
+    replay_dry: "Vista previa del plan (sin escrituras)"
+    replay_dry_hint: "Vista previa del plan (sin escrituras): resuelve destinos y parámetros sin escribir eventos ni despachar tareas"
     replay_confirm_title: "¿Reproducir este evento?"
     replay_confirm_body: "Vuelve a aceptar el evento original con la configuración actual del origen y puede crear tareas nuevas; el evento original no cambia."
-    replay_dry_result: "Simulación: {targets} destino(s) coinciden, {pruned} podados"
+    replay_dry_result: "Vista previa del plan: {targets} destino(s) coinciden, {pruned} podados"
+    replay_dry_details: "Ver detalles de la vista previa del plan"
     replay_done: "Reproducido: evento nuevo {event}, {tasks} tarea(s) nueva(s)"
     replay_failed: "Error al reproducir: {msg}"
     replay_bad_response: "La respuesta de reproducción tiene una forma inesperada"
@@ -1871,6 +1890,9 @@ caps:
     title_named: 'Ejecutar de verdad: {name}'
     rerun_from: "Se cargaron los parámetros de la tarea {task}; la versión es la actual por defecto."
     hint: 'Ejecutar de verdad escribe y despacha (no es una vista previa): crea y despacha una tarea de verdad y registra una entrada de auditoría; el evento se marca origin=test y queda fuera de las estadísticas.'
+    not_preview: 'Esto es Ejecutar de verdad (escribe y despacha), no una vista previa del plan.'
+    plan_hint: 'Si solo quieres ver primero la asignación de parámetros, los motivos de poda y el despliegue en los nodos destino, usa la vista previa del plan en el detalle del origen o revisa el estado del plan y despliegue de esta capacidad.'
+    plan_link: 'Ver plan y estado de despliegue de la capacidad'
     version: 'Versión'
     version_hint: 'Por defecto la versión live actual; una versión explícita debe existir.'
     params: 'Parámetros (generados desde la definición)'
@@ -1996,6 +2018,34 @@ code:
     router_failed: Falló el enrutamiento
     outcome_dropped: El desenlace no tiene acción posterior
     outcome_error: Falló el despacho del desenlace
+plan_preview:
+  title: 'Vista previa del plan (sin escrituras)'
+  summary: '{targets} destino(s) coinciden, {pruned} podados'
+  copy_json: 'Copiar JSON del plan'
+  targets: 'Destinos'
+  pruned: 'Podado'
+  params: 'Parámetros resueltos'
+  params_empty: 'Este destino no tiene parámetros'
+  raw_json: 'JSON original'
+  state_ready: 'Listo'
+  state_pruned: 'Podado'
+  state_missing: 'Destino inexistente'
+  state_unknown: 'Estado desconocido'
+  state_label: 'Estado: {state}'
+  reason_label: 'Motivo: {reason}'
+  detail_label: 'Detalle: {detail}'
+  field_label: 'Campo: {field}'
+  deploy_checking: 'Comprobando despliegue…'
+  deploy_deployed: 'Desplegado en nodo(s) en línea: {nodes}'
+  deploy_not_deployed: 'No desplegado en ningún nodo en línea'
+  deploy_offline: 'Desplegado, pero sin nodo en línea: {nodes}'
+  deploy_unknown: 'No se puede confirmar el despliegue'
+  deploy_missing: 'No desplegado (la capacidad destino no existe)'
+  deploy_version_mismatch: 'No se puede confirmar: la versión actual v{current} difiere de la versión destino v{target}'
+  deploy_read_failed: 'No se puede confirmar: falló la lectura del estado de la capacidad ({reason})'
+  deploy_no_facts: 'No se puede confirmar: el estado de la capacidad no tiene datos de despliegue'
+  no_target_legal: 'Sin destinos configurados: es una poda válida (no_target); el evento se guarda pero no se despachan tareas.'
+  no_target_config: 'No se resolvió ningún destino, pero hay problemas de configuración o de payload. Revisa el payload y los parámetros.'
 prune:
   no_target: 'La fuente no tiene destinos'
   event_schema: 'El payload del evento no cumple el contrato que declara el origen'
@@ -2414,12 +2464,12 @@ sources:
     override: "Sobrescribir carga (objeto JSON, opcional)"
     omitted: "Vacío omite payload. Cron/manual usan la carga configurada con sobrescritura superficial. Webhook usa {}; sample solo orienta."
     suggestions: "Campos sugeridos (clic para copiar referencia)"
-    suggest_dry: "De la entrada de esta simulación"
+    suggest_dry: "De la entrada de esta vista previa del plan"
     suggest_event: "Del evento real más reciente"
     suggest_sample: 'Tomado del payload de ejemplo (solo sugerencia)'
     suggest_schema: 'Tomado de los campos del contrato'
     suggest_payload: 'Tomado del payload estático'
-    preview: "Resultado de la simulación (sin escrituras)"
+    preview: "Vista previa del plan (sin escrituras)"
     receipt: "Recibo de aceptación (evento escrito)"
     accepted: "Evento aceptado; no significa que las tareas hayan tenido éxito."
     duplicate: 'Clave de deduplicación repetida: se devuelven el evento y el trace originales, no se redistribuye y no se garantiza el éxito de la tarea.'
@@ -2428,9 +2478,9 @@ sources:
     event_id: "ID del evento"
     fire: "Ejecutar ahora"
     fire_submit: "Ejecutar ahora (escribe evento y despacha)"
-    saved_dry: "Simular (sin escrituras)"
+    saved_dry: "Vista previa del plan (sin escrituras)"
     more: "Más acciones"
-    saved_dry_hint: "«Simular» solo resuelve destinos y parámetros: no escribe eventos ni despacha tareas; «Ejecutar ahora» escribe un evento y despacha tareas."
+    saved_dry_hint: "«Vista previa del plan» solo resuelve destinos y parámetros: no escribe eventos ni despacha tareas; «Ejecutar ahora» escribe un evento y despacha tareas."
     fire_default_note: "La carga predeterminada viene de la configuración del origen y se rellena de antemano; déjala vacía para omitirla y usar la predeterminada."
     fire_fill_last: "Rellenar con la última carga"
     fire_last_filled: "Rellenado con la última carga (evento {event})"
@@ -2481,7 +2531,8 @@ sources:
     poll_secret_set: 'Solo escritura: si lo dejas vacío se mantiene el valor guardado y un campo vacío nunca lo sobrescribe'
     poll_cred_pair: 'Rellena el nombre de la credencial y la cabecera, o deja ambos vacíos'
     poll_env_whole: 'Usar el elemento completo como carga útil'
-    draft_dry: "Simular borrador (sin escrituras)"
+    draft_dry: "Vista previa del plan (borrador, sin escrituras)"
+    preview_failed_fields: "La vista previa del plan falló: hay que corregir {n} campos"
     draft_label: "Borrador (sin guardar)"
     sender: "Remitente"
     sender_hint: "Cómo envía el sistema externo y cómo lo lee este lado"
@@ -3592,6 +3643,15 @@ release:
   no_dependencies: Sin dependencias externas.
   group_current: 'Conjunto de parámetros {n}'
   attempts: 'Instalada {n} veces'
+  diff_title: 'Comparación de parámetros'
+  diff_baseline: 'Comparar con'
+  diff_same: 'Igual que la base'
+  diff_added: 'Añadido'
+  diff_changed: 'Modificado'
+  diff_removed: 'Eliminado'
+  diff_masked_set: 'Configurado'
+  diff_masked_changed: 'Modificado'
+  diff_unset: '(sin configurar)'
   yaml_title: YAML de la instalación
   yaml_empty: Esta instalación no tiene objetos para exportar.
   yaml_failed: La exportación falló
@@ -3737,3 +3797,78 @@ palette:
     new: Crear (en páginas que lo tengan)
     help: Atajos de teclado
     esc: Cerrar capas · limpiar la búsqueda
+outcome:
+  title: Resultado de la ejecución
+  kind:
+    success: Completado
+    needs_human: Requiere intervención
+    failed: Falló
+    pruned: Podado
+    running: En ejecución
+    pending: En espera
+    stopped: Detenido
+    unknown: Resultado no reconocido
+    multi: Varios resultados
+  summary:
+    success: Completado correctamente
+    success_artifacts: 'Completado · {n} artefacto(s) generado(s)'
+    needs_human: Se ha devuelto a una persona
+    failed: 'Falló: {reason}'
+    failed_no_reason: Falló
+    pruned: 'Podado: {reason}'
+    pruned_no_reason: Podado
+    running: 'En ejecución (intento {a}/{m})'
+    running_plain: En ejecución
+    pending: 'En espera: {reason}'
+    pending_plain: En espera de ejecución
+    stopped: 'Detenido: {phase}'
+    unknown: Los hechos disponibles no determinan el resultado
+    multi: '{n} tareas raíz: {parts}'
+  multi_part: '{kind} ×{n}'
+  link_pr: 'PR #{n}'
+  link_issue: 'Issue #{n}'
+  label:
+    counts: Recuento de tareas
+    trigger: Origen
+    attempts: Intentos
+    duration: Duración
+    trace_id: ID de traza
+    events: Eventos
+    pruned: Podado
+    findings: Hallazgos
+    error: Error
+    result: Resumen del resultado
+    links: Enlaces relacionados
+    artifacts: Artefactos
+    attention: Tareas que requieren atención
+    roots: Resultados de tareas raíz
+    outcome: Parámetro de resultado
+    task_phase: Registro de la tarea
+  task_counts: '{total} tareas: {succeeded} correctas, {failed} fallidas, {running} en ejecución, {pending} en espera'
+  attention_more: '{n} tarea(s) más requieren atención'
+  duration_ms: '{n} ms'
+  duration_s: '{n} s'
+  action:
+    logs: Ver registros
+    rerun: Reintentar
+    capability: Abrir capacidad
+    task: Abrir tarea
+    jump: Ir a la fila de la tarea
+    pruned: Ver motivos de poda
+    source: Abrir origen
+  value:
+    merge_escalate: La revisión pasó, pero la fusión no pudo completarse; requiere intervención
+    escalate: La revisión no pasó tras agotar las rondas; requiere intervención
+    stuck: La ejecución no pudo completarse; requiere intervención
+    interrupted: El proceso se interrumpió; requiere intervención
+    approved: Corrección completada y revisión superada
+    closed: Cerrado automáticamente como no aplicable
+    covered: Ya hay un PR abierto que lo cubre
+    noop: No se requieren cambios
+    failure: Este paso no se completó
+    clean: Comprobación superada
+    valid: Confirmado válido
+    invalid: Confirmado no válido
+    released: Publicado
+    not_green: Las comprobaciones previas a la fusión no están todas en verde; no se fusionó
+    conflict: El PR no se puede fusionar; una persona debe resolver los conflictos

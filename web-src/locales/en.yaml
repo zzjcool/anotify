@@ -427,6 +427,17 @@ task:
     diagnostics: "Execution diagnostics"
     conclusion_failed: "Task failed"
     conclusion_failed_reason: "Task failed: {reason}"
+    conclusion_handoff_reason: "Needs human attention: {reason}"
+    conclusion_handoff_hint: "The flow handed this back to a human on purpose; it is not a script crash. Review the evidence and decide the next step."
+    evidence_findings_label: "Key findings"
+    evidence_pr: "Open PR"
+    evidence_issue: "Open issue"
+    evidence_link: "Open link"
+    outcome:
+      merge_escalate: "Review passed, merge blocked"
+      escalate: "Review failed, escalated to a human"
+      stuck: "Executor could not finish"
+      interrupted: "Flow interrupted"
     pending_title: "Pending · not dispatched yet"
     pending_checking: "Checking the reason…"
     pending_reason_label: "Reason: "
@@ -569,6 +580,12 @@ tasks:
   node_ph: Node name or ID
   trace_label: Trace ID
   trace_ph: Trace ID
+  range_label: "Time range"
+  range_all: "All time"
+  range_1h: "Last hour"
+  range_24h: "Last 24 hours"
+  range_7d: "Last 7 days"
+  range_30d: "Last 30 days"
   limit_label: Per page
   clear: Clear filters
   refresh: Refresh
@@ -579,9 +596,10 @@ tasks:
   truncated_all: "Some namespaces show only the first {n} tasks; narrow the filters to see more"
   empty_title: No tasks yet
   empty_hint: Dispatched tasks will appear here.
-  pager_prev: Previous
-  pager_next: Next
-  page_of: "Page {page} of {pages}"
+  more: "Load more"
+  more_available: "More tasks available"
+  all_loaded: "All matching tasks loaded"
+  loaded_pages: "Loaded {n} page(s)"
   attempt_label: Attempt
   created_label: Created
   select_all_page: Select all on this page
@@ -1447,11 +1465,12 @@ events:
     status_filtered_title: "Showing events with failed tasks"
     status_filtered: "Only events whose trace has at least one failed task are shown; switch the failure status filter to view all events."
     replay: "Replay"
-    replay_dry: "Dry run"
-    replay_dry_hint: "Preview matches and prunes without writing anything"
+    replay_dry: "Plan preview (no writes)"
+    replay_dry_hint: "Plan preview (no writes): resolves targets and params without writing an event or dispatching tasks"
     replay_confirm_title: "Replay this event?"
     replay_confirm_body: "Accepts the original event again with the current source configuration and may create new tasks; the original event stays unchanged."
-    replay_dry_result: "Dry run: {targets} target(s) matched, {pruned} pruned"
+    replay_dry_result: "Plan preview: {targets} target(s) matched, {pruned} pruned"
+    replay_dry_details: "Show plan preview details"
     replay_done: "Replayed: new event {event}, {tasks} new task(s)"
     replay_failed: "Replay failed: {msg}"
     replay_bad_response: "Unexpected replay response shape"
@@ -1871,6 +1890,9 @@ caps:
     title_named: 'Run for real: {name}'
     rerun_from: "Loaded the parameters of task {task}; the version defaults to the current one."
     hint: 'Run for real writes and dispatches (it is not a preview): it really creates and dispatches a task and writes an audit entry; the event is marked origin=test and excluded from statistics.'
+    not_preview: 'This is Run for real (writes and dispatches), not a plan preview.'
+    plan_hint: 'Only want to inspect param mapping, prune reasons and target node deployment first? Use a plan preview on the source detail page, or review the plan and deployment status of this capability.'
+    plan_link: 'View capability plan and deployment status'
     version: 'Version'
     version_hint: 'Defaults to the current live version; an explicit version must already exist.'
     params: 'Params (rendered from the definition)'
@@ -1996,6 +2018,34 @@ code:
     router_failed: Routing failed
     outcome_dropped: Outcome has no downstream action
     outcome_error: Outcome dispatch failed
+plan_preview:
+  title: 'Plan preview (no writes)'
+  summary: '{targets} target(s) matched, {pruned} pruned'
+  copy_json: 'Copy plan JSON'
+  targets: 'Targets'
+  pruned: 'Pruned'
+  params: 'Resolved params'
+  params_empty: 'This target has no params'
+  raw_json: 'Raw JSON'
+  state_ready: 'Ready'
+  state_pruned: 'Pruned'
+  state_missing: 'Target missing'
+  state_unknown: 'Unknown state'
+  state_label: 'State: {state}'
+  reason_label: 'Reason: {reason}'
+  detail_label: 'Detail: {detail}'
+  field_label: 'Field: {field}'
+  deploy_checking: 'Checking deployment…'
+  deploy_deployed: 'Deployed to online node(s): {nodes}'
+  deploy_not_deployed: 'Not deployed to any online node'
+  deploy_offline: 'Deployed, but no online node: {nodes}'
+  deploy_unknown: 'Cannot confirm deployment'
+  deploy_missing: 'Not deployed (target capability does not exist)'
+  deploy_version_mismatch: 'Cannot confirm: current version v{current} differs from target version v{target}'
+  deploy_read_failed: 'Cannot confirm: failed to read capability status ({reason})'
+  deploy_no_facts: 'Cannot confirm: capability status has no deployment facts'
+  no_target_legal: 'No targets configured: this is a legal prune (no_target); events are still stored but no tasks are dispatched.'
+  no_target_config: 'No targets resolved, but there are configuration or payload problems. Check the payload and params.'
 prune:
   no_target: 'The source has no targets'
   event_schema: 'The event payload does not match the payload contract the source declares'
@@ -2414,12 +2464,12 @@ sources:
     override: "Payload override (JSON object, optional)"
     omitted: "Blank omits payload. Cron/manual use configured payload with shallow overrides. Webhook defaults to {}; sample is hints only."
     suggestions: "Payload suggestions (click to copy reference)"
-    suggest_dry: "From this dry-run input"
+    suggest_dry: "From this plan preview input"
     suggest_event: "From the latest real event"
     suggest_sample: 'Taken from the sample payload (hints only)'
     suggest_schema: 'Taken from the contract''s fields'
     suggest_payload: 'Taken from the static payload'
-    preview: "Dry run result (no writes)"
+    preview: "Plan preview (no writes)"
     receipt: "Acceptance receipt (event written)"
     accepted: "Event accepted; this does not mean tasks succeeded."
     duplicate: 'Duplicate dedup key: the original event and trace come back, nothing is re-dispatched, and task success is not guaranteed.'
@@ -2428,9 +2478,9 @@ sources:
     event_id: "Event ID"
     fire: "Run now"
     fire_submit: "Run now (write event and dispatch)"
-    saved_dry: "Dry run (no writes)"
+    saved_dry: "Plan preview (no writes)"
     more: "More actions"
-    saved_dry_hint: "“Dry run” only resolves targets and params — it writes no event and dispatches no tasks; “Run now” writes an event and dispatches tasks."
+    saved_dry_hint: "“Plan preview” only resolves targets and params — it writes no event and dispatches no tasks; “Run now” writes an event and dispatches tasks."
     fire_default_note: "Default payload comes from the source config and is prefilled; clear it to omit and use the source default."
     fire_fill_last: "Fill last payload"
     fire_last_filled: "Filled from the latest payload (event {event})"
@@ -2481,7 +2531,8 @@ sources:
     poll_secret_set: 'Write-only: leaving it empty keeps the stored value, an empty box never overwrites it'
     poll_cred_pair: 'Fill in both the credential name and the header, or leave both empty'
     poll_env_whole: 'Use the whole item as the payload'
-    draft_dry: "Dry run draft (no writes)"
+    draft_dry: "Draft plan preview (no writes)"
+    preview_failed_fields: "Plan preview failed: {n} fields need attention"
     draft_label: "Draft (unsaved)"
     sender: "Sender"
     sender_hint: "How the external system sends and how this side reads it"
@@ -3592,6 +3643,15 @@ release:
   no_dependencies: No external dependencies.
   group_current: 'Parameter set {n}'
   attempts: 'Installed {n} times'
+  diff_title: 'Parameter comparison'
+  diff_baseline: 'Compare against'
+  diff_same: 'Identical to the baseline'
+  diff_added: 'Added'
+  diff_changed: 'Changed'
+  diff_removed: 'Removed'
+  diff_masked_set: 'Set'
+  diff_masked_changed: 'Modified'
+  diff_unset: '(not set)'
   yaml_title: Installation YAML
   yaml_empty: This installation has no objects to export.
   yaml_failed: Export failed
@@ -3737,3 +3797,78 @@ palette:
     new: Create (on pages that have it)
     help: Keyboard shortcuts
     esc: Close overlays · clear search
+outcome:
+  title: Run outcome
+  kind:
+    success: Succeeded
+    needs_human: Needs a person
+    failed: Failed
+    pruned: Pruned
+    running: Running
+    pending: Waiting
+    stopped: Stopped
+    unknown: Unrecognized outcome
+    multi: Multiple outcomes
+  summary:
+    success: Completed
+    success_artifacts: 'Completed · {n} artifact(s) produced'
+    needs_human: Handed back to a person
+    failed: 'Failed: {reason}'
+    failed_no_reason: Failed
+    pruned: 'Pruned: {reason}'
+    pruned_no_reason: Pruned
+    running: 'Running (attempt {a}/{m})'
+    running_plain: Running
+    pending: 'Waiting: {reason}'
+    pending_plain: Waiting to run
+    stopped: 'Stopped: {phase}'
+    unknown: The available facts do not determine the outcome
+    multi: '{n} root tasks: {parts}'
+  multi_part: '{kind} ×{n}'
+  link_pr: 'PR #{n}'
+  link_issue: 'Issue #{n}'
+  label:
+    counts: Task counts
+    trigger: Triggered by
+    attempts: Attempts
+    duration: Duration
+    trace_id: Trace ID
+    events: Events
+    pruned: Pruned
+    findings: Findings
+    error: Error
+    result: Result summary
+    links: Related links
+    artifacts: Artifacts
+    attention: Tasks needing attention
+    roots: Root task outcomes
+    outcome: Outcome parameter
+    task_phase: Task record
+  task_counts: '{total} tasks: {succeeded} succeeded, {failed} failed, {running} running, {pending} waiting'
+  attention_more: '{n} more task(s) need attention'
+  duration_ms: '{n} ms'
+  duration_s: '{n} s'
+  action:
+    logs: View logs
+    rerun: Rerun
+    capability: Open capability
+    task: Open task
+    jump: Jump to task row
+    pruned: View pruning reasons
+    source: Open source
+  value:
+    merge_escalate: Review passed, but the merge could not finish — a person needs to take over
+    escalate: Review did not pass after all rounds — a person needs to take over
+    stuck: The run could not finish — a person needs to take over
+    interrupted: The run was interrupted — a person needs to take over
+    approved: Fix completed and review passed
+    closed: Closed as not applicable
+    covered: An open PR already covers this
+    noop: No changes needed
+    failure: This step did not finish
+    clean: Check passed
+    valid: Confirmed valid
+    invalid: Confirmed invalid
+    released: Released
+    not_green: Pre-merge checks are not all green; not merged
+    conflict: PR cannot be merged — a person must resolve the conflicts
