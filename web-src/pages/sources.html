@@ -260,18 +260,21 @@ const showNext=saved=>{
   view.id="src-next-view";
   view.setAttribute("href","source-detail.html?"+new URLSearchParams(Object.assign({namespace:ns},{name})).toString());
   view.onclick=()=>hideNext();
-  const run=el("button","btn btn-primary",t("fire"));
-  run.id="src-next-run";
-  run.type="button";
-  run.onclick=()=>{
-    const target=NEXT_SRC;
-    hideNext();
-    if(target)openFire(target);
-  };
   const text=el("div");
   text.append(el("p","card-title",t("saved_next_title",{name})));
   const acts=el("div","card-actions");
-  acts.append(view,run);
+  acts.append(view);
+  if(!saved.spec || saved.spec.enabled!==false){
+    const run=el("button","btn btn-primary",t("fire"));
+    run.id="src-next-run";
+    run.type="button";
+    run.onclick=()=>{
+      const target=NEXT_SRC;
+      hideNext();
+      if(target)openFire(target);
+    };
+    acts.append(run);
+  }
   const head=el("div","card-head");
   head.append(text,acts);
   box.replaceChildren(head);
@@ -733,11 +736,12 @@ $("src-yaml-submit").onclick=async()=>{
   yamlMsg([]);
   btn.disabled=true;
   try{
-    await request("yaml",{yaml:text});
+    const saved=await request("yaml",{yaml:text});
     A.toast(t("yaml_create.created"));
     closeYamlEditor(true);
     /* 不自动跳转：留在列表上，新行就是这次创建的回执 */
     await load();
+    showNext(saved);
   }catch(err){
     yamlMsg(yamlErrorLines(err));
   }finally{

@@ -1288,7 +1288,7 @@ function showDone(info){
   const view=$("src-done-view");
   view.setAttribute("href",sourceDetailHref(info.name,info.namespace));
   view.classList.toggle("hidden",!info.name);
-  $("src-done-run").classList.toggle("hidden",!(LAST_SAVED&&typeof CTX.onRun==="function"));
+  $("src-done-run").classList.toggle("hidden",!(LAST_SAVED&&typeof CTX.onRun==="function"&&(!LAST_SAVED.spec||LAST_SAVED.spec.enabled!==false)));
   $("src-done-steps").replaceChildren(
     el("p","field-hint",t("done_steps")),
     doneStep(t("done_payload_url"),info.hookUrl),

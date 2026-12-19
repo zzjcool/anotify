@@ -1070,6 +1070,34 @@ test("#1387 没有运行回调时完成页隐藏立即运行，查看源仍可�
 	h.A.sourceEditor.close();
 });
 
+test("#1387 新建停用 GitHub webhook 源完成页隐藏立即运行，查看源仍可用", async () => {
+	const h = loadEditorHarness();
+	const saved = {
+		apiVersion: "anotify/v1",
+		kind: "Source",
+		metadata: { name: "gh-disabled", namespace: "default" },
+		spec: { kind: "webhook", enabled: false, config: { hookUrl: "/v1/hooks/x", secretSet: true }, targets: [] },
+	};
+	h.setApi((url, opts = {}) => {
+		if ((opts.method || "GET") === "POST" && /\/sources$/.test(url)) return saved;
+		return { items: [] };
+	});
+	await h.A.sourceEditor.open({ resource: null, namespace: "default", caps: [], onRun: () => { throw new Error("停用源不应可运行"); } });
+	h.document.getElementById("f-kind").value = "webhook";
+	h.document.getElementById("f-kind").dispatchEvent({ type: "change" });
+	h.document.getElementById("f-name").value = "gh-disabled";
+	h.document.getElementById("f-secret").value = "s3cret";
+	await clickSave(h);
+	assert.equal(h.document.getElementById("src-done").classList.contains("hidden"), false);
+	assert.equal(h.document.getElementById("src-done-run").classList.contains("hidden"), true);
+	assert.equal(h.document.getElementById("src-done-view").classList.contains("hidden"), false);
+	assert.equal(
+		h.document.getElementById("src-done-view").getAttribute("href"),
+		"source-detail.html?namespace=default&name=gh-disabled",
+	);
+	h.A.sourceEditor.close();
+});
+
 test("#1387 编辑保存不带新建完成态，四语言补齐完成态文案", async () => {
 	const h = loadEditorHarness();
 	const seen = [];
