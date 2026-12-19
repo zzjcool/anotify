@@ -282,22 +282,23 @@ index:
       state: "Paso 1 · el comando está en «Más formas de conectar», abajo"
     capability:
       title: "Crea una capacidad"
-      desc: "Lo que se ejecuta al llegar un evento (script y parámetros)."
+      desc: "Lo que se ejecuta al llegar un evento (script y parámetros); abre el asistente de creación."
     node:
       title: "Registra un nodo y ponlo en línea"
-      desc: "Donde se ejecutan de verdad las capacidades; instálalo con el token tras registrarlo — el paso termina cuando el nodo está en línea."
+      desc: "Donde se ejecutan de verdad las capacidades; abre el asistente de registro e instálalo con el token — el paso termina cuando el nodo está en línea."
     deploy:
       title: "Despliega la capacidad en el nodo"
-      desc: "En la página de la capacidad despliega la versión actual en un nodo en línea; hasta entonces las tareas nuevas esperan."
+      desc: "Abre la capacidad pendiente de despliegue y despliega su versión actual en un nodo en línea; hasta entonces las tareas nuevas esperan."
     source:
       title: "Crea una fuente"
-      desc: "La entrada de eventos: programación, webhook o disparo manual, apuntando a la capacidad desplegada."
+      desc: "La entrada de eventos: programación, webhook o disparo manual, apuntando a la capacidad desplegada; abre el diálogo de nueva fuente."
     state_done: "Hecho"
     state_current: "Hazlo ahora"
     state_todo: "Espera al paso anterior"
     state_unknown: "No se pudo comprobar: desconocido"
     all_done: "Los cinco pasos están listos: abre una fuente y pulsa «Ejecutar ahora» para escribir tu primer evento. El evento se guarda primero; la tarea se ejecuta cuando la capacidad está desplegada en un nodo en línea."
-    all_done_link: "Ir a fuentes →"
+    all_done_link: "Abrir fuentes y ejecutar ahora →"
+    all_done_events: "Ver el flujo de eventos →"
   quickstart:
     cta: Conectar nuevo Agent
     title: Conecta tu Agent
