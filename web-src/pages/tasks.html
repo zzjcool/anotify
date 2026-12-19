@@ -27,6 +27,23 @@
   .tasks-page { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
   .tasks-skel-id { width: 34ch; max-width: 65%; height: 14px; }
   .tasks-skel-meta { width: 52ch; max-width: 88%; height: 12px; }
+  .tasks-row.is-selected { border-color: var(--accent); background: var(--accent-soft); }
+  .tasks-select { margin: 0; accent-color: var(--accent); }
+  .tasks-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .tasks-row-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+  .tasks-row-notice.is-error { color: var(--pill-error-fg); }
+  .tasks-batch-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 16px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--surface-2); }
+  .tasks-batch-check { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); }
+  .tasks-batch-count { font-size: 12px; color: var(--text); font-variant-numeric: tabular-nums; }
+  .tasks-batch-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: auto; }
+  .tasks-batch-report { display: grid; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--surface-2); }
+  .tasks-batch-report-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+  .tasks-batch-report-title { font-size: 13px; font-weight: 600; color: var(--text); }
+  .tasks-batch-report-summary { font-size: 12px; color: var(--muted); }
+  .tasks-batch-report-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: auto; }
+  .tasks-batch-report-list { display: grid; gap: 6px; }
+  .tasks-batch-item { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; font-size: 12px; color: var(--muted); }
+  .tasks-batch-error { color: var(--pill-error-fg); overflow-wrap: anywhere; }
   @media (min-width: 720px) {
     .tasks-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
@@ -80,6 +97,29 @@
     </form>
     <section class="card tasks-card" aria-live="polite">
       <div id="tasks-summary" class="tasks-summary">{{t "tasks.loading"}}</div>
+      <div id="tasks-batch-bar" class="tasks-batch-bar" hidden>
+        <label class="tasks-batch-check">
+          <input id="tasks-select-all" class="tasks-select" type="checkbox" />
+          <span>{{t "tasks.select_all_page"}}</span>
+        </label>
+        <span id="tasks-batch-count" class="tasks-batch-count"></span>
+        <div class="tasks-batch-actions">
+          <button id="tasks-batch-rerun" class="btn btn-sm" type="button" disabled>{{t "tasks.batch_rerun"}}</button>
+          <button id="tasks-batch-abandon" class="btn btn-ghost btn-sm" type="button" disabled>{{t "tasks.batch_abandon"}}</button>
+          <button id="tasks-batch-clear" class="btn btn-ghost btn-sm" type="button" disabled>{{t "tasks.batch_clear"}}</button>
+        </div>
+      </div>
+      <div id="tasks-batch-report" class="tasks-batch-report" role="status" hidden>
+        <div class="tasks-batch-report-head">
+          <strong id="tasks-batch-report-title" class="tasks-batch-report-title"></strong>
+          <span id="tasks-batch-report-summary" class="tasks-batch-report-summary"></span>
+          <div class="tasks-batch-report-actions">
+            <button id="tasks-batch-retry" class="btn btn-sm" type="button" hidden disabled></button>
+            <button id="tasks-batch-close" class="btn btn-ghost btn-sm" type="button">{{t "tasks.batch_close"}}</button>
+          </div>
+        </div>
+        <div id="tasks-batch-report-list" class="tasks-batch-report-list"></div>
+      </div>
       <div id="tasks-list" class="tasks-list" aria-busy="true">
         <div class="list-row tasks-row" aria-hidden="true"><span class="skeleton tasks-skel-id"></span><span class="skeleton tasks-skel-meta"></span></div>
         <div class="list-row tasks-row" aria-hidden="true"><span class="skeleton tasks-skel-id"></span><span class="skeleton tasks-skel-meta"></span></div>
@@ -142,8 +182,19 @@
   });
   const list = $("tasks-list"), summary = $("tasks-summary");
   const refresh = $("tasks-refresh"), clearBtn = $("tasks-clear"), prevBtn = $("tasks-prev"), nextBtn = $("tasks-next"), pageInfo = $("tasks-page");
-  let busy = false, generation = 0, loadedOnce = false;
+  const batchBar = $("tasks-batch-bar"), batchCount = $("tasks-batch-count"), selectAll = $("tasks-select-all");
+  const batchRerun = $("tasks-batch-rerun"), batchAbandon = $("tasks-batch-abandon"), batchClear = $("tasks-batch-clear");
+  const reportBox = $("tasks-batch-report"), reportTitle = $("tasks-batch-report-title"), reportSummary = $("tasks-batch-report-summary");
+  const reportList = $("tasks-batch-report-list"), reportRetry = $("tasks-batch-retry"), reportClose = $("tasks-batch-close");
+  const TERMINAL = new Set(["succeeded", "failed", "cancelled", "abandoned"]);
+  const BATCH_INTERVAL_MS = 60;
+  let busy = false, generation = 0, loadedOnce = false, batchRunning = false;
   const view = { items: [], truncated: false, totalPages: 0, page: 1, pageSize: 50 };
+  const selected = new Map();
+  const rowBusy = new Set();
+  const rowNotices = new Map();
+  const rowRefs = new Map();
+  const batch = { action: "", items: [], skipped: [] };
 
   function normalizeLimit(raw) {
     const n = Number.parseInt(String(raw == null ? "" : raw), 10);
@@ -195,6 +246,8 @@
       list.removeAttribute("aria-busy");
     }
     renderPager();
+    syncSelection();
+    syncRowButtons();
   }
 
   function showSkeleton() {
@@ -213,13 +266,392 @@
     return "task.html?namespace=" + encodeURIComponent(ns) + "&id=" + encodeURIComponent(id || "");
   }
 
+  function keyOf(task) {
+    return String(task && task.namespace || "") + "/" + String(task && task.name || "");
+  }
+
+  function phaseText(task) {
+    const phase = String(task && task.phase || "");
+    return phase ? (A.codeLabel("phase", phase) || phase) : "—";
+  }
+
+  function actionAvailability(task, action) {
+    const phase = String(task && task.phase || "");
+    if (!task || !task.name || !task.namespace) {
+      return { enabled: false, reason: t("action_missing", null, "任务缺少命名空间或 ID，无法操作") };
+    }
+    if (action === "rerun") {
+      if (TERMINAL.has(phase)) return { enabled: true, reason: "" };
+      return { enabled: false, reason: t("rerun_unavailable", { phase: phaseText(task) }, "仅终态任务可重跑（当前：{phase}）") };
+    }
+    if (TERMINAL.has(phase)) {
+      return { enabled: false, reason: t("abandon_unavailable", { phase: phaseText(task) }, "终态任务不能放弃（当前：{phase}）") };
+    }
+    return { enabled: true, reason: "" };
+  }
+
+  function actionLabel(action) {
+    return action === "rerun"
+      ? A.t("task.v4.rerun", null, "重跑")
+      : A.t("task.v4.abandon", null, "放弃任务");
+  }
+
+  function actionPath(task, action) {
+    return "/v1/namespaces/" + encodeURIComponent(task.namespace || "") + "/tasks/" + encodeURIComponent(task.name || "") + "/" + action;
+  }
+
+  async function taskActionRequest(task, action) {
+    return A.api(actionPath(task, action), { method: "POST", body: "{}" });
+  }
+
+  function actionErrorText(error) {
+    const facts = A.errorFacts(error);
+    const parts = [];
+    if (error && error.reason) parts.push(String(error.reason));
+    if (facts.message && parts.indexOf(facts.message) < 0) parts.push(facts.message);
+    if (!parts.length) parts.push(facts.title || String(error || ""));
+    return parts.join(": ");
+  }
+
+  function paintRowButtons(ref) {
+    const task = ref && ref.task;
+    if (!task) return;
+    const locked = busy || batchRunning || rowBusy.has(keyOf(task));
+    for (const action of ["rerun", "abandon"]) {
+      const btn = action === "rerun" ? ref.rerunBtn : ref.abandonBtn;
+      if (!btn) continue;
+      const avail = actionAvailability(task, action);
+      btn.disabled = locked || !avail.enabled;
+      if (avail.enabled) {
+        btn.removeAttribute("data-reason");
+        btn.removeAttribute("title");
+        btn.setAttribute("aria-label", actionLabel(action));
+      } else {
+        btn.setAttribute("data-reason", avail.reason);
+        btn.setAttribute("title", avail.reason);
+        btn.setAttribute("aria-label", actionLabel(action) + " — " + avail.reason);
+      }
+    }
+  }
+
+  function syncRowButtons() {
+    for (const ref of rowRefs.values()) paintRowButtons(ref);
+  }
+
+  function syncSelection() {
+    const refs = Array.from(rowRefs.values());
+    let count = 0;
+    for (const ref of refs) if (selected.has(keyOf(ref.task))) count += 1;
+    const hasRows = refs.length > 0;
+    batchBar.hidden = !hasRows;
+    batchCount.textContent = t("batch_selected", { n: String(count) }, "已选 {n} 个任务");
+    const locked = busy || batchRunning;
+    selectAll.disabled = locked || !hasRows;
+    selectAll.checked = hasRows && count > 0 && count === refs.length;
+    if ("indeterminate" in selectAll) selectAll.indeterminate = hasRows && count > 0 && count < refs.length;
+    for (const ref of refs) {
+      const on = selected.has(keyOf(ref.task));
+      if (ref.checkbox) {
+        ref.checkbox.checked = on;
+        ref.checkbox.disabled = locked;
+      }
+      if (ref.row && ref.row.classList) ref.row.classList.toggle("is-selected", on);
+    }
+    batchRerun.disabled = locked || count === 0;
+    batchAbandon.disabled = locked || count === 0;
+    batchClear.disabled = locked || count === 0;
+  }
+
+  function distribution(values) {
+    const counts = new Map();
+    for (const value of values) counts.set(value, (counts.get(value) || 0) + 1);
+    return Array.from(counts.entries()).map(([name, n]) => name + " ×" + n).join(" · ");
+  }
+
+  function renderBatchReport() {
+    const items = Array.isArray(batch.items) ? batch.items : [];
+    const skipped = Array.isArray(batch.skipped) ? batch.skipped : [];
+    if (!batch.action || (!items.length && !skipped.length)) {
+      reportBox.hidden = true;
+      reportList.replaceChildren();
+      return;
+    }
+    reportBox.hidden = false;
+    reportTitle.textContent = t("batch_report_title", null, "批量操作结果");
+    reportList.replaceChildren();
+    const counts = { ok: 0, failed: 0, pending: 0, running: 0 };
+    for (const item of items) {
+      counts[item.status] = (counts[item.status] || 0) + 1;
+      const line = make("div", "tasks-batch-item");
+      line.setAttribute("data-batch-item", item.key);
+      line.setAttribute("data-batch-status", item.status);
+      const name = make("a", "tasks-link mono", item.name || "—");
+      name.href = taskLink(item.ns, item.name);
+      line.append(name);
+      let statusText, statusClass;
+      if (item.status === "ok") {
+        statusText = t("batch_ok", null, "成功");
+        statusClass = "badge-success";
+      } else if (item.status === "failed") {
+        statusText = t("batch_failed", null, "失败");
+        statusClass = "badge-error";
+      } else if (item.status === "running") {
+        statusText = t("batch_running", null, "执行中…");
+        statusClass = "badge-accent";
+      } else {
+        statusText = t("batch_pending", null, "等待");
+        statusClass = "badge-neutral";
+      }
+      line.append(make("span", "badge badge-sm " + statusClass, statusText));
+      if (item.created) {
+        const created = make("a", "tasks-link mono", t("batch_new_task", { name: item.created }, "新任务 {name}"));
+        created.href = taskLink(item.ns, item.created);
+        created.setAttribute("data-batch-created", item.created);
+        line.append(created);
+      }
+      if (item.error) line.append(make("span", "tasks-batch-error", item.error));
+      reportList.append(line);
+    }
+    for (const skip of skipped) {
+      const line = make("div", "tasks-batch-item");
+      line.setAttribute("data-batch-skip", skip.key);
+      line.setAttribute("data-batch-status", "skipped");
+      const name = make("a", "tasks-link mono", skip.name || "—");
+      name.href = taskLink(skip.ns, skip.name);
+      line.append(name,
+        make("span", "badge badge-sm badge-neutral", t("batch_skipped", null, "已跳过")),
+        make("span", "tasks-batch-error", skip.reason));
+      reportList.append(line);
+    }
+    const active = counts.pending + counts.running;
+    if (!items.length && skipped.length) {
+      reportSummary.textContent = t("batch_none_eligible", { skipped: String(skipped.length) }, "没有可操作的任务，已跳过 {skipped} 个");
+    } else if (active > 0) {
+      reportSummary.textContent = t("batch_in_progress", { done: String(items.length - active), total: String(items.length) }, "正在执行 {done}/{total}…");
+    } else {
+      reportSummary.textContent = t("batch_result_summary", { ok: String(counts.ok), failed: String(counts.failed), skipped: String(skipped.length) }, "{ok} 成功 · {failed} 失败 · {skipped} 跳过");
+    }
+    const failed = counts.failed || 0;
+    reportRetry.hidden = !failed;
+    reportRetry.disabled = batchRunning || busy || failed === 0;
+    reportRetry.textContent = t("batch_retry_failed", { n: String(failed) }, "重试失败项 ({n})");
+    reportClose.disabled = batchRunning;
+  }
+
+  function buildBatchConfirm(action, chosen, eligible, skipped) {
+    const phaseDist = distribution(chosen.map(phaseText));
+    const capDist = distribution(chosen.map(task => {
+      const cap = task.capability && task.capability.name ? task.capability.name : "—";
+      return task.capability && task.capability.version != null ? cap + "@" + task.capability.version : cap;
+    }));
+    const lines = [
+      t("batch_summary", { n: String(chosen.length), eligible: String(eligible.length), skipped: String(skipped.length) }, "已选 {n} 个任务：{eligible} 个将执行，{skipped} 个将跳过"),
+      t("batch_phases", { list: phaseDist || "—" }, "状态分布：{list}"),
+      t("batch_caps", { list: capDist || "—" }, "能力分布：{list}"),
+    ];
+    if (action === "rerun") {
+      lines.push(A.t("task.v4.rerun_note", null, "这会新建一个任务，原任务保持不变。"));
+      const risky = eligible.filter(task => task.idempotent === false);
+      if (risky.length) lines.push(t("batch_non_idempotent", { n: String(risky.length) }, "注意：{n} 个任务声明为 idempotent:false，重跑可能重复产生副作用。"));
+    } else {
+      lines.push(A.t("task.v4.confirm_abandon", null, "确认放弃此任务？停止执行且不自动重试。"));
+    }
+    for (const skip of skipped) {
+      lines.push(t("batch_skip", { name: skip.task.name || "—", reason: skip.reason }, "跳过 {name}：{reason}"));
+    }
+    return {
+      title: action === "rerun"
+        ? t("batch_rerun_title", null, "重跑所选任务？")
+        : t("batch_abandon_title", null, "放弃所选任务？"),
+      body: lines.join("\n"),
+      confirmLabel: actionLabel(action),
+      danger: action !== "rerun",
+    };
+  }
+
+  function delay(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+  }
+
+  async function runRowAction(action, task) {
+    if (!task || busy || batchRunning) return;
+    const key = keyOf(task);
+    if (rowBusy.has(key)) return;
+    let confirmed = false;
+    try {
+      if (action === "rerun") {
+        confirmed = await A.confirmDanger({
+          title: A.t("task.v4.rerun_title", { name: task.name || "" }, "重跑 {name}"),
+          body: A.t("task.v4.rerun_note", null, "这会新建一个任务，原任务保持不变。"),
+          confirmLabel: actionLabel("rerun"),
+          danger: false,
+        });
+      } else {
+        confirmed = await A.confirmDanger({
+          title: actionLabel("abandon"),
+          body: A.t("task.v4.confirm_abandon", null, "确认放弃此任务？停止执行且不自动重试。"),
+          confirmLabel: actionLabel("abandon"),
+        });
+      }
+    } catch (error) {
+      confirmed = false;
+    }
+    if (!confirmed || busy || batchRunning) return;
+    rowBusy.add(key);
+    syncRowButtons();
+    try {
+      const doc = await taskActionRequest(task, action);
+      if (action === "rerun") {
+        const created = doc && doc.metadata ? doc.metadata.name : "";
+        if (!created) throw new Error("malformed Task");
+        rowNotices.set(key, {
+          action,
+          ok: true,
+          text: t("row_rerun_ok", { name: created }, "已创建新任务 {name}"),
+          href: taskLink(task.namespace, created),
+        });
+      } else {
+        rowNotices.set(key, { action, ok: true, text: t("row_abandon_ok", null, "已放弃") });
+      }
+      await load();
+    } catch (error) {
+      rowNotices.set(key, {
+        action,
+        ok: false,
+        error: true,
+        text: actionErrorText(error),
+        retry: () => runRowAction(action, task),
+      });
+      paintView();
+    } finally {
+      rowBusy.delete(key);
+      syncRowButtons();
+    }
+  }
+
+  async function runBatchQueue(items) {
+    for (let index = 0; index < items.length; index += 1) {
+      const item = items[index];
+      if (item.status !== "pending") continue;
+      if (index > 0) await delay(BATCH_INTERVAL_MS);
+      item.status = "running";
+      renderBatchReport();
+      try {
+        const doc = await taskActionRequest(item.task, batch.action);
+        if (batch.action === "rerun") {
+          const created = doc && doc.metadata ? doc.metadata.name : "";
+          if (!created) throw new Error("malformed Task");
+          item.created = created;
+        }
+        item.status = "ok";
+        item.error = "";
+      } catch (error) {
+        item.status = "failed";
+        item.error = actionErrorText(error);
+      }
+      renderBatchReport();
+    }
+  }
+
+  async function startBatch(action) {
+    if (busy || batchRunning) return;
+    const chosen = Array.from(selected.values());
+    if (!chosen.length) return;
+    const eligible = [], skipped = [];
+    for (const task of chosen) {
+      const avail = actionAvailability(task, action);
+      if (avail.enabled) eligible.push(task);
+      else skipped.push({ task, reason: avail.reason });
+    }
+    if (!eligible.length) {
+      batch.action = action;
+      batch.items = [];
+      batch.skipped = skipped.map(({ task, reason }) => ({ task, key: keyOf(task), name: task.name || "", ns: task.namespace || "", reason }));
+      renderBatchReport();
+      return;
+    }
+    let confirmed = false;
+    try {
+      confirmed = await A.confirmDanger(buildBatchConfirm(action, chosen, eligible, skipped));
+    } catch (error) {
+      confirmed = false;
+    }
+    if (!confirmed || busy || batchRunning) return;
+    batchRunning = true;
+    batch.action = action;
+    batch.items = eligible.map(task => ({
+      task, key: keyOf(task), name: task.name || "", ns: task.namespace || "",
+      status: "pending", error: "", created: "",
+    }));
+    batch.skipped = skipped.map(({ task, reason }) => ({ task, key: keyOf(task), name: task.name || "", ns: task.namespace || "", reason }));
+    syncSelection();
+    syncRowButtons();
+    renderBatchReport();
+    try {
+      await runBatchQueue(batch.items);
+      for (const item of batch.items) if (item.status === "ok") selected.delete(item.key);
+      for (const skip of batch.skipped) selected.delete(skip.key);
+      await load();
+    } finally {
+      batchRunning = false;
+      syncSelection();
+      syncRowButtons();
+      renderBatchReport();
+    }
+  }
+
+  async function retryFailedBatch() {
+    if (busy || batchRunning || !batch.action) return;
+    const failed = (batch.items || []).filter(item => item.status === "failed");
+    if (!failed.length) return;
+    batchRunning = true;
+    for (const item of failed) {
+      item.status = "pending";
+      item.error = "";
+      item.created = "";
+    }
+    syncSelection();
+    syncRowButtons();
+    renderBatchReport();
+    try {
+      await runBatchQueue(failed);
+      for (const item of failed) if (item.status === "ok") selected.delete(item.key);
+      await load();
+    } finally {
+      batchRunning = false;
+      syncSelection();
+      syncRowButtons();
+      renderBatchReport();
+    }
+  }
+
+  function closeBatchReport() {
+    if (batchRunning) return;
+    batch.action = "";
+    batch.items = [];
+    batch.skipped = [];
+    renderBatchReport();
+  }
+
   function taskRow(task) {
     const ns = task.namespace || "";
+    const key = keyOf(task);
     const box = make("article", "list-row tasks-row");
     box.dataset.task = task.name || "";
     box.dataset.phase = task.phase || "";
+    box.dataset.taskNamespace = ns;
     const main = make("div", "tasks-main");
     const head = make("div", "tasks-head");
+    const select = make("input", "tasks-select");
+    select.type = "checkbox";
+    select.checked = selected.has(key);
+    select.setAttribute("data-task-select", key);
+    select.setAttribute("aria-label", t("select_row", { name: task.name || "—" }, "选择任务 {name}"));
+    select.addEventListener("change", () => {
+      if (select.checked) selected.set(key, task); else selected.delete(key);
+      syncSelection();
+    });
+    head.append(select);
     if (ALL_NS) head.append(make("span", "badge badge-neutral badge-sm mono", "#" + (ns || "—")));
     const idNode = make(ns && task.name ? "a" : "span", "tasks-id mono", task.name || "—");
     if (ns && task.name) idNode.href = taskLink(ns, task.name);
@@ -237,6 +669,17 @@
       copy.addEventListener("click", () => A.copyText(copy, () => String(task.name)));
       head.append(copy);
     }
+    const actions = make("div", "tasks-actions");
+    const rerunBtn = make("button", "btn btn-ghost btn-sm", actionLabel("rerun"));
+    rerunBtn.type = "button";
+    rerunBtn.setAttribute("data-task-action", "rerun");
+    rerunBtn.addEventListener("click", () => runRowAction("rerun", task));
+    const abandonBtn = make("button", "btn btn-ghost btn-sm", actionLabel("abandon"));
+    abandonBtn.type = "button";
+    abandonBtn.setAttribute("data-task-action", "abandon");
+    abandonBtn.addEventListener("click", () => runRowAction("abandon", task));
+    actions.append(rerunBtn, abandonBtn);
+    head.append(actions);
     main.append(head);
     const meta = make("div", "tasks-meta");
     if (task.nodeName) {
@@ -284,7 +727,31 @@
       }
       main.append(result);
     }
+    const notice = rowNotices.get(key);
+    if (notice) {
+      const line = make("div", "tasks-row-notice" + (notice.error ? " is-error" : ""));
+      line.setAttribute("data-row-result", notice.action || "");
+      if (notice.href) {
+        const link = make("a", "tasks-link", notice.text);
+        link.href = notice.href;
+        link.setAttribute("data-row-link", "");
+        line.append(link);
+      } else {
+        line.append(make("span", "tasks-notice-text", notice.text));
+      }
+      if (notice.error && notice.retry) {
+        const retry = make("button", "btn btn-ghost btn-sm", A.t("common.retry", null, "重试"));
+        retry.type = "button";
+        retry.setAttribute("data-row-retry", "");
+        retry.addEventListener("click", () => notice.retry());
+        line.append(retry);
+      }
+      main.append(line);
+    }
     box.append(main);
+    const ref = { task, row: box, checkbox: select, rerunBtn, abandonBtn };
+    rowRefs.set(key, ref);
+    paintRowButtons(ref);
     return box;
   }
 
@@ -298,7 +765,9 @@
     if (String(page) !== state.get("page")) state.set("page", String(page));
     view.totalPages = total;
     view.page = page;
+    rowRefs.clear();
     if (!view.items.length) {
+      selected.clear();
       summary.textContent = t("count", { n: "0" }, "任务 {n} 条");
       if (activeCount() > 0) list.replaceChildren(A.noMatchNode(clearFilters));
       else list.replaceChildren(A.emptyNode({
@@ -307,6 +776,7 @@
         desc: t("empty_hint", null, "任务派发后会出现在这里。"),
       }));
       renderPager();
+      syncSelection();
       return;
     }
     const countText = t("count", { n: String(view.items.length) }, "任务 {n} 条");
@@ -317,9 +787,20 @@
       : "";
     summary.textContent = countText + truncText;
     const start = (page - 1) * pageSize;
-    const rows = view.items.slice(start, start + pageSize).map(taskRow);
+    const pageItems = view.items.slice(start, start + pageSize);
+    const pageKeys = new Set(pageItems.map(keyOf));
+    for (const key of Array.from(selected.keys())) {
+      if (!pageKeys.has(key)) selected.delete(key);
+    }
+    for (const task of pageItems) {
+      const key = keyOf(task);
+      if (selected.has(key)) selected.set(key, task);
+    }
+    const rows = pageItems.map(taskRow);
     list.replaceChildren(...rows);
     renderPager();
+    syncSelection();
+    syncRowButtons();
   }
 
   async function resolveNode(value) {
@@ -413,6 +894,9 @@
   }
 
   function clearFilters() {
+    selected.clear();
+    rowNotices.clear();
+    syncSelection();
     for (const key of FILTER_KEYS) state.set(key, "");
     state.set("page", "1");
     paintClear();
@@ -441,15 +925,21 @@
       view.items = [];
       view.totalPages = 0;
       view.pageSize = normalizeLimit(state.get("limit"));
+      rowRefs.clear();
+      selected.clear();
       summary.textContent = "";
       list.replaceChildren(A.loadErrorNode(error, () => load({ skeleton: true })));
       renderPager();
+      syncSelection();
     } finally {
       if (current === generation) setBusy(false);
     }
   }
 
   function applyFilters() {
+    selected.clear();
+    rowNotices.clear();
+    syncSelection();
     state.set("status", statusSelect.value);
     state.set("capability", $("tasks-capability").value.trim());
     state.set("nodeId", $("tasks-node").value.trim());
@@ -464,6 +954,8 @@
     if (busy || !view.totalPages) return;
     const next = Math.min(view.totalPages, Math.max(1, (view.page || 1) + delta));
     if (next === view.page) return;
+    selected.clear();
+    syncSelection();
     state.set("page", String(next));
     paintView();
   }
@@ -479,6 +971,24 @@
   refresh.addEventListener("click", () => load());
   prevBtn.addEventListener("click", () => goPage(-1));
   nextBtn.addEventListener("click", () => goPage(1));
+  selectAll.addEventListener("change", () => {
+    if (busy || batchRunning) return;
+    for (const ref of rowRefs.values()) {
+      const key = keyOf(ref.task);
+      if (selectAll.checked) selected.set(key, ref.task); else selected.delete(key);
+    }
+    syncSelection();
+  });
+  batchClear.addEventListener("click", () => {
+    if (busy || batchRunning) return;
+    selected.clear();
+    syncSelection();
+  });
+  batchRerun.addEventListener("click", () => startBatch("rerun"));
+  batchAbandon.addEventListener("click", () => startBatch("abandon"));
+  reportRetry.addEventListener("click", () => retryFailedBatch());
+  reportClose.addEventListener("click", closeBatchReport);
+  renderBatchReport();
   paintClear();
   A.mountPullRefresh(() => load());
   load({ skeleton: true });

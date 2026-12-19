@@ -584,6 +584,36 @@ tasks:
   page_of: "{page} / {pages} ページ"
   attempt_label: 試行
   created_label: 作成
+  select_all_page: このページをすべて選択
+  select_row: "タスク {name} を選択"
+  batch_selected: "{n} 件選択中"
+  batch_clear: 選択を解除
+  batch_rerun: 選択項目を再実行
+  batch_abandon: 選択項目を放棄
+  batch_close: 結果を閉じる
+  batch_report_title: 一括操作の結果
+  batch_ok: 成功
+  batch_failed: 失敗
+  batch_pending: 待機中
+  batch_running: 実行中…
+  batch_skipped: スキップ
+  batch_new_task: "新しいタスク {name}"
+  batch_retry_failed: "失敗分を再試行（{n}）"
+  batch_result_summary: "成功 {ok} · 失敗 {failed} · スキップ {skipped}"
+  batch_in_progress: "実行中 {done}/{total}…"
+  batch_none_eligible: "操作できるタスクがありません（{skipped} 件をスキップ）"
+  batch_summary: "選択 {n} 件：実行 {eligible} 件、スキップ {skipped} 件"
+  batch_phases: "状態の内訳：{list}"
+  batch_caps: "能力の内訳：{list}"
+  batch_non_idempotent: "注意：{n} 件は非べき等（idempotent:false）です。再実行すると副作用が重複する可能性があります。"
+  batch_skip: "{name} をスキップ：{reason}"
+  batch_rerun_title: 選択したタスクを再実行しますか？
+  batch_abandon_title: 選択したタスクを放棄しますか？
+  rerun_unavailable: "再実行できるのは終端状態のタスクのみです（現在：{phase}）"
+  abandon_unavailable: "終端状態のタスクは放棄できません（現在：{phase}）"
+  action_missing: タスクに名前空間または ID がないため操作できません
+  row_rerun_ok: "新しいタスク {name} を作成しました"
+  row_abandon_ok: 放棄しました
 
 login:
   title: ログイン

@@ -584,6 +584,36 @@ tasks:
   page_of: "Page {page} of {pages}"
   attempt_label: Attempt
   created_label: Created
+  select_all_page: Select all on this page
+  select_row: "Select task {name}"
+  batch_selected: "{n} selected"
+  batch_clear: Clear selection
+  batch_rerun: Run selected again
+  batch_abandon: Abandon selected
+  batch_close: Close results
+  batch_report_title: Batch results
+  batch_ok: Succeeded
+  batch_failed: Failed
+  batch_pending: Pending
+  batch_running: Running…
+  batch_skipped: Skipped
+  batch_new_task: "New task {name}"
+  batch_retry_failed: "Retry failed ({n})"
+  batch_result_summary: "{ok} succeeded · {failed} failed · {skipped} skipped"
+  batch_in_progress: "Running {done}/{total}…"
+  batch_none_eligible: "No selected task is eligible; skipped {skipped}."
+  batch_summary: "Selected {n}: {eligible} will run, {skipped} skipped"
+  batch_phases: "Status: {list}"
+  batch_caps: "Capabilities: {list}"
+  batch_non_idempotent: "Warning: {n} task(s) are non-idempotent (idempotent:false); rerunning may repeat side effects."
+  batch_skip: "Skipped {name}: {reason}"
+  batch_rerun_title: Run selected tasks again?
+  batch_abandon_title: Abandon selected tasks?
+  rerun_unavailable: "Only terminal tasks can be rerun (current: {phase})"
+  abandon_unavailable: "Terminal tasks cannot be abandoned (current: {phase})"
+  action_missing: Task is missing its namespace or ID and cannot be acted on
+  row_rerun_ok: "Created new task {name}"
+  row_abandon_ok: Abandoned
 
 login:
   title: Sign in
