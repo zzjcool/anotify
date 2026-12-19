@@ -2678,7 +2678,13 @@ trace:
   task_actions:
     logs: ログを見る
     rerun: 再実行
+    abandon: 放棄
     capability: 能力を開く
+    rerun_confirm: 再実行すると同じトレース上に新しいタスクを作成します。元のタスクは変更されません。
+    abandon_confirm: このタスクを放棄しますか？実行を停止し、自動再試行は行いません。
+    rerun_risk: このタスクは再実行可能と宣言されていないため、再実行すると副作用が重複する可能性があります。
+    rerun_created: 再実行タスクを作成しました
+    abandon_done: タスクを放棄しました
   observation:
     fallback_label: フォールバックタスク
     resume_label: 再開タスク
