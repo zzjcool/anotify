@@ -154,6 +154,7 @@
 		agentBinary: true,
 		// 让下一次 upgrade_ack 失败（F2c 节点页消费）
 		upgradeFailCode: "",
+		taskActionFailures: {},
 		// mock 响应延迟（毫秒）。120 ~ 300 让人看得见 loading 态；
 		// 批量断言/截图时可 `MockApi.latency(0)` 关掉。
 		latencyMs: 120,
@@ -5300,12 +5301,29 @@
 		return { ok: true, status: 200, headers: { get: key => headers[key] || null }, text: async () => bytes.content };
 	});
 
-	// 取消 / 放弃：终态任务不能再动（409 Conflict）。
+	// 取消 / 放弃：pending 直接终态，running 只记停止意图；终态任务不能再动（409 Conflict）。
 	const TASK_ACTIONS = {
 		cancel: { phase: "cancelled", reason: "cancelled_by_user", message: "用户取消" },
 		abandon: { phase: "abandoned", reason: "abandoned_by_user", message: "用户放弃" },
 	};
 	const TERMINAL = ["succeeded", "failed", "cancelled", "abandoned"];
+	function takeTaskActionFailure(ns, id, action) {
+		const failures = state.taskActionFailures && typeof state.taskActionFailures === "object" ? state.taskActionFailures : {};
+		const candidates = [ns + "/" + id + "/" + action, id + "/" + action];
+		let key = "";
+		let fail = null;
+		for (const candidate of candidates) {
+			if (!failures[candidate]) continue;
+			key = candidate;
+			fail = failures[candidate];
+			break;
+		}
+		if (!fail) return null;
+		const left = fail.times == null ? 1 : Number(fail.times);
+		if (!Number.isFinite(left) || left <= 1) delete failures[key];
+		else fail.times = left - 1;
+		return statusErr(Number(fail.status) || 500, fail.reason || "InternalError", fail.message || "mock 任务动作失败");
+	}
 	for (const action of Object.keys(TASK_ACTIONS)) {
 		on(
 			"POST",
@@ -5316,10 +5334,23 @@
 				if (miss) return miss;
 				const row = findTask(ns, decodeURIComponent(ctx.m[2]));
 				if (!row) return notFound("任务 ");
+				const failure = takeTaskActionFailure(ns, row.name, action);
+				if (failure) return failure;
 				if (TERMINAL.indexOf(row.phase) >= 0) {
 					return statusErr(409, "Conflict", "任务已到终态（" + row.phase + "），不能再" + action);
 				}
 				const spec = TASK_ACTIONS[action];
+				if (row.phase === "running") {
+					if (!row.cancelRequestedAt) {
+						row.cancelReason = spec.reason;
+						row.cancelRequestedAt = isoNow();
+						row.stopIntent = action;
+					}
+					return json(taskResource(row));
+				}
+				row.cancelReason = spec.reason;
+				row.cancelRequestedAt = isoNow();
+				row.stopIntent = action;
 				row.phase = spec.phase;
 				row.waitingReason = null;
 				row.nextAttemptAt = null;
@@ -5340,6 +5371,8 @@
 		if (miss) return miss;
 		const row = findTask(ns, decodeURIComponent(ctx.m[2]));
 		if (!row) return notFound("任务 ");
+		const failure = takeTaskActionFailure(ns, row.name, "rerun");
+		if (failure) return failure;
 		const body = ctx.body || {};
 		const params = clone(row.params || {});
 		if (body.params != null) {
@@ -6288,6 +6321,25 @@
 		latency: (ms) => {
 			state.latencyMs = Math.max(0, Number(ms) || 0);
 			return state.latencyMs;
+		},
+		failTaskAction: (taskId, action, failure) => {
+			const act = action || "rerun";
+			const spec = failure && typeof failure === "object" ? failure : {};
+			const entry = {
+				status: Number(spec.status) || 500,
+				reason: spec.reason || "InternalError",
+				message: spec.message || "mock 任务动作失败",
+				times: spec.times == null ? 1 : Math.max(1, Number(spec.times) || 1),
+			};
+			if (!state.taskActionFailures || typeof state.taskActionFailures !== "object") state.taskActionFailures = {};
+			state.taskActionFailures[String(taskId) + "/" + String(act)] = entry;
+			return entry;
+		},
+		clearTaskActionFailures: () => {
+			const failures = state.taskActionFailures && typeof state.taskActionFailures === "object" ? state.taskActionFailures : {};
+			const keys = Object.keys(failures);
+			for (const key of keys) delete failures[key];
+			return keys.length;
 		},
 	};
 	mountBanner();

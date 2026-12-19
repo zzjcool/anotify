@@ -156,11 +156,10 @@ func (a *taskAPI) register(mux *http.ServeMux) {
 
 // ---------- GET …/tasks（List）----------
 
-// list 列出命名空间内的任务（最新在前，OFFSET 分页无 cursor：store.ListTasks 的既有口径）。
+// list 列出命名空间内的任务（最新在前，keyset 游标分页 + 时间窗）。
 //
 // 过滤参数是显式白名单：`status` / `traceId` / `nodeId` / `capability`（v3 console 与 §3.3 的现有参数名）。
-// 未知参数一律 400 `unknown_field`：静默忽略会让 `?phase=running` 这类旧写法拿到
-// **未过滤的全量列表**（客户端以为筛过了，最危险的一种错误成功）。
+// 未知参数一律 400 `unknown_field`。
 func (a *taskAPI) list(w http.ResponseWriter, r *http.Request) {
 	ns, err := a.d.authorizePathNamespace(r)
 	if err != nil {
@@ -168,7 +167,8 @@ func (a *taskAPI) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	if err := rejectUnknownQuery(r, "limit", "status", "traceId", "nodeId", "capability"); err != nil {
+	if err := rejectUnknownQuery(r, "limit", "status", "traceId", "nodeId", "capability",
+		"range", "since", "until", "from", "to", "continue"); err != nil {
 		writeAPIError(w, err)
 		return
 	}
@@ -177,16 +177,66 @@ func (a *taskAPI) list(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
-	rows, err := a.d.DB.ListTasks(r.Context(), ns, store.TaskFilter{
-		Phase:      strings.TrimSpace(q.Get("status")),
-		TraceID:    strings.TrimSpace(q.Get("traceId")),
-		NodeID:     strings.TrimSpace(q.Get("nodeId")),
-		Capability: strings.TrimSpace(q.Get("capability")),
-		Limit:      limit,
-	})
+	phase := strings.TrimSpace(q.Get("status"))
+	traceID := strings.TrimSpace(q.Get("traceId"))
+	nodeID := strings.TrimSpace(q.Get("nodeId"))
+	capability := strings.TrimSpace(q.Get("capability"))
+	window, err := parseTaskTimeWindow(r, taskNowSeconds(a.d))
 	if err != nil {
 		writeAPIError(w, err)
 		return
+	}
+	rawContinue := strings.TrimSpace(q.Get("continue"))
+	if rawContinue == "" && window.Since > 0 && window.Until > 0 && window.Until < window.Since {
+		writeAPIError(w, errStatus(http.StatusBadRequest, reasonValueInvalid, "until must not be earlier than since"))
+		return
+	}
+	stable := taskListQueryBinding(taskListCursorBinding(ns, phase, traceID, nodeID, capability), window)
+	binding, beforeID, beforeAt, since, until, err := decodeTaskListCursor(rawContinue, stable, window.Since, window.Until)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	fetch := limit
+	if fetch < pageLimitCap {
+		fetch++
+	}
+	filter := store.TaskFilter{
+		Phase:           phase,
+		TraceID:         traceID,
+		NodeID:          nodeID,
+		Capability:      capability,
+		Since:           since,
+		Until:           until,
+		BeforeCreatedAt: beforeAt,
+		BeforeID:        beforeID,
+		Limit:           fetch,
+	}
+	rows, err := a.d.DB.ListTasks(r.Context(), ns, filter)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	more := len(rows) > limit
+	if len(rows) > limit {
+		rows = rows[:limit]
+	}
+	if !more && limit >= pageLimitCap && len(rows) == limit {
+		last := rows[len(rows)-1]
+		filter.BeforeCreatedAt = last.CreatedAt
+		filter.BeforeID = last.ID
+		filter.Limit = 1
+		probe, perr := a.d.DB.ListTasks(r.Context(), ns, filter)
+		if perr != nil {
+			writeAPIError(w, perr)
+			return
+		}
+		more = len(probe) > 0
+	}
+	meta := listMeta{}
+	if more && len(rows) > 0 {
+		last := rows[len(rows)-1]
+		meta.Continue = encodeCursor(binding, last.ID, last.CreatedAt)
 	}
 	indexes, err := a.taskAttemptIndexes(r.Context(), ns, rows)
 	if err != nil {
@@ -198,7 +248,7 @@ func (a *taskAPI) list(w http.ResponseWriter, r *http.Request) {
 		items = append(items, taskEnvelope(t, a.d.namespaceDisplay(r.Context(), ns), nil,
 			taskAttemptIndexOf(indexes, t.ID)))
 	}
-	writeList(w, http.StatusOK, "TaskList", listMeta{}, items)
+	writeList(w, http.StatusOK, "TaskList", meta, items)
 }
 
 // ---------- GET …/tasks/{taskId} ----------
@@ -2076,6 +2126,117 @@ func parseEventQueryFilter(r *http.Request, nowSec int64, allowTraceAlias bool) 
 		return out, errStatus(http.StatusBadRequest, reasonValueInvalid, "until must not be earlier than since")
 	}
 	return out, nil
+}
+
+type taskTimeWindow struct {
+	Since    int64
+	Until    int64
+	RangeRaw string
+	SinceRaw string
+	UntilRaw string
+}
+
+func parseTaskTimeWindow(r *http.Request, nowSec int64) (taskTimeWindow, error) {
+	q := r.URL.Query()
+	var out taskTimeWindow
+	rangeRaw := strings.ToLower(strings.TrimSpace(q.Get("range")))
+	if rangeRaw != "" && rangeRaw != "all" {
+		dur, ok := parseEventRangeDuration(rangeRaw)
+		if !ok {
+			return out, errStatus(http.StatusBadRequest, reasonValueInvalid,
+				fmt.Sprintf("range must be a positive duration like 1h / 24h / 7d or all, got %q", rangeRaw))
+		}
+		out.Since = nowSec - dur
+		out.RangeRaw = rangeRaw
+	}
+	rawSince := strings.TrimSpace(q.Get("since"))
+	if rawSince == "" {
+		rawSince = strings.TrimSpace(q.Get("from"))
+	}
+	if rawSince != "" {
+		at, perr := parseEventTimePoint(rawSince, nowSec, true)
+		if perr != nil {
+			return out, errStatus(http.StatusBadRequest, reasonValueInvalid,
+				fmt.Sprintf("since must be Unix seconds or RFC3339, got %q", rawSince))
+		}
+		if out.Since == 0 || at > out.Since {
+			out.Since = at
+		}
+		out.SinceRaw = strings.ToLower(rawSince)
+	}
+	rawUntil := strings.TrimSpace(q.Get("until"))
+	if rawUntil == "" {
+		rawUntil = strings.TrimSpace(q.Get("to"))
+	}
+	if rawUntil != "" {
+		at, perr := parseEventTimePoint(rawUntil, nowSec, false)
+		if perr != nil {
+			return out, errStatus(http.StatusBadRequest, reasonValueInvalid,
+				fmt.Sprintf("until must be Unix seconds or RFC3339, got %q", rawUntil))
+		}
+		out.Until = at
+		out.UntilRaw = strings.ToLower(rawUntil)
+	}
+	return out, nil
+}
+
+func taskListCursorBinding(ns, phase, traceID, nodeID, capability string) string {
+	parts := []string{"tasks"}
+	for _, v := range []string{ns, phase, traceID, nodeID, capability} {
+		parts = append(parts, strconv.Itoa(len(v))+":"+v)
+	}
+	return strings.Join(parts, "|")
+}
+
+func appendTaskBindingField(binding, name, value string) string {
+	return binding + "|" + name + "=" + strconv.Itoa(len(value)) + ":" + value
+}
+
+func taskListQueryBinding(binding string, w taskTimeWindow) string {
+	if w.RangeRaw != "" {
+		binding = appendTaskBindingField(binding, "range", w.RangeRaw)
+	}
+	if w.SinceRaw != "" {
+		binding = appendTaskBindingField(binding, "since", w.SinceRaw)
+	}
+	if w.UntilRaw != "" {
+		binding = appendTaskBindingField(binding, "until", w.UntilRaw)
+	}
+	return binding
+}
+
+func taskListCursorAbsBinding(binding string, since, until int64) string {
+	return binding + "|sinceAbs=" + strconv.FormatInt(since, 10) + "|untilAbs=" + strconv.FormatInt(until, 10)
+}
+
+func decodeTaskListCursor(raw, stable string, since, until int64) (string, string, int64, int64, int64, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return taskListCursorAbsBinding(stable, since, until), "", 0, since, until, nil
+	}
+	env, err := decodeCursorRaw(raw)
+	if err != nil {
+		return "", "", 0, 0, 0, err
+	}
+	prefix := stable + "|sinceAbs="
+	if !strings.HasPrefix(env.B, prefix) {
+		return "", "", 0, 0, 0, errStatus(http.StatusBadRequest, reasonBadRequest, "continue token does not belong to this query")
+	}
+	rest := env.B[len(prefix):]
+	const sep = "|untilAbs="
+	idx := strings.Index(rest, sep)
+	if idx < 0 {
+		return "", "", 0, 0, 0, errStatus(http.StatusBadRequest, reasonBadRequest, "continue token is malformed")
+	}
+	sinceAbs, serr := strconv.ParseInt(rest[:idx], 10, 64)
+	untilAbs, uerr := strconv.ParseInt(rest[idx+len(sep):], 10, 64)
+	if serr != nil || uerr != nil || sinceAbs < 0 || untilAbs < 0 || (sinceAbs > 0 && untilAbs > 0 && untilAbs < sinceAbs) {
+		return "", "", 0, 0, 0, errStatus(http.StatusBadRequest, reasonBadRequest, "continue token is malformed")
+	}
+	if env.I == "" || env.T <= 0 {
+		return "", "", 0, 0, 0, errStatus(http.StatusBadRequest, reasonBadRequest, "continue token is malformed")
+	}
+	return env.B, env.I, env.T, sinceAbs, untilAbs, nil
 }
 
 func parseEventRangeDuration(raw string) (int64, bool) {

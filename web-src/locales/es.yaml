@@ -622,6 +622,51 @@ tasks:
   row_rerun_ok: "Se creó la tarea nueva {name}"
   row_abandon_ok: Abandonada
 
+task_actions:
+  group_label: "Acciones de tarea"
+  rerun: "Reintentar"
+  abandon: "Abandonar"
+  cancel: "Cancelar tarea"
+  rerun_title: "Reintentar tareas seleccionadas"
+  abandon_title: "Abandonar tareas seleccionadas"
+  cancel_title: "Cancelar tareas seleccionadas"
+  confirm_rerun: "Confirmar reintento"
+  confirm_abandon: "Confirmar abandono"
+  confirm_cancel: "Confirmar cancelación"
+  selected_total: "{n} tarea(s) seleccionada(s)"
+  eligible_count: "{n} ejecutable(s)"
+  skipped_count: "{n} omitida(s)"
+  phase_distribution: "Distribución por estado"
+  phase_item: "{phase} {n}"
+  non_idempotent_warning: "{n} tarea(s) no son idempotentes; reintentarlas puede repetir efectos secundarios (llamadas externas, mensajes, etc.)."
+  skipped_title: "Se omitirán {n} tarea(s) que no cumplen los requisitos"
+  skipped_item: "{id}: {reason}"
+  rerun_consequence: "Cada tarea crea una nueva tarea en la misma traza; la tarea original no cambia."
+  abandon_consequence: "Abandonar detiene las tareas; no se reintentarán automáticamente. Las tareas en ejecución terminan cuando el nodo confirma que el proceso salió."
+  cancel_consequence: "Cancelar revoca la autorización de ejecución y detiene las tareas."
+  receipt_title: "Resultados"
+  receipt_progress: "Ejecutando {done}/{total}…"
+  receipt_complete: "Terminado: {ok} correctas · {fail} fallidas · {skip} omitidas"
+  retry_failed: "Reintentar fallidas"
+  retry_item: "Reintentar"
+  close: "Cerrar"
+  rerun_created: "Creada {id}"
+  status_ok: "Correcta"
+  status_failed: "Fallida"
+  status_skipped: "Omitida"
+  status_pending: "Pendiente"
+  status_running: "En ejecución"
+  error:
+    unknown: "La acción falló"
+    malformed: "El servidor devolvió una tarea sin nombre"
+  reason:
+    unknown_action: "Acción no compatible"
+    missing_task: "La tarea no tiene nombre ni espacio de nombres"
+    capability_missing: "La tarea no tiene nombre de capacidad y no se puede reintentar"
+    rerun_terminal: "Solo se pueden reintentar tareas terminadas"
+    active_only: "Solo se pueden abandonar o cancelar tareas sin terminar"
+    stopping: "La tarea se está deteniendo; espera la confirmación del nodo"
+
 login:
   title: Iniciar sesión
   welcome: Bienvenido de nuevo a
@@ -2717,7 +2762,14 @@ trace:
   task_actions:
     logs: Ver registros
     rerun: Reejecutar
+    abandon: Abandonar
     capability: Abrir capacidad
+    rerun_confirm: Reejecutar crea una tarea nueva en la misma traza; la tarea original no cambia.
+    abandon_confirm: ¿Abandonar esta tarea? La ejecución se detiene sin reintento automático.
+    rerun_risk: Esta tarea no está declarada como repetible; reejecutar puede repetir efectos secundarios.
+    rerun_created: Tarea de reejecución creada
+    abandon_done: Tarea abandonada
+    abandon_requested: "Abandono solicitado; deteniéndose"
   observation:
     fallback_label: Tarea de respaldo
     resume_label: Tarea reanudada

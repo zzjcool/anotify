@@ -178,6 +178,29 @@
   .tr-reason {
     color: var(--pill-error-fg);
   }
+  .tr-feedback {
+    display: grid;
+    gap: 4px;
+    font-size: 12px;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+  }
+  .tr-feedback-ok {
+    color: var(--pill-success-fg);
+  }
+  .tr-feedback-error {
+    color: var(--pill-error-fg);
+  }
+  .tr-feedback-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .tr-feedback-note {
+    color: var(--muted);
+  }
   .tr-obs-sentence {
     margin: 0;
     font-size: 12.5px;
@@ -398,6 +421,162 @@
       abandoned: "badge-neutral",
       lease_expired: "badge-neutral",
     };
+    const inlineActionBusy = new Set();
+    const inlineActionFeedback = new Map();
+    const taskRowRefs = new Map();
+    function setActionButtons(refs, disabled) {
+      if (!refs) return;
+      for (const button of refs.buttons) button.disabled = !!disabled;
+    }
+    function feedbackNode(name, task) {
+      const feedback = inlineActionFeedback.get(name);
+      if (!feedback) return null;
+      const ok = feedback.kind === "ok";
+      const box = el("div", {
+        class: "tr-feedback " + (ok ? "tr-feedback-ok" : "tr-feedback-error"),
+        "data-task-feedback": feedback.kind,
+        role: ok ? "status" : "alert",
+      });
+      if (ok) {
+        const line = el("div", { class: "tr-feedback-line" });
+        if (feedback.action === "rerun") {
+          line.append(
+            el("span", { text: t("trace.task_actions.rerun_created", "已创建重跑任务") + ": " }),
+            el("a", { class: "tr-id", href: taskLink(feedback.taskId), "data-task-action": "rerun-result", text: feedback.taskId }),
+          );
+        } else {
+          const phase = task && task.phase ? task.phase : feedback.phase;
+          line.append(el("span", {
+            text: phase === "abandoned"
+              ? t("trace.task_actions.abandon_done", "任务已放弃")
+              : t("trace.task_actions.abandon_requested", "已请求放弃，停止中"),
+          }));
+        }
+        box.append(line);
+        return box;
+      }
+      const facts = A.errorFacts(feedback.error);
+      const error = feedback.error && typeof feedback.error === "object" ? feedback.error : {};
+      const status = Number(error.status) || 0;
+      const reason = typeof error.reason === "string" ? error.reason : "";
+      const paramRejected = status === 400 &&
+        ["param_missing", "param_type", "param_schema"].indexOf(reason) >= 0;
+      const reload = !paramRejected && (status === 404 || status === 409);
+      const line = el("div", { class: "tr-feedback-line" });
+      line.append(el("span", { text: facts.title }));
+      if (reload) {
+        if (facts.retry) {
+          const reloadButton = el("button", {
+            type: "button",
+            class: "btn btn-ghost btn-sm",
+            text: facts.retryLabel || t("common.err.reload", "重新加载"),
+          });
+          reloadButton.addEventListener("click", () => {
+            inlineActionFeedback.delete(feedback.task.name);
+            paintTaskFeedback(feedback.task.name);
+            load();
+          });
+          line.append(reloadButton);
+        }
+      } else if (paramRejected) {
+        line.append(el("a", {
+          class: "btn btn-ghost btn-sm",
+          href: taskLink(feedback.task.name),
+          text: t("task.v4.rerun_edit", "修改参数后重跑"),
+        }));
+      } else if (facts.retry && (facts.kind === "server" || facts.kind === "offline" || facts.kind === "throttled" || facts.kind === "failed")) {
+        const retry = el("button", {
+          type: "button",
+          class: "btn btn-ghost btn-sm",
+          text: facts.retryLabel || t("common.retry", "重试"),
+        });
+        retry.addEventListener("click", () => runTaskAction(feedback.task, feedback.action));
+        line.append(retry);
+      }
+      box.append(line);
+      if (facts.hint) box.append(el("p", { class: "tr-feedback-note", text: facts.hint }));
+      if (!facts.status && facts.message) box.append(el("p", { class: "tr-feedback-note", "data-raw-content": "", text: facts.message }));
+      return box;
+    }
+    function paintTaskFeedback(name) {
+      const refs = taskRowRefs.get(name);
+      if (!refs || !refs.slot) return;
+      const node = feedbackNode(name, refs.task);
+      if (node) refs.slot.replaceChildren(node);
+      else refs.slot.replaceChildren();
+    }
+    function actionButton(task, kind, label, buttons) {
+      const button = el("button", {
+        type: "button",
+        class: "btn btn-ghost btn-sm",
+        "data-task-action": kind,
+        text: label,
+      });
+      button.addEventListener("click", () => runTaskAction(task, kind));
+      buttons.push(button);
+      return button;
+    }
+    async function runTaskAction(task, kind) {
+      if (inlineActionBusy.has(task.name)) return;
+      inlineActionBusy.add(task.name);
+      stopAutoRefresh();
+      setActionButtons(taskRowRefs.get(task.name), true);
+      let ok = false;
+      try {
+        const rerun = kind === "rerun";
+        const risk = !rerun || task.idempotent !== false
+          ? ""
+          : "\n" + t("trace.task_actions.rerun_risk", "该任务未声明可重复执行，重跑可能重复产生副作用。");
+        const confirmed = await A.confirmDanger({
+          title: rerun
+            ? t("task.v4.rerun_title", { name: task.capability.name }, "重跑 {name}")
+            : t("task.v4.abandon", "放弃任务"),
+          body: (rerun
+            ? t("trace.task_actions.rerun_confirm", "重跑会新建任务并沿用原 trace，原任务保持不变。")
+            : t("trace.task_actions.abandon_confirm", "确认放弃此任务？停止执行且不自动重试。")) + risk,
+          confirmLabel: rerun
+            ? t("trace.task_actions.rerun", "重跑")
+            : t("trace.task_actions.abandon", "放弃"),
+          danger: !rerun,
+        });
+        if (!confirmed) return;
+        inlineActionFeedback.delete(task.name);
+        paintTaskFeedback(task.name);
+        const resource = await api(nsPath("tasks", task.name) + "/" + kind, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        });
+        if (kind === "rerun") {
+          const created = resource && resource.metadata ? String(resource.metadata.name || "") : "";
+          if (!created) throw new Error("malformed Task");
+          inlineActionFeedback.set(task.name, { kind: "ok", action: "rerun", taskId: created, task });
+        } else {
+          const phase = resource && resource.status ? String(resource.status.phase || "").toLowerCase() : "";
+          if (!phase) throw new Error("malformed Task");
+          inlineActionFeedback.set(task.name, { kind: "ok", action: "abandon", phase, task });
+        }
+        ok = true;
+      } catch (error) {
+        inlineActionFeedback.set(task.name, { kind: "error", action: kind, error, task });
+      } finally {
+        if (!ok) {
+          inlineActionBusy.delete(task.name);
+          setActionButtons(taskRowRefs.get(task.name), false);
+          paintTaskFeedback(task.name);
+          scheduleAutoRefresh();
+        }
+      }
+      if (ok) {
+        try {
+          await load();
+        } finally {
+          inlineActionBusy.delete(task.name);
+          setActionButtons(taskRowRefs.get(task.name), false);
+          scheduleAutoRefresh();
+        }
+      }
+    }
     function taskRow(resource) {
       const task = model.task(resource);
       const row = el("div", { class: "tr-task", "data-task": task.name, "data-parent": task.parentTaskId || "" });
@@ -456,14 +635,33 @@
       }
       const note = task.result.summary || task.result.error?.message || "";
       if (note) row.append(el("p", { class: "tr-meta" }, el("span", { "data-raw-content": "", text: note })));
+      const actions = el("div", { class: "tr-actions" });
+      const actionButtons = [];
       if (task.phase === "failed") {
-        row.append(el("div", { class: "tr-actions" },
+        actions.append(
           el("a", { class: "btn btn-ghost btn-sm", href: taskLink(task.name) + "#task-logs",
             "data-task-action": "logs", text: t("trace.task_actions.logs", "看日志") }),
-          el("a", { class: "btn btn-ghost btn-sm", href: taskLink(task.name) + "#task-rerun",
-            "data-task-action": "rerun", text: t("trace.task_actions.rerun", "重跑") }),
-          el("a", { class: "btn btn-ghost btn-sm", href: capabilityLink(task.capability.name),
-            "data-task-action": "capability", text: t("trace.task_actions.capability", "打开能力") })));
+          actionButton(task, "rerun", t("trace.task_actions.rerun", "重跑"), actionButtons));
+      }
+      if (ACTIVE_PHASES.has(task.phase)) {
+        const abandon = actionButton(task, "abandon", t("trace.task_actions.abandon", "放弃"), actionButtons);
+        if (task.cancelRequestedAt != null) {
+          actionButtons.pop();
+          abandon.disabled = true;
+          abandon.setAttribute("title", t("task.v4.cancelling_hint", "这次执行已收到停止请求；节点确认回收进程组后进入终态，期间不必重复点取消。"));
+        }
+        actions.append(abandon);
+      }
+      if (task.phase === "failed") {
+        actions.append(el("a", { class: "btn btn-ghost btn-sm", href: capabilityLink(task.capability.name),
+          "data-task-action": "capability", text: t("trace.task_actions.capability", "打开能力") }));
+      }
+      if (actions.children.length || inlineActionFeedback.has(task.name)) {
+        if (actions.children.length) row.append(actions);
+        const slot = el("div", { "data-task-feedback-slot": task.name });
+        row.append(slot);
+        taskRowRefs.set(task.name, { buttons: actionButtons, slot, task });
+        paintTaskFeedback(task.name);
       }
       return row;
     }
@@ -685,6 +883,7 @@
     }
     function render(doc, graphs, baseGraph) {
       captureOpenDetails();
+      taskRowRefs.clear();
       const carry = graphs.captureView(document.getElementById("trace-graph"));
       if (graph?.destroy) graph.destroy();
       graph = null;
