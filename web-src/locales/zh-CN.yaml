@@ -2711,7 +2711,14 @@ trace:
   task_actions:
     logs: 看日志
     rerun: 重跑
+    abandon: 放弃
     capability: 打开能力
+    rerun_confirm: 重跑会新建任务并沿用原 trace，原任务保持不变。
+    abandon_confirm: 确认放弃此任务？停止执行且不自动重试。
+    rerun_risk: 该任务未声明可重复执行，重跑可能重复产生副作用。
+    rerun_created: 已创建重跑任务
+    abandon_done: 任务已放弃
+    abandon_requested: 已请求放弃，停止中
   observation:
     fallback_label: 兜底任务
     resume_label: 续跑任务
@@ -3613,6 +3620,42 @@ orphans:
     NodeOffline: 节点离线
     NoMatchingNode: 没有匹配的节点
     NamespaceUnauthorized: 该节点没有这个命名空间的授权
+  select_all: "全选当前页"
+  select_row: "选择任务 {id}"
+  selected_count: "已选 {n} 条"
+  batch_rerun: "重跑所选"
+  batch_abandon: "放弃所选"
+  batch_title_rerun: "重跑所选任务"
+  batch_title_abandon: "放弃所选任务"
+  batch_summary: "已选 {total} 条：可执行 {eligible} 条，将跳过 {skipped} 条"
+  batch_distribution: "状态分布：{phases}；能力分布：{capabilities}"
+  batch_non_idempotent: "其中 {n} 条任务可能重复产生副作用（idempotent:false），重跑前请确认。"
+  batch_skipped_title: "将跳过以下 {n} 条"
+  batch_items_title: "所选任务"
+  batch_results_title: "逐项结果"
+  batch_skip_missing_target: "任务缺少 ID 或命名空间，无法执行"
+  rerun_no_capability: "缺少能力名，无法重跑"
+  abandon_terminal: "任务已处于终态（{phase}），无法放弃"
+  batch_rerun_confirm: "确认重跑"
+  batch_abandon_confirm: "确认放弃"
+  batch_result_pending: "待执行"
+  batch_result_running: "执行中…"
+  batch_result_skipped: "已跳过"
+  batch_result_ok_rerun: "已创建重跑任务"
+  batch_result_ok_abandon: "已放弃"
+  batch_result_failed: "失败"
+  batch_retry_failed: "重试失败项"
+  batch_running: "正在逐条执行 {done}/{total}…"
+  batch_done: "已完成：成功 {ok} 条，失败 {failed} 条，跳过 {skipped} 条"
+  batch_no_eligible: "没有可执行的任务；所选任务都将跳过。"
+  row_rerun_confirm_body: "确认重跑此任务？将创建一个新任务并沿用原链路，原任务保持不变。"
+  row_rerun_non_idempotent: "该任务可能重复产生副作用（idempotent:false），重跑前请确认。"
+  row_rerun_created: "已创建重跑任务"
+  row_abandoned: "已放弃"
+  row_action_failed: "操作失败：{message}"
+  rerun_running: "重跑中…"
+  abandon_running: "放弃中…"
+  non_idempotent_badge: "重复副作用"
 palette:
   create: 新建
   no_search: 本页没有可搜索的内容
