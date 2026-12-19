@@ -15874,6 +15874,133 @@ test('#1298 source fire modal and draft dry-run state write consequences and lab
   assert.notEqual(JSON.stringify(run.Mock.state), before, 'fire action writes state');
 });
 
+test("#1387 sources.html?new=1 打开新建源编辑器并清掉 new 参数", async () => {
+  const opened = [];
+  const writes = [];
+  const run = await b2Page("sources", "?namespace=default&new=1", ({ sandbox, A }) => {
+    sandbox.location.pathname = "/sources.html";
+    sandbox.history = {
+      state: null,
+      replaceState(_state, _title, url) {
+        writes.push(String(url));
+        sandbox.location.search = new URL(String(url), "https://hub.example").search;
+      },
+    };
+    A.sourceEditor = { open: async (opts) => { opened.push(opts); } };
+  });
+  assert.equal(opened.length, 1, "?new=1 打开一次新建源编辑器");
+  assert.equal(opened[0].resource, null, "新建而不是编辑");
+  assert.equal(opened[0].namespace, "default");
+  assert.equal(typeof opened[0].onRun, "function", "列表页把立即运行交给编辑器完成页");
+  assert.deepEqual(writes, ["/sources.html?namespace=default"], "消费后清掉 new=1，保留其余参数");
+  await run.get("btn-refresh").onclick();
+  await run.settle();
+  assert.equal(opened.length, 1, "刷新后不重复弹层");
+});
+
+test("#1387 新建源保存后列表页给出立即运行与查看源，编辑保存不出现新建完成态", async () => {
+  const opened = [];
+  const run = await b2Page("sources", "?namespace=default", ({ sandbox, A }) => {
+    sandbox.location.pathname = "/sources.html";
+    sandbox.history = { state: null, replaceState() {} };
+    A.sourceEditor = { open: async (opts) => { opened.push(opts); } };
+  });
+  await run.get("btn-new").onclick();
+  await run.settle();
+  assert.equal(opened.length, 1);
+  const saved = {
+    apiVersion: "anotify/v1",
+    kind: "Source",
+    metadata: { name: "fresh-src", namespace: "default" },
+    spec: { kind: "manual", enabled: true, config: {}, targets: [] },
+  };
+  await opened[0].onSaved(saved, { created: true, done: false });
+  await run.settle();
+  const box = run.get("src-next");
+  assert.equal(box.classList.contains("hidden"), false, "保存成功后出现下一步");
+  const view = b2Find(box, (n) => n && n.id === "src-next-view")[0];
+  const fire = b2Find(box, (n) => n && n.id === "src-next-run")[0];
+  assert.ok(view && fire, "完成态含查看源与立即运行");
+  assert.equal(view.getAttribute("href"), "source-detail.html?namespace=default&name=fresh-src");
+  await fire.onclick();
+  await run.settle();
+  assert.equal(box.classList.contains("hidden"), true, "点立即运行后完成态收起");
+  assert.equal(run.get("fire-modal").classList.contains("hidden"), false, "立即运行打开触发弹层");
+  await run.get("fire-dry").onclick();
+  await run.settle();
+  assert.ok(run.calls.some((c) => String(c.url).endsWith("/sources/fresh-src/dry-run")), "立即运行针对刚创建的源");
+  await opened[0].onSaved(saved, { created: false, done: false });
+  await run.settle();
+  assert.equal(box.classList.contains("hidden"), true, "编辑保存不出现新建完成态");
+});
+
+test("#1387 新建停用源列表完成态只给查看源，不给立即运行", async () => {
+  const opened = [];
+  const run = await b2Page("sources", "?namespace=default", ({ sandbox, A }) => {
+    sandbox.location.pathname = "/sources.html";
+    sandbox.history = { state: null, replaceState() {} };
+    A.sourceEditor = { open: async (opts) => { opened.push(opts); } };
+  });
+  await run.get("btn-new").onclick();
+  await run.settle();
+  const saved = {
+    apiVersion: "anotify/v1",
+    kind: "Source",
+    metadata: { name: "fresh-disabled", namespace: "default" },
+    spec: { kind: "manual", enabled: false, config: {}, targets: [] },
+  };
+  await opened[0].onSaved(saved, { created: true, done: false });
+  await run.settle();
+  const box = run.get("src-next");
+  assert.equal(box.classList.contains("hidden"), false, "保存成功后出现下一步");
+  const view = b2Find(box, (n) => n && n.id === "src-next-view")[0];
+  const fire = b2Find(box, (n) => n && n.id === "src-next-run")[0];
+  assert.ok(view, "停用源完成态仍可查看源");
+  assert.equal(view.getAttribute("href"), "source-detail.html?namespace=default&name=fresh-disabled");
+  assert.equal(fire, undefined, "停用源不显示立即运行");
+});
+
+test("#1387 从 YAML 创建源后列表页给出完成态下一步，停用源不给立即运行", async () => {
+  const doc = (name, enabled) => [
+    "apiVersion: anotify/v1",
+    "kind: Source",
+    "metadata:",
+    "  name: " + name,
+    "spec:",
+    "  kind: manual",
+    "  enabled: " + enabled,
+    "  config: {}",
+    "  targets: []",
+  ].join("\n");
+  const run = await b2Page("sources", "?namespace=default");
+  await run.get("btn-new-yaml").onclick();
+  run.get("src-yaml-input").value = doc("yaml-next", true);
+  await run.get("src-yaml-submit").onclick();
+  await run.settle();
+  const box = run.get("src-next");
+  assert.equal(box.classList.contains("hidden"), false, "YAML 创建成功后出现下一步");
+  const view = b2Find(box, (n) => n && n.id === "src-next-view")[0];
+  const fire = b2Find(box, (n) => n && n.id === "src-next-run")[0];
+  assert.ok(view && fire, "启用源完成态含查看源与立即运行");
+  assert.equal(view.getAttribute("href"), "source-detail.html?namespace=default&name=yaml-next");
+  await fire.onclick();
+  await run.settle();
+  assert.equal(box.classList.contains("hidden"), true, "点立即运行后完成态收起");
+  assert.equal(run.get("fire-modal").classList.contains("hidden"), false, "立即运行打开触发弹层");
+  await run.get("fire-dry").onclick();
+  await run.settle();
+  assert.ok(run.calls.some((c) => String(c.url).endsWith("/sources/yaml-next/dry-run")), "立即运行针对刚创建的源");
+  await run.get("btn-new-yaml").onclick();
+  run.get("src-yaml-input").value = doc("yaml-next-disabled", false);
+  await run.get("src-yaml-submit").onclick();
+  await run.settle();
+  const disabledView = b2Find(box, (n) => n && n.id === "src-next-view")[0];
+  const disabledFire = b2Find(box, (n) => n && n.id === "src-next-run")[0];
+  assert.ok(disabledView, "停用源完成态仍可查看源");
+  assert.equal(disabledView.getAttribute("href"), "source-detail.html?namespace=default&name=yaml-next-disabled");
+  assert.equal(disabledFire, undefined, "停用源不显示立即运行");
+});
+
 for (const stage of ['sameNS edit ABA', 'refresh GET']) {
   test(`R1b namespace edit epoch during ${stage} isolates old submission even with equal draft text`, async () => {
     const run = await b2Page(...NS_PAGE);
