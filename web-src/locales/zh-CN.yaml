@@ -3631,6 +3631,15 @@ release:
   no_dependencies: 没有外部依赖。
   group_current: '第 {n} 套参数'
   attempts: '安装 {n} 次'
+  diff_title: '参数对比'
+  diff_baseline: '对比基线'
+  diff_same: '与基线一致'
+  diff_added: '新增'
+  diff_changed: '修改'
+  diff_removed: '删除'
+  diff_masked_set: '已设置'
+  diff_masked_changed: '已修改'
+  diff_unset: '（未设置）'
   yaml_title: 安装 YAML
   yaml_empty: 这一份安装没有对象可导出。
   yaml_failed: 导出失败

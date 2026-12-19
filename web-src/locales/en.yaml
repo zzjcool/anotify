@@ -3630,6 +3630,15 @@ release:
   no_dependencies: No external dependencies.
   group_current: 'Parameter set {n}'
   attempts: 'Installed {n} times'
+  diff_title: 'Parameter comparison'
+  diff_baseline: 'Compare against'
+  diff_same: 'Identical to the baseline'
+  diff_added: 'Added'
+  diff_changed: 'Changed'
+  diff_removed: 'Removed'
+  diff_masked_set: 'Set'
+  diff_masked_changed: 'Modified'
+  diff_unset: '(not set)'
   yaml_title: Installation YAML
   yaml_empty: This installation has no objects to export.
   yaml_failed: Export failed

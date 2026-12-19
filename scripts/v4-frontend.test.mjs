@@ -23741,6 +23741,199 @@ test('#1291 release: 多参数组按钮显示可读名并用 aria-pressed 标出
   assert.equal(copyBtn(page.get('rd-summary')).title, 'sha256:2222222222222222', '切换后复制按钮跟随所选组的完整摘要');
 });
 
+test('#1394 release: 参数对比显示新增/修改/删除与打码字段，切换基线即时更新且不发写请求', async () => {
+  const dict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const detail = {
+    playbook: { name: 'project-chain', version: 2 },
+    release: 'diff',
+    valuesDigest: 'sha256:aaaa',
+    installedAt: '2026-01-03T00:00:00Z',
+    lastInstallId: 'ins_a',
+    params: { digest: 'sha256:aaaa', groups: 3 },
+    objects: { capabilities: [], sources: [] },
+    dependencies: [],
+    groups: [
+      {
+        valuesDigest: 'sha256:aaaa',
+        values: {
+          rounds: 3,
+          model: 'opus',
+          legacy: true,
+          nested: { timeoutSec: 30, same: 'keep' },
+          token: '***',
+          addedSecret: '***',
+          changedToken: 'new-secret-value',
+          list: ['a', 'b'],
+        },
+        attempts: 3,
+        installedAt: '2026-01-03T00:00:00Z',
+        lastInstallId: 'ins_a',
+        objects: { capabilities: [], sources: [] },
+        dependencies: [],
+      },
+      {
+        valuesDigest: 'sha256:bbbb',
+        values: {
+          rounds: 2,
+          model: 'opus',
+          nested: { timeoutSec: 60, same: 'keep' },
+          token: '***',
+          removedSecret: '***',
+          changedToken: '***',
+          list: ['a', 'c'],
+          extra: 'baseline-only',
+        },
+        attempts: 2,
+        installedAt: '2026-01-02T00:00:00Z',
+        lastInstallId: 'ins_b',
+        objects: { capabilities: [], sources: [] },
+        dependencies: [],
+      },
+      {
+        valuesDigest: 'sha256:cccc',
+        values: {
+          rounds: 4,
+          model: 'sonnet',
+          nested: { timeoutSec: 30, same: 'keep' },
+          token: '***',
+          changedToken: '***',
+          list: ['a', 'b'],
+        },
+        attempts: 1,
+        installedAt: '2026-01-01T00:00:00Z',
+        lastInstallId: 'ins_c',
+        objects: { capabilities: [], sources: [] },
+        dependencies: [],
+      },
+    ],
+  };
+  const receipt = {
+    playbook: { name: 'project-chain', version: 2 },
+    created: { capabilities: [], sources: [] },
+    skipped: { capabilities: [], sources: [] },
+    upgraded: [],
+    dependencies: [],
+  };
+  const apiCalls = [];
+  const page = await b2Page('release', '?namespace=default&id=project-chain&release=diff', ({ A, sandbox }) => {
+    sandbox.AnotifyI18n = dict;
+    A.api = async (url, opts = {}) => {
+      apiCalls.push({ url: String(url), method: opts.method || 'GET', body: opts.body });
+      const target = String(url);
+      if (target.includes('/releases/diff?include=uninstalled')) return JSON.parse(JSON.stringify(detail));
+      if (target.includes('/installs/')) return JSON.parse(JSON.stringify(receipt));
+      throw new Error('unexpected api ' + target);
+    };
+  });
+  assert.equal(page.get('rd-diff').hidden, false, '多套参数时显示参数对比');
+  const chooser = page.get('rd-diff-baseline');
+  assert.equal(chooser.value, 'sha256:bbbb', '默认选中另一套参数作为基线');
+  const optionTexts = chooser.children.map(n => b2Text(n));
+  assert.equal(optionTexts.length, 2, '基线下拉只列非当前参数组');
+  assert.match(optionTexts[0], /第 2 套参数/);
+  assert.match(optionTexts[0], /安装 2 次/);
+  assert.match(optionTexts[1], /第 3 套参数/);
+  assert.match(optionTexts[1], /安装 1 次/);
+  const rows = () => b2Find(page.get('rd-diff-view'), n => n && n.dataset && n.dataset.diffKind);
+  const rowOf = path => rows().find(row => row.dataset.diffPath === path);
+  const sides = row => Object.fromEntries(b2Find(row, n => n && n.dataset && n.dataset.diffSide).map(n => [n.dataset.diffSide, b2Text(n).trim()]));
+  const diffText = b2Text(page.get('rd-diff-view'));
+  assert.equal(rowOf('rounds').dataset.diffKind, 'changed');
+  assert.deepEqual(sides(rowOf('rounds')), { baseline: '2', current: '3' }, '修改字段显示旧值 → 新值');
+  assert.equal(rowOf('legacy').dataset.diffKind, 'added');
+  assert.equal(rowOf('legacy').dataset.diffPath, 'legacy');
+  assert.deepEqual(sides(rowOf('legacy')), { baseline: dict['release.diff_unset'], current: 'true' }, '新增字段标未设置 → 新值');
+  assert.equal(rowOf('extra').dataset.diffKind, 'removed');
+  assert.deepEqual(sides(rowOf('extra')), { baseline: 'baseline-only', current: dict['release.diff_unset'] }, '删除字段显示旧值 → 未设置');
+  assert.equal(rowOf('nested.timeoutSec').dataset.diffKind, 'changed');
+  assert.deepEqual(sides(rowOf('nested.timeoutSec')), { baseline: '60', current: '30' }, '嵌套对象扁平成点路径');
+  assert.equal(rowOf('list.1').dataset.diffKind, 'changed');
+  assert.deepEqual(sides(rowOf('list.1')), { baseline: 'c', current: 'b' }, '数组逐项比较');
+  assert.equal(rowOf('addedSecret').dataset.diffKind, 'added');
+  assert.deepEqual(sides(rowOf('addedSecret')), { baseline: dict['release.diff_unset'], current: dict['release.diff_masked_set'] }, '新增打码字段只显示已设置');
+  assert.equal(rowOf('removedSecret').dataset.diffKind, 'removed');
+  assert.deepEqual(sides(rowOf('removedSecret')), { baseline: dict['release.diff_masked_set'], current: dict['release.diff_unset'] }, '删除打码字段只显示已设置');
+  assert.ok(rowOf('changedToken'), '打码字段变化要列入对比');
+  assert.deepEqual(sides(rowOf('changedToken')), { baseline: dict['release.diff_masked_set'], current: dict['release.diff_masked_changed'] }, '打码字段变化只显示已设置 → 已修改');
+  assert.equal(rowOf('token'), undefined, '两侧都打码且无可见差异的字段不算变更');
+  assert.equal(rowOf('model'), undefined, '未变化字段不列入对比');
+  assert.equal(diffText.includes('***'), false, '打码字段不露星号口径');
+  assert.equal(diffText.includes('new-secret-value'), false, '打码字段绝不显示明文');
+  const apiBefore = apiCalls.length;
+  chooser.value = 'sha256:cccc';
+  await chooser.fire('change');
+  await page.settle();
+  assert.equal(apiCalls.length, apiBefore, '切换对比基线不触发任何请求');
+  assert.equal(apiCalls.some(call => call.method !== 'GET'), false, '页面全程只发读请求');
+  assert.equal(chooser.value, 'sha256:cccc', '基线选择保持用户所选');
+  const roundRow = rowOf('rounds');
+  assert.deepEqual(sides(roundRow), { baseline: '4', current: '3' }, '切换基线后 diff 即时更新');
+  assert.deepEqual(sides(rowOf('model')), { baseline: 'sonnet', current: 'opus' });
+  assert.equal(rowOf('nested.timeoutSec'), undefined, '新基线中相同的嵌套字段不再列入');
+  assert.equal(rowOf('extra'), undefined, '新基线中不存在的字段不再列入');
+  await b2Find(page.get('rd-groups'), n => n.tagName === 'BUTTON')[2].fire('click');
+  await page.settle();
+  assert.equal(page.get('rd-diff-baseline').value, 'sha256:aaaa', '切换当前查看的参数组后基线回到可用项并更新');
+  assert.deepEqual(sides(rowOf('rounds')), { baseline: '3', current: '4' }, '切换当前组后按新当前组重算 diff');
+});
+
+test('#1394 release: 两套参数一致时提示与基线一致，单套参数时不显示对比区', async () => {
+  const dict = Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
+      .map(([k, v]) => [k, v.value]),
+  );
+  const makeDetail = groups => ({
+    playbook: { name: 'project-chain', version: 2 },
+    release: 'same',
+    valuesDigest: groups[0].valuesDigest,
+    installedAt: '2026-01-01T00:00:00Z',
+    lastInstallId: 'ins_first',
+    params: { digest: groups[0].valuesDigest, groups: groups.length },
+    objects: { capabilities: [], sources: [] },
+    dependencies: [],
+    groups,
+  });
+  const group = (digest, values) => ({
+    valuesDigest: digest,
+    values,
+    attempts: 1,
+    installedAt: '2026-01-01T00:00:00Z',
+    lastInstallId: 'ins_' + digest,
+    objects: { capabilities: [], sources: [] },
+    dependencies: [],
+  });
+  const receipt = {
+    playbook: { name: 'project-chain', version: 2 },
+    created: { capabilities: [], sources: [] },
+    skipped: { capabilities: [], sources: [] },
+    upgraded: [],
+    dependencies: [],
+  };
+  const makePage = groups => b2Page('release', '?namespace=default&id=project-chain&release=same', ({ A, sandbox }) => {
+    sandbox.AnotifyI18n = dict;
+    const detail = makeDetail(groups);
+    A.api = async url => {
+      const target = String(url);
+      if (target.includes('/releases/same?include=uninstalled')) return JSON.parse(JSON.stringify(detail));
+      if (target.includes('/installs/')) return JSON.parse(JSON.stringify(receipt));
+      throw new Error('unexpected api ' + target);
+    };
+  });
+  const same = await makePage([
+    group('sha256:same1', { rounds: 3, token: '***' }),
+    group('sha256:same2', { rounds: 3, token: '***' }),
+  ]);
+  assert.equal(same.get('rd-diff').hidden, false);
+  assert.equal(b2Text(same.get('rd-diff-view')).includes(dict['release.diff_same']), true, '无差异时明确提示与基线一致');
+  assert.equal(b2Find(same.get('rd-diff-view'), n => n && n.dataset && n.dataset.diffKind).length, 0);
+  assert.equal(b2Text(same.get('rd-diff-view')).includes('***'), false);
+  const single = await makePage([group('sha256:only', { rounds: 3 })]);
+  assert.equal(single.get('rd-diff').hidden, true, '只有一套参数时不显示对比区');
+});
+
 test('#1295 release: 安装详情隐藏裸摘要与内部安装 ID，参数组/回执先给人话，恢复术语统一为安装记录', async () => {
   const dict = Object.fromEntries(
     [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries]
