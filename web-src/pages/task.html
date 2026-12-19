@@ -187,6 +187,11 @@
       box-shadow: 0 0 0 2px transparent;
     }
   }
+  .log-hit {
+    border-radius: var(--r-xs);
+    background: var(--accent-2);
+    color: inherit;
+  }
 </style>
 {{end}}
 {{define "content"}}
@@ -1031,7 +1036,89 @@
       void logs.offsetWidth;
       logs.classList.add("task-logs-flash");
     }
+    let logSourceLines = [];
+    let logSourceLabel = "";
+    let logViewAttempt = 0;
+    let logReady = false;
+    let logFilter = "all";
+    let logQuery = "";
+    let logRetentionCache = null;
+    let logRetentionPending = null;
+    const LOG_ERROR_RE = /(^|[^a-z0-9_])(error\w*|fail\w*|fatal|panic\w*|exception|traceback)([^a-z0-9_]|$)/i;
+    function visibleLogLines() {
+      const query = logQuery.trim().toLowerCase();
+      return logSourceLines.filter(line => {
+        if (logFilter === "stderr" && line.stream !== "stderr") return false;
+        if (logFilter === "error" && !LOG_ERROR_RE.test(String(line.text == null ? "" : line.text))) return false;
+        if (query && !String(line.text == null ? "" : line.text).toLowerCase().includes(query)) return false;
+        return true;
+      });
+    }
+    function paintLogTools() {
+      const visible = logReady ? visibleLogLines() : [];
+      const matches = node("logs-matches");
+      if (matches) matches.textContent = logReady
+        ? t("task.v4.logs_matches", { shown: visible.length, total: logSourceLines.length }, "显示 {shown} / {total} 行")
+        : "";
+      const download = node("logs-download");
+      if (download) download.disabled = !logReady || visible.length === 0;
+    }
+    function paintLogOutput() {
+      const output = node("logs-output");
+      if (!output) return;
+      paintLogTools();
+      if (!logReady) return;
+      output.replaceChildren();
+      const visible = visibleLogLines();
+      if (!logSourceLines.length) {
+        output.append(el("p", { class: "card-sub", text: t("task.v4.logs_empty") }));
+        return;
+      }
+      if (!visible.length) {
+        output.append(el("p", { class: "card-sub", text: t("task.v4.logs_no_match", "没有匹配的日志行。") }));
+        return;
+      }
+      output.append(logLines(visible, logSourceLabel));
+    }
+    function setLogLines(lines, label, attempt) {
+      logSourceLines = Array.isArray(lines) ? lines : [];
+      logSourceLabel = label || t("task.v4.logs");
+      logViewAttempt = typeof attempt === "number" && attempt > 0 ? attempt : 0;
+      logReady = true;
+      const status = node("logs-download-status");
+      if (status) status.textContent = "";
+      paintLogOutput();
+    }
+    function downloadLogs() {
+      const status = node("logs-download-status");
+      if (status) status.textContent = "";
+      if (!logReady) return;
+      const visible = visibleLogLines();
+      if (!visible.length) return;
+      let objectURL = "";
+      try {
+        const blob = new Blob([visible.map(logLineText).join("\n")], { type: "text/plain;charset=utf-8" });
+        objectURL = URL.createObjectURL(blob);
+        const safeName = String(name || "task").replace(/[^A-Za-z0-9._-]+/g, "_");
+        const download = el("a", { href: objectURL, download: "task-logs-" + safeName + "-attempt-" + logViewAttempt + ".log" });
+        document.body.append(download);
+        try { download.click(); } finally { download.remove(); }
+      } catch {
+        if (status) status.textContent = t("task.v4.logs_download_failed", "日志下载失败，请重试。");
+        if (objectURL && URL.revokeObjectURL) URL.revokeObjectURL(objectURL);
+        return;
+      }
+      if (URL.revokeObjectURL) setTimeout(() => URL.revokeObjectURL(objectURL), 1000);
+    }
     function renderLogsControls() {
+      logSourceLines = [];
+      logSourceLabel = "";
+      logViewAttempt = 0;
+      logReady = false;
+      logFilter = "all";
+      logQuery = "";
+      logRetentionCache = null;
+      logRetentionPending = null;
       const logs = section(t("task.v4.logs"), "task-logs");
       const controls = el("form", { id: "logs-form", class: "flex flex-wrap items-end gap-4" });
       const choice = el("select", { id: "logs-previous", class: "input" },
@@ -1056,7 +1143,32 @@
       controls.addEventListener("submit", event => { event.preventDefault(); stopFollow(); loadLogs(); });
       /* 无条件绑定：没有 EventSource 时切换「当前 / 上一次执行」也必须有反应。 */
       choice.addEventListener("change", () => { stopFollow(); syncFollowAvailability(); loadLogs(); });
-      logs.append(controls, el("div", { id: "logs-status", class: "card-sub" }), el("div", { id: "logs-output" }));
+      const tools = el("div", { id: "logs-tools", class: "toolbar" });
+      const search = el("input", { id: "logs-search", class: "input", type: "search",
+        "aria-label": t("task.v4.logs_search_label", "搜索日志"),
+        placeholder: t("task.v4.logs_search_placeholder", "输入关键词（不区分大小写）"),
+        value: logQuery });
+      const filter = el("select", { id: "logs-filter", class: "select",
+        "aria-label": t("task.v4.logs_filter_label", "筛选日志") },
+        el("option", { value: "all", text: t("task.v4.logs_filter_all", "全部日志") }),
+        el("option", { value: "stderr", text: t("task.v4.logs_filter_stderr", "仅 stderr") }),
+        el("option", { value: "error", text: t("task.v4.logs_filter_error", "仅错误行") }));
+      filter.value = logFilter;
+      const download = el("button", { id: "logs-download", class: "btn btn-ghost btn-sm", type: "button",
+        text: t("task.v4.logs_download", "下载 .log") });
+      download.disabled = true;
+      download.addEventListener("click", event => { event.preventDefault(); downloadLogs(); });
+      const matches = el("span", { id: "logs-matches", class: "card-sub", role: "status" });
+      const downloadStatus = el("span", { id: "logs-download-status", class: "field-error", role: "status" });
+      tools.append(
+        el("label", { class: "field-label", text: t("task.v4.logs_search_label", "搜索日志") }, search),
+        el("label", { class: "field-label", text: t("task.v4.logs_filter_label", "筛选日志") }, filter),
+        download, matches, downloadStatus);
+      search.addEventListener("input", () => { logQuery = String(search.value || ""); if (logReady) paintLogOutput(); });
+      filter.addEventListener("change", () => { logFilter = String(filter.value || "all"); if (logReady) paintLogOutput(); });
+      logs.append(controls, tools, el("div", { id: "logs-status", class: "card-sub" }),
+        el("div", { id: "logs-retention", class: "card-sub" }), el("div", { id: "logs-output" }));
+      paintLogTools();
       syncFollowAvailability();
     }
     function logParts(at) { // ISO 拆成 [日期, HH:MM:SS.mmm]；解析不出来就原样放时钟位（不猜也不隐藏）
@@ -1068,20 +1180,40 @@
       const head = [line.sequence, line.at].filter(part => part != null && part !== "").join(" ");
       return (head ? head + " " : "") + "[" + line.stream + "] " + (line.text == null ? "" : line.text);
     }
-    function logLines(lines, label) { // #586：不走 json()——那会把拼好的串再 stringify（引号 + 字面 \n + 挤成一行）
+    function logTextSpan(line, query) {
+      const raw = String(line.text == null ? "" : line.text);
+      const needle = query.trim().toLowerCase();
+      if (!needle) return el("span", { "data-raw-content": "", text: raw + "\n" });
+      const lower = raw.toLowerCase();
+      const first = lower.indexOf(needle);
+      if (first < 0) return el("span", { "data-raw-content": "", text: raw + "\n" });
+      const parts = [];
+      let start = 0;
+      let hit = first;
+      while (hit >= 0) {
+        if (hit > start) parts.push(raw.slice(start, hit));
+        parts.push(el("mark", { class: "log-hit", text: raw.slice(hit, hit + needle.length) }));
+        start = hit + needle.length;
+        hit = lower.indexOf(needle, start);
+      }
+      if (start < raw.length) parts.push(raw.slice(start));
+      parts.push("\n");
+      return el("span", { "data-raw-content": "" }, ...parts);
+    }
+    function logLines(lines, label) {
       const text = lines.map(logLineText).join("\n");
-      const body = el("pre", { class: "code-body log-body" }); // .log-body 覆盖 pre → pre-wrap，长行自动折行
-      let day = ""; // 第一行不补日期（就是 issue 要的 HH:MM:SS.mmm）；往后只有跨天才补 MM-DD
+      const body = el("pre", { class: "code-body log-body" });
+      let day = "";
       for (const [index, line] of lines.entries()) {
         const [date, clock] = logParts(line.at);
-        const stamp = index > 0 && date && date !== day ? date.slice(5) + " " + clock : clock; // 跨天补 MM-DD：23:59 → 00:01 不会看着像倒序
+        const stamp = index > 0 && date && date !== day ? date.slice(5) + " " + clock : clock;
         day = date || day;
-        const row = el("span", { class: "log-line" + (line.stream === "stderr" ? " is-stderr" : "") }); // stderr 行单独上色
+        const row = el("span", { class: "log-line" + (line.stream === "stderr" ? " is-stderr" : "") });
         row.append(
-          el("span", { class: "log-seq", text: line.sequence == null ? "" : line.sequence + " " }), // 序号留着：tail/since 截断后能看出缺口
+          el("span", { class: "log-seq", text: line.sequence == null ? "" : line.sequence + " " }),
           el("span", { class: "log-at", title: line.at == null ? "" : String(line.at), text: stamp + " " }),
           el("span", { class: "log-tag", text: "[" + line.stream + "] " }),
-          el("span", { "data-raw-content": "", text: String(line.text) + "\n" })); // 行尾是真换行；原文是用户数据
+          logTextSpan(line, logQuery));
         body.append(row);
       }
       const button = el("button", { type: "button", class: "copy-btn", text: t("docs.copy", "复制") });
@@ -1092,17 +1224,40 @@
     function neverRan() { // #586：attempt 0 且没 startedAt = 从没跑过；后端那个 410 会把它说成「已过期」
       return !task.startedAt && !(task.attempt > 0);
     }
-    async function logRetentionDays() { // 保留期在钉住的那个版本上（lifecycle.resultTtlSec）；读不到就不说天数
-      const cap = task.capability;
-      if (!cap || !cap.name || cap.version == null) return "";
-      try {
-        const doc = await api(nsPath("capabilities", cap.name) + "/versions/" + encodeURIComponent(String(cap.version)));
-        const ttl = doc && doc.spec && doc.spec.lifecycle ? doc.spec.lifecycle.resultTtlSec : null;
-        if (!Number.isFinite(ttl) || ttl < 86400) return ""; // 不足一天不说「N 天」：0.0 天是假精度，不如不说
-        return ttl % 86400 === 0 ? String(ttl / 86400) : (ttl / 86400).toFixed(1);
-      } catch {
-        return "";
-      }
+    function logRetentionDays() {
+      if (logRetentionCache !== null) return Promise.resolve(logRetentionCache);
+      if (logRetentionPending) return logRetentionPending;
+      logRetentionPending = (async () => {
+        let days = "";
+        const cap = task.capability;
+        if (cap && cap.name && cap.version != null) {
+          try {
+            const doc = await api(nsPath("capabilities", cap.name) + "/versions/" + encodeURIComponent(String(cap.version)));
+            const ttl = doc && doc.spec && doc.spec.lifecycle ? doc.spec.lifecycle.resultTtlSec : null;
+            if (Number.isFinite(ttl) && ttl >= 86400) days = ttl % 86400 === 0 ? String(ttl / 86400) : (ttl / 86400).toFixed(1);
+          } catch {
+            days = "";
+          }
+        }
+        logRetentionCache = days;
+        logRetentionPending = null;
+        return days;
+      })();
+      return logRetentionPending;
+    }
+    function paintLogRetention(days) {
+      const box = node("logs-retention");
+      if (!box) return;
+      const parts = [];
+      if (days) parts.push(t("task.v4.logs_retention", { n: days }, "日志档案保留期：{n} 天（按这个能力的固定版本）"));
+      parts.push(t("task.v4.logs_retention_task", "任务记录及其日志快照按任务保留期保留，任务到期后一并删除。"));
+      box.textContent = parts.join(" · ");
+    }
+    function applyLogRetention(current, request) {
+      logRetentionDays().then(days => {
+        if (current !== revision || (typeof request === "number" && request !== logRequest)) return;
+        paintLogRetention(days);
+      });
     }
     /* 快照不是实时读取：来源与时间写在状态行上，否则看起来像节点还在回话（#810 review）。 */
     function snapshotNote(at) {
@@ -1112,7 +1267,7 @@
     function logsStatusLine(doc) {
       const parts = [attemptLabel(doc.attempt),
         t(doc.truncated ? "task.v4.truncated" : "task.v4.complete")];
-      if (doc.snapshot) parts.push(snapshotNote(doc.snapshotAt));
+      parts.push(doc.snapshot ? snapshotNote(doc.snapshotAt) : t("task.v4.logs_source_node", "来自节点日志档案（实时读取）"));
       return parts.join(" · ");
     }
     /* 「上一次执行」的跟随要先把 previous 换算成 attempt；这里直接禁用更省事（#810 review）。 */
@@ -1198,11 +1353,17 @@
       const request = ++logRequest;
       const wanted = typeof attempt === "number" && attempt > 0 ? attempt : selectedLogsAttempt();
       const output = node("logs-output");
+      logReady = false;
+      logSourceLines = [];
+      logSourceLabel = "";
+      logViewAttempt = 0;
+      paintLogTools();
+      applyLogRetention(current, request);
       node("logs-status").textContent = "";
       output.replaceChildren(el("p", { class: "card-sub", text: t("events.v4.loading") }));
       try {
         if (neverRan()) {
-          const closed = !!task.finishedAt; // 已结束却从没跑：说「还在等」会把排障引到等待原因上
+          const closed = !!task.finishedAt;
           output.replaceChildren(stateNode({
             compact: true,
             title: closed ? t("task.v4.logs_never_ran", "任务已结束，且从未执行，没有日志。") : t("task.v4.logs_not_started", "任务还没开始执行，暂无日志。"),
@@ -1221,16 +1382,15 @@
         if (current !== revision || request !== logRequest) return;
         if (doc.taskId !== name || !Array.isArray(doc.lines) || typeof doc.truncated !== "boolean") throw new Error("malformed Task logs");
         node("logs-status").textContent = logsStatusLine(doc);
-        output.replaceChildren();
-        if (!doc.lines.length) output.append(el("p", { class: "card-sub", text: t("task.v4.logs_empty") }));
-        else output.append(logLines(doc.lines, t("task.v4.logs")));
+        setLogLines(doc.lines, t("task.v4.logs"), doc.attempt);
       } catch (error) {
         if (current !== revision || request !== logRequest) return;
         if (error && error.status === 410) { // 已结束 = 档案真过期；还在跑/等 = 还没档案（后端并成一个封闭码）
           if (task.finishedAt) {
             const days = await logRetentionDays();
             if (current !== revision || request !== logRequest) return;
-            output.replaceChildren(stateNode({ // 410 只说「档案不可用」：过保留期和被节点丢弃是两种可能，别替后端断言一种
+            paintLogRetention(days);
+            output.replaceChildren(stateNode({
               compact: true,
               title: t("task.v4.logs_expired", "日志档案已不可用"),
               desc: days
@@ -1279,11 +1439,7 @@
     }
     function followNode() { return node("logs-follow"); }
     function paintFollow() {
-      const output = node("logs-output");
-      if (!output) return;
-      output.replaceChildren();
-      if (!followLines.length) output.append(el("p", { class: "card-sub", text: t("task.v4.logs_empty") }));
-      else output.append(logLines(followLines, t("task.v4.logs")));
+      setLogLines(followLines, t("task.v4.logs"), followAttempt);
       const status = node("logs-status");
       if (!status) return;
       const parts = [followAttempt > 0 ? attemptLabel(followAttempt) : t("task.v4.attempt") + " —",
