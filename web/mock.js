@@ -3675,7 +3675,11 @@
 	function pbValidateValues(schema, value, path = "values") {
 		if (!schema || typeof schema !== "object") return;
 		const message = validateSchema(schema, value, path);
-		if (message) pbFail(message.includes("缺少必填") ? "values_missing" : "values_invalid", path + ": schema validation failed");
+		if (message) {
+			const missing = /^(.+) 缺少必填字段 (.+)$/.exec(message);
+			if (missing) pbFail("values_missing", missing[1] + "." + missing[2] + " 没有默认值也没传；要么 install 时给，要么在 spec.values 里写 default");
+			pbFail("values_invalid", message);
+		}
 		if (typeof value === "string") {
 			if (schema.pattern && !new RegExp(schema.pattern).test(value)) pbFail("values_invalid", path + ": pattern does not match");
 			if (schema.minLength != null && value.length < schema.minLength || schema.maxLength != null && value.length > schema.maxLength) pbFail("values_invalid", path + ": invalid length");
