@@ -349,6 +349,11 @@
         background: var(--warn-soft);
         color: var(--pill-warn-fg);
       }
+      .cap-created {
+        border-color: color-mix(in srgb, var(--success) 35%, transparent);
+        background: var(--success-soft);
+        color: var(--pill-success-fg);
+      }
       .cap-banner-title {
         font-weight: 600;
       }
@@ -505,6 +510,12 @@
         <button type="button" id="caps-yaml" class="btn">{{t "caps.yaml.open"}}</button>
         <button type="button" id="caps-new" class="btn btn-primary" data-palette-create>+ {{t "caps.new"}}</button>
       </div>
+    </div>
+
+    <div id="caps-created" class="cap-banner cap-created hidden" role="status" aria-live="polite">
+      <span id="caps-created-title" class="cap-banner-title"></span>
+      <span id="caps-created-text"></span>
+      <div id="caps-created-actions" class="cap-banner-actions"></div>
     </div>
 
     <div class="toolbar cap-toolbar">
@@ -889,6 +900,7 @@ spec:
         qs.set("name", TARGET);
         location.href = "capability.html?" + qs.toString();
       }
+      const NEW = !TARGET && (new URLSearchParams(location.search).get("new") === "1");
       let CAPS = []; // 当前命名空间的能力全集（每次刷新整体替换）
       let LIST_ERR = null; // 列表请求的错误：错误态与空态是两件不同的事
       let LIST_TRUNCATED = false;
@@ -939,6 +951,54 @@ spec:
           "capability.html?" +
           new URLSearchParams({ namespace: A.scopeNamespace(), name: name || "" })
         );
+      }
+      function detailActionHref(name, action) {
+        const qs = new URLSearchParams();
+        const ns = A.scopeNamespace();
+        if (ns) qs.set("namespace", ns);
+        qs.set("name", name || "");
+        qs.set(action, "1");
+        return "capability.html?" + qs.toString();
+      }
+      function dropQueryParam(key) {
+        try {
+          const qs = new URLSearchParams(location.search);
+          if (!qs.has(key)) return;
+          qs.delete(key);
+          const out = qs.toString();
+          if (typeof history !== "undefined" && history && typeof history.replaceState === "function") {
+            history.replaceState(null, "", location.pathname + (out ? "?" + out : "") + (location.hash || ""));
+          }
+        } catch (e) {}
+      }
+      function hideCreated() {
+        const box = $("caps-created");
+        if (!box) return;
+        box.classList.add("hidden");
+        $("caps-created-title").textContent = "";
+        $("caps-created-text").textContent = "";
+        $("caps-created-actions").replaceChildren();
+      }
+      function showCreated(name) {
+        const box = $("caps-created");
+        if (!box || !name) return;
+        $("caps-created-title").textContent = t("caps.created.title", { name }, "已创建能力 {name}");
+        $("caps-created-text").textContent = t("caps.created.hint", "下一步：去部署到节点，或先真跑一次验证。");
+        const actions = $("caps-created-actions");
+        const deploy = el("a", {
+          class: "btn btn-primary btn-sm",
+          href: detailActionHref(name, "deploy"),
+          text: t("caps.created.deploy", "去部署"),
+        });
+        deploy.setAttribute("data-act", "next-deploy");
+        const test = el("a", {
+          class: "btn btn-ghost btn-sm",
+          href: detailActionHref(name, "test"),
+          text: t("caps.created.test", "去试跑"),
+        });
+        test.setAttribute("data-act", "next-test");
+        actions.replaceChildren(deploy, test);
+        box.classList.remove("hidden");
       }
       function scopeName() {
         return A.scopeNamespace();
@@ -1579,6 +1639,7 @@ spec:
 
       /* 新建：打开一份干净的表单（无正文可丢，不需要额外请求）。 */
       async function openCreate() {
+        hideCreated();
         EDIT = { mode: "create", res: null };
         hideBanner();
         clearFieldErrors();
@@ -1618,6 +1679,7 @@ spec:
         WIZARD.on = true;
         WIZARD.go(1);
         openModal($("cap-modal"));
+        dropQueryParam("new");
         nameInput.focus();
         if (WIZ_GUARD) WIZ_GUARD.markClean();
       }
@@ -1856,6 +1918,7 @@ spec:
       }
 
       function openYAML() {
+        hideCreated();
         showYAMLMessage([]);
         openModal($("cap-yaml-modal"));
         $("cap-yaml-input").focus();
@@ -1885,10 +1948,15 @@ spec:
         btn.setAttribute("aria-busy", "true");
         try {
           await ready();
-          await api(nsPath("capabilities") + "/yaml", writeOpts("POST", { yaml: text }));
+          const created = await api(nsPath("capabilities") + "/yaml", writeOpts("POST", { yaml: text }));
+          const createdName =
+            isObj(created) && isObj(created.metadata) && created.metadata.name
+              ? String(created.metadata.name).trim()
+              : "";
           toast(t("caps.yaml.created", "已从 YAML 创建能力"));
           closeYAML(true);
           /* 不自动跳转：留在列表上，新行就是这次创建的回执 */
+          if (createdName) showCreated(createdName);
           await loadCaps();
         } catch (e) {
           showYAMLMessage(yamlErrorLines(e));
@@ -1919,6 +1987,7 @@ spec:
           await ready();
           await api(nsPath("capabilities"), writeOpts("POST", writable(body, { create: true })));
           toast(t("caps.toast.created", { name: form.name }, "已创建能力 {name}"));
+          showCreated(form.name);
           closeEditor();
           await loadCaps();
         } catch (e) {
@@ -1999,6 +2068,7 @@ spec:
         /* 搜索词/筛选来自 URL（listState 构造时已填好控件），这里只拉一次列表：不轮询，
            status 是服务端读时派生的，刷新按钮随时可拿最新。 */
         loadCaps();
+        if (NEW) void openCreate();
       });
     </script>
 {{end}}
