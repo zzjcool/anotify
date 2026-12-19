@@ -131,7 +131,7 @@
     </details>
     <div id="reg-wait" class="wg-wait"><span class="wg-spin" aria-hidden="true"></span><span id="reg-wait-text"></span></div>
     <p id="reg-wait-note" class="c2-note" role="status" hidden></p>
-    <div class="c2-actions"><button id="reg-close" class="btn btn-ghost" type="button">{{t "nodes.v4.wizard_later"}}</button><a id="reg-open-node" class="btn btn-primary" href="nodes.html" hidden>{{t "nodes.v4.wizard_open"}}</a></div>
+    <div class="c2-actions"><a id="reg-next-capability" class="btn btn-primary" href="capabilities.html?new=1" hidden>{{t "nodes.v4.wizard_next_capability"}}</a><a id="reg-next-deploy" class="btn btn-ghost" href="capabilities.html?filter=not-ready" hidden>{{t "nodes.v4.wizard_next_deploy"}}</a><a id="reg-open-node" class="btn btn-primary" href="nodes.html" hidden>{{t "nodes.v4.wizard_open"}}</a><button id="reg-close" class="btn btn-ghost" type="button">{{t "nodes.v4.wizard_later"}}</button></div>
   </section>
   <section class="card"><!-- #377：搜索只过滤已加载的页（不重新请求） --><div class="nd-toolbar"><input id="nodes-search" class="input" type="search" autocomplete="off" placeholder="{{t "paging.search_ph"}}" aria-label="{{t "paging.search_ph"}}" /><span id="nodes-count" class="nd-toolbar-count" aria-live="polite"></span></div><div id="nodes-list" aria-live="polite" aria-busy="true"><div class="skeleton-row" aria-hidden="true"><span class="skeleton"></span><span class="skeleton"></span><span class="skeleton"></span></div><div class="skeleton-row" aria-hidden="true"><span class="skeleton"></span><span class="skeleton"></span><span class="skeleton"></span></div><div class="skeleton-row" aria-hidden="true"><span class="skeleton"></span><span class="skeleton"></span><span class="skeleton"></span></div></div><div id="nodes-error" role="status"></div><div id="nodes-more-wrap" class="nd-more-wrap" hidden><button id="nodes-load-more" class="btn btn-ghost" type="button">{{t "paging.load_more"}}</button></div></section>
 </div></div>
@@ -264,10 +264,12 @@
     pollTick(pollSeq);
   }
   let regEpoch = 0;
-  const showToken = (name, token, epoch) => {
+  const showToken = (name, token, { epoch, next = false } = {}) => {
     if (typeof token !== 'string' || !token) throw new Error('Invalid NodeToken response');
     if (epoch !== undefined && epoch !== regEpoch) return;
     $('register-panel').hidden = true; $('reg-result').hidden = false;
+    $('reg-next-capability').hidden = !next; $('reg-next-deploy').hidden = !next;
+    $('reg-open-node').className = 'btn ' + (next ? 'btn-ghost' : 'btn-primary');
     $('reg-token').textContent = token;
     $('reg-yaml').textContent = manualYaml(name, token);
     $('reg-install').textContent = 'anode install --prefix ~/anode --name ' + name + ' --server ' + location.origin + ' --token-file ./anode.token';
@@ -282,6 +284,7 @@
     $('reg-token').textContent = ''; $('reg-yaml').textContent = ''; $('reg-bootstrap').textContent = '';
     $('reg-install').textContent = 'anode install'; $('reg-serve').textContent = 'anode serve';
     $('reg-result').hidden = true; $('reg-wait-note').hidden = true; $('reg-open-node').hidden = true;
+    $('reg-next-capability').hidden = true; $('reg-next-deploy').hidden = true;
   };
   async function openWizard(prefill = '') {
     clearToken(); createdName = ''; createdNs = '';
@@ -315,7 +318,7 @@
       const response = await write('/v1/nodes/' + encodeURIComponent(name) + '/tokens', {}, 'POST');
       if (response.kind !== 'NodeToken' || response.node?.name !== name) throw new Error('Invalid NodeToken response');
       message('reg-error', '');
-      showToken(name, response.token, epoch); await loadNodes();
+      showToken(name, response.token, { epoch, next: true }); await loadNodes();
     } catch (e) {
       clearToken();
       if (e.status === 409 && e.reason === 'AlreadyExists') message('reg-error', t('wizard_name_taken', { name: name }), true);
@@ -498,12 +501,14 @@
     await loadNodes();
     const params = new URLSearchParams(location.search);
     const deleted = params.get('deleted') || '', reinstallName = params.get('reinstall') || '';
-    if (deleted || reinstallName) {
-      params.delete('deleted'); params.delete('reinstall');
+    const register = params.get('register') === '1';
+    if (deleted || reinstallName || params.has('register')) {
+      params.delete('deleted'); params.delete('reinstall'); params.delete('register');
       const qs = params.toString();
       try { history.replaceState(history.state, '', location.pathname + (qs ? '?' + qs : '') + (location.hash || '')); }
       catch (e) {}
       if (deleted) { A.toast(t('deleted_toast', { name: deleted })); await openWizard(deleted); }
+      else if (register && !reinstallName) await openWizard();
     }
     if (reinstallName) await reinstall(reinstallName);
   }

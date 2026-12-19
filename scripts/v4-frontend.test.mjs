@@ -7329,6 +7329,195 @@ test('#586 task logs: an ended-but-never-run task is not "still waiting", and a 
   assert.match(b2Text(rows[1]), /11-25 00:00:01\.250/, 'day change is visible, so midnight cannot look like a reversed order');
 });
 
+test('#1389 task logs: keyword search filters and highlights, stream filters narrow the rows, and empty results say so', async () => {
+  const run = await b2Page('task', '?namespace=default&id=tsk_mock_2', ({ Mock, sandbox }) => {
+    sandbox.AnotifyI18n = {
+      'task.v4.logs_matches': 'showing {shown}/{total}',
+      'task.v4.logs_no_match': 'no matching lines',
+      'task.v4.logs_empty': 'no lines',
+      'task.v4.logs': 'logs',
+      'task.v4.attempt': 'attempt',
+      'task.v4.complete': 'complete',
+      'task.v4.truncated': 'truncated',
+      'task.v4.logs_source_node': 'node archive',
+    };
+    Mock.state.taskLogs.find(l => l.task === 'tsk_mock_2').lines = [
+      { sequence: 1, stream: 'stdout', text: 'booting agent', at: '2026-11-24T22:45:50Z' },
+      { sequence: 2, stream: 'stderr', text: 'ERROR: connection refused', at: '2026-11-24T22:45:51Z' },
+      { sequence: 3, stream: 'stdout', text: 'INFO retry 1', at: '2026-11-24T22:45:52Z' },
+      { sequence: 4, stream: 'stderr', text: 'warning: slow disk', at: '2026-11-24T22:45:53Z' },
+      { sequence: 5, stream: 'stdout', text: 'task failed after 3 tries', at: '2026-11-24T22:45:54Z' },
+    ];
+  });
+  const rows = () => b2Find(run.get('logs-output'), n => /(^| )log-line( |$)/.test(String(n.className)));
+  assert.equal(rows().length, 5);
+  assert.equal(b2Text(run.get('logs-matches')).trim(), 'showing 5/5');
+
+  const search = run.get('logs-search');
+  search.value = 'error';
+  await search.fire('input');
+  let filtered = rows();
+  assert.equal(filtered.length, 1, 'keyword search narrows the rendered rows');
+  assert.match(b2Text(filtered[0]), /ERROR/);
+  assert.match(b2Text(filtered[0]), /connection refused/);
+  const marks = b2Find(filtered[0], n => n.tagName === 'MARK');
+  assert.equal(marks.length, 1, 'the matched keyword is wrapped for highlighting');
+  assert.equal(marks[0].textContent, 'ERROR', 'highlight keeps the original casing');
+  assert.match(String(marks[0].className), /(^| )log-hit( |$)/);
+  assert.equal(b2Text(run.get('logs-matches')).trim(), 'showing 1/5');
+
+  search.value = 'zzzz';
+  await search.fire('input');
+  assert.equal(rows().length, 0);
+  assert.match(b2Text(run.get('logs-output')), /no matching lines/);
+  assert.equal(run.get('logs-download').disabled, true, 'no visible rows disables downloading');
+
+  search.value = '';
+  await search.fire('input');
+  assert.equal(rows().length, 5);
+  const filter = run.get('logs-filter');
+  filter.value = 'stderr';
+  await filter.fire('change');
+  filtered = rows();
+  assert.equal(filtered.length, 2, 'stderr-only keeps just stderr rows');
+  assert.ok(filtered.every(row => String(row.className).includes('is-stderr')));
+  assert.equal(b2Text(run.get('logs-matches')).trim(), 'showing 2/5');
+
+  filter.value = 'error';
+  await filter.fire('change');
+  filtered = rows();
+  assert.equal(filtered.length, 2, 'error-only matches ERROR and failed');
+  assert.ok(b2FullText(filtered[0]).includes('ERROR: connection refused'));
+  assert.ok(b2FullText(filtered[1]).includes('task failed after 3 tries'));
+  assert.equal(b2Text(run.get('logs-matches')).trim(), 'showing 2/5');
+
+  filter.value = 'all';
+  await filter.fire('change');
+  assert.equal(rows().length, 5);
+});
+
+test('#1389 task logs: download writes the visible lines with a neutral filename and reports failures', async () => {
+  const blobs = [];
+  let failBlob = false;
+  const run = await b2Page('task', '?namespace=default&id=tsk_mock_2', ({ Mock, sandbox }) => {
+    sandbox.AnotifyI18n = {
+      'task.v4.logs_download': 'download log',
+      'task.v4.logs_download_failed': 'download failed',
+      'task.v4.logs_matches': 'showing {shown}/{total}',
+      'task.v4.logs_filter_all': 'all',
+      'task.v4.logs_filter_stderr': 'stderr only',
+      'task.v4.logs_filter_error': 'error only',
+      'task.v4.logs': 'logs',
+      'task.v4.attempt': 'attempt',
+      'task.v4.complete': 'complete',
+      'task.v4.logs_source_node': 'node archive',
+    };
+    sandbox.Blob = class {
+      constructor(parts, options) {
+        if (failBlob) throw new Error('no blob');
+        this.parts = parts;
+        this.type = options && options.type;
+      }
+    };
+    const BaseURL = sandbox.URL;
+    class FakeURL extends BaseURL {
+      static createObjectURL(blob) { blobs.push(blob); return 'blob:logs-' + blobs.length; }
+      static revokeObjectURL() {}
+    }
+    sandbox.URL = FakeURL;
+    sandbox.setTimeout = fn => { fn(); return 1; };
+    Mock.state.taskLogs.find(l => l.task === 'tsk_mock_2').lines = [
+      { sequence: 1, stream: 'stdout', text: 'alpha line', at: '2026-11-24T22:45:58.254702693Z' },
+      { sequence: 2, stream: 'stderr', text: 'beta failed', at: '2026-11-24T22:45:59.000Z' },
+    ];
+  });
+  const anchors = [];
+  const create = run.sandbox.document.createElement;
+  run.sandbox.document.createElement = tag => {
+    const node = create(tag);
+    if (String(tag).toLowerCase() === 'a') {
+      const click = node.click;
+      node.click = () => { anchors.push({ href: node.getAttribute('href'), download: node.getAttribute('download') }); return click.call(node); };
+    }
+    return node;
+  };
+  const button = run.get('logs-download');
+  assert.equal(button.disabled, false);
+  assert.equal(b2Text(button).trim(), 'download log');
+  await button.fire('click');
+  assert.equal(blobs.length, 1);
+  assert.equal(blobs[0].type, 'text/plain;charset=utf-8');
+  assert.equal(blobs[0].parts.join(''), '1 2026-11-24T22:45:58.254702693Z [stdout] alpha line\n2 2026-11-24T22:45:59.000Z [stderr] beta failed');
+  assert.equal(anchors.length, 1);
+  assert.equal(anchors[0].href, 'blob:logs-1');
+  assert.equal(anchors[0].download, 'task-logs-tsk_mock_2-attempt-1.log');
+
+  const filter = run.get('logs-filter');
+  filter.value = 'stderr';
+  await filter.fire('change');
+  await button.fire('click');
+  assert.equal(blobs.length, 2);
+  assert.equal(blobs[1].parts.join(''), '2 2026-11-24T22:45:59.000Z [stderr] beta failed', 'download follows the visible filtered rows');
+
+  failBlob = true;
+  await button.fire('click');
+  assert.equal(blobs.length, 2, 'a failed download does not create an object URL');
+  assert.equal(b2Text(run.get('logs-download-status')).trim(), 'download failed');
+
+  failBlob = false;
+  await button.fire('click');
+  assert.equal(blobs.length, 3);
+  assert.equal(b2Text(run.get('logs-download-status')).trim(), '', 'a later success clears the stale failure hint');
+
+  const never = await b2Page('task', '?namespace=default&id=tsk_mock_5', ({ Mock }) => {
+    const task = Mock.state.tasks.find(x => x.name === 'tsk_mock_5');
+    task.attempt = 0; task.startedAt = null; task.phase = 'pending';
+  });
+  assert.equal(never.get('logs-download').disabled, true, 'a task without logs cannot download');
+  await never.get('logs-download').fire('click');
+  assert.equal(b2Text(never.get('logs-download-status')).trim(), '', 'clicking disabled download leaves no error text');
+});
+
+test('#1389 task logs: status names the node or snapshot source and the log retention is shown', async () => {
+  const dict = {
+    'task.v4.logs_source_node': 'node archive',
+    'task.v4.logs_retention': 'archive kept {n} days',
+    'task.v4.logs_retention_task': 'task retention note',
+    'task.v4.logs_snapshot_at': 'snapshot written {at}',
+    'task.v4.complete': 'complete',
+    'task.v4.truncated': 'truncated',
+    'task.v4.attempt': 'attempt',
+  };
+  const live = await b2Page('task', '?namespace=default&id=tsk_mock_2', ({ sandbox }) => {
+    sandbox.AnotifyI18n = { ...dict };
+  });
+  const status = b2Text(live.get('logs-status'));
+  assert.match(status, /node archive/);
+  assert.match(status, /truncated/);
+  const retention = b2Text(live.get('logs-retention'));
+  assert.match(retention, /archive kept 7 days/);
+  assert.match(retention, /task retention note/);
+
+  const snap = await b2Page('task', '?namespace=default&id=tsk_mock_4', (run) => {
+    run.sandbox.AnotifyI18n = { ...dict };
+    const real = run.A.api;
+    run.A.api = async (url, opts) => {
+      if (/\/logs(\?|$)/.test(String(url))) {
+        return {
+          taskId: 'tsk_mock_4', attempt: 3, truncated: true,
+          lines: [{ sequence: 1, stream: 'stdout', text: 'cached tail', at: '2026-11-30T09:00:00Z' }],
+          snapshot: true, snapshotAt: '2026-11-30T09:05:00Z',
+        };
+      }
+      return real(url, opts);
+    };
+  });
+  const snapStatus = b2Text(snap.get('logs-status'));
+  assert.match(snapStatus, /snapshot written/);
+  assert.equal(/node archive/.test(snapStatus), false, 'snapshot source replaces the node archive source');
+  assert.match(b2Text(snap.get('logs-retention')), /archive kept 7 days/, 'retention still shows for snapshot reads');
+});
+
 test('#1257 task logs: 点「看这次日志」把状态/选择器切到该尝试，滚进视口并高亮', async () => {
   const dict = {
     'trace.attempt_n': 'Attempt {n}',
@@ -8263,6 +8452,195 @@ test('#1293 首条事件：首页、接入文档与复制 prompt 统一为五步
       assert.ok((entries.get(`docs.agent.step${n}.desc`)?.value || '').trim(), `${lang} 缺 docs.agent.step${n}.desc`);
     }
   }
+});
+
+test('#1387 index 首条事件：五步按状态直达动作深链', async () => {
+  const source = readFileSync(path.join(ROOT, 'web-src/pages/index.html'), 'utf8');
+  const stepsMarkup = /<ol class="fe-steps" id="fe-steps">([\s\S]*?)<\/ol>/.exec(source);
+  assert.ok(stepsMarkup, '首页步骤清单必须存在');
+  assert.match(stepsMarkup[1], /data-step="capability"[\s\S]*?<a class="fe-link" href="capabilities\.html\?new=1"/, '无能力默认直链新建向导');
+  assert.match(stepsMarkup[1], /data-step="node"[\s\S]*?<a class="fe-link" href="nodes\.html\?register=1"/, '无节点默认直链登记向导');
+  assert.match(stepsMarkup[1], /data-step="source"[\s\S]*?<a class="fe-link" href="sources\.html\?new=1"/, '无源默认直链新建源弹层');
+  assert.match(source, /<a id="fe-done-run" href="sources\.html">/, '收官行保留立即运行入口');
+  assert.match(source, /<a id="fe-done-events">/, '收官行提供事件流入入口');
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+    const events = entries.get('index.steps.all_done_events')?.value || '';
+    assert.ok(events.trim().length > 0, `${lang} 缺 index.steps.all_done_events`);
+  }
+
+  const makePage = async (data) => {
+    const control = { fail: false };
+    const run = await b2Page('index', '?namespace=default', (run) => {
+      const real = run.A.api;
+      run.A.api = async (url, opts) => {
+        const u = String(url);
+        if (u.startsWith('/v1/stats')) return { total: 0, today: 0, succeededTasks: 0, finishedTasks: 0, daily: [] };
+        if (control.fail && (u.includes('/capabilities') || u.startsWith('/v1/nodes') || u.includes('/sources'))) throw new Error('offline');
+        if (u.includes('/capabilities')) return { kind: 'CapabilityList', items: data.caps };
+        if (u.startsWith('/v1/nodes')) return { kind: 'NodeList', items: data.nodes };
+        if (u.includes('/sources')) return { kind: 'SourceList', items: data.sources };
+        return real(url, opts);
+      };
+      const steps = new Map();
+      run.sandbox.document.querySelector = (sel) => {
+        const m = /^\.fe-step\[data-step="([\w-]+)"\]$/.exec(String(sel));
+        if (!m) return null;
+        if (!steps.has(m[1])) {
+          const li = run.sandbox.document.createElement('li');
+          li.setAttribute('data-step', m[1]);
+          const link = run.sandbox.document.createElement('a');
+          link.setAttribute('class', 'fe-link');
+          li.querySelector = (q) => String(q) === 'a.fe-link' ? link : null;
+          li.append(link);
+          steps.set(m[1], li);
+        }
+        return steps.get(m[1]);
+      };
+      run.sandbox.steps = steps;
+    });
+    run.failNext = () => { control.fail = true; };
+    return run;
+  };
+  const hrefs = (run) => Object.fromEntries(['capability', 'node', 'deploy', 'source'].map((step) => [
+    step,
+    run.sandbox.steps.get(step).querySelector('a.fe-link').getAttribute('href'),
+  ]));
+  const states = (run) => Object.fromEntries(['capability', 'node', 'deploy', 'source'].map((step) => [
+    step,
+    run.sandbox.steps.get(step).dataset.state,
+  ]));
+
+  const empty = await makePage({ caps: [], nodes: [], sources: [] });
+  assert.deepEqual(hrefs(empty), {
+    capability: 'capabilities.html?new=1',
+    node: 'nodes.html?register=1',
+    deploy: 'capabilities.html',
+    source: 'sources.html?new=1',
+  }, '空实例每步按缺失状态直达动作入口');
+  assert.deepEqual(states(empty), {
+    capability: 'current', node: 'todo', deploy: 'todo', source: 'todo',
+  }, 'href 目标变化不改变既有状态判定');
+
+  const undeployed = await makePage({
+    caps: [{ metadata: { name: 'cap', version: 1 }, status: { conditions: [{ type: 'Deployed', status: 'False' }] } }],
+    nodes: [{ status: { online: true } }],
+    sources: [{ metadata: { name: 'agent' } }],
+  });
+  assert.deepEqual(states(undeployed), {
+    capability: 'done', node: 'done', deploy: 'current', source: 'done',
+  }, '未部署状态判定保持原样');
+  assert.deepEqual(hrefs(undeployed), {
+    capability: 'capabilities.html',
+    node: 'nodes.html',
+    deploy: 'capability.html?namespace=default&name=cap',
+    source: 'sources.html',
+  }, '部署步骤直达待部署能力并保留命名空间');
+  assert.equal(undeployed.get('fe-done').hidden, true, '未部署时不能显示收官入口');
+  assert.equal(undeployed.get('fe-done-events').getAttribute('href'), null, '未收官时隐藏的事件流入口不带 href，避免抢占页内入口');
+  undeployed.failNext();
+  await undeployed.get('ev-refresh').fire('click');
+  await undeployed.settle();
+  assert.deepEqual(hrefs(undeployed), {
+    capability: 'capabilities.html',
+    node: 'nodes.html',
+    deploy: 'capabilities.html',
+    source: 'sources.html',
+  }, '刷新取数失败后清除旧部署深链');
+  assert.deepEqual(states(undeployed), {
+    capability: 'unknown', node: 'unknown', deploy: 'unknown', source: 'unknown',
+  }, '刷新失败后状态回到 unknown');
+
+  const complete = await makePage({
+    caps: [{ metadata: { name: 'cap', version: 1 }, status: { conditions: [{ type: 'Deployed', status: 'True' }] } }],
+    nodes: [{ status: { online: true } }],
+    sources: [{ metadata: { name: 'agent' } }],
+  });
+  assert.deepEqual(hrefs(complete), {
+    capability: 'capabilities.html',
+    node: 'nodes.html',
+    deploy: 'capabilities.html',
+    source: 'sources.html',
+  }, '全部就绪后步骤回落到列表页');
+  assert.equal(complete.get('fe-done').hidden, false, '全部就绪显示收官入口');
+  assert.equal(complete.get('fe-done-events').getAttribute('href'), 'events.html?namespace=default', '收官事件流保留当前命名空间');
+
+  const unknown = await b2Page('index', '?namespace=default', (run) => {
+    const real = run.A.api;
+    run.A.api = async (url, opts) => {
+      const u = String(url);
+      if (u.startsWith('/v1/stats')) return { total: 0, today: 0, succeededTasks: 0, finishedTasks: 0, daily: [] };
+      if (u.includes('/capabilities') || u.startsWith('/v1/nodes') || u.includes('/sources')) throw new Error('offline');
+      return real(url, opts);
+    };
+    const steps = new Map();
+    run.sandbox.document.querySelector = (sel) => {
+      const m = /^\.fe-step\[data-step="([\w-]+)"\]$/.exec(String(sel));
+      if (!m) return null;
+      if (!steps.has(m[1])) {
+        const li = run.sandbox.document.createElement('li');
+        li.setAttribute('data-step', m[1]);
+        const link = run.sandbox.document.createElement('a');
+        link.setAttribute('class', 'fe-link');
+        li.querySelector = (q) => String(q) === 'a.fe-link' ? link : null;
+        li.append(link);
+        steps.set(m[1], li);
+      }
+      return steps.get(m[1]);
+    };
+    run.sandbox.steps = steps;
+  });
+  assert.deepEqual(states(unknown), {
+    capability: 'unknown', node: 'unknown', deploy: 'unknown', source: 'unknown',
+  }, '取不到状态时仍为 unknown');
+  assert.deepEqual(hrefs(unknown), {
+    capability: 'capabilities.html',
+    node: 'nodes.html',
+    deploy: 'capabilities.html',
+    source: 'sources.html',
+  }, '状态未知时不编造动作深链');
+
+  const allNs = await b2Page('index', '?namespace=*', (run) => {
+    const real = run.A.api;
+    run.A.api = async (url, opts) => {
+      const u = String(url);
+      if (u.startsWith('/v1/stats')) return { total: 0, today: 0, succeededTasks: 0, finishedTasks: 0, daily: [] };
+      if (u === '/v1/namespaces') return {
+        kind: 'NamespaceList',
+        items: [{ metadata: { name: 'prod' }, status: { counts: { sources: 1, capabilities: 1, nodes: 0, tasks: 0 } } }],
+      };
+      if (u === '/v1/nodes?limit=500') return { kind: 'NodeList', items: [{ status: { online: true } }] };
+      if (u === '/v1/namespaces/prod/capabilities?limit=500') return {
+        kind: 'CapabilityList',
+        items: [{ metadata: { name: 'cap-prod', version: 1 }, status: { conditions: [{ type: 'Deployed', status: 'False' }] } }],
+      };
+      return real(url, opts);
+    };
+    const steps = new Map();
+    run.sandbox.document.querySelector = (sel) => {
+      const m = /^\.fe-step\[data-step="([\w-]+)"\]$/.exec(String(sel));
+      if (!m) return null;
+      if (!steps.has(m[1])) {
+        const li = run.sandbox.document.createElement('li');
+        li.setAttribute('data-step', m[1]);
+        const link = run.sandbox.document.createElement('a');
+        link.setAttribute('class', 'fe-link');
+        li.querySelector = (q) => String(q) === 'a.fe-link' ? link : null;
+        li.append(link);
+        steps.set(m[1], li);
+      }
+      return steps.get(m[1]);
+    };
+    run.sandbox.steps = steps;
+  });
+  assert.deepEqual(states(allNs), {
+    capability: 'done', node: 'done', deploy: 'current', source: 'done',
+  }, '全部模式状态判定保持原样');
+  assert.equal(
+    allNs.sandbox.steps.get('deploy').querySelector('a.fe-link').getAttribute('href'),
+    'capability.html?namespace=prod&name=cap-prod',
+    '全部模式的部署深链指向有未部署能力的命名空间',
+  );
 });
 
 test('#1387 capabilities: ?new=1 深链打开新建向导并清理 URL，刷新不重复弹', async () => {
@@ -12206,6 +12584,134 @@ test('#1108 节点删除后的登记面板：屏幕上未用的令牌不被清�
 	assert.equal(page.get('reg-result').hidden, false, '令牌面板仍然开着');
 	assert.equal(page.Mock.state.nodes.some(n => n.name === 'anode-1'), false, '删除真的发到了服务端');
 	page.get('reg-close').onclick();
+});
+
+test('#1387 register 深链是一次性参数：列表记忆与返回链接不带它', () => {
+	const { A, sandbox, location } = loadAnotify({ pathname: '/nodes.html', search: '?register=1&q=build' });
+	sandbox.URL = URL;
+	sandbox.URLSearchParams = URLSearchParams;
+	const memory = {};
+	sandbox.sessionStorage = {
+		getItem: (k) => (k === 'anotify.list.from' ? JSON.stringify(memory) : null),
+		setItem: (k, v) => { Object.assign(memory, JSON.parse(v)); },
+		removeItem() {},
+	};
+	sandbox.history = { replaceState() {} };
+	A.listState({ page: 'nodes.html', keys: ['q'] });
+	assert.deepEqual(memory['nodes.html'], { url: '/nodes.html?q=build', scrollY: 0 }, 'register 不写进列表记忆');
+	location.pathname = '/node.html';
+	location.search = '?id=anode-1';
+	location.origin = 'https://app.example';
+	location.href = 'https://app.example/node.html?id=anode-1';
+	memory['nodes.html'] = '/nodes.html?register=1';
+	assert.equal(A.listBackHref('nodes.html', 'nodes.html'), 'nodes.html', '只有 register 的旧记忆等同于没有筛选');
+	memory['nodes.html'] = '/nodes.html?q=build&register=1';
+	assert.equal(A.listBackHref('nodes.html', 'nodes.html'), '/nodes.html?q=build', '旧记忆里的 register 也要在读出时去掉');
+});
+
+test('#1387 nodes ?register=1 深链打开登记向导并从地址栏清掉', async () => {
+	const replacements = [];
+	const land = () => ({ sandbox }) => {
+		sandbox.URL = URL;
+		sandbox.location.pathname = '/nodes.html';
+		sandbox.history = {
+			replaceState: (_state, _title, url) => {
+				replacements.push(String(url));
+				sandbox.location.search = new URL(String(url), 'http://app.example').search;
+			},
+		};
+	};
+	const page = await b2Page('nodes', '?namespace=default&q=build&register=1', land());
+	await page.settle();
+	assert.equal(page.get('register-panel').hidden, false, '?register=1 必须直接打开登记向导');
+	assert.equal(page.get('reg-result').hidden, true, '还没登记成功不得显示一次性令牌面板');
+	assert.equal(replacements.at(-1), '/nodes.html?namespace=default&q=build', 'register 是动作深链参数，打开后从地址栏清掉，真实筛选留下');
+	assert.equal(page.sandbox.location.search, '?namespace=default&q=build', '清掉后刷新不会重复打开登记向导');
+	const off = await b2Page('nodes', '?register=0', land());
+	await off.settle();
+	assert.notEqual(off.get('register-panel').hidden, false, 'register 只认 1');
+	assert.equal(off.calls.some(c => c.url === '/v1/namespaces'), false, 'register=0 不打开登记向导（不读命名空间选项）');
+});
+
+function mountRegNextActions(run, source) {
+	const section = /<section id="reg-result"[\s\S]*?<\/section>/.exec(source)?.[0] || '';
+	const actions = {};
+	for (const m of section.matchAll(/<a id="(reg-next-[^"]+)"([^>]*)>/g)) {
+		const attrs = m[2];
+		actions[m[1]] = {
+			href: /href="([^"]*)"/.exec(attrs)?.[1] || '',
+			hidden: /(?:^|\s)hidden(?:\s|=|$)/.test(attrs),
+		};
+	}
+	const host = run.sandbox.document.getElementById('reg-result');
+	for (const [id, action] of Object.entries(actions)) {
+		const a = run.sandbox.document.createElement('a');
+		a.setAttribute('id', id);
+		a.setAttribute('href', action.href);
+		a.hidden = action.hidden;
+		host.append(a);
+	}
+	return actions;
+}
+
+test('#1387 节点登记完成态给出建能力与部署下一步', async () => {
+	const source = readFileSync(path.join(ROOT, 'web-src/pages/nodes.html'), 'utf8');
+	let actions = {};
+	const page = await b2Page('nodes', '?namespace=default', (run) => {
+		run.sandbox.location.origin = 'https://hub.example';
+		actions = mountRegNextActions(run, source);
+	});
+	assert.deepEqual(actions, {
+		'reg-next-capability': { href: 'capabilities.html?new=1', hidden: true },
+		'reg-next-deploy': { href: 'capabilities.html?filter=not-ready', hidden: true },
+	}, '完成态两个下一步挂在 #reg-result 内、默认 hidden，并分别落到建能力深链与待部署列表');
+	await page.get('node-register-btn').onclick(); await page.settle();
+	assert.equal(page.get('reg-result').hidden, true, '登记前不显示完成态下一步');
+	assert.equal(page.get('reg-next-capability').hidden, true, '登记前建能力动作收起');
+	assert.equal(page.get('reg-next-deploy').hidden, true, '登记前部署动作收起');
+	page.get('reg-name').value = 'next-node'; page.get('reg-name').oninput();
+	await page.get('reg-submit').onclick(); await page.settle();
+	assert.equal(page.get('reg-result').hidden, false, '登记成功后显示完成态');
+	assert.equal(page.get('reg-next-capability').hidden, false, '登记成功后显示建能力主按钮');
+	assert.equal(page.get('reg-next-deploy').hidden, false, '登记成功后显示部署次按钮');
+	assert.equal(page.get('reg-next-capability').getAttribute('href'), 'capabilities.html?new=1');
+	assert.equal(page.get('reg-next-deploy').getAttribute('href'), 'capabilities.html?filter=not-ready');
+	assert.equal(page.get('reg-open-node').className, 'btn btn-ghost', '登记完成态查看节点是次按钮');
+	page.get('reg-close').onclick();
+	assert.equal(page.get('reg-result').hidden, true, '关闭完成态后下一步一并收起');
+	assert.equal(page.get('reg-next-capability').hidden, true, '关闭后建能力动作收起');
+	assert.equal(page.get('reg-next-deploy').hidden, true, '关闭后部署动作收起');
+	await page.get('node-register-btn').onclick(); await page.settle();
+	page.get('reg-name').value = 'anode-1'; page.get('reg-name').oninput();
+	await page.get('reg-submit').onclick(); await page.settle();
+	assert.equal(page.get('reg-result').hidden, true, '登记失败不得留下完成态下一步');
+	assert.equal(page.get('reg-next-capability').hidden, true, '登记失败不得留下建能力动作');
+	assert.equal(page.get('reg-next-deploy').hidden, true, '登记失败不得留下部署动作');
+	assert.equal(page.get('reg-submit').disabled, false, '登记失败后提交按钮恢复可用');
+});
+
+test('#1387 轮换令牌与重新安装复用令牌面板时不显示登记下一步', async () => {
+	const source = readFileSync(path.join(ROOT, 'web-src/pages/nodes.html'), 'utf8');
+	const setup = run => {
+		run.sandbox.location.origin = 'https://hub.example';
+		mountRegNextActions(run, source);
+	};
+	const rotated = await b2Page('nodes', '?namespace=default', setup);
+	await rotated.settle();
+	const row = b2Find(rotated.get('nodes-list'), n => n && n.dataset && n.dataset.node === 'anode-1')[0];
+	await b2Find(row, n => n && n.dataset && n.dataset.act === 'rotate')[0].onclick(); await rotated.settle();
+	assert.equal(rotated.get('reg-result').hidden, false, '轮换后仍复用令牌面板');
+	assert.equal(rotated.get('reg-next-capability').hidden, true, '轮换后不显示建能力动作');
+	assert.equal(rotated.get('reg-next-deploy').hidden, true, '轮换后不显示部署动作');
+	assert.equal(rotated.get('reg-open-node').className, 'btn btn-primary', '轮换后查看节点保留主按钮语义');
+	rotated.get('reg-close').onclick();
+	const reinstalled = await b2Page('nodes', '?reinstall=anode-1', setup);
+	await reinstalled.settle();
+	assert.equal(reinstalled.get('reg-result').hidden, false, '重新安装后仍复用令牌面板');
+	assert.equal(reinstalled.get('reg-next-capability').hidden, true, '重新安装后不显示建能力动作');
+	assert.equal(reinstalled.get('reg-next-deploy').hidden, true, '重新安装后不显示部署动作');
+	assert.equal(reinstalled.get('reg-open-node').className, 'btn btn-primary', '重新安装后查看节点保留主按钮语义');
+	reinstalled.get('reg-close').onclick();
 });
 
 /* ================================================================== *
@@ -22833,4 +23339,259 @@ test('#1305 source-detail referenced-by: empty states for self-only target and n
   await retryRun.settle();
   assert.equal(b2Text(retrySec).includes('引用方加载失败'), false);
   assert.match(b2Text(retrySec), /analyze-pr/);
+});
+
+function fireSourceRow(page, name) {
+  return b2Find(page.get('src-list'), n => n && n.dataset && n.dataset.name === name)[0];
+}
+function fireSourceButton(page, name, dict) {
+  return b2Find(fireSourceRow(page, name), n => n.tagName === 'BUTTON' && n.textContent === dict['sources.v4.fire'])[0];
+}
+function zhDict() {
+  return Object.fromEntries([...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries].map(([k, v]) => [k, v.value]));
+}
+
+test('#1388 fire modal prefills config.payload, explains the source default, and blank submit still omits payload', async () => {
+  const zh = zhDict();
+  const run = await b2Page('sources', '?namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = zh; });
+  const fire = fireSourceButton(run, 'manual-smoke', zh);
+  assert.ok(fire, 'manual-smoke row exposes fire action');
+  await fire.onclick(); await run.settle();
+  assert.deepEqual(JSON.parse(run.get('fire-payload').value), { repo: 'acme/api' }, 'config.payload prefilled into the payload box');
+  assert.equal(run.get('fire-default-note').classList.contains('hidden'), false, 'source-default note visible when config.payload exists');
+  assert.equal(run.get('fire-save-default').classList.contains('hidden'), false, 'save-as-default offered for non-webhook');
+  await run.get('fire-dry').onclick(); await run.settle();
+  const dryCalls = () => run.calls.filter(c => String(c.url).endsWith('/dry-run'));
+  assert.deepEqual(JSON.parse(dryCalls().at(-1).opts.body), { payload: { repo: 'acme/api' } }, 'prefilled payload rides along as the override');
+  run.get('fire-payload').value = '   ';
+  await run.get('fire-dry').onclick(); await run.settle();
+  assert.equal(dryCalls().length, 2);
+  assert.deepEqual(JSON.parse(dryCalls().at(-1).opts.body), {}, 'empty textarea still omits payload');
+  await run.get('fire-close').onclick();
+  const hookFire = fireSourceButton(run, 'deploy-hook', zh);
+  await hookFire.onclick(); await run.settle();
+  assert.equal(run.get('fire-payload').value, '', 'webhook without config.payload opens blank');
+  assert.equal(run.get('fire-default-note').classList.contains('hidden'), true, 'no source-default note without config.payload');
+  assert.equal(run.get('fire-save-default').classList.contains('hidden'), true, 'webhook hides save-as-default');
+});
+
+test('#1388 fire modal fills the latest event payload and reports a source without events without error', async () => {
+  const zh = zhDict();
+  const run = await b2Page('sources', '?namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = zh; });
+  await fireSourceButton(run, 'deploy-hook', zh).onclick(); await run.settle();
+  await run.get('fire-fill-last').onclick(); await run.settle();
+  const fill = run.calls.filter(c => String(c.url).includes('/v1/console/events')).at(-1);
+  assert.ok(fill, 'fill-last queries the events read surface');
+  const query = new URL(fill.url, 'http://localhost').searchParams;
+  assert.equal(query.get('namespace'), 'default');
+  assert.equal(query.get('source'), 'deploy-hook');
+  assert.equal(query.get('limit'), '1');
+  assert.deepEqual(JSON.parse(run.get('fire-payload').value), { repo: 'acme/api', environment: 'prod', commit: '9f2a1b3' });
+  assert.ok(b2Text(run.get('fire-msg')).includes(zh['sources.v4.fire_last_filled'].replace('{event}', 'evt_mock_1')));
+  assert.equal(run.get('fire-fill-last').disabled, false);
+  await run.get('fire-close').onclick();
+  await fireSourceButton(run, 'manual-smoke', zh).onclick(); await run.settle();
+  const before = run.get('fire-payload').value;
+  const callsBefore = run.calls.filter(c => String(c.url).includes('/v1/console/events')).length;
+  await run.get('fire-fill-last').onclick(); await run.settle();
+  assert.equal(run.calls.filter(c => String(c.url).includes('/v1/console/events')).length, callsBefore + 1);
+  assert.equal(b2Text(run.get('fire-msg')).trim(), zh['sources.v4.fire_last_empty']);
+  assert.equal(run.get('fire-payload').value, before, 'no-event source leaves the payload box untouched');
+  assert.equal(run.get('fire-fill-last').disabled, false);
+  assert.equal(b2Find(run.get('fire-msg'), n => n.className && String(n.className).includes('source-error')).length, 0, 'missing events is a hint, not an error');
+});
+
+test('#1388 fire fill-last reports request failures and releases its busy flag for retry', async () => {
+  const zh = zhDict();
+  let fail = true;
+  const run = await b2Page('sources', '?namespace=default', ({ sandbox }) => {
+    sandbox.AnotifyI18n = zh;
+    const inner = sandbox.fetch;
+    sandbox.fetch = (url, init) => {
+      if (String(url).includes('/v1/console/events') && fail) {
+        fail = false;
+        return Promise.resolve(jsonResponse({ apiVersion: 'anotify/v1', kind: 'Status', status: 'Failure', code: 500, reason: 'internal', message: 'boom' }, 500));
+      }
+      return inner(url, init);
+    };
+  });
+  await fireSourceButton(run, 'manual-smoke', zh).onclick(); await run.settle();
+  const before = run.get('fire-payload').value;
+  await run.get('fire-fill-last').onclick(); await run.settle();
+  assert.equal(run.get('fire-fill-last').disabled, false, 'failure releases the button');
+  assert.ok(b2Text(run.get('fire-msg')).trim().length > 0, 'failure is surfaced');
+  assert.notEqual(b2Text(run.get('fire-msg')).trim(), zh['sources.v4.fire_last_empty']);
+  assert.equal(run.get('fire-payload').value, before, 'failure leaves the payload box untouched');
+  await run.get('fire-fill-last').onclick(); await run.settle();
+  assert.equal(run.calls.filter(c => String(c.url).includes('/v1/console/events')).length, 2, 'busy flag cleared after failure so the retry sends a request');
+  assert.equal(b2Text(run.get('fire-msg')).trim(), zh['sources.v4.fire_last_empty']);
+});
+
+test('#1388 fire save-default writes a full writable snapshot with CAS and preserves unknown config and secrets', async () => {
+  const zh = zhDict();
+  const run = await b2Page('sources', '?namespace=default', ({ sandbox, Mock }) => {
+    sandbox.AnotifyI18n = zh;
+    Mock.state.sources.push({
+      ns: 'default', name: 'feed-poll', displayName: 'feed', kind: 'poll', enabled: true, rv: '77',
+      createdAt: '2026-01-01T00:00:00Z', installedFrom: null, lastFiredAt: null, lastError: null, lastPollAt: null,
+      consecutiveFailures: 0, skippedOverlaps: 0, cursor: null, unapplied: false,
+      config: {
+        url: 'https://example.test/feed', secret: 's3cr3t-keep', secretRef: { name: 'gh-token', header: 'Authorization', prefix: 'Bearer ' },
+        headers: { 'X-Trace': '1' }, schedule: { expr: '*/5 * * * *', tz: 'UTC' }, timeoutMs: 5000, maxItems: 20,
+        envelope: { items: '.' }, payloadSchema: { type: 'object' }, payload: { old: true },
+      },
+      targets: [{ capability: 'fixer', params: { repo: '$(payload.repo)' } }],
+    });
+  });
+  await fireSourceButton(run, 'nightly', zh).onclick(); await run.settle();
+  assert.deepEqual(JSON.parse(run.get('fire-payload').value), { suite: 'e2e' });
+  run.get('fire-payload').value = '{"suite":"smoke"}';
+  await run.get('fire-save-default').onclick(); await run.settle();
+  assert.equal(run.confirmCalls.length, 1, 'saving the default asks for confirmation');
+  assert.ok(String(run.confirmCalls[0].body).includes('nightly'));
+  const nightlyPatches = () => run.calls.filter(c => /\/sources\/nightly$/.test(String(c.url)) && c.opts && c.opts.method === 'PATCH');
+  assert.equal(nightlyPatches().length, 1);
+  const body = JSON.parse(nightlyPatches()[0].opts.body);
+  assert.equal(body.metadata.resourceVersion, '32', 'CAS token carried');
+  assert.equal(body.spec.kind, 'cron');
+  assert.deepEqual(body.spec.config.payload, { suite: 'smoke' });
+  assert.equal(body.spec.config.expr, '0 3 * * *', 'other config fields ride along in the snapshot');
+  assert.equal(body.spec.config.tz, 'UTC');
+  assert.deepEqual(body.spec.config.payloadSchema, { type: 'object', properties: { suite: { type: 'string' } } });
+  assert.equal('hookUrl' in body.spec.config, false);
+  assert.equal('secretSet' in body.spec.config, false);
+  assert.equal(body.spec.config.secret, undefined);
+  assert.deepEqual(body.spec.targets, [{ capability: 'run-tests', params: { suite: '$(payload.suite)' } }]);
+  const savedNightly = run.Mock.state.sources.find(s => s.ns === 'default' && s.name === 'nightly');
+  assert.deepEqual(plain(savedNightly.config.payload), { suite: 'smoke' });
+  assert.deepEqual(plain(savedNightly.config.payloadSchema), { type: 'object', properties: { suite: { type: 'string' } } });
+  assert.ok(b2Text(run.get('fire-msg')).includes('下次打开将预填'));
+  assert.equal(run.get('fire-save-default').disabled, false);
+  const rvAfterFirst = String(savedNightly.rv);
+  run.get('fire-payload').value = '{"suite":"integration"}';
+  await run.get('fire-save-default').onclick(); await run.settle();
+  assert.equal(nightlyPatches().length, 2);
+  assert.equal(JSON.parse(nightlyPatches()[1].opts.body).metadata.resourceVersion, rvAfterFirst, 'next save uses the receipt resourceVersion');
+  assert.deepEqual(plain(run.Mock.state.sources.find(s => s.ns === 'default' && s.name === 'nightly').config.payload), { suite: 'integration' });
+  await run.get('fire-close').onclick();
+  await fireSourceButton(run, 'feed-poll', zh).onclick(); await run.settle();
+  assert.deepEqual(JSON.parse(run.get('fire-payload').value), { old: true });
+  run.get('fire-payload').value = '{"repo":"next/repo"}';
+  await run.get('fire-save-default').onclick(); await run.settle();
+  const pollPatch = run.calls.filter(c => /\/sources\/feed-poll$/.test(String(c.url)) && c.opts && c.opts.method === 'PATCH').at(-1);
+  const pollBody = JSON.parse(pollPatch.opts.body);
+  assert.deepEqual(pollBody.spec.config.secretRef, { name: 'gh-token', header: 'Authorization', prefix: 'Bearer ' });
+  assert.deepEqual(pollBody.spec.config.headers, { 'X-Trace': '1' });
+  assert.deepEqual(pollBody.spec.config.schedule, { expr: '*/5 * * * *', tz: 'UTC' });
+  assert.equal(pollBody.spec.config.timeoutMs, 5000);
+  assert.equal(pollBody.spec.config.maxItems, 20);
+  assert.deepEqual(pollBody.spec.config.envelope, { items: '.' });
+  assert.deepEqual(pollBody.spec.config.payloadSchema, { type: 'object' });
+  assert.deepEqual(pollBody.spec.config.payload, { repo: 'next/repo' });
+  assert.equal(pollBody.spec.config.secret, undefined, 'write-only secret is not echoed or sent back');
+  const savedPoll = run.Mock.state.sources.find(s => s.ns === 'default' && s.name === 'feed-poll');
+  assert.equal(savedPoll.config.secret, 's3cr3t-keep', 'credential preserved across the save');
+  assert.deepEqual(plain(savedPoll.config.secretRef), { name: 'gh-token', header: 'Authorization', prefix: 'Bearer ' });
+});
+
+test('#1388 fire save-default handles stale CAS with a readable prompt and reload, and cancel writes nothing', async () => {
+  const zh = zhDict();
+  const run = await b2Page('sources', '?namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = zh; });
+  await fireSourceButton(run, 'nightly', zh).onclick(); await run.settle();
+  run.get('fire-payload').value = '{"suite":"cas"}';
+  const bumped = await run.req('/v1/namespaces/default/sources/nightly', { method: 'PATCH', body: JSON.stringify({ apiVersion: 'anotify/v1', kind: 'Source', metadata: { name: 'nightly', namespace: 'default', resourceVersion: '32' }, spec: { enabled: true } }) });
+  assert.equal(bumped.status, 200);
+  await run.get('fire-save-default').onclick(); await run.settle();
+  const msg = run.get('fire-msg');
+  assert.ok(b2Text(msg).includes('已被别处修改'), 'conflict is human readable');
+  assert.equal(b2Text(msg).includes('resource_version_conflict'), false, 'wire reason is not printed on screen');
+  assert.ok(b2Find(msg, n => n.tagName === 'P' && n.title && n.title.includes('resource_version_conflict')).length, 'machine facts stay in the title');
+  assert.equal(run.Mock.state.sources.find(s => s.name === 'nightly').config.payload.suite, 'e2e', 'stale save wrote nothing');
+  assert.equal(run.get('fire-save-default').disabled, false, 'stale failure re-enables the button');
+  const reload = b2Find(msg, n => n.tagName === 'BUTTON')[0];
+  assert.ok(reload, 'stale conflict offers reload');
+  await reload.onclick(); await run.settle();
+  assert.ok(b2Text(run.get('fire-msg')).includes('已载入最新源配置'));
+  await run.get('fire-save-default').onclick(); await run.settle();
+  assert.equal(run.Mock.state.sources.find(s => s.name === 'nightly').config.payload.suite, 'cas', 'retry after reload saves');
+  await run.get('fire-close').onclick();
+  const cancelled = await b2Page('sources', '?namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = zh; });
+  cancelled.A.confirmDanger = async opts => { cancelled.confirmCalls.push(opts || {}); return false; };
+  await fireSourceButton(cancelled, 'nightly', zh).onclick(); await cancelled.settle();
+  cancelled.get('fire-payload').value = '{"suite":"nope"}';
+  await cancelled.get('fire-save-default').onclick(); await cancelled.settle();
+  assert.equal(cancelled.confirmCalls.length, 1);
+  assert.equal(cancelled.calls.filter(c => c.opts && c.opts.method === 'PATCH').length, 0, 'cancel sends no PATCH');
+  assert.equal(cancelled.Mock.state.sources.find(s => s.name === 'nightly').config.payload.suite, 'e2e');
+  assert.notEqual(cancelled.get('fire-save-default').disabled, true);
+  assert.equal(b2Text(cancelled.get('fire-msg')).trim(), '', 'cancelled save leaves the status box clear');
+  cancelled.get('fire-payload').value = '   ';
+  await cancelled.get('fire-save-default').onclick(); await cancelled.settle();
+  assert.equal(cancelled.confirmCalls.length, 1, 'empty payload asks no confirmation');
+  assert.equal(cancelled.calls.filter(c => c.opts && c.opts.method === 'PATCH').length, 0);
+  assert.equal(b2Text(cancelled.get('fire-msg')).trim(), zh['sources.v4.fire_save_empty']);
+  assert.notEqual(cancelled.get('fire-save-default').disabled, true);
+});
+
+test('#1388 fire modal keeps the last three submitted payloads locally and clears them permanently', async () => {
+  const zh = zhDict();
+  const run = await b2Page('sources', '?namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = zh; });
+  await fireSourceButton(run, 'manual-smoke', zh).onclick(); await run.settle();
+  const fireWith = async raw => {
+    run.get('fire-payload').value = raw;
+    await run.get('fire-submit').onclick();
+    await run.settle();
+  };
+  await fireWith('{"repo":"r1"}');
+  await fireWith('{"repo":"r2"}');
+  await fireWith('{"repo":"r3"}');
+  await fireWith('{"repo":"r4"}');
+  const stored = JSON.parse(run.sandbox.localStorage.getItem('anotify.fire.recent'));
+  assert.deepEqual(stored['default/manual-smoke'], ['{"repo":"r4"}', '{"repo":"r3"}', '{"repo":"r2"}'], 'newest three payloads kept for this source');
+  assert.equal(run.get('fire-recent').classList.contains('hidden'), false);
+  const entries = b2Find(run.get('fire-recent-list'), n => n.tagName === 'BUTTON');
+  assert.equal(entries.length, 3);
+  run.get('fire-payload').value = '';
+  await entries[0].onclick();
+  assert.equal(run.get('fire-payload').value, '{"repo":"r4"}', 'recent entry refills the payload box');
+  await run.get('fire-recent-clear').onclick();
+  await run.settle();
+  assert.equal(JSON.parse(run.sandbox.localStorage.getItem('anotify.fire.recent'))['default/manual-smoke'], undefined);
+  assert.equal(run.get('fire-recent').classList.contains('hidden'), true);
+  assert.equal(b2Find(run.get('fire-recent-list'), n => n.tagName === 'BUTTON').length, 0);
+  assert.equal(b2Text(run.get('fire-msg')).trim(), zh['sources.v4.fire_recent_cleared']);
+  await run.get('fire-close').onclick();
+  await fireSourceButton(run, 'manual-smoke', zh).onclick(); await run.settle();
+  assert.equal(run.get('fire-recent').classList.contains('hidden'), true, 'cleared recents stay gone on reopen');
+  assert.equal(b2Find(run.get('fire-recent-list'), n => n.tagName === 'BUTTON').length, 0);
+  const broken = await b2Page('sources', '?namespace=default', ({ sandbox }) => {
+    sandbox.AnotifyI18n = zh;
+    sandbox.localStorage.setItem('anotify.fire.recent', 'not json');
+  });
+  await fireSourceButton(broken, 'manual-smoke', zh).onclick(); await broken.settle();
+  assert.equal(broken.get('fire-recent').classList.contains('hidden'), true, 'corrupt local history is ignored');
+  await broken.get('fire-fill-last').onclick(); await broken.settle();
+  assert.equal(b2Text(broken.get('fire-msg')).trim(), zh['sources.v4.fire_last_empty']);
+});
+
+test('#1388 fire modal payload helpers keep four-language key parity and static UI hooks', () => {
+  const keys = ['fire_default_note', 'fire_fill_last', 'fire_last_filled', 'fire_last_empty', 'fire_save_default', 'fire_save_default_confirm', 'fire_save_default_done', 'fire_save_empty', 'fire_save_stale_reloaded', 'fire_recent', 'fire_recent_clear', 'fire_recent_cleared'];
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+    for (const key of keys) {
+      const entry = entries.get('sources.v4.' + key);
+      assert.ok(entry && entry.value.trim().length > 0, `${lang} missing sources.v4.${key}`);
+    }
+    assert.ok(entries.get('sources.v4.fire_last_filled').value.includes('{event}'), lang + ' fire_last_filled names the event placeholder');
+    assert.ok(entries.get('sources.v4.fire_save_default_confirm').value.includes('{name}'), lang + ' fire_save_default_confirm names the source');
+  }
+  const html = readFileSync(path.join(ROOT, 'web-src/pages/sources.html'), 'utf8');
+  for (const id of ['fire-default-note', 'fire-fill-last', 'fire-save-default', 'fire-recent', 'fire-recent-list', 'fire-recent-clear', 'fire-msg']) {
+    assert.match(html, new RegExp(`id="${id}"`), `fire modal declares #${id}`);
+  }
+  for (const key of ['fire_default_note', 'fire_fill_last', 'fire_save_default', 'fire_recent', 'fire_recent_clear']) {
+    assert.ok(html.includes(`{{t "sources.v4.${key}"}}`), `fire modal renders sources.v4.${key}`);
+  }
+  assert.match(html, /<div class="source-actions">[\s\S]*?id="fire-fill-last"[\s\S]*?id="fire-save-default"[\s\S]*?<\/div>/, 'payload helper buttons grouped');
+  assert.match(html, /id="fire-msg"[^>]*role="status"/, 'status box is announced');
 });

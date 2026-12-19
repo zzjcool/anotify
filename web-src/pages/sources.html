@@ -114,6 +114,9 @@
 <label class="field-label" for="fire-payload">
 {{t "sources.v4.override"}}
 </label>
+<p id="fire-default-note" class="field-hint hidden">
+{{t "sources.v4.fire_default_note"}}
+</p>
 <textarea id="fire-payload" class="textarea mono" rows="6">
 </textarea>
 </div>
@@ -122,6 +125,26 @@
 </p>
 <p class="field-hint">
 {{t "sources.v4.saved_dry_hint"}}
+</p>
+<div class="source-actions">
+<button id="fire-fill-last" class="btn btn-ghost btn-sm" type="button">
+{{t "sources.v4.fire_fill_last"}}
+</button>
+<button id="fire-save-default" class="btn btn-ghost btn-sm" type="button">
+{{t "sources.v4.fire_save_default"}}
+</button>
+</div>
+<div id="fire-recent" class="source-actions hidden">
+<span class="field-hint">
+{{t "sources.v4.fire_recent"}}
+</span>
+<div id="fire-recent-list" class="source-hints">
+</div>
+<button id="fire-recent-clear" class="btn btn-ghost btn-sm" type="button">
+{{t "sources.v4.fire_recent_clear"}}
+</button>
+</div>
+<p id="fire-msg" class="source-wrap" role="status" aria-live="polite">
 </p>
 <div id="fire-result" class="source-wrap" aria-live="polite">
 </div>
@@ -357,15 +380,92 @@ function receipt(box, res){
   },null,2)),el("p","field-hint",t("dedup")));
 }
 let FIRING = null;
+const FIRE_RECENT_KEY="anotify.fire.recent";
+const FIRE_RECENT_MAX=3;
+function fireDefaultPayload(src){
+  const cfg=src && src.spec && src.spec.config;
+  if(!cfg||typeof cfg!=="object"||Array.isArray(cfg))return null;
+  const payload=cfg.payload;
+  return payload&&typeof payload==="object"&&!Array.isArray(payload) ? payload : null;
+}
+function fireRecentScope(src){
+  const meta=src&&src.metadata||{
+  };
+  return String(meta.namespace||"")+"/"+String(meta.name||"");
+}
+function readFireRecent(src){
+  try{
+    const all=JSON.parse(localStorage.getItem(FIRE_RECENT_KEY)||"{}");
+    const list=all&&typeof all==="object"&&!Array.isArray(all) ? all[fireRecentScope(src)] : null;
+    return Array.isArray(list) ? list.filter(item=>typeof item==="string"&&item.trim()).slice(0,FIRE_RECENT_MAX) : [];
+  }catch{
+    return [];
+  }
+}
+function writeFireRecent(src,list){
+  try{
+    let all={
+    };
+    try{
+      const parsed=JSON.parse(localStorage.getItem(FIRE_RECENT_KEY)||"{}");
+      if(parsed&&typeof parsed==="object"&&!Array.isArray(parsed))all=parsed;
+    }catch{
+      all={
+      };
+    }
+    if(list&&list.length)all[fireRecentScope(src)]=list.slice(0,FIRE_RECENT_MAX);
+    else delete all[fireRecentScope(src)];
+    localStorage.setItem(FIRE_RECENT_KEY,JSON.stringify(all));
+  }catch{
+  }
+}
+function fireMsg(text,err){
+  const box=$("fire-msg");
+  if(err){
+    error(box,err);
+    return;
+  }
+  box.replaceChildren();
+  if(text)box.append(el("p","field-hint",text));
+}
+function renderFireRecent(){
+  const box=$("fire-recent"),host=$("fire-recent-list");
+  host.replaceChildren();
+  const list=FIRING ? readFireRecent(FIRING) : [];
+  box.classList.toggle("hidden",!list.length);
+  if(!list.length)return;
+  for(const raw of list){
+    const b=el("button","btn btn-ghost btn-sm mono",raw.length>32 ? raw.slice(0,32)+"…" : raw);
+    b.type="button";
+    b.title=raw;
+    b.onclick=()=>{
+      $("fire-payload").value=raw;
+      fireMsg("");
+    };
+    host.append(b);
+  }
+}
+function renderFireDefault(){
+  const src=FIRING;
+  const payload=fireDefaultPayload(src);
+  $("fire-default-note").classList.toggle("hidden",!payload);
+  const kind=src&&src.spec&&src.spec.kind;
+  $("fire-save-default").classList.toggle("hidden",kind==="webhook");
+}
 function openFire(src){
   FIRING=src;
-  $("fire-payload").value="";
+  const payload=fireDefaultPayload(src);
+  $("fire-payload").value=payload ? JSON.stringify(payload,null,2) : "";
   $("fire-result").replaceChildren();
+  fireMsg("");
+  renderFireDefault();
+  renderFireRecent();
   A.openModal($("fire-modal"));
 }
 for(const id of ["fire-submit","fire-dry"]){
   $(id).onclick=async()=>{
-    const btn=$(id);
+    const btn=$(id),src=FIRING;
+    if(!src)return;
     btn.disabled=true;
     try{
       const payload=json($("fire-payload"),true);
@@ -374,9 +474,18 @@ for(const id of ["fire-submit","fire-dry"]){
         payload
       };
       const dry=id==="fire-dry";
-      const res=await request(FIRING.metadata.name,body,dry ? "/dry-run" : "/fire");
+      const res=await request(src.metadata.name,body,dry ? "/dry-run" : "/fire");
       (dry?preview:receipt)($("fire-result"),res);
-      if(!dry)await load();
+      if(!dry){
+        if(payload!==undefined){
+          const raw=$("fire-payload").value.trim();
+          if(raw){
+            writeFireRecent(src,[raw,...readFireRecent(src).filter(item=>item!==raw)].slice(0,FIRE_RECENT_MAX));
+            if(FIRING===src)renderFireRecent();
+          }
+        }
+        await load();
+      }
     }catch(err){
       error($("fire-result"),err);
     }finally{
@@ -384,9 +493,123 @@ for(const id of ["fire-submit","fire-dry"]){
     }
   };
 }
+let FIRE_FILL_BUSY=false;
+$("fire-fill-last").onclick=async()=>{
+  if(!FIRING||FIRE_FILL_BUSY)return;
+  const src=FIRING,btn=$("fire-fill-last");
+  FIRE_FILL_BUSY=true;
+  btn.disabled=true;
+  fireMsg("");
+  try{
+    const meta=src.metadata||{
+    };
+    const ns=meta.namespace||A.readScope().namespace;
+    const qs=new URLSearchParams({
+      namespace:ns,source:meta.name,limit:"1"
+    });
+    const doc=await A.api("/v1/console/events?"+qs.toString());
+    if(FIRING!==src)return;
+    if(!doc||!Array.isArray(doc.items))throw new Error(A.t("common.request_failed"));
+    const latest=doc.items[0];
+    const payload=latest&&latest.spec&&latest.spec.payload;
+    if(!latest||!payload||typeof payload!=="object"||Array.isArray(payload)){
+      fireMsg(t("fire_last_empty"));
+      return;
+    }
+    $("fire-payload").value=JSON.stringify(payload,null,2);
+    const ev=latest.metadata&&latest.metadata.name ? latest.metadata.name : "—";
+    fireMsg(t("fire_last_filled",{
+      event:ev
+    }));
+  }catch(err){
+    if(FIRING===src)fireMsg("",err);
+  }finally{
+    FIRE_FILL_BUSY=false;
+    btn.disabled=false;
+  }
+};
+let FIRE_SAVE_BUSY=false;
+$("fire-save-default").onclick=async()=>{
+  if(!FIRING||FIRE_SAVE_BUSY)return;
+  const src=FIRING,btn=$("fire-save-default");
+  const raw=$("fire-payload").value.trim();
+  if(!raw){
+    fireMsg(t("fire_save_empty"));
+    return;
+  }
+  let payload;
+  try{
+    payload=json($("fire-payload"),true);
+  }catch(err){
+    fireMsg("",err);
+    return;
+  }
+  if(!payload||typeof payload!=="object"||Array.isArray(payload)){
+    fireMsg(t("fire_save_empty"));
+    return;
+  }
+  fireMsg("");
+  const ok=await A.confirmDanger({
+    body:t("fire_save_default_confirm",{
+      name:src.metadata.name
+    }),danger:false
+  });
+  if(!ok)return;
+  FIRE_SAVE_BUSY=true;
+  btn.disabled=true;
+  fireMsg("");
+  try{
+    const snapshot=writableSourceSnapshot(src);
+    snapshot.spec.config=Object.assign({
+    },snapshot.spec.config,{
+      payload
+    });
+    const body=A.withResourceVersion(snapshot,src.metadata.resourceVersion);
+    const receipt=await request(src.metadata.name,body,"","PATCH");
+    const at=sources.items.findIndex(item=>item.metadata.name===src.metadata.name);
+    if(receipt&&receipt.kind==="Source"&&at>=0)sources.items[at]=receipt;
+    if(FIRING===src){
+      FIRING=receipt&&receipt.kind==="Source" ? receipt : src;
+      renderFireDefault();
+      renderFireRecent();
+      fireMsg(t("fire_save_default_done"));
+    }
+    render();
+  }catch(err){
+    if(FIRING!==src)return;
+    fireMsg("",err);
+    if(A.isConflict(err)||err.reason==="resource_version_required"){
+      const reload=action("reload",async()=>{
+        try{
+          const fresh=await A.nsApi("sources",src.metadata.name);
+          const at=sources.items.findIndex(item=>item.metadata.name===src.metadata.name);
+          if(at>=0)sources.items[at]=fresh;
+          if(FIRING&&FIRING.metadata.name===src.metadata.name){
+            FIRING=fresh;
+            renderFireDefault();
+            fireMsg(t("fire_save_stale_reloaded"));
+          }
+        }catch(e){
+          fireMsg("",e);
+        }
+      });
+      $("fire-msg").append(reload);
+    }
+  }finally{
+    FIRE_SAVE_BUSY=false;
+    btn.disabled=false;
+  }
+};
+$("fire-recent-clear").onclick=()=>{
+  if(!FIRING)return;
+  writeFireRecent(FIRING,[]);
+  renderFireRecent();
+  fireMsg(t("fire_recent_cleared"));
+};
 $("fire-close").onclick=()=>{
   A.closeModal($("fire-modal"));
   FIRING=null;
+  fireMsg("");
 };
 const TOGGLING=new Set();
 async function toggle(src,btn){
