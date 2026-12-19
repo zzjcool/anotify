@@ -2073,6 +2073,8 @@ nodes:
     wizard_no_namespaces: "このノードが担当できる名前空間がまだありません: ハブの許可とこのマシンの申告が重なっていません。ステップ 1 の選択か、このマシンの設定にある名前空間の一覧を確認してください。"
     wizard_later: "後で"
     wizard_open: "ノードを開く"
+    wizard_next_capability: "能力を作成する →"
+    wizard_next_deploy: "デプロイする →"
     wizard_manual: "手動インストール（任意）"
     wizard_manual_hint: "上のコマンドを使う場合は不要です"
     wizard_manual_setup: "このマシンでの起動コマンド"

@@ -2073,6 +2073,8 @@ nodes:
     wizard_no_namespaces: "Este nodo aún no tiene ningún namespace que servir: lo que autoriza el hub y lo que declara la propia máquina no se solapan. Revisa la elección del paso 1 o la lista de namespaces en la configuración de esta máquina."
     wizard_later: "Más tarde"
     wizard_open: "Abrir nodo"
+    wizard_next_capability: "Crear una capacidad →"
+    wizard_next_deploy: "Desplegar →"
     wizard_manual: "Instalación manual (opcional)"
     wizard_manual_hint: "No hace falta si usas el comando de arriba"
     wizard_manual_setup: "Arranque en esta máquina"

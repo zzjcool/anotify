@@ -2073,6 +2073,8 @@ nodes:
     wizard_no_namespaces: "This node has no namespace to serve yet: what the hub allows and what the machine itself declares don't overlap. Check the choice in step 1, or the namespace list in this machine's configuration."
     wizard_later: "Later"
     wizard_open: "Open node"
+    wizard_next_capability: "Create a capability →"
+    wizard_next_deploy: "Deploy a capability →"
     wizard_manual: "Manual install (optional)"
     wizard_manual_hint: "Not needed if you use the command above"
     wizard_manual_setup: "Start it on this machine"

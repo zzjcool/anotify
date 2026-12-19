@@ -12050,6 +12050,85 @@ test('#1108 节点删除后的登记面板：屏幕上未用的令牌不被清�
 	page.get('reg-close').onclick();
 });
 
+test('#1387 register 深链是一次性参数：列表记忆与返回链接不带它', () => {
+	const { A, sandbox, location } = loadAnotify({ pathname: '/nodes.html', search: '?register=1&q=build' });
+	sandbox.URL = URL;
+	sandbox.URLSearchParams = URLSearchParams;
+	const memory = {};
+	sandbox.sessionStorage = {
+		getItem: (k) => (k === 'anotify.list.from' ? JSON.stringify(memory) : null),
+		setItem: (k, v) => { Object.assign(memory, JSON.parse(v)); },
+		removeItem() {},
+	};
+	sandbox.history = { replaceState() {} };
+	A.listState({ page: 'nodes.html', keys: ['q'] });
+	assert.deepEqual(memory['nodes.html'], { url: '/nodes.html?q=build', scrollY: 0 }, 'register 不写进列表记忆');
+	location.pathname = '/node.html';
+	location.search = '?id=anode-1';
+	location.origin = 'https://app.example';
+	location.href = 'https://app.example/node.html?id=anode-1';
+	memory['nodes.html'] = '/nodes.html?register=1';
+	assert.equal(A.listBackHref('nodes.html', 'nodes.html'), 'nodes.html', '只有 register 的旧记忆等同于没有筛选');
+	memory['nodes.html'] = '/nodes.html?q=build&register=1';
+	assert.equal(A.listBackHref('nodes.html', 'nodes.html'), '/nodes.html?q=build', '旧记忆里的 register 也要在读出时去掉');
+});
+
+test('#1387 nodes ?register=1 深链打开登记向导并从地址栏清掉', async () => {
+	const replacements = [];
+	const land = () => ({ sandbox }) => {
+		sandbox.URL = URL;
+		sandbox.location.pathname = '/nodes.html';
+		sandbox.history = {
+			replaceState: (_state, _title, url) => {
+				replacements.push(String(url));
+				sandbox.location.search = new URL(String(url), 'http://app.example').search;
+			},
+		};
+	};
+	const page = await b2Page('nodes', '?namespace=default&q=build&register=1', land());
+	await page.settle();
+	assert.equal(page.get('register-panel').hidden, false, '?register=1 必须直接打开登记向导');
+	assert.equal(page.get('reg-result').hidden, true, '还没登记成功不得显示一次性令牌面板');
+	assert.equal(replacements.at(-1), '/nodes.html?namespace=default&q=build', 'register 是动作深链参数，打开后从地址栏清掉，真实筛选留下');
+	assert.equal(page.sandbox.location.search, '?namespace=default&q=build', '清掉后刷新不会重复打开登记向导');
+	const off = await b2Page('nodes', '?register=0', land());
+	await off.settle();
+	assert.notEqual(off.get('register-panel').hidden, false, 'register 只认 1');
+	assert.equal(off.calls.some(c => c.url === '/v1/namespaces'), false, 'register=0 不打开登记向导（不读命名空间选项）');
+});
+
+test('#1387 节点登记完成态给出建能力与部署下一步', async () => {
+	const source = readFileSync(path.join(ROOT, 'web-src/pages/nodes.html'), 'utf8');
+	const actions = {};
+	for (const m of source.matchAll(/<a id="(reg-next-[^"]+)"[^>]*href="([^"]+)"[^>]*>/g)) actions[m[1]] = m[2];
+	assert.deepEqual(actions, {
+		'reg-next-capability': 'capabilities.html?new=1',
+		'reg-next-deploy': 'capabilities.html?filter=not-ready',
+	}, '完成态两个下一步分别落到建能力深链与待部署列表');
+	const page = await b2Page('nodes', '?namespace=default', ({ sandbox }) => {
+		sandbox.location.origin = 'https://hub.example';
+		for (const [id, href] of Object.entries(actions)) {
+			const a = sandbox.document.createElement('a');
+			a.setAttribute('id', id);
+			a.setAttribute('href', href);
+		}
+	});
+	await page.get('node-register-btn').onclick(); await page.settle();
+	assert.equal(page.get('reg-result').hidden, true, '登记前不显示完成态下一步');
+	page.get('reg-name').value = 'next-node'; page.get('reg-name').oninput();
+	await page.get('reg-submit').onclick(); await page.settle();
+	assert.equal(page.get('reg-result').hidden, false, '登记成功后显示完成态');
+	assert.equal(page.get('reg-next-capability').getAttribute('href'), 'capabilities.html?new=1');
+	assert.equal(page.get('reg-next-deploy').getAttribute('href'), 'capabilities.html?filter=not-ready');
+	page.get('reg-close').onclick();
+	assert.equal(page.get('reg-result').hidden, true, '关闭完成态后下一步一并收起');
+	await page.get('node-register-btn').onclick(); await page.settle();
+	page.get('reg-name').value = 'anode-1'; page.get('reg-name').oninput();
+	await page.get('reg-submit').onclick(); await page.settle();
+	assert.equal(page.get('reg-result').hidden, true, '登记失败不得留下完成态下一步');
+	assert.equal(page.get('reg-submit').disabled, false, '登记失败后提交按钮恢复可用');
+});
+
 /* ================================================================== *
  * R1: independent review repairs (DELIVERY-R1-TASK.md §1–§9)
  * 每个用例都走真实页面控制器 / 真实 mock 路由 / 真实注册的回调，

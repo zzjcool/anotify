@@ -4474,7 +4474,7 @@
 	}
 
 	const LIST_MEMORY_KEY = "anotify.list.from"; // #585：列表状态 ⇄ URL（详情页「返回列表」据此带回筛选）
-	const ONCE_PARAMS = ["deleted", "reinstall"];
+	const ONCE_PARAMS = ["deleted", "reinstall", "register"];
 
 	function memoryUrl() {
 		let params;

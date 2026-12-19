@@ -2074,6 +2074,8 @@ nodes:
     wizard_no_namespaces: "这台节点还没有可服务的命名空间：中枢授权与这台节点自己声明的范围没有交集。检查上一步的选择，或这台节点配置里的命名空间列表。"
     wizard_later: "稍后再说"
     wizard_open: "查看节点"
+    wizard_next_capability: "去建能力 →"
+    wizard_next_deploy: "去部署 →"
     wizard_manual: "手工安装（可选）"
     wizard_manual_hint: "用上面的命令就不用管这里"
     wizard_manual_setup: "本机启动命令"
