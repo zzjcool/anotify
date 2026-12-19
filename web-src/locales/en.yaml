@@ -1382,6 +1382,11 @@ caps:
   not_ready: 'Not ready'
   ready_unknown: 'Status unknown'
   terminal_short: 'Terminal capability (ends when done)'
+  created:
+    title: 'Capability {name} created'
+    hint: 'Next: deploy it to a node, or run it for real to verify.'
+    deploy: 'Deploy'
+    test: 'Run for real'
   act:
     enable: 'Enable'
     disable: 'Disable'

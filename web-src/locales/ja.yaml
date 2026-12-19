@@ -1382,6 +1382,11 @@ caps:
   not_ready: '未完了'
   ready_unknown: '状態不明'
   terminal_short: '終端能力（実行後は終了）'
+  created:
+    title: '能力 {name} を作成しました'
+    hint: '次へ：ノードへデプロイするか、まず実際に実行して確認します。'
+    deploy: 'デプロイへ'
+    test: '実際に実行へ'
   act:
     enable: '有効化'
     disable: '無効化'

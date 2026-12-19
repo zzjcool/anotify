@@ -4260,12 +4260,25 @@
           const res = await nsApi("capabilities", name);
           render(res);
           const query = new URLSearchParams(location.search);
-          if (query.get("rerun") === "1") {
+          const wishRerun = query.get("rerun") === "1";
+          const wishDeploy = query.get("deploy") === "1";
+          const wishTest = query.get("test") === "1";
+          if (wishRerun || wishDeploy || wishTest) {
+            query.delete("rerun");
+            query.delete("deploy");
+            query.delete("test");
+            const qs = query.toString();
+            if (typeof history !== "undefined" && history && typeof history.replaceState === "function") {
+              history.replaceState(null, "", location.pathname + (qs ? "?" + qs : "") + (location.hash || ""));
+            }
+          }
+          if (wishRerun) {
             const prefill = takeRerunPrefill();
             if (prefill) openTest(prefill);
-            query.delete("rerun");
-            const qs = query.toString();
-            history.replaceState(null, "", location.pathname + (qs ? "?" + qs : ""));
+          } else if (wishDeploy) {
+            await openDeploy();
+          } else if (wishTest) {
+            openTest();
           }
         } catch (err) {
           // 404 就是「东西不在了」（#576）：走共享的「找不到」组件，与世界其它页面一致。

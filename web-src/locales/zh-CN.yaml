@@ -1383,6 +1383,11 @@ caps:
   not_ready: '未就绪'
   ready_unknown: '状态未知'
   terminal_short: '终端能力（跑完就结束）'
+  created:
+    title: '已创建能力 {name}'
+    hint: '下一步：去部署到节点，或先真跑一次验证。'
+    deploy: '去部署'
+    test: '去试跑'
   act:
     enable: '启用'
     disable: '停用'
