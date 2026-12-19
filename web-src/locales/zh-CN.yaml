@@ -283,22 +283,23 @@ index:
       state: "第 1 步 · 命令在下方「更多接入方式」里"
     capability:
       title: "建一个能力"
-      desc: "事件到达后要跑什么（脚本与参数）。"
+      desc: "打开新建向导：定义事件到达后要跑什么（脚本与参数）。"
     node:
       title: "登记并上线一个节点"
-      desc: "真正执行能力的地方；登记后按令牌安装，节点在线才算完成。"
+      desc: "真正执行能力的地方；打开登记向导，登记后按令牌安装，节点在线才算完成。"
     deploy:
       title: "部署能力到节点"
-      desc: "在能力页把当前版本部署到在线节点；未部署时新任务会一直等待。"
+      desc: "直接打开待部署的能力，把当前版本部署到在线节点；未部署时新任务会一直等待。"
     source:
       title: "建一个源"
-      desc: "事件的入口：定时、Webhook 或手动触发，指向已部署的能力。"
+      desc: "事件的入口：定时、Webhook 或手动触发，指向已部署的能力；打开新建源弹层。"
     state_done: "已完成"
     state_current: "现在做这一步"
     state_todo: "等待上一步"
     state_unknown: "暂时取不到，无法判断"
     all_done: "五步都齐了 —— 去源页面点「立即运行」写出第一条事件；事件会先写入，任务在能力部署到在线节点后才执行。"
-    all_done_link: "去源页面 →"
+    all_done_link: "去源页面立即运行 →"
+    all_done_events: "查看事件流 →"
   quickstart:
     cta: 接入新 Agent
     title: 接入你的 Agent
@@ -2092,6 +2093,8 @@ nodes:
     wizard_no_namespaces: "这台节点还没有可服务的命名空间：中枢授权与这台节点自己声明的范围没有交集。检查上一步的选择，或这台节点配置里的命名空间列表。"
     wizard_later: "稍后再说"
     wizard_open: "查看节点"
+    wizard_next_capability: "去建能力 →"
+    wizard_next_deploy: "去部署 →"
     wizard_manual: "手工安装（可选）"
     wizard_manual_hint: "用上面的命令就不用管这里"
     wizard_manual_setup: "本机启动命令"

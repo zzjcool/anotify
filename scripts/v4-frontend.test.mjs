@@ -8454,6 +8454,195 @@ test('#1293 首条事件：首页、接入文档与复制 prompt 统一为五步
   }
 });
 
+test('#1387 index 首条事件：五步按状态直达动作深链', async () => {
+  const source = readFileSync(path.join(ROOT, 'web-src/pages/index.html'), 'utf8');
+  const stepsMarkup = /<ol class="fe-steps" id="fe-steps">([\s\S]*?)<\/ol>/.exec(source);
+  assert.ok(stepsMarkup, '首页步骤清单必须存在');
+  assert.match(stepsMarkup[1], /data-step="capability"[\s\S]*?<a class="fe-link" href="capabilities\.html\?new=1"/, '无能力默认直链新建向导');
+  assert.match(stepsMarkup[1], /data-step="node"[\s\S]*?<a class="fe-link" href="nodes\.html\?register=1"/, '无节点默认直链登记向导');
+  assert.match(stepsMarkup[1], /data-step="source"[\s\S]*?<a class="fe-link" href="sources\.html\?new=1"/, '无源默认直链新建源弹层');
+  assert.match(source, /<a id="fe-done-run" href="sources\.html">/, '收官行保留立即运行入口');
+  assert.match(source, /<a id="fe-done-events">/, '收官行提供事件流入入口');
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+    const events = entries.get('index.steps.all_done_events')?.value || '';
+    assert.ok(events.trim().length > 0, `${lang} 缺 index.steps.all_done_events`);
+  }
+
+  const makePage = async (data) => {
+    const control = { fail: false };
+    const run = await b2Page('index', '?namespace=default', (run) => {
+      const real = run.A.api;
+      run.A.api = async (url, opts) => {
+        const u = String(url);
+        if (u.startsWith('/v1/stats')) return { total: 0, today: 0, succeededTasks: 0, finishedTasks: 0, daily: [] };
+        if (control.fail && (u.includes('/capabilities') || u.startsWith('/v1/nodes') || u.includes('/sources'))) throw new Error('offline');
+        if (u.includes('/capabilities')) return { kind: 'CapabilityList', items: data.caps };
+        if (u.startsWith('/v1/nodes')) return { kind: 'NodeList', items: data.nodes };
+        if (u.includes('/sources')) return { kind: 'SourceList', items: data.sources };
+        return real(url, opts);
+      };
+      const steps = new Map();
+      run.sandbox.document.querySelector = (sel) => {
+        const m = /^\.fe-step\[data-step="([\w-]+)"\]$/.exec(String(sel));
+        if (!m) return null;
+        if (!steps.has(m[1])) {
+          const li = run.sandbox.document.createElement('li');
+          li.setAttribute('data-step', m[1]);
+          const link = run.sandbox.document.createElement('a');
+          link.setAttribute('class', 'fe-link');
+          li.querySelector = (q) => String(q) === 'a.fe-link' ? link : null;
+          li.append(link);
+          steps.set(m[1], li);
+        }
+        return steps.get(m[1]);
+      };
+      run.sandbox.steps = steps;
+    });
+    run.failNext = () => { control.fail = true; };
+    return run;
+  };
+  const hrefs = (run) => Object.fromEntries(['capability', 'node', 'deploy', 'source'].map((step) => [
+    step,
+    run.sandbox.steps.get(step).querySelector('a.fe-link').getAttribute('href'),
+  ]));
+  const states = (run) => Object.fromEntries(['capability', 'node', 'deploy', 'source'].map((step) => [
+    step,
+    run.sandbox.steps.get(step).dataset.state,
+  ]));
+
+  const empty = await makePage({ caps: [], nodes: [], sources: [] });
+  assert.deepEqual(hrefs(empty), {
+    capability: 'capabilities.html?new=1',
+    node: 'nodes.html?register=1',
+    deploy: 'capabilities.html',
+    source: 'sources.html?new=1',
+  }, '空实例每步按缺失状态直达动作入口');
+  assert.deepEqual(states(empty), {
+    capability: 'current', node: 'todo', deploy: 'todo', source: 'todo',
+  }, 'href 目标变化不改变既有状态判定');
+
+  const undeployed = await makePage({
+    caps: [{ metadata: { name: 'cap', version: 1 }, status: { conditions: [{ type: 'Deployed', status: 'False' }] } }],
+    nodes: [{ status: { online: true } }],
+    sources: [{ metadata: { name: 'agent' } }],
+  });
+  assert.deepEqual(states(undeployed), {
+    capability: 'done', node: 'done', deploy: 'current', source: 'done',
+  }, '未部署状态判定保持原样');
+  assert.deepEqual(hrefs(undeployed), {
+    capability: 'capabilities.html',
+    node: 'nodes.html',
+    deploy: 'capability.html?namespace=default&name=cap',
+    source: 'sources.html',
+  }, '部署步骤直达待部署能力并保留命名空间');
+  assert.equal(undeployed.get('fe-done').hidden, true, '未部署时不能显示收官入口');
+  assert.equal(undeployed.get('fe-done-events').getAttribute('href'), null, '未收官时隐藏的事件流入口不带 href，避免抢占页内入口');
+  undeployed.failNext();
+  await undeployed.get('ev-refresh').fire('click');
+  await undeployed.settle();
+  assert.deepEqual(hrefs(undeployed), {
+    capability: 'capabilities.html',
+    node: 'nodes.html',
+    deploy: 'capabilities.html',
+    source: 'sources.html',
+  }, '刷新取数失败后清除旧部署深链');
+  assert.deepEqual(states(undeployed), {
+    capability: 'unknown', node: 'unknown', deploy: 'unknown', source: 'unknown',
+  }, '刷新失败后状态回到 unknown');
+
+  const complete = await makePage({
+    caps: [{ metadata: { name: 'cap', version: 1 }, status: { conditions: [{ type: 'Deployed', status: 'True' }] } }],
+    nodes: [{ status: { online: true } }],
+    sources: [{ metadata: { name: 'agent' } }],
+  });
+  assert.deepEqual(hrefs(complete), {
+    capability: 'capabilities.html',
+    node: 'nodes.html',
+    deploy: 'capabilities.html',
+    source: 'sources.html',
+  }, '全部就绪后步骤回落到列表页');
+  assert.equal(complete.get('fe-done').hidden, false, '全部就绪显示收官入口');
+  assert.equal(complete.get('fe-done-events').getAttribute('href'), 'events.html?namespace=default', '收官事件流保留当前命名空间');
+
+  const unknown = await b2Page('index', '?namespace=default', (run) => {
+    const real = run.A.api;
+    run.A.api = async (url, opts) => {
+      const u = String(url);
+      if (u.startsWith('/v1/stats')) return { total: 0, today: 0, succeededTasks: 0, finishedTasks: 0, daily: [] };
+      if (u.includes('/capabilities') || u.startsWith('/v1/nodes') || u.includes('/sources')) throw new Error('offline');
+      return real(url, opts);
+    };
+    const steps = new Map();
+    run.sandbox.document.querySelector = (sel) => {
+      const m = /^\.fe-step\[data-step="([\w-]+)"\]$/.exec(String(sel));
+      if (!m) return null;
+      if (!steps.has(m[1])) {
+        const li = run.sandbox.document.createElement('li');
+        li.setAttribute('data-step', m[1]);
+        const link = run.sandbox.document.createElement('a');
+        link.setAttribute('class', 'fe-link');
+        li.querySelector = (q) => String(q) === 'a.fe-link' ? link : null;
+        li.append(link);
+        steps.set(m[1], li);
+      }
+      return steps.get(m[1]);
+    };
+    run.sandbox.steps = steps;
+  });
+  assert.deepEqual(states(unknown), {
+    capability: 'unknown', node: 'unknown', deploy: 'unknown', source: 'unknown',
+  }, '取不到状态时仍为 unknown');
+  assert.deepEqual(hrefs(unknown), {
+    capability: 'capabilities.html',
+    node: 'nodes.html',
+    deploy: 'capabilities.html',
+    source: 'sources.html',
+  }, '状态未知时不编造动作深链');
+
+  const allNs = await b2Page('index', '?namespace=*', (run) => {
+    const real = run.A.api;
+    run.A.api = async (url, opts) => {
+      const u = String(url);
+      if (u.startsWith('/v1/stats')) return { total: 0, today: 0, succeededTasks: 0, finishedTasks: 0, daily: [] };
+      if (u === '/v1/namespaces') return {
+        kind: 'NamespaceList',
+        items: [{ metadata: { name: 'prod' }, status: { counts: { sources: 1, capabilities: 1, nodes: 0, tasks: 0 } } }],
+      };
+      if (u === '/v1/nodes?limit=500') return { kind: 'NodeList', items: [{ status: { online: true } }] };
+      if (u === '/v1/namespaces/prod/capabilities?limit=500') return {
+        kind: 'CapabilityList',
+        items: [{ metadata: { name: 'cap-prod', version: 1 }, status: { conditions: [{ type: 'Deployed', status: 'False' }] } }],
+      };
+      return real(url, opts);
+    };
+    const steps = new Map();
+    run.sandbox.document.querySelector = (sel) => {
+      const m = /^\.fe-step\[data-step="([\w-]+)"\]$/.exec(String(sel));
+      if (!m) return null;
+      if (!steps.has(m[1])) {
+        const li = run.sandbox.document.createElement('li');
+        li.setAttribute('data-step', m[1]);
+        const link = run.sandbox.document.createElement('a');
+        link.setAttribute('class', 'fe-link');
+        li.querySelector = (q) => String(q) === 'a.fe-link' ? link : null;
+        li.append(link);
+        steps.set(m[1], li);
+      }
+      return steps.get(m[1]);
+    };
+    run.sandbox.steps = steps;
+  });
+  assert.deepEqual(states(allNs), {
+    capability: 'done', node: 'done', deploy: 'current', source: 'done',
+  }, '全部模式状态判定保持原样');
+  assert.equal(
+    allNs.sandbox.steps.get('deploy').querySelector('a.fe-link').getAttribute('href'),
+    'capability.html?namespace=prod&name=cap-prod',
+    '全部模式的部署深链指向有未部署能力的命名空间',
+  );
+});
+
 test('#1387 capabilities: ?new=1 深链打开新建向导并清理 URL，刷新不重复弹', async () => {
   const writes = [];
   const run = await b2Page('capabilities', '?namespace=default&new=1&q=fixer', ({ sandbox }) => {
@@ -12395,6 +12584,134 @@ test('#1108 节点删除后的登记面板：屏幕上未用的令牌不被清�
 	assert.equal(page.get('reg-result').hidden, false, '令牌面板仍然开着');
 	assert.equal(page.Mock.state.nodes.some(n => n.name === 'anode-1'), false, '删除真的发到了服务端');
 	page.get('reg-close').onclick();
+});
+
+test('#1387 register 深链是一次性参数：列表记忆与返回链接不带它', () => {
+	const { A, sandbox, location } = loadAnotify({ pathname: '/nodes.html', search: '?register=1&q=build' });
+	sandbox.URL = URL;
+	sandbox.URLSearchParams = URLSearchParams;
+	const memory = {};
+	sandbox.sessionStorage = {
+		getItem: (k) => (k === 'anotify.list.from' ? JSON.stringify(memory) : null),
+		setItem: (k, v) => { Object.assign(memory, JSON.parse(v)); },
+		removeItem() {},
+	};
+	sandbox.history = { replaceState() {} };
+	A.listState({ page: 'nodes.html', keys: ['q'] });
+	assert.deepEqual(memory['nodes.html'], { url: '/nodes.html?q=build', scrollY: 0 }, 'register 不写进列表记忆');
+	location.pathname = '/node.html';
+	location.search = '?id=anode-1';
+	location.origin = 'https://app.example';
+	location.href = 'https://app.example/node.html?id=anode-1';
+	memory['nodes.html'] = '/nodes.html?register=1';
+	assert.equal(A.listBackHref('nodes.html', 'nodes.html'), 'nodes.html', '只有 register 的旧记忆等同于没有筛选');
+	memory['nodes.html'] = '/nodes.html?q=build&register=1';
+	assert.equal(A.listBackHref('nodes.html', 'nodes.html'), '/nodes.html?q=build', '旧记忆里的 register 也要在读出时去掉');
+});
+
+test('#1387 nodes ?register=1 深链打开登记向导并从地址栏清掉', async () => {
+	const replacements = [];
+	const land = () => ({ sandbox }) => {
+		sandbox.URL = URL;
+		sandbox.location.pathname = '/nodes.html';
+		sandbox.history = {
+			replaceState: (_state, _title, url) => {
+				replacements.push(String(url));
+				sandbox.location.search = new URL(String(url), 'http://app.example').search;
+			},
+		};
+	};
+	const page = await b2Page('nodes', '?namespace=default&q=build&register=1', land());
+	await page.settle();
+	assert.equal(page.get('register-panel').hidden, false, '?register=1 必须直接打开登记向导');
+	assert.equal(page.get('reg-result').hidden, true, '还没登记成功不得显示一次性令牌面板');
+	assert.equal(replacements.at(-1), '/nodes.html?namespace=default&q=build', 'register 是动作深链参数，打开后从地址栏清掉，真实筛选留下');
+	assert.equal(page.sandbox.location.search, '?namespace=default&q=build', '清掉后刷新不会重复打开登记向导');
+	const off = await b2Page('nodes', '?register=0', land());
+	await off.settle();
+	assert.notEqual(off.get('register-panel').hidden, false, 'register 只认 1');
+	assert.equal(off.calls.some(c => c.url === '/v1/namespaces'), false, 'register=0 不打开登记向导（不读命名空间选项）');
+});
+
+function mountRegNextActions(run, source) {
+	const section = /<section id="reg-result"[\s\S]*?<\/section>/.exec(source)?.[0] || '';
+	const actions = {};
+	for (const m of section.matchAll(/<a id="(reg-next-[^"]+)"([^>]*)>/g)) {
+		const attrs = m[2];
+		actions[m[1]] = {
+			href: /href="([^"]*)"/.exec(attrs)?.[1] || '',
+			hidden: /(?:^|\s)hidden(?:\s|=|$)/.test(attrs),
+		};
+	}
+	const host = run.sandbox.document.getElementById('reg-result');
+	for (const [id, action] of Object.entries(actions)) {
+		const a = run.sandbox.document.createElement('a');
+		a.setAttribute('id', id);
+		a.setAttribute('href', action.href);
+		a.hidden = action.hidden;
+		host.append(a);
+	}
+	return actions;
+}
+
+test('#1387 节点登记完成态给出建能力与部署下一步', async () => {
+	const source = readFileSync(path.join(ROOT, 'web-src/pages/nodes.html'), 'utf8');
+	let actions = {};
+	const page = await b2Page('nodes', '?namespace=default', (run) => {
+		run.sandbox.location.origin = 'https://hub.example';
+		actions = mountRegNextActions(run, source);
+	});
+	assert.deepEqual(actions, {
+		'reg-next-capability': { href: 'capabilities.html?new=1', hidden: true },
+		'reg-next-deploy': { href: 'capabilities.html?filter=not-ready', hidden: true },
+	}, '完成态两个下一步挂在 #reg-result 内、默认 hidden，并分别落到建能力深链与待部署列表');
+	await page.get('node-register-btn').onclick(); await page.settle();
+	assert.equal(page.get('reg-result').hidden, true, '登记前不显示完成态下一步');
+	assert.equal(page.get('reg-next-capability').hidden, true, '登记前建能力动作收起');
+	assert.equal(page.get('reg-next-deploy').hidden, true, '登记前部署动作收起');
+	page.get('reg-name').value = 'next-node'; page.get('reg-name').oninput();
+	await page.get('reg-submit').onclick(); await page.settle();
+	assert.equal(page.get('reg-result').hidden, false, '登记成功后显示完成态');
+	assert.equal(page.get('reg-next-capability').hidden, false, '登记成功后显示建能力主按钮');
+	assert.equal(page.get('reg-next-deploy').hidden, false, '登记成功后显示部署次按钮');
+	assert.equal(page.get('reg-next-capability').getAttribute('href'), 'capabilities.html?new=1');
+	assert.equal(page.get('reg-next-deploy').getAttribute('href'), 'capabilities.html?filter=not-ready');
+	assert.equal(page.get('reg-open-node').className, 'btn btn-ghost', '登记完成态查看节点是次按钮');
+	page.get('reg-close').onclick();
+	assert.equal(page.get('reg-result').hidden, true, '关闭完成态后下一步一并收起');
+	assert.equal(page.get('reg-next-capability').hidden, true, '关闭后建能力动作收起');
+	assert.equal(page.get('reg-next-deploy').hidden, true, '关闭后部署动作收起');
+	await page.get('node-register-btn').onclick(); await page.settle();
+	page.get('reg-name').value = 'anode-1'; page.get('reg-name').oninput();
+	await page.get('reg-submit').onclick(); await page.settle();
+	assert.equal(page.get('reg-result').hidden, true, '登记失败不得留下完成态下一步');
+	assert.equal(page.get('reg-next-capability').hidden, true, '登记失败不得留下建能力动作');
+	assert.equal(page.get('reg-next-deploy').hidden, true, '登记失败不得留下部署动作');
+	assert.equal(page.get('reg-submit').disabled, false, '登记失败后提交按钮恢复可用');
+});
+
+test('#1387 轮换令牌与重新安装复用令牌面板时不显示登记下一步', async () => {
+	const source = readFileSync(path.join(ROOT, 'web-src/pages/nodes.html'), 'utf8');
+	const setup = run => {
+		run.sandbox.location.origin = 'https://hub.example';
+		mountRegNextActions(run, source);
+	};
+	const rotated = await b2Page('nodes', '?namespace=default', setup);
+	await rotated.settle();
+	const row = b2Find(rotated.get('nodes-list'), n => n && n.dataset && n.dataset.node === 'anode-1')[0];
+	await b2Find(row, n => n && n.dataset && n.dataset.act === 'rotate')[0].onclick(); await rotated.settle();
+	assert.equal(rotated.get('reg-result').hidden, false, '轮换后仍复用令牌面板');
+	assert.equal(rotated.get('reg-next-capability').hidden, true, '轮换后不显示建能力动作');
+	assert.equal(rotated.get('reg-next-deploy').hidden, true, '轮换后不显示部署动作');
+	assert.equal(rotated.get('reg-open-node').className, 'btn btn-primary', '轮换后查看节点保留主按钮语义');
+	rotated.get('reg-close').onclick();
+	const reinstalled = await b2Page('nodes', '?reinstall=anode-1', setup);
+	await reinstalled.settle();
+	assert.equal(reinstalled.get('reg-result').hidden, false, '重新安装后仍复用令牌面板');
+	assert.equal(reinstalled.get('reg-next-capability').hidden, true, '重新安装后不显示建能力动作');
+	assert.equal(reinstalled.get('reg-next-deploy').hidden, true, '重新安装后不显示部署动作');
+	assert.equal(reinstalled.get('reg-open-node').className, 'btn btn-primary', '重新安装后查看节点保留主按钮语义');
+	reinstalled.get('reg-close').onclick();
 });
 
 /* ================================================================== *
