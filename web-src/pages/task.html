@@ -161,12 +161,37 @@
     background: var(--error-soft);
     color: var(--pill-error-fg);
   }
+  .task-conclusion.is-handoff {
+    border-color: color-mix(in srgb, var(--warn) 35%, transparent);
+    background: var(--warn-soft);
+    color: var(--pill-warn-fg);
+  }
+  .task-conclusion-body {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+    flex: 1 1 260px;
+  }
   .task-conclusion-title {
     min-width: 0;
     font-size: 13px;
     font-weight: 600;
     line-height: 1.5;
     overflow-wrap: anywhere;
+  }
+  .task-conclusion-evidence {
+    margin: 0;
+    font-size: 12.5px;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+  }
+  .task-conclusion-evidence a {
+    color: inherit;
+    text-decoration: underline;
+  }
+  .task-conclusion-evidence-label {
+    font-size: 11.5px;
+    font-weight: 600;
   }
   .task-conclusion-actions {
     display: flex;
@@ -353,19 +378,126 @@
       flashLogs();
       loadLogs(attempt > 0 ? attempt : 0);
     }
+    const HANDOFF_OUTCOMES = {
+      merge_escalate: () => t("task.v4.outcome.merge_escalate", "评审已通过，合并受阻"),
+      escalate: () => t("task.v4.outcome.escalate", "评审未通过，已升级交回人"),
+      stuck: () => t("task.v4.outcome.stuck", "执行体未能完成"),
+      interrupted: () => t("task.v4.outcome.interrupted", "流程被中断"),
+    };
+    function taskParams() {
+      const params = task && task.params;
+      return params && typeof params === "object" && !Array.isArray(params) ? params : {};
+    }
+    function handoffOutcome() {
+      const params = taskParams();
+      const raw = params.outcome == null ? "" : String(params.outcome).trim();
+      const key = raw.toLowerCase();
+      if (!Object.hasOwn(HANDOFF_OUTCOMES, key)) return null;
+      return { raw, key, label: HANDOFF_OUTCOMES[key]() };
+    }
+    function collectUrls(value, out, seen, depth) {
+      if (depth > 4 || value == null) return;
+      if (typeof value === "string") {
+        const matches = value.match(/https?:\/\/[^\s"'`<>]+/gi) || [];
+        for (const match of matches) {
+          const url = match.replace(/[.,;:!?)\]}'"。，；：！？】）]+$/g, "");
+          if (!/^https?:\/\//i.test(url) || seen.has(url)) continue;
+          seen.add(url);
+          out.push(url);
+        }
+        return;
+      }
+      if (Array.isArray(value)) {
+        for (const item of value) collectUrls(item, out, seen, depth + 1);
+        return;
+      }
+      if (typeof value === "object") {
+        for (const item of Object.values(value)) collectUrls(item, out, seen, depth + 1);
+      }
+    }
+    function evidenceUrls() {
+      const params = taskParams();
+      const urls = [];
+      const seen = new Set();
+      collectUrls(params, urls, seen, 0);
+      if (task.result) collectUrls({ summary: task.result.summary, error: task.result.error }, urls, seen, 0);
+      const repo = params.repo == null ? "" : String(params.repo).trim();
+      if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) {
+        for (const [kind, value] of [["pull", params.pr], ["issues", params.issue]]) {
+          if (value == null) continue;
+          const match = /^#?(\d+)$/.exec(String(value).trim());
+          if (!match) continue;
+          const url = "https://github.com/" + repo + "/" + kind + "/" + match[1];
+          if (seen.has(url)) continue;
+          seen.add(url);
+          urls.push(url);
+        }
+      }
+      return urls;
+    }
+    function evidenceLink(url) {
+      const pr = /\/pull\/(\d+)/.exec(url);
+      const issue = /\/issues\/(\d+)/.exec(url);
+      const label = pr
+        ? t("task.v4.evidence_pr", "打开 PR") + (pr[1] ? " #" + pr[1] : "")
+        : issue
+          ? t("task.v4.evidence_issue", "打开 Issue") + (issue[1] ? " #" + issue[1] : "")
+          : t("task.v4.evidence_link", "打开链接");
+      return el("a", {
+        class: "btn btn-ghost btn-sm",
+        href: url,
+        target: "_blank",
+        rel: "noopener noreferrer",
+        "data-evidence": pr ? "pr" : issue ? "issue" : "link",
+        text: label,
+      });
+    }
+    function findingsNode(text) {
+      const box = el("p", { class: "task-conclusion-evidence", id: "task-conclusion-findings" });
+      box.append(
+        el("span", { class: "task-conclusion-evidence-label", text: t("task.v4.evidence_findings_label", "关键发现") + " " }),
+        el("span", { "data-raw-content": "", text }),
+      );
+      return box;
+    }
     function failureConclusion() {
-      const box = el("div", { class: "task-conclusion is-error", id: "task-conclusion", role: "alert" });
+      const handoff = handoffOutcome();
       const error = task.result && task.result.error;
       const rawReason = error && typeof error.reason === "string" ? error.reason : "";
       const reason = rawReason ? A.codeLabel("taskReason", rawReason) : "";
-      const title = reason && reason !== rawReason
-        ? t("task.v4.conclusion_failed_reason", { reason: reason }, "任务失败：{reason}")
-        : t("task.v4.conclusion_failed", "任务失败");
-      box.append(el("p", { class: "task-conclusion-title", id: "task-conclusion-title", text: title }));
+      const box = el("div", {
+        class: "task-conclusion " + (handoff ? "is-handoff is-warn" : "is-error"),
+        id: "task-conclusion",
+        role: handoff ? "status" : "alert",
+      });
+      if (handoff) box.setAttribute("data-outcome", handoff.raw);
+      const body = el("div", { class: "task-conclusion-body" });
+      const title = handoff
+        ? t("task.v4.conclusion_handoff_reason", { reason: handoff.label }, "需要人接手：{reason}")
+        : reason && reason !== rawReason
+          ? t("task.v4.conclusion_failed_reason", { reason: reason }, "任务失败：{reason}")
+          : t("task.v4.conclusion_failed", "任务失败");
+      body.append(el("p", { class: "task-conclusion-title", id: "task-conclusion-title", text: title }));
+      if (handoff) {
+        body.append(el("p", { class: "task-conclusion-evidence", text: t("task.v4.conclusion_handoff_hint", "流程主动交回人处理，不是脚本崩溃；请查看证据后决定下一步。") }));
+      }
+      const rawFindings = taskParams().findings;
+      const findings = typeof rawFindings === "string" ? rawFindings.trim() : "";
+      if (findings) body.append(findingsNode(findings));
+      box.append(body);
       const actions = el("div", { class: "task-conclusion-actions" });
       const viewLogs = el("button", { type: "button", class: "btn btn-primary btn-sm", id: "task-view-logs", text: t("task.v4.attempt_logs") });
       viewLogs.addEventListener("click", () => jumpToLogs(failedAttemptNumber()));
       actions.append(viewLogs);
+      for (const url of evidenceUrls()) actions.append(evidenceLink(url));
+      if (task.traceUID) {
+        actions.append(el("a", {
+          class: "btn btn-ghost btn-sm",
+          href: "trace.html?namespace=" + encodeURIComponent(task.namespace) + "&traceId=" + encodeURIComponent(task.traceUID),
+          "data-evidence": "trace",
+          text: t("events.v4.trace", "查看链路"),
+        }));
+      }
       box.append(actions);
       return box;
     }

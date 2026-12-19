@@ -117,6 +117,24 @@ spec:
           done
         }
 
+        pr_visible() {
+          local err n=0
+          pr_view_err=""
+          while :; do
+            if err=$(gh pr view "$1" --repo "$repo" --json state 2>&1 >/dev/null); then
+              return 0
+            fi
+            n=$((n + 1))
+            if [ "$n" -ge 3 ]; then
+              echo "gh pr view $1 连续 $n 次失败：$err" >&2
+              pr_view_err=$err
+              return 1
+            fi
+            echo "gh pr view $1 第 $n 次失败，退避 $((n * 2)) 秒后重试：$err" >&2
+            sleep $((n * 2))
+          done
+        }
+
         fetch_origin() {
           # fetch origin <branch> 不更新 refs/remotes/origin/<branch>，重试后 worktree add 仍挂（#625/#626）：带 refspec
           _n=0
@@ -388,8 +406,10 @@ spec:
             stuck_reason="分支没有超前 origin/$BASE_BRANCH（没提交）"
           elif ! branch_on_remote "$branch"; then
             stuck_reason="分支 $branch 没有推送到 origin"
-          elif [ -z "$pr" ] || ! gh pr view "$pr" --repo "$repo" --json state > /dev/null 2>&1; then
+          elif [ -z "$pr" ]; then
             stuck_reason="PR 不存在或不可见：${pr:-（裁决里没给）}"
+          elif ! pr_visible "$pr"; then
+            stuck_reason="PR 不存在或不可见：$pr（${pr_view_err:-gh pr view 无输出}）"
           else
             gate_rounds=${AGENT_GATE_ROUNDS:-2}
             gate_n=0
