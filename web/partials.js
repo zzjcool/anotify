@@ -4297,7 +4297,7 @@
 	/* 标题按动作走：同一份清单挂在保存与试运行两个入口上，试运行失败不能冒「保存失败」；0 条本来就没清单（调用点先数条数）。 */
 	const CAUSE_TITLES = {
 		save: ["common.save_failed_fields", "保存失败：{n} 处需要修改"],
-		preview: ["common.preview_failed_fields", "试运行失败：{n} 处需要修改"],
+		preview: ["sources.v4.preview_failed_fields", "计划预览失败：{n} 处需要修改"],
 	};
 
 	function causeTitle(action, n) {

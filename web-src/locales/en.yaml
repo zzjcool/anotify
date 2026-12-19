@@ -1452,11 +1452,12 @@ events:
     status_filtered_title: "Showing events with failed tasks"
     status_filtered: "Only events whose trace has at least one failed task are shown; switch the failure status filter to view all events."
     replay: "Replay"
-    replay_dry: "Dry run"
-    replay_dry_hint: "Preview matches and prunes without writing anything"
+    replay_dry: "Plan preview (no writes)"
+    replay_dry_hint: "Plan preview (no writes): resolves targets and params without writing an event or dispatching tasks"
     replay_confirm_title: "Replay this event?"
     replay_confirm_body: "Accepts the original event again with the current source configuration and may create new tasks; the original event stays unchanged."
-    replay_dry_result: "Dry run: {targets} target(s) matched, {pruned} pruned"
+    replay_dry_result: "Plan preview: {targets} target(s) matched, {pruned} pruned"
+    replay_dry_details: "Show plan preview details"
     replay_done: "Replayed: new event {event}, {tasks} new task(s)"
     replay_failed: "Replay failed: {msg}"
     replay_bad_response: "Unexpected replay response shape"
@@ -1876,6 +1877,9 @@ caps:
     title_named: 'Run for real: {name}'
     rerun_from: "Loaded the parameters of task {task}; the version defaults to the current one."
     hint: 'Run for real writes and dispatches (it is not a preview): it really creates and dispatches a task and writes an audit entry; the event is marked origin=test and excluded from statistics.'
+    not_preview: 'This is Run for real (writes and dispatches), not a plan preview.'
+    plan_hint: 'Only want to inspect param mapping, prune reasons and target node deployment first? Use a plan preview on the source detail page, or review the plan and deployment status of this capability.'
+    plan_link: 'View capability plan and deployment status'
     version: 'Version'
     version_hint: 'Defaults to the current live version; an explicit version must already exist.'
     params: 'Params (rendered from the definition)'
@@ -2001,6 +2005,34 @@ code:
     router_failed: Routing failed
     outcome_dropped: Outcome has no downstream action
     outcome_error: Outcome dispatch failed
+plan_preview:
+  title: 'Plan preview (no writes)'
+  summary: '{targets} target(s) matched, {pruned} pruned'
+  copy_json: 'Copy plan JSON'
+  targets: 'Targets'
+  pruned: 'Pruned'
+  params: 'Resolved params'
+  params_empty: 'This target has no params'
+  raw_json: 'Raw JSON'
+  state_ready: 'Ready'
+  state_pruned: 'Pruned'
+  state_missing: 'Target missing'
+  state_unknown: 'Unknown state'
+  state_label: 'State: {state}'
+  reason_label: 'Reason: {reason}'
+  detail_label: 'Detail: {detail}'
+  field_label: 'Field: {field}'
+  deploy_checking: 'Checking deployment…'
+  deploy_deployed: 'Deployed to online node(s): {nodes}'
+  deploy_not_deployed: 'Not deployed to any online node'
+  deploy_offline: 'Deployed, but no online node: {nodes}'
+  deploy_unknown: 'Cannot confirm deployment'
+  deploy_missing: 'Not deployed (target capability does not exist)'
+  deploy_version_mismatch: 'Cannot confirm: current version v{current} differs from target version v{target}'
+  deploy_read_failed: 'Cannot confirm: failed to read capability status ({reason})'
+  deploy_no_facts: 'Cannot confirm: capability status has no deployment facts'
+  no_target_legal: 'No targets configured: this is a legal prune (no_target); events are still stored but no tasks are dispatched.'
+  no_target_config: 'No targets resolved, but there are configuration or payload problems. Check the payload and params.'
 prune:
   no_target: 'The source has no targets'
   event_schema: 'The event payload does not match the payload contract the source declares'
@@ -2419,12 +2451,12 @@ sources:
     override: "Payload override (JSON object, optional)"
     omitted: "Blank omits payload. Cron/manual use configured payload with shallow overrides. Webhook defaults to {}; sample is hints only."
     suggestions: "Payload suggestions (click to copy reference)"
-    suggest_dry: "From this dry-run input"
+    suggest_dry: "From this plan preview input"
     suggest_event: "From the latest real event"
     suggest_sample: 'Taken from the sample payload (hints only)'
     suggest_schema: 'Taken from the contract''s fields'
     suggest_payload: 'Taken from the static payload'
-    preview: "Dry run result (no writes)"
+    preview: "Plan preview (no writes)"
     receipt: "Acceptance receipt (event written)"
     accepted: "Event accepted; this does not mean tasks succeeded."
     duplicate: 'Duplicate dedup key: the original event and trace come back, nothing is re-dispatched, and task success is not guaranteed.'
@@ -2433,9 +2465,9 @@ sources:
     event_id: "Event ID"
     fire: "Run now"
     fire_submit: "Run now (write event and dispatch)"
-    saved_dry: "Dry run (no writes)"
+    saved_dry: "Plan preview (no writes)"
     more: "More actions"
-    saved_dry_hint: "“Dry run” only resolves targets and params — it writes no event and dispatches no tasks; “Run now” writes an event and dispatches tasks."
+    saved_dry_hint: "“Plan preview” only resolves targets and params — it writes no event and dispatches no tasks; “Run now” writes an event and dispatches tasks."
     fire_default_note: "Default payload comes from the source config and is prefilled; clear it to omit and use the source default."
     fire_fill_last: "Fill last payload"
     fire_last_filled: "Filled from the latest payload (event {event})"
@@ -2486,7 +2518,8 @@ sources:
     poll_secret_set: 'Write-only: leaving it empty keeps the stored value, an empty box never overwrites it'
     poll_cred_pair: 'Fill in both the credential name and the header, or leave both empty'
     poll_env_whole: 'Use the whole item as the payload'
-    draft_dry: "Dry run draft (no writes)"
+    draft_dry: "Draft plan preview (no writes)"
+    preview_failed_fields: "Plan preview failed: {n} fields need attention"
     draft_label: "Draft (unsaved)"
     sender: "Sender"
     sender_hint: "How the external system sends and how this side reads it"
