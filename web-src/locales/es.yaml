@@ -1441,11 +1441,12 @@ events:
     status_filtered_title: "Mostrando eventos con tareas fallidas"
     status_filtered: "Solo se muestran eventos cuya traza tiene al menos una tarea fallida; cambia el estado de fallo para ver todos los eventos."
     replay: "Reproducir"
-    replay_dry: "Simulación"
-    replay_dry_hint: "Previsualiza las coincidencias y podas sin escribir nada"
+    replay_dry: "Vista previa del plan (sin escrituras)"
+    replay_dry_hint: "Vista previa del plan (sin escrituras): resuelve destinos y parámetros sin escribir eventos ni despachar tareas"
     replay_confirm_title: "¿Reproducir este evento?"
     replay_confirm_body: "Vuelve a aceptar el evento original con la configuración actual del origen y puede crear tareas nuevas; el evento original no cambia."
-    replay_dry_result: "Simulación: {targets} destino(s) coinciden, {pruned} podados"
+    replay_dry_result: "Vista previa del plan: {targets} destino(s) coinciden, {pruned} podados"
+    replay_dry_details: "Ver detalles de la vista previa del plan"
     replay_done: "Reproducido: evento nuevo {event}, {tasks} tarea(s) nueva(s)"
     replay_failed: "Error al reproducir: {msg}"
     replay_bad_response: "La respuesta de reproducción tiene una forma inesperada"
@@ -1865,6 +1866,9 @@ caps:
     title_named: 'Ejecutar de verdad: {name}'
     rerun_from: "Se cargaron los parámetros de la tarea {task}; la versión es la actual por defecto."
     hint: 'Ejecutar de verdad escribe y despacha (no es una vista previa): crea y despacha una tarea de verdad y registra una entrada de auditoría; el evento se marca origin=test y queda fuera de las estadísticas.'
+    not_preview: 'Esto es Ejecutar de verdad (escribe y despacha), no una vista previa del plan.'
+    plan_hint: 'Si solo quieres ver primero la asignación de parámetros, los motivos de poda y el despliegue en los nodos destino, usa la vista previa del plan en el detalle del origen o revisa el estado del plan y despliegue de esta capacidad.'
+    plan_link: 'Ver plan y estado de despliegue de la capacidad'
     version: 'Versión'
     version_hint: 'Por defecto la versión live actual; una versión explícita debe existir.'
     params: 'Parámetros (generados desde la definición)'
@@ -1990,6 +1994,34 @@ code:
     router_failed: Falló el enrutamiento
     outcome_dropped: El desenlace no tiene acción posterior
     outcome_error: Falló el despacho del desenlace
+plan_preview:
+  title: 'Vista previa del plan (sin escrituras)'
+  summary: '{targets} destino(s) coinciden, {pruned} podados'
+  copy_json: 'Copiar JSON del plan'
+  targets: 'Destinos'
+  pruned: 'Podado'
+  params: 'Parámetros resueltos'
+  params_empty: 'Este destino no tiene parámetros'
+  raw_json: 'JSON original'
+  state_ready: 'Listo'
+  state_pruned: 'Podado'
+  state_missing: 'Destino inexistente'
+  state_unknown: 'Estado desconocido'
+  state_label: 'Estado: {state}'
+  reason_label: 'Motivo: {reason}'
+  detail_label: 'Detalle: {detail}'
+  field_label: 'Campo: {field}'
+  deploy_checking: 'Comprobando despliegue…'
+  deploy_deployed: 'Desplegado en nodo(s) en línea: {nodes}'
+  deploy_not_deployed: 'No desplegado en ningún nodo en línea'
+  deploy_offline: 'Desplegado, pero sin nodo en línea: {nodes}'
+  deploy_unknown: 'No se puede confirmar el despliegue'
+  deploy_missing: 'No desplegado (la capacidad destino no existe)'
+  deploy_version_mismatch: 'No se puede confirmar: la versión actual v{current} difiere de la versión destino v{target}'
+  deploy_read_failed: 'No se puede confirmar: falló la lectura del estado de la capacidad ({reason})'
+  deploy_no_facts: 'No se puede confirmar: el estado de la capacidad no tiene datos de despliegue'
+  no_target_legal: 'Sin destinos configurados: es una poda válida (no_target); el evento se guarda pero no se despachan tareas.'
+  no_target_config: 'No se resolvió ningún destino, pero hay problemas de configuración o de payload. Revisa el payload y los parámetros.'
 prune:
   no_target: 'La fuente no tiene destinos'
   event_schema: 'El payload del evento no cumple el contrato que declara el origen'
@@ -2413,7 +2445,7 @@ sources:
     suggest_sample: 'Tomado del payload de ejemplo (solo sugerencia)'
     suggest_schema: 'Tomado de los campos del contrato'
     suggest_payload: 'Tomado del payload estático'
-    preview: "Resultado de la simulación (sin escrituras)"
+    preview: "Vista previa del plan (sin escrituras)"
     receipt: "Recibo de aceptación (evento escrito)"
     accepted: "Evento aceptado; no significa que las tareas hayan tenido éxito."
     duplicate: 'Clave de deduplicación repetida: se devuelven el evento y el trace originales, no se redistribuye y no se garantiza el éxito de la tarea.'
@@ -2422,9 +2454,9 @@ sources:
     event_id: "ID del evento"
     fire: "Ejecutar ahora"
     fire_submit: "Ejecutar ahora (escribe evento y despacha)"
-    saved_dry: "Simular (sin escrituras)"
+    saved_dry: "Vista previa del plan (sin escrituras)"
     more: "Más acciones"
-    saved_dry_hint: "«Simular» solo resuelve destinos y parámetros: no escribe eventos ni despacha tareas; «Ejecutar ahora» escribe un evento y despacha tareas."
+    saved_dry_hint: "«Vista previa del plan» solo resuelve destinos y parámetros: no escribe eventos ni despacha tareas; «Ejecutar ahora» escribe un evento y despacha tareas."
     fire_default_note: "La carga predeterminada viene de la configuración del origen y se rellena de antemano; déjala vacía para omitirla y usar la predeterminada."
     fire_fill_last: "Rellenar con la última carga"
     fire_last_filled: "Rellenado con la última carga (evento {event})"
@@ -2475,7 +2507,7 @@ sources:
     poll_secret_set: 'Solo escritura: si lo dejas vacío se mantiene el valor guardado y un campo vacío nunca lo sobrescribe'
     poll_cred_pair: 'Rellena el nombre de la credencial y la cabecera, o deja ambos vacíos'
     poll_env_whole: 'Usar el elemento completo como carga útil'
-    draft_dry: "Simular borrador (sin escrituras)"
+    draft_dry: "Vista previa del plan (borrador, sin escrituras)"
     draft_label: "Borrador (sin guardar)"
     sender: "Remitente"
     sender_hint: "Cómo envía el sistema externo y cómo lo lee este lado"

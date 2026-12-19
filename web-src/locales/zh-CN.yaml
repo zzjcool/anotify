@@ -1442,11 +1442,12 @@ events:
     status_filtered_title: "正在只看含失败任务的事件"
     status_filtered: "当前只显示所在链路至少有一个失败任务的事件；切换「失败状态」可查看全部事件。"
     replay: "重放"
-    replay_dry: "试运行"
-    replay_dry_hint: "只预览命中与剪枝，不写入"
+    replay_dry: "计划预览（不写入）"
+    replay_dry_hint: "计划预览（不写入）：只解析目标与参数，不写事件、不派发任务"
     replay_confirm_title: "重放这条事件？"
     replay_confirm_body: "会按当前源配置再接收一次原事件并可能新建任务；原事件保持不变。"
-    replay_dry_result: "试运行：命中 {targets} 个目标，剪枝 {pruned} 个"
+    replay_dry_result: "计划预览：命中 {targets} 个目标，剪枝 {pruned} 个"
+    replay_dry_details: "查看计划预览详情"
     replay_done: "已重放：新事件 {event}，新建 {tasks} 个任务"
     replay_failed: "重放失败：{msg}"
     replay_bad_response: "重放响应形状不正确"
@@ -1866,6 +1867,9 @@ caps:
     title_named: '真跑一次：{name}'
     rerun_from: "已带入任务 {task} 的参数；版本默认当前版本。"
     hint: '真跑一次（写入并派发，不是预览）：真的建任务、真的派发，并写一条审计；事件带 origin=test 标记，不计入统计口径。'
+    not_preview: '这是真跑一次（写入并派发），不是计划预览。'
+    plan_hint: '只想先看参数映射、剪枝原因与目标节点部署？去源详情做计划预览，或先查看这个能力的计划与部署状态。'
+    plan_link: '查看能力计划与部署状态'
     version: '版本'
     version_hint: '默认当前 live 版本；显式版本必须已存在。'
     params: '参数（按定义渲染）'
@@ -1991,6 +1995,34 @@ code:
     router_failed: 路由失败
     outcome_dropped: 结局为空，没有下游动作
     outcome_error: 结局派发失败
+plan_preview:
+  title: '计划预览（不写入）'
+  summary: '命中 {targets} 个目标，剪枝 {pruned} 个'
+  copy_json: '复制计划 JSON'
+  targets: '目标'
+  pruned: '剪枝'
+  params: '映射后的参数'
+  params_empty: '这个目标没有参数'
+  raw_json: '原始 JSON'
+  state_ready: '就绪'
+  state_pruned: '已剪枝'
+  state_missing: '目标缺失'
+  state_unknown: '状态未知'
+  state_label: '状态：{state}'
+  reason_label: '原因：{reason}'
+  detail_label: '详情：{detail}'
+  field_label: '字段：{field}'
+  deploy_checking: '正在检查部署状态…'
+  deploy_deployed: '已部署到在线节点：{nodes}'
+  deploy_not_deployed: '未部署到任何在线节点'
+  deploy_offline: '已部署，但没有在线节点：{nodes}'
+  deploy_unknown: '无法确认部署状态'
+  deploy_missing: '未部署（目标能力不存在）'
+  deploy_version_mismatch: '无法确认：当前版本 v{current} 与目标版本 v{target} 不同'
+  deploy_read_failed: '无法确认：读取能力状态失败（{reason}）'
+  deploy_no_facts: '无法确认：能力状态没有部署事实'
+  no_target_legal: '源没有配置目标：这是合法剪枝（no_target），事件仍会入库，但不派发任务。'
+  no_target_config: '本次没有解析出目标，但存在配置或载荷问题。请检查载荷与参数。'
 prune:
   no_target: 源没有目标
   event_schema: 事件载荷不符合源声明的载荷契约
@@ -2414,7 +2446,7 @@ sources:
     suggest_sample: '取自示例载荷（仅提示）'
     suggest_schema: '取自载荷契约里的字段'
     suggest_payload: '取自静态载荷'
-    preview: "试运行结果（不写入）"
+    preview: "计划预览（不写入）"
     receipt: "接收回执（已写入事件）"
     accepted: "事件已接收，不代表任务执行成功。"
     duplicate: '去重键重复：返回原来的事件与链路，不重新派发，也不保证任务成功。'
@@ -2423,9 +2455,9 @@ sources:
     event_id: "事件 ID"
     fire: "立即运行"
     fire_submit: "立即运行（写事件并派发）"
-    saved_dry: "试运行（不写入）"
+    saved_dry: "计划预览（不写入）"
     more: "更多动作"
-    saved_dry_hint: "「试运行」只解析目标与参数，不写事件、不派发任务；「立即运行」会写事件并派发任务。"
+    saved_dry_hint: "「计划预览」只解析目标与参数，不写事件、不派发任务；「立即运行」会写事件并派发任务。"
     fire_default_note: "默认载荷来自源配置，已预填；清空则省略并沿用源配置默认。"
     fire_fill_last: "填入最近一次载荷"
     fire_last_filled: "已填入最近一次载荷（事件 {event}）"
@@ -2476,7 +2508,7 @@ sources:
     poll_secret_set: '凭据值只写不读：留空表示不改动，已设置的不会被空框覆盖'
     poll_cred_pair: '凭据名称与请求头要么都填、要么都留空'
     poll_env_whole: '整个条目作为载荷'
-    draft_dry: "试运行草稿（不写入）"
+    draft_dry: "计划预览草稿（不写入）"
     draft_label: "草稿（未保存）"
     sender: "发送方"
     sender_hint: "决定外部系统怎么发、本系统怎么读"

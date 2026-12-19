@@ -37,6 +37,7 @@ const VARS_SRC = readFileSync(path.join(ROOT, "web/vars-table.js"), "utf8");
 const VARS_VIEW_SRC = readFileSync(path.join(ROOT, "web/vars-view.js"), "utf8");
 const NAMESPACE_LIST_SRC = readFileSync(path.join(ROOT, "web/namespace-list.js"), "utf8");
 const TASK_ACTIONS_SRC = readFileSync(path.join(ROOT, "web/task-actions.js"), "utf8");
+const PLAN_PREVIEW_SRC = readFileSync(path.join(ROOT, "web/plan-preview.js"), "utf8");
 const MOCK_SRC = readFileSync(path.join(ROOT, "web/mock.js"), "utf8");
 const GRAPHS_SRC = readFileSync(path.join(ROOT, "web/graphs.js"), "utf8");
 const FLOGRAPH_SRC = readFileSync(path.join(ROOT, "web/flograph.js"), "utf8");
@@ -5433,6 +5434,7 @@ async function b2Page(pageName, search, setup = () => {}, options = {}) {
   }
   const source = readFileSync(path.join(ROOT, 'web-src/pages/' + pageName + '.html'), 'utf8');
   if (source.includes('src="/namespace-list.js"')) vm.runInContext(NAMESPACE_LIST_SRC, run.ctx, { filename: 'web/namespace-list.js' });
+  if (source.includes('src="/plan-preview.js"')) vm.runInContext(PLAN_PREVIEW_SRC, run.ctx, { filename: 'web/plan-preview.js' });
   /* 步骤分组/步骤条是静态标记（真浏览器由 HTML 解析器建），页面脚本只对它们 toggle class：
      按源码里真实的 data-cap-step 值造同构节点挂进 #cap-modal，「非当前步带 hidden」才可断言。 */
   const stepBodies = [];
@@ -6144,7 +6146,14 @@ test("events prune chip: next-step actions and replay dry-run/replay endpoints",
   const status = b2Find(delivery, (n) => n.getAttribute && n.getAttribute("data-ev-replay-status") != null)[0];
   assert.ok(status, "replay status node exists");
   assert.equal(status.getAttribute("hidden"), null, "dry-run result visible");
-  assert.match(b2Text(status), /试运行/);
+  assert.match(b2Text(status), /计划预览/);
+  const plan = b2Find(delivery, (n) => n.getAttribute && n.getAttribute("data-ev-replay-plan") != null)[0];
+  assert.ok(plan, "dry-run renders the shared plan preview details");
+  assert.equal(plan.classList.contains("hidden"), false, "plan details visible after dry-run");
+  assert.equal(plan.getAttribute("open"), "", "plan details expanded after dry-run");
+  assert.ok(b2Find(plan, (n) => n.getAttribute && n.getAttribute("data-plan-preview") != null)[0], "event dry-run reuses the shared plan preview component");
+  const planTargets = b2Find(plan, (n) => n.getAttribute && n.getAttribute("data-plan-target") != null);
+  assert.ok(planTargets.length > 0, "plan preview details list targets");
   assert.equal(run.confirmCalls.length, 0, "dry run does not confirm");
   const eventCallsBefore = run.calls.filter((c) => String(c.url).includes("/console/events")).length;
   await real.fire("click");
@@ -6240,6 +6249,8 @@ test("events replay invalid response shapes: inline error and busy flags clear",
   const status = b2Find(row, (n) => n.getAttribute && n.getAttribute("data-ev-replay-status") != null)[0];
   assert.equal(status.getAttribute("data-state"), "error");
   assert.match(b2Text(status), /重放响应形状不正确/);
+  const invalidPlan = b2Find(row, (n) => n.getAttribute && n.getAttribute("data-ev-replay-plan") != null)[0];
+  assert.equal(invalidPlan.classList.contains("hidden"), true, "invalid dry-run response leaves no plan preview");
   assert.equal(dry.disabled, false, "dry button re-enabled after invalid dry-run shape");
   await real.fire("click");
   await run.settle();
@@ -6302,7 +6313,7 @@ test("state projection locale keys exist in all four languages", () => {
     "state.route_outcome_dropped", "state.route_outcome_error", "state.route_no_decision",
     "state.route_router_failed", "state.route_observation",
     "events.v4.replay", "events.v4.replay_dry", "events.v4.replay_dry_hint", "events.v4.replay_confirm_title",
-    "events.v4.replay_confirm_body", "events.v4.replay_dry_result", "events.v4.replay_done",
+    "events.v4.replay_confirm_body", "events.v4.replay_dry_result", "events.v4.replay_dry_details", "events.v4.replay_done",
     "events.v4.replay_failed", "events.v4.replay_bad_response", "events.v4.prune_next",
     "code.route_reason.task_failed", "code.route_reason.downstream_missing", "code.route_reason.auto_resumed",
     "code.route_reason.outcome_not_declared", "code.route_reason.decision_already_taken",
@@ -17000,10 +17011,10 @@ test('R1b sources LIST real fire receipt opens Trace exact returned ID in same n
 });
 test('#1298 source fire modal and draft dry-run state write consequences and label draft results', async () => {
   const expected = {
-    'zh-CN': { dry: '试运行（不写入）', fire: '立即运行（写事件并派发）', preview: '试运行结果（不写入）', receipt: '接收回执（已写入事件）', draft: '试运行草稿（不写入）', draftLabel: '草稿（未保存）', hintActions: ['试运行', '立即运行'] },
-    en: { dry: 'Dry run (no writes)', fire: 'Run now (write event and dispatch)', preview: 'Dry run result (no writes)', receipt: 'Acceptance receipt (event written)', draft: 'Dry run draft (no writes)', draftLabel: 'Draft (unsaved)', hintActions: ['Dry run', 'Run now'] },
-    es: { dry: 'Simular (sin escrituras)', fire: 'Ejecutar ahora (escribe evento y despacha)', preview: 'Resultado de la simulación (sin escrituras)', receipt: 'Recibo de aceptación (evento escrito)', draft: 'Simular borrador (sin escrituras)', draftLabel: 'Borrador (sin guardar)', hintActions: ['Simular', 'Ejecutar ahora'] },
-    ja: { dry: '試運転（書き込みなし）', fire: '今すぐ実行（イベントを書き込んで配信）', preview: '試運転の結果（書き込みなし）', receipt: '受付結果（イベント書き込み済み）', draft: '下書きを試運転（書き込みなし）', draftLabel: '下書き（未保存）', hintActions: ['試運転', '今すぐ実行'] },
+    'zh-CN': { dry: '计划预览（不写入）', fire: '立即运行（写事件并派发）', preview: '计划预览（不写入）', receipt: '接收回执（已写入事件）', draft: '计划预览草稿（不写入）', draftLabel: '草稿（未保存）', hintActions: ['计划预览', '立即运行'] },
+    en: { dry: 'Plan preview (no writes)', fire: 'Run now (write event and dispatch)', preview: 'Plan preview (no writes)', receipt: 'Acceptance receipt (event written)', draft: 'Draft plan preview (no writes)', draftLabel: 'Draft (unsaved)', hintActions: ['Plan preview', 'Run now'] },
+    es: { dry: 'Vista previa del plan (sin escrituras)', fire: 'Ejecutar ahora (escribe evento y despacha)', preview: 'Vista previa del plan (sin escrituras)', receipt: 'Recibo de aceptación (evento escrito)', draft: 'Vista previa del plan (borrador, sin escrituras)', draftLabel: 'Borrador (sin guardar)', hintActions: ['Vista previa del plan', 'Ejecutar ahora'] },
+    ja: { dry: '計画プレビュー（書き込みなし）', fire: '今すぐ実行（イベントを書き込んで配信）', preview: '計画プレビュー（書き込みなし）', receipt: '受付結果（イベント書き込み済み）', draft: '下書きの計画プレビュー（書き込みなし）', draftLabel: '下書き（未保存）', hintActions: ['計画プレビュー', '今すぐ実行'] },
   };
   const locales = {};
   for (const lang of LANGS) {
@@ -22419,7 +22430,6 @@ const SUBTITLE_ALLOW = {
   "source_detail.poll_env_hint": "规则：四个指针缺省按下方的默认值",
   "source_detail.secret_set_yes": "状态：HMAC 签名已设置（只写不读）",
   "sources.v4.no_target": "空态：无目标合法，事件与 trace 保留",
-  "no_target": "空态：源没有目标",
   "dedup": "规则/口径：投递 ID 30 天去重",
   "task.v4.env_hint": "口径/后果：只展示名字与来源，不读取本机值",
   "scope.new_ns_name_hint": "校验规则：命名空间名的字符集、开头与长度",
@@ -25447,3 +25457,205 @@ test("#1390 task actions: four locales keep full key/placeholder parity and ui.c
 function firstKeysOf(entries) {
 	return [...entries.keys()].filter((key) => key.startsWith("task_actions."));
 }
+
+test("#1393 plan preview: targets, folded params JSON, deployment truth and prune reasons", async () => {
+  const zh = zhDict();
+  const capFetches = [];
+  const run = await b2Page("sources", "?namespace=default", ({ sandbox }) => {
+    sandbox.AnotifyI18n = zh;
+    const inner = sandbox.fetch;
+    sandbox.fetch = (url, init) => {
+      const href = String(url);
+      if (href.endsWith("/sources/manual-smoke/dry-run")) {
+        return Promise.resolve(jsonResponse({
+          apiVersion: "anotify/v1",
+          kind: "SourcePreview",
+          targets: [
+            { capability: "alpha", version: 2, params: { repo: "acme/web", nested: { ref: 7 } }, state: "ready" },
+            { capability: "beta", version: 1, params: {}, state: "pruned", reason: "param_missing", detail: "参数 repo 取不到 payload.repo" },
+            { capability: "gamma", version: 1, params: {}, state: "ready" },
+            { capability: "delta", version: 1, params: {}, state: "ready" },
+            { capability: "eps", version: 1, params: {}, state: "ready" },
+            { capability: "ghost", params: {}, state: "missing", reason: "no_target", detail: "目标能力 ghost 不存在" },
+          ],
+          pruned: [
+            { capability: "beta", reason: "param_missing", detail: "参数 repo 取不到 payload.repo" },
+            { reason: "event_schema", detail: "payload.repo 必填" },
+          ],
+        }));
+      }
+      const cap = /\/v1\/namespaces\/default\/capabilities\/(alpha|beta|gamma|delta|eps|ghost)$/.exec(href);
+      if (cap) {
+        capFetches.push(href);
+        const name = cap[1];
+        if (name === "delta") {
+          return Promise.resolve(jsonResponse({
+            apiVersion: "anotify/v1", kind: "Status", status: "Failure", code: 503,
+            reason: "unavailable", message: "node unreachable",
+          }, 503));
+        }
+        const docs = {
+          alpha: { metadata: { name: "alpha", version: 2 }, status: { version: 2, nodes: [{ name: "n-alpha", state: "deployed" }], deployCandidates: [{ name: "n-alpha", online: true }, { name: "n-off", online: false }], conditions: [{ type: "Deployed", status: "True", reason: "Valid" }] } },
+          beta: { metadata: { name: "beta", version: 1 }, status: { version: 1, nodes: [{ name: "n-beta", state: "stale" }], deployCandidates: [{ name: "n-beta", online: true }], conditions: [{ type: "Deployed", status: "False", reason: "Stale", message: "节点上的版本已过期" }] } },
+          gamma: { metadata: { name: "gamma", version: 3 }, status: { version: 3, nodes: [{ name: "n-gamma", state: "deployed" }], deployCandidates: [{ name: "n-gamma", online: true }], conditions: [{ type: "Deployed", status: "True", reason: "Valid" }] } },
+          eps: { metadata: { name: "eps", version: 1 }, status: { version: 1, nodes: [{ name: "n-eps", state: "deployed" }], deployCandidates: [{ name: "n-off", online: false }], conditions: [{ type: "Deployed", status: "True", reason: "Valid" }] } },
+        };
+        return Promise.resolve(jsonResponse(docs[name]));
+      }
+      return inner(url, init);
+    };
+  });
+  const fire = fireSourceButton(run, "manual-smoke", zh);
+  assert.ok(fire, "manual-smoke row exposes fire action");
+  await fire.onclick();
+  await run.settle();
+  await run.get("fire-dry").onclick();
+  await run.settle();
+  const box = run.get("fire-result");
+  await b2WaitUntil(() => {
+    const deploys = b2Find(box, (n) => n.getAttribute && n.getAttribute("data-plan-deploy") != null);
+    return deploys.length > 0 && deploys.every((n) => n.getAttribute("data-state") !== "checking");
+  }, "plan preview deployment checks settle");
+  const root = b2Find(box, (n) => n.getAttribute && n.getAttribute("data-plan-preview") != null)[0];
+  assert.ok(root, "shared plan preview root rendered in fire modal");
+  assert.ok(b2Text(root).includes(zh["plan_preview.title"]), "preview shows the unified no-write heading");
+  const targets = b2Find(root, (n) => n.getAttribute && n.getAttribute("data-plan-target") != null);
+  assert.equal(targets.length, 6, "every preview target is rendered");
+  assert.deepEqual(targets.map((n) => n.getAttribute("data-plan-state")), ["ready", "pruned", "ready", "ready", "ready", "missing"]);
+  const deployOf = (node) => b2Find(node, (n) => n.getAttribute && n.getAttribute("data-plan-deploy") != null)[0];
+  const alpha = targets[0];
+  assert.match(b2Text(alpha), /alpha@2/);
+  assert.match(b2Text(alpha), /ready/);
+  assert.match(b2Text(alpha), /acme\/web/);
+  const alphaDetails = b2Find(alpha, (n) => n.tagName === "DETAILS" && n.className.includes("pp-json-details"))[0];
+  assert.ok(alphaDetails, "raw params JSON is foldable");
+  const alphaJson = b2Find(alpha, (n) => n.tagName === "PRE" && n.className.includes("source-json"))[0];
+  assert.ok(alphaJson && alphaJson.textContent.includes('"ref": 7'), "folded JSON preserves raw param values");
+  assert.equal(deployOf(alpha).getAttribute("data-state"), "deployed");
+  assert.match(b2Text(deployOf(alpha)), /n-alpha/);
+  const beta = targets[1];
+  assert.match(b2Text(beta), /param_missing/);
+  assert.match(b2Text(beta), /缺必填参数/);
+  assert.match(b2Text(beta), /参数 repo 取不到 payload\.repo/);
+  assert.equal(deployOf(beta).getAttribute("data-state"), "not_deployed");
+  assert.match(b2Text(deployOf(beta)), /Stale/);
+  assert.equal(deployOf(targets[2]).getAttribute("data-state"), "unknown");
+  assert.match(b2Text(deployOf(targets[2])), /v3/);
+  assert.match(b2Text(deployOf(targets[2])), /v1/);
+  assert.equal(deployOf(targets[3]).getAttribute("data-state"), "unknown");
+  assert.ok(b2Text(deployOf(targets[3])).includes(zh["plan_preview.deploy_read_failed"].split("{reason}")[0].trim()), "unreadable capability status says cannot confirm");
+  assert.equal(deployOf(targets[4]).getAttribute("data-state"), "offline");
+  assert.match(b2Text(deployOf(targets[4])), /n-eps/);
+  assert.equal(deployOf(targets[5]).getAttribute("data-state"), "not_deployed");
+  assert.ok(!capFetches.some((u) => u.endsWith("/ghost")), "missing target does not probe capability status");
+  const prunedNodes = b2Find(root, (n) => n.getAttribute && n.getAttribute("data-plan-pruned") != null);
+  assert.equal(prunedNodes.length, 1, "prune facts already shown on a target are not repeated");
+  assert.match(b2Text(prunedNodes[0]), /event_schema/);
+  assert.match(b2Text(prunedNodes[0]), /payload\.repo 必填/);
+  let copied = "";
+  run.A.copyText = (btn, getText) => { copied = getText(); };
+  const copy = b2Find(root, (n) => n.tagName === "BUTTON" && n.className.includes("pp-copy"))[0];
+  assert.ok(copy, "copy plan JSON button exists");
+  await copy.fire("click");
+  const parsed = JSON.parse(copied);
+  assert.equal(parsed.targets.length, 6);
+  assert.equal(parsed.pruned.length, 2);
+  assert.equal(parsed.targets[0].params.repo, "acme/web");
+});
+
+test("#1393 plan preview: empty targets distinguish legal no-target pruning from payload errors", async () => {
+  const zh = zhDict();
+  async function renderPreview(preview) {
+    const run = await b2Page("sources", "?namespace=default", ({ sandbox }) => {
+      sandbox.AnotifyI18n = zh;
+      const inner = sandbox.fetch;
+      sandbox.fetch = (url, init) => {
+        if (String(url).endsWith("/sources/manual-smoke/dry-run")) return Promise.resolve(jsonResponse(preview));
+        return inner(url, init);
+      };
+    });
+    const fire = fireSourceButton(run, "manual-smoke", zh);
+    await fire.onclick();
+    await run.settle();
+    await run.get("fire-dry").onclick();
+    await run.settle();
+    return run.get("fire-result");
+  }
+  const legal = await renderPreview({
+    apiVersion: "anotify/v1", kind: "SourcePreview", targets: [],
+    pruned: [{ reason: "no_target", detail: "源没有配置 targets" }],
+  });
+  const legalText = b2Text(legal);
+  assert.ok(legalText.includes(zh["plan_preview.no_target_legal"]), "zero targets with no_target is explained as legal pruning");
+  assert.equal(legalText.includes(zh["plan_preview.no_target_config"]), false);
+  assert.match(legalText, /no_target/);
+  assert.ok(legalText.includes("源没有配置 targets"), "pruned detail is shown");
+  const broken = await renderPreview({
+    apiVersion: "anotify/v1", kind: "SourcePreview", targets: [],
+    pruned: [{ reason: "event_schema", detail: "payload.repo 必填" }],
+  });
+  const brokenText = b2Text(broken);
+  assert.ok(brokenText.includes(zh["plan_preview.no_target_config"]), "zero targets with schema error warns about config/payload");
+  assert.equal(brokenText.includes(zh["plan_preview.no_target_legal"]), false);
+  assert.match(brokenText, /event_schema/);
+});
+
+test("#1393 capability test modal states it is not a plan preview and links to plan/deployment status", async () => {
+  const zh = zhDict();
+  const markup = readFileSync(path.join(ROOT, "web-src/pages/capability.html"), "utf8");
+  const modalStart = markup.indexOf('<div id="test-modal"');
+  const modalEnd = markup.indexOf('{{define "script"}}', modalStart);
+  assert.ok(modalStart >= 0 && modalEnd > modalStart, "test modal markup exists");
+  const modal = markup.slice(modalStart, modalEnd);
+  assert.ok(modal.includes('{{t "caps.test.hint"}}'), "existing writes-and-dispatches warning stays");
+  assert.ok(modal.includes('<strong id="test-not-preview">{{t "caps.test.not_preview"}}</strong>'), "modal states it is not a plan preview");
+  assert.match(zh["caps.test.not_preview"], /不是计划预览/);
+  assert.ok(modal.includes('id="test-plan-link"') && modal.includes('href="#cap-body"'), "plan and deployment status link exists");
+  assert.ok(modal.includes('{{t "caps.test.plan_link"}}'), "plan link uses localized copy");
+  assert.ok(modal.includes('{{t "caps.test.plan_hint"}}'), "modal explains where to get a real preview");
+  const run = await b2Page("capability", "?namespace=default&name=analyze-pr", ({ sandbox }) => { sandbox.AnotifyI18n = zh; });
+  const testBtn = b2Find(run.get("cap-actions"), (n) => n.dataset && n.dataset.act === "test")[0];
+  assert.ok(testBtn, "capability action bar offers Run for real");
+  await testBtn.fire("click");
+  await run.settle();
+  assert.equal(run.get("test-modal").classList.contains("hidden"), false, "test modal opens");
+  const link = run.get("test-plan-link");
+  assert.ok(link, "plan and deployment status link is wired");
+  await link.fire("click");
+  await b2WaitUntil(() => run.get("test-modal").classList.contains("hidden"), "plan/deployment link closes the test modal");
+  assert.equal(run.get("test-modal").classList.contains("hidden"), true, "plan/deployment link closes the test modal");
+});
+
+test("#1393 plan preview naming, locale parity and shared component wiring", () => {
+  const keys = [
+    "plan_preview.title", "plan_preview.summary", "plan_preview.copy_json", "plan_preview.targets",
+    "plan_preview.pruned", "plan_preview.params", "plan_preview.params_empty", "plan_preview.raw_json",
+    "plan_preview.state_ready", "plan_preview.state_pruned", "plan_preview.state_missing", "plan_preview.state_unknown",
+    "plan_preview.state_label", "plan_preview.reason_label", "plan_preview.detail_label", "plan_preview.field_label",
+    "plan_preview.deploy_checking", "plan_preview.deploy_deployed", "plan_preview.deploy_not_deployed",
+    "plan_preview.deploy_offline", "plan_preview.deploy_unknown", "plan_preview.deploy_missing",
+    "plan_preview.deploy_version_mismatch", "plan_preview.deploy_read_failed", "plan_preview.deploy_no_facts",
+    "plan_preview.no_target_legal", "plan_preview.no_target_config",
+    "events.v4.replay_dry_details", "caps.test.not_preview", "caps.test.plan_hint", "caps.test.plan_link",
+  ];
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, "web-src/locales", lang + ".yaml"), "utf8"), lang).entries;
+    for (const key of keys) assert.ok(entries.get(key)?.value?.trim(), `${lang} missing ${key}`);
+    const val = (key) => entries.get(key).value;
+    assert.match(val("sources.v4.saved_dry"), /no writes|書き込みなし|sin escrituras|不写入/i, lang + " source preview states no writes");
+    assert.equal(val("sources.v4.saved_dry"), val("events.v4.replay_dry"), lang + " source and event previews share one action name");
+    assert.equal(val("sources.v4.saved_dry"), val("sources.v4.preview"), lang + " preview result uses the unified name");
+    assert.equal(val("plan_preview.title"), val("sources.v4.preview"), lang + " shared component heading matches");
+    assert.match(val("caps.test.not_preview"), /not a plan preview|計画プレビューではありません|no una vista previa del plan|不是计划预览/i, lang + " test modal denies being a preview");
+  }
+  const editor = readFileSync(path.join(ROOT, "web/source-editor.js"), "utf8");
+  assert.match(editor, /A\.planPreview\.render\(box,\{/, "source editor draft preview delegates to the shared component");
+  for (const page of ["sources", "source-detail"]) {
+    const html = readFileSync(path.join(ROOT, "web-src/pages", page + ".html"), "utf8");
+    const planAt = html.indexOf('src="/plan-preview.js"');
+    const editorAt = html.indexOf('src="/source-editor.js"');
+    assert.ok(planAt >= 0 && editorAt > planAt, page + " loads plan-preview before source-editor");
+  }
+  const events = readFileSync(path.join(ROOT, "web-src/pages/events.html"), "utf8");
+  assert.ok(events.includes('src="/plan-preview.js"'), "events page loads the shared plan preview component");
+});

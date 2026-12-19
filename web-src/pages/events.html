@@ -120,6 +120,26 @@
   .ev-replay-error {
     color: var(--error);
   }
+  .ev-replay-plan {
+    flex-basis: 100%;
+    min-width: 0;
+    margin-top: 4px;
+  }
+  .ev-replay-plan > summary {
+    font-size: 12px;
+    color: var(--muted);
+    cursor: pointer;
+    min-height: 24px;
+    display: inline-flex;
+    align-items: center;
+  }
+  .ev-replay-plan > summary:hover {
+    color: var(--text);
+  }
+  .ev-replay-plan-body {
+    margin-top: 6px;
+    min-width: 0;
+  }
   /* 字段网格：6 个字段同权重（label 11px faint / value 12.5px text）。
      列宽按容器断点走，不用 auto-fit —— uid 这类 20+ 字的 mono 值必须整行放得下，
      否则「事件 UID」列会被拉成两行。窄屏 1 列 / 中屏 2 列 / 宽屏 3 列两行。 */
@@ -460,6 +480,7 @@
 </div>
 {{end}}
 {{define "script"}}
+<script src="/plan-preview.js"></script>
 <script>
   (function () {
     "use strict";
@@ -731,13 +752,36 @@
       return event.reason === "Ingested" && !!event.name && !!event.namespace;
     }
 
-    function paintReplayStatus(status, result) {
+    function paintReplayPlan(plan, result, event) {
+      if (!plan) return;
+      const body = plan.__planBody;
+      const show = !!(result && result.kind === "success" && result.preview && A.planPreview);
+      if (!show) {
+        plan.classList.add("hidden");
+        plan.removeAttribute("open");
+        plan.open = false;
+        if (body) body.replaceChildren();
+        return;
+      }
+      plan.classList.remove("hidden");
+      plan.open = true;
+      plan.setAttribute("open", "");
+      if (body) {
+        A.planPreview.render(body, {
+          preview: result.preview,
+          namespace: result.previewNamespace || (event && event.namespace) || "",
+        });
+      }
+    }
+
+    function paintReplayStatus(status, result, plan, event) {
       if (!status) return;
       if (!result) {
         status.setAttribute("hidden", "");
         status.textContent = "";
         status.classList.remove("ev-replay-error");
         status.removeAttribute("data-state");
+        paintReplayPlan(plan, null, event);
         return;
       }
       status.removeAttribute("hidden");
@@ -749,9 +793,10 @@
         kids.push(el("a", { class: "ev-chip-link", href: result.href, text: " " + t("events.v4.trace", "查看链路") }));
       }
       status.replaceChildren(...kids);
+      paintReplayPlan(plan, result, event);
     }
 
-    async function replayEvent(event, mode, buttons, status) {
+    async function replayEvent(event, mode, buttons, status, plan) {
       const key = event.uid || event.name;
       if (!event.name || !event.namespace || replayBusy.has(key)) return;
       replayBusy.add(key);
@@ -779,11 +824,13 @@
             text: t(
               "events.v4.replay_dry_result",
               { targets: String(doc.targets.length), pruned: String(doc.pruned.length) },
-              "试运行：命中 {targets} 个目标，剪枝 {pruned} 个",
+              "计划预览：命中 {targets} 个目标，剪枝 {pruned} 个",
             ),
+            preview: { targets: doc.targets, pruned: doc.pruned },
+            previewNamespace: event.namespace,
           };
           replayResults.set(key, result);
-          paintReplayStatus(status, result);
+          paintReplayStatus(status, result, plan, event);
         } else {
           if (!doc || doc.dryRun !== false || typeof doc.eventId !== "string" || !doc.eventId) {
             throw new Error(t("events.v4.replay_bad_response", "重放响应形状不正确"));
@@ -799,7 +846,7 @@
             href: doc.traceId ? traceLink(event.namespace, doc.traceId) : "",
           };
           replayResults.set(key, result);
-          paintReplayStatus(status, result);
+          paintReplayStatus(status, result, plan, event);
           await refresh();
         }
       } catch (error) {
@@ -809,7 +856,7 @@
           text: t("events.v4.replay_failed", { msg: detail }, "重放失败：{msg}"),
         };
         replayResults.set(key, result);
-        paintReplayStatus(status, result);
+        paintReplayStatus(status, result, plan, event);
       } finally {
         replayBusy.delete(key);
         for (const b of buttons) b.disabled = false;
@@ -820,12 +867,18 @@
       const box = el("span", { class: "ev-replay-actions" });
       const status = el("span", { class: "ev-replay-status", "data-ev-replay-status": "", role: "status" });
       const key = event.uid || event.name;
+      const plan = el("details", { class: "ev-replay-plan hidden", "data-ev-replay-plan": "" });
+      plan.append(
+        el("summary", null, t("events.v4.replay_dry_details", "查看计划预览详情")),
+        el("div", { class: "ev-replay-plan-body" }),
+      );
+      plan.__planBody = plan.children[1];
       const dry = el("button", {
         type: "button",
         class: "ev-chip ev-chip-link ev-replay-btn",
         "data-ev-replay": "dry",
         title: t("events.v4.replay_dry_hint", "只预览命中与剪枝，不写入"),
-        text: t("events.v4.replay_dry", "试运行"),
+        text: t("events.v4.replay_dry", "计划预览（不写入）"),
       });
       const run = el("button", {
         type: "button",
@@ -834,10 +887,10 @@
         text: t("events.v4.replay", "重放"),
       });
       const buttons = [dry, run];
-      dry.addEventListener("click", () => replayEvent(event, "dry", buttons, status));
-      run.addEventListener("click", () => replayEvent(event, "run", buttons, status));
-      paintReplayStatus(status, replayResults.get(key));
-      box.append(dry, run, status);
+      dry.addEventListener("click", () => replayEvent(event, "dry", buttons, status, plan));
+      run.addEventListener("click", () => replayEvent(event, "run", buttons, status, plan));
+      paintReplayStatus(status, replayResults.get(key), plan, event);
+      box.append(dry, run, status, plan);
       return box;
     }
 

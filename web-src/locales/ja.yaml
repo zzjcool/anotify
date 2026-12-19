@@ -1441,11 +1441,12 @@ events:
     status_filtered_title: "失敗タスクを含むイベントのみ表示中"
     status_filtered: "トレースに失敗タスクが 1 件以上あるイベントのみ表示しています。失敗状態フィルターを切り替えると全イベントを表示します。"
     replay: "再生"
-    replay_dry: "試行"
-    replay_dry_hint: "書き込まずに一致と剪枝だけを確認"
+    replay_dry: "計画プレビュー（書き込みなし）"
+    replay_dry_hint: "計画プレビュー（書き込みなし）：対象とパラメータを解決するだけで、イベントの書き込みもタスクの配信もしません"
     replay_confirm_title: "このイベントを再生しますか？"
     replay_confirm_body: "元のイベントを現在のソース設定でもう一度受理し、新しいタスクを作成する場合があります。元のイベントは変更されません。"
-    replay_dry_result: "試行：一致 {targets} 件、剪枝 {pruned} 件"
+    replay_dry_result: "計画プレビュー：一致 {targets} 件、剪枝 {pruned} 件"
+    replay_dry_details: "計画プレビューの詳細を表示"
     replay_done: "再生しました：新イベント {event}、新規タスク {tasks} 件"
     replay_failed: "再生に失敗しました：{msg}"
     replay_bad_response: "再生レスポンスの形式が不正です"
@@ -1865,6 +1866,9 @@ caps:
     title_named: '実際に実行：{name}'
     rerun_from: "タスク {task} のパラメータを読み込みました。バージョンは既定で現在のものです。"
     hint: '実際に実行は書き込みと配信を行います（プレビューではありません）。実際にタスクを作成して配信し、監査を 1 件記録します。イベントには origin=test が付き、統計には含まれません。'
+    not_preview: 'これは実際に実行（書き込みと配信）であり、計画プレビューではありません。'
+    plan_hint: 'パラメータの対応、剪枝理由、ターゲットノードのデプロイだけ先に確認したい場合は、ソース詳細で計画プレビューを実行するか、この能力の計画とデプロイ状態を確認してください。'
+    plan_link: '能力の計画とデプロイ状態を表示'
     version: 'バージョン'
     version_hint: '既定は現在の live バージョン。明示する場合は既存のバージョンである必要があります。'
     params: 'パラメータ（定義から描画）'
@@ -1990,6 +1994,34 @@ code:
     router_failed: ルーティングに失敗しました
     outcome_dropped: 結末に下流アクションがありません
     outcome_error: 結末の送出に失敗しました
+plan_preview:
+  title: '計画プレビュー（書き込みなし）'
+  summary: '一致 {targets} 件、剪枝 {pruned} 件'
+  copy_json: '計画 JSON をコピー'
+  targets: 'ターゲット'
+  pruned: '剪枝'
+  params: '解決済みパラメータ'
+  params_empty: 'このターゲットにパラメータはありません'
+  raw_json: '元の JSON'
+  state_ready: '準備完了'
+  state_pruned: '剪枝'
+  state_missing: 'ターゲットなし'
+  state_unknown: '状態不明'
+  state_label: '状態：{state}'
+  reason_label: '理由：{reason}'
+  detail_label: '詳細：{detail}'
+  field_label: 'フィールド：{field}'
+  deploy_checking: 'デプロイ状態を確認中…'
+  deploy_deployed: 'オンラインノードにデプロイ済み：{nodes}'
+  deploy_not_deployed: 'オンラインノードにデプロイされていません'
+  deploy_offline: 'デプロイ済みですがオンラインノードがありません：{nodes}'
+  deploy_unknown: 'デプロイ状態を確認できません'
+  deploy_missing: '未デプロイ（ターゲット能力が存在しません）'
+  deploy_version_mismatch: '確認できません：現在のバージョン v{current} がターゲットの v{target} と異なります'
+  deploy_read_failed: '確認できません：能力状態の読み取りに失敗しました（{reason}）'
+  deploy_no_facts: '確認できません：能力状態にデプロイの事実がありません'
+  no_target_legal: 'ターゲット未設定：有効な剪枝（no_target）です。イベントは保存されますがタスクは配信されません。'
+  no_target_config: 'ターゲットが解決されませんでしたが、設定またはペイロードに問題があります。ペイロードとパラメータを確認してください。'
 prune:
   no_target: 'ソースにターゲットがない'
   event_schema: 'イベントのペイロードがソースの宣言した契約に適合していません'
@@ -2413,7 +2445,7 @@ sources:
     suggest_sample: '例のペイロードから（ヒントのみ）'
     suggest_schema: '契約に書かれたフィールドから'
     suggest_payload: '静的ペイロードから'
-    preview: "試運転の結果（書き込みなし）"
+    preview: "計画プレビュー（書き込みなし）"
     receipt: "受付結果（イベント書き込み済み）"
     accepted: "イベントを受け付けました。タスク成功を意味しません。"
     duplicate: '重複排除キーの重複：元のイベントとトレースを返し、再配信せず、タスク成功も保証しません。'
@@ -2422,9 +2454,9 @@ sources:
     event_id: "イベント ID"
     fire: "今すぐ実行"
     fire_submit: "今すぐ実行（イベントを書き込んで配信）"
-    saved_dry: "試運転（書き込みなし）"
+    saved_dry: "計画プレビュー（書き込みなし）"
     more: "その他の操作"
-    saved_dry_hint: "「試運転」は対象とパラメータを解決するだけで、イベントの書き込みもタスクの配信もしません。「今すぐ実行」はイベントを書き込んでタスクを配信します。"
+    saved_dry_hint: "「計画プレビュー」は対象とパラメータを解決するだけで、イベントの書き込みもタスクの配信もしません。「今すぐ実行」はイベントを書き込んでタスクを配信します。"
     fire_default_note: "既定のペイロードはソース設定から取得し、事前入力しています。空にすると省略し、ソース設定の既定値を使います。"
     fire_fill_last: "直近のペイロードを入力"
     fire_last_filled: "直近のペイロードを入力しました（イベント {event}）"
@@ -2475,7 +2507,7 @@ sources:
     poll_secret_set: '書き込み専用です。空欄なら保存済みの値が維持され、空欄で上書きされることはありません'
     poll_cred_pair: '認証情報の名前とヘッダーは両方入力するか、両方空欄にしてください'
     poll_env_whole: '項目全体をペイロードにする'
-    draft_dry: "下書きを試運転（書き込みなし）"
+    draft_dry: "下書きの計画プレビュー（書き込みなし）"
     draft_label: "下書き（未保存）"
     sender: "送信元"
     sender_hint: "外部システムの送り方と、こちらの読み取り方"
