@@ -36,6 +36,7 @@ const YAMLDOC_SRC = readFileSync(path.join(ROOT, "web/yamldoc.js"), "utf8");
 const VARS_SRC = readFileSync(path.join(ROOT, "web/vars-table.js"), "utf8");
 const VARS_VIEW_SRC = readFileSync(path.join(ROOT, "web/vars-view.js"), "utf8");
 const NAMESPACE_LIST_SRC = readFileSync(path.join(ROOT, "web/namespace-list.js"), "utf8");
+const TASK_ACTIONS_SRC = readFileSync(path.join(ROOT, "web/task-actions.js"), "utf8");
 const MOCK_SRC = readFileSync(path.join(ROOT, "web/mock.js"), "utf8");
 const GRAPHS_SRC = readFileSync(path.join(ROOT, "web/graphs.js"), "utf8");
 const FLOGRAPH_SRC = readFileSync(path.join(ROOT, "web/flograph.js"), "utf8");
@@ -23468,3 +23469,462 @@ test('#1388 fire modal payload helpers keep four-language key parity and static 
   assert.match(html, /<div class="source-actions">[\s\S]*?id="fire-fill-last"[\s\S]*?id="fire-save-default"[\s\S]*?<\/div>/, 'payload helper buttons grouped');
   assert.match(html, /id="fire-msg"[^>]*role="status"/, 'status box is announced');
 });
+
+
+function loadTaskActions(opts = {}) {
+	const base = loadAnotify(opts);
+	vm.runInContext(TASK_ACTIONS_SRC, base.ctx, { filename: "web/task-actions.js" });
+	return { ...base, TA: base.sandbox.AnotifyTaskActions };
+}
+
+async function taskActionsRun(setup = () => {}, options = {}) {
+	const run = loadMock({ search: options.search || "" });
+	const nodes = new Map();
+	function element(tag) {
+		const node = fakeNode(tag);
+		const listeners = new Map();
+		const set = node.setAttribute;
+		node.setAttribute = (key, value) => {
+			set(key, value);
+			if (key === "id") nodes.set(String(value), node);
+			if (key.startsWith("data-")) node.dataset[key.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = String(value);
+		};
+		node.querySelectorAll = (selector) => {
+			const m = /^\[([\w-]+)\]$/.exec(String(selector));
+			if (!m) return [];
+			return b2Find(node, (n) => n !== node && n.getAttribute && n.getAttribute(m[1]) != null);
+		};
+		node.addEventListener = (type, callback) => {
+			if (!listeners.has(type)) listeners.set(type, []);
+			listeners.get(type).push(callback);
+		};
+		node.removeEventListener = (type, callback) => {
+			const list = listeners.get(type) || [];
+			const at = list.indexOf(callback);
+			if (at >= 0) list.splice(at, 1);
+		};
+		node.fire = async (type, event = {}) => {
+			if (typeof node["on" + type] === "function") await node["on" + type]({ preventDefault() {}, ...event });
+			for (const callback of listeners.get(type) || []) await callback({ preventDefault() {}, ...event });
+		};
+		node.click = () => {
+			if (typeof node.onclick === "function") node.onclick({ preventDefault() {} });
+			for (const callback of listeners.get("click") || []) callback({ preventDefault() {} });
+		};
+		node.value = "";
+		return node;
+	}
+	const document = run.sandbox.document;
+	document.createElement = element;
+	document.createElementNS = (_ns, tag) => element(tag);
+	document.createTextNode = (text) => ({ nodeType: 3, textContent: String(text) });
+	document.body = element("body");
+	document.documentElement = element("html");
+	document.head = element("head");
+	document.getElementById = (id) => nodes.get(id) || null;
+	document.activeElement = null;
+	document.addEventListener = () => {};
+	document.removeEventListener = () => {};
+	run.sandbox.AnotifyI18n = options.i18n || {};
+	vm.runInContext(TASK_ACTIONS_SRC, run.ctx, { filename: "web/task-actions.js" });
+	run.TA = run.sandbox.AnotifyTaskActions;
+	run.get = (id) => nodes.get(id) || null;
+	run.settle = async () => {
+		for (let i = 0; i < 30; i++) await new Promise((resolve) => setImmediate(resolve));
+	};
+	run.waitFor = async (predicate, label) => {
+		for (let i = 0; i < 400; i++) {
+			if (predicate()) return;
+			await new Promise((resolve) => setTimeout(resolve, 5));
+		}
+		assert.fail("timeout waiting for " + label);
+	};
+	if (typeof setup === "function") setup({ ...run, sandbox: run.sandbox, Mock: run.Mock, A: run.A });
+	return run;
+}
+
+test("#1390 task actions: eligibility enforces phase/capability and exposes localized reasons", () => {
+	const zh = zhDict();
+	const { TA, A, sandbox } = loadTaskActions();
+	sandbox.AnotifyI18n = zh;
+	assert.equal(A.taskActions, TA, "shared component is attached to Anotify");
+	const failedRaw = { metadata: { name: "tsk_f", namespace: "default" }, spec: { capability: { name: "fixer" } }, status: { phase: "failed", idempotent: false } };
+	const failedModel = A.model.task(failedRaw);
+	assert.equal(TA.can(failedRaw, "rerun"), true);
+	assert.equal(TA.can(failedModel, "rerun"), true);
+	assert.equal(TA.isNonIdempotent(failedRaw), true);
+	assert.equal(TA.isNonIdempotent(failedModel), true);
+	const pending = { metadata: { name: "tsk_p", namespace: "default" }, spec: { capability: { name: "run-tests" } }, status: { phase: "pending", idempotent: true } };
+	const pendingRerun = TA.eligibility(pending, "rerun");
+	assert.equal(pendingRerun.allowed, false);
+	assert.equal(pendingRerun.reasonKey, "reason.rerun_terminal");
+	assert.equal(pendingRerun.reason, zh["task_actions.reason.rerun_terminal"]);
+	assert.equal(TA.can(pending, "abandon"), true);
+	assert.equal(TA.can(pending, "cancel"), true);
+	const running = { metadata: { name: "tsk_r", namespace: "default" }, spec: { capability: { name: "run-tests" } }, status: { phase: "running", idempotent: true } };
+	assert.equal(TA.can(running, "abandon"), true);
+	assert.equal(TA.can(running, "cancel"), true);
+	const stopping = { ...running, status: { ...running.status, cancelRequestedAt: "2026-01-01T00:00:00Z", stopIntent: "abandon" } };
+	assert.equal(TA.eligibility(stopping, "abandon").reasonKey, "reason.stopping");
+	assert.equal(TA.eligibility(stopping, "cancel").reason, zh["task_actions.reason.stopping"]);
+	const noCap = { metadata: { name: "tsk_nocap", namespace: "default" }, spec: {}, status: { phase: "failed" } };
+	assert.equal(TA.eligibility(noCap, "rerun").reasonKey, "reason.capability_missing");
+	const terminal = { ...failedRaw };
+	assert.equal(TA.eligibility(terminal, "abandon").reasonKey, "reason.active_only");
+	assert.equal(TA.eligibility(terminal, "cancel").reason, zh["task_actions.reason.active_only"]);
+	assert.equal(TA.eligibility({ metadata: { name: "tsk_only" }, status: { phase: "failed" } }, "rerun").reasonKey, "reason.missing_task");
+	assert.equal(TA.eligibility(failedRaw, "explode").reasonKey, "reason.unknown_action");
+	assert.equal(TA.reason(failedRaw, "abandon"), zh["task_actions.reason.active_only"]);
+	for (const phase of ["succeeded", "failed", "cancelled", "abandoned"]) {
+		const task = { ...failedRaw, status: { ...failedRaw.status, phase } };
+		assert.equal(TA.can(task, "rerun"), true, phase + " is terminal and rerunnable");
+		assert.equal(TA.can(task, "abandon"), false, phase + " cannot be abandoned");
+	}
+});
+
+test("#1390 task actions: summarize returns counts/status distribution/skipped reasons/non-idempotent warning data", () => {
+	const { TA } = loadTaskActions();
+	const mix = [
+		{ metadata: { name: "tsk_f1", namespace: "default" }, spec: { capability: { name: "fixer" } }, status: { phase: "failed", idempotent: false } },
+		{ metadata: { name: "tsk_f1", namespace: "default" }, spec: { capability: { name: "fixer" } }, status: { phase: "failed", idempotent: false } },
+		{ metadata: { name: "tsk_f2", namespace: "default" }, spec: { capability: { name: "run-tests" } }, status: { phase: "failed", idempotent: true } },
+		{ metadata: { name: "tsk_p1", namespace: "default" }, spec: { capability: { name: "run-tests" } }, status: { phase: "pending", idempotent: true } },
+		{ metadata: { name: "tsk_p2", namespace: "default" }, spec: { capability: { name: "deploy-preview" } }, status: { phase: "pending", idempotent: false } },
+		{ metadata: { name: "tsk_nocap", namespace: "default" }, spec: {}, status: { phase: "failed", idempotent: false } },
+	];
+	const rerun = TA.summarize("rerun", mix);
+	assert.equal(rerun.total, 5, "duplicate task identity is deduped");
+	assert.equal(rerun.eligible, 2);
+	assert.equal(rerun.skippedCount, 3);
+	assert.deepEqual(plain(rerun.counts), { failed: 3, pending: 2 });
+	assert.deepEqual(plain(rerun.eligibleTasks.map((x) => x.id)), ["tsk_f1", "tsk_f2"]);
+	assert.deepEqual(plain(rerun.nonIdempotent.map((x) => x.id)), ["tsk_f1"], "only eligible non-idempotent tasks warn");
+	assert.deepEqual(plain(rerun.skipped.map((x) => x.reasonKey)), ["reason.rerun_terminal", "reason.rerun_terminal", "reason.capability_missing"]);
+	const abandon = TA.summarize("abandon", mix, "default");
+	assert.equal(abandon.total, 5);
+	assert.equal(abandon.eligible, 2);
+	assert.equal(abandon.skippedCount, 3);
+	assert.deepEqual(plain(abandon.eligibleTasks.map((x) => x.id)), ["tsk_p1", "tsk_p2"]);
+	assert.deepEqual(plain(abandon.nonIdempotent), []);
+	assert.equal(abandon.skipped[0].reasonKey, "reason.active_only");
+});
+
+test("#1390 task actions: rowActions renders disabled actions with reasons and confirm/cancel controls the shared modal", async () => {
+	const zh = zhDict();
+	const run = await taskActionsRun(null, { i18n: zh });
+	const pending = { metadata: { name: "tsk_mock_5", namespace: "default" }, spec: { capability: { name: "run-tests" } }, status: { phase: "pending", idempotent: true } };
+	const row = run.TA.rowActions(pending);
+	const buttons = b2Find(row, (n) => n.tagName === "BUTTON");
+	assert.deepEqual(buttons.map((b) => b.getAttribute("data-task-action")), ["rerun", "abandon"]);
+	assert.equal(buttons[0].disabled, true);
+	assert.equal(buttons[0].getAttribute("title"), zh["task_actions.reason.rerun_terminal"]);
+	assert.equal(buttons[0].getAttribute("data-reason"), "reason.rerun_terminal");
+	assert.equal(buttons[1].disabled, false);
+	assert.equal(buttons[1].textContent, zh["task_actions.abandon"]);
+	const hidden = run.TA.rowActions(pending, { hideUnavailable: true });
+	assert.deepEqual(b2Find(hidden, (n) => n.tagName === "BUTTON").map((b) => b.getAttribute("data-task-action")), ["abandon"]);
+	await buttons[1].fire("click");
+	await run.settle();
+	const modal = run.get("task-actions-modal");
+	assert.ok(modal && !modal.classList.contains("hidden"));
+	assert.equal(run.get("task-actions-title").textContent, zh["task_actions.abandon_title"]);
+	assert.equal(run.get("task-actions-confirm").textContent, zh["task_actions.confirm_abandon"]);
+	assert.equal(run.get("task-actions-confirm").disabled, false);
+	await run.get("task-actions-cancel").fire("click");
+	await run.waitFor(() => modal.classList.contains("hidden"), "cancel closes modal");
+	assert.equal(run.Mock.state.tasks.find((t) => t.name === "tsk_mock_5").phase, "pending", "cancel sends no request");
+	await buttons[1].fire("click");
+	await run.settle();
+	await run.get("task-actions-confirm").fire("click");
+	await run.waitFor(() => run.get("task-actions-done") != null && run.get("task-actions-done").disabled === false, "abandon receipt finishes");
+	assert.equal(run.Mock.state.tasks.find((t) => t.name === "tsk_mock_5").phase, "abandoned");
+	const receiptRow = run.get("task-actions-receipt").children[0];
+	assert.equal(receiptRow.getAttribute("data-task-status"), "ok");
+	assert.equal(run.get("task-actions-done").disabled, false);
+});
+
+test("#1390 task actions: confirm summary shows counts/status/skip/non-idempotent warning and batch rerun links new tasks", async () => {
+	const zh = zhDict();
+	const run = await taskActionsRun(null, { i18n: zh });
+	const calls = [];
+	run.A.api = async (apiPath, opts) => {
+		calls.push({ path: apiPath, method: opts.method, body: opts.body });
+		return { apiVersion: "anotify/v1", kind: "Task", metadata: { name: "tsk_new_" + calls.length, namespace: "default" }, status: { phase: "pending" } };
+	};
+	const tasks = [
+		{ metadata: { name: "tsk_f1", namespace: "default" }, spec: { capability: { name: "fixer" } }, status: { phase: "failed", idempotent: false } },
+		{ metadata: { name: "tsk_f2", namespace: "default" }, spec: { capability: { name: "run-tests" } }, status: { phase: "failed", idempotent: true } },
+		{ metadata: { name: "tsk_p1", namespace: "default" }, spec: { capability: { name: "run-tests" } }, status: { phase: "pending", idempotent: true } },
+		{ metadata: { name: "tsk_nocap", namespace: "default" }, spec: {}, status: { phase: "failed", idempotent: false } },
+		{ metadata: { name: "tsk_f1", namespace: "default" }, spec: { capability: { name: "fixer" } }, status: { phase: "failed", idempotent: false } },
+	];
+	const promise = run.TA.confirmAndRun({ action: "rerun", tasks, delayMs: 0 });
+	const summaryText = b2FullText(run.get("task-actions-body"));
+	assert.ok(summaryText.includes(zh["task_actions.phase_distribution"]));
+	assert.ok(summaryText.includes("4"));
+	assert.ok(summaryText.includes(zh["task_actions.eligible_count"].replace("{n}", "2")));
+	assert.ok(summaryText.includes(zh["task_actions.skipped_count"].replace("{n}", "2")));
+	const warning = run.get("task-actions-idempotent-warning");
+	assert.ok(warning, "non-idempotent warning is shown");
+	assert.equal(warning.textContent, zh["task_actions.non_idempotent_warning"].replace("{n}", "1"));
+	assert.ok(b2FullText(run.get("task-actions-body")).includes("tsk_f1"));
+	const skipped = run.get("task-actions-skipped");
+	assert.equal(skipped.children.length, 2);
+	assert.deepEqual(skipped.children.map((li) => li.getAttribute("data-reason")), ["reason.rerun_terminal", "reason.capability_missing"]);
+	assert.ok(b2FullText(run.get("task-actions-body")).includes(zh["task_actions.rerun_consequence"]));
+	const phases = b2Find(run.get("task-actions-body"), (n) => n.getAttribute && n.getAttribute("data-phase") != null);
+	assert.deepEqual(phases.map((n) => n.getAttribute("data-phase")).sort(), ["failed", "pending"]);
+	const confirm = run.get("task-actions-confirm");
+	assert.equal(confirm.textContent, zh["task_actions.confirm_rerun"]);
+	assert.equal(confirm.disabled, false);
+	await confirm.fire("click");
+	await confirm.fire("click");
+	const result = await promise;
+	assert.deepEqual(calls.map((c) => c.path), [
+		"/v1/namespaces/default/tasks/tsk_f1/rerun",
+		"/v1/namespaces/default/tasks/tsk_f2/rerun",
+	]);
+	assert.ok(calls.every((c) => c.method === "POST" && c.body === "{}"));
+	assert.equal(result.succeeded, 2);
+	assert.equal(result.failed, 0);
+	assert.equal(result.skippedCount, 2);
+	assert.equal(result.items.length, 4);
+	assert.deepEqual(plain(result.items.map((x) => x.status)), ["ok", "ok", "skipped", "skipped"]);
+	const rows = run.get("task-actions-receipt").children;
+	assert.equal(rows.length, 4);
+	assert.equal(rows[0].getAttribute("data-task-status"), "ok");
+	const link = b2Find(rows[0], (n) => n.tagName === "A" && n.getAttribute("data-created-task"))[0];
+	assert.ok(link);
+	assert.equal(link.getAttribute("href"), "task.html?namespace=default&id=tsk_new_1");
+	assert.match(link.textContent, /tsk_new_1/);
+	assert.equal(run.get("task-actions-retry-failed").disabled, true);
+	assert.equal(run.get("task-actions-done").disabled, false);
+	await run.get("task-actions-done").fire("click");
+	await run.waitFor(() => run.get("task-actions-modal").classList.contains("hidden"), "receipt closes");
+});
+
+test("#1390 task actions: partial failure is shown per item and retry only resends failed items without auto retry", async () => {
+	const zh = zhDict();
+	const run = await taskActionsRun(({ Mock }) => {
+		Mock.failTaskAction("tsk_mock_4", "rerun", { status: 429, reason: "quota_exceeded", message: "配额已满", times: 1 });
+	}, { i18n: zh });
+	const before = run.Mock.state.tasks.length;
+	const tasks = [
+		{ metadata: { name: "tsk_mock_4", namespace: "default" }, spec: { capability: { name: "run-tests" } }, status: { phase: "failed", idempotent: true } },
+		{ metadata: { name: "tsk_mock_1", namespace: "default" }, spec: { capability: { name: "fixer" } }, status: { phase: "succeeded", idempotent: false } },
+	];
+	const promise = run.TA.confirmAndRun({ action: "rerun", tasks, delayMs: 0 });
+	await run.get("task-actions-confirm").fire("click");
+	const result = await promise;
+	assert.equal(result.succeeded, 1);
+	assert.equal(result.failed, 1);
+	assert.equal(result.skippedCount, 0);
+	const failedItem = result.items.find((x) => x.id === "tsk_mock_4");
+	assert.equal(failedItem.status, "failed");
+	assert.equal(failedItem.statusCode, 429);
+	assert.equal(failedItem.reason, "quota_exceeded");
+	assert.match(failedItem.message, /配额已满/);
+	assert.equal(failedItem.attempt, 1);
+	assert.equal(run.Mock.state.tasks.length, before + 1, "only the successful rerun created a task; failure is not retried automatically");
+	const failedRow = b2Find(run.get("task-actions-receipt"), (n) => n.getAttribute && n.getAttribute("data-task-id") === "tsk_mock_4")[0];
+	assert.equal(failedRow.getAttribute("data-task-status"), "failed");
+	assert.match(b2FullText(failedRow), /配额已满/);
+	const retryAll = run.get("task-actions-retry-failed");
+	assert.equal(retryAll.disabled, false);
+	assert.equal(run.get("task-actions-done").disabled, false);
+	assert.equal(run.get("task-actions-close").disabled, false);
+	assert.ok(b2Find(failedRow, (n) => n.tagName === "BUTTON" && n.getAttribute("data-task-retry") === "tsk_mock_4").length === 1);
+	await retryAll.fire("click");
+	await run.waitFor(() => result.failed === 0 && result.succeeded === 2, "retry failed item succeeds");
+	const retried = result.items.find((x) => x.id === "tsk_mock_4");
+	assert.equal(retried.status, "ok");
+	assert.equal(retried.attempt, 2);
+	assert.equal(retried.previous.length, 1);
+	assert.match(retried.createdTaskId, /^tsk_mock_/);
+	assert.equal(run.Mock.state.tasks.length, before + 2, "retry created only the previously failed rerun task");
+	const okRow = b2Find(run.get("task-actions-receipt"), (n) => n.getAttribute && n.getAttribute("data-task-id") === "tsk_mock_4")[0];
+	assert.equal(okRow.getAttribute("data-task-status"), "ok");
+	const link = b2Find(okRow, (n) => n.tagName === "A" && n.getAttribute("data-created-task") === retried.createdTaskId)[0];
+	assert.ok(link);
+	assert.equal(run.get("task-actions-retry-failed").disabled, true);
+	assert.equal(run.get("task-actions-done").disabled, false);
+});
+
+test("#1390 task actions: double-click guards, busy states and failure paths always reset", async () => {
+	const zh = zhDict();
+	const run = await taskActionsRun(null, { i18n: zh });
+	const task = { metadata: { name: "tsk_slow", namespace: "default" }, spec: { capability: { name: "run-tests" } }, status: { phase: "failed", idempotent: true } };
+	const calls = [];
+	let release = null;
+	run.A.api = (apiPath) => {
+		calls.push(apiPath);
+		return new Promise((resolve) => { release = resolve; });
+	};
+	const row = run.TA.rowActions(task, { delayMs: 0 });
+	const button = b2Find(row, (n) => n.tagName === "BUTTON" && n.getAttribute("data-task-action") === "rerun")[0];
+	await button.fire("click");
+	await button.fire("click");
+	await run.settle();
+	const modals = run.sandbox.document.body.children.filter((n) => n && n.getAttribute && n.getAttribute("id") === "task-actions-modal");
+	assert.equal(modals.length, 1, "double click opens one shared modal");
+	await run.get("task-actions-confirm").fire("click");
+	await run.get("task-actions-confirm").fire("click");
+	await run.settle();
+	assert.deepEqual(calls, ["/v1/namespaces/default/tasks/tsk_slow/rerun"]);
+	assert.equal(run.get("task-actions-done").disabled, true);
+	assert.equal(run.get("task-actions-retry-failed").disabled, true);
+	assert.equal(run.get("task-actions-close").disabled, true);
+	release({ apiVersion: "anotify/v1", kind: "Task", metadata: { name: "tsk_slow_new", namespace: "default" }, status: { phase: "pending" } });
+	await run.waitFor(() => run.get("task-actions-done").disabled === false, "success resets busy state");
+	assert.equal(run.get("task-actions-receipt").children[0].getAttribute("data-task-status"), "ok");
+	await run.get("task-actions-done").fire("click");
+	await run.waitFor(() => run.get("task-actions-modal").classList.contains("hidden"), "success modal closes");
+	let failOnce = true;
+	run.A.api = async () => {
+		if (failOnce) {
+			failOnce = false;
+			throw Object.assign(new Error("quota exceeded"), { status: 429, reason: "quota_exceeded" });
+		}
+		return { apiVersion: "anotify/v1", kind: "Task", metadata: { name: "tsk_after_retry", namespace: "default" }, status: { phase: "pending" } };
+	};
+	await button.fire("click");
+	await run.settle();
+	await run.get("task-actions-confirm").fire("click");
+	await run.waitFor(() => run.get("task-actions-done") != null && run.get("task-actions-done").disabled === false, "failure resets busy state");
+	const failedRow = run.get("task-actions-receipt").children[0];
+	assert.equal(failedRow.getAttribute("data-task-status"), "failed");
+	assert.match(b2FullText(failedRow), /quota exceeded/);
+	assert.equal(run.get("task-actions-retry-failed").disabled, false);
+	assert.equal(run.get("task-actions-close").disabled, false);
+	await run.get("task-actions-retry-failed").fire("click");
+	await run.waitFor(() => run.get("task-actions-receipt").children[0].getAttribute("data-task-status") === "ok", "retry recovers after failure");
+	assert.equal(run.get("task-actions-done").disabled, false);
+	assert.equal(run.get("task-actions-retry-failed").disabled, true);
+	await run.get("task-actions-done").fire("click");
+	await run.waitFor(() => run.get("task-actions-modal").classList.contains("hidden"), "failure retry modal closes");
+});
+
+test("#1390 mock: failTaskAction injects one-shot per-task/action failures and clearTaskActionFailures resets them", async () => {
+	const { req, Mock } = loadMock();
+	const before = Mock.state.tasks.length;
+	const entry = Mock.failTaskAction("tsk_mock_4", "rerun", { status: 429, reason: "quota_exceeded", message: "quota", times: 2 });
+	assert.equal(entry.times, 2);
+	const first = await req("/v1/namespaces/default/tasks/tsk_mock_4/rerun", jsonInit("POST", {}));
+	assert.equal(first.status, 429);
+	assert.equal(first.body.reason, "quota_exceeded");
+	assert.equal(first.body.message, "quota");
+	assert.equal(Mock.state.tasks.length, before);
+	const second = await req("/v1/namespaces/default/tasks/tsk_mock_4/rerun", jsonInit("POST", {}));
+	assert.equal(second.status, 429);
+	const third = await req("/v1/namespaces/default/tasks/tsk_mock_4/rerun", jsonInit("POST", {}));
+	assert.equal(third.status, 200);
+	assert.match(third.body.metadata.name, /^tsk_mock_/);
+	assert.equal(third.body.spec.rerunOf, "tsk_mock_4");
+	Mock.failTaskAction("tsk_mock_5", "abandon", { status: 503, reason: "unavailable", message: "busy" });
+	const abandonFail = await req("/v1/namespaces/default/tasks/tsk_mock_5/abandon", jsonInit("POST", {}));
+	assert.equal(abandonFail.status, 503);
+	assert.equal(abandonFail.body.reason, "unavailable");
+	assert.equal(Mock.state.tasks.find((t) => t.name === "tsk_mock_5").phase, "pending");
+	const abandonOk = await req("/v1/namespaces/default/tasks/tsk_mock_5/abandon", jsonInit("POST", {}));
+	assert.equal(abandonOk.status, 200);
+	assert.equal(abandonOk.body.status.phase, "abandoned");
+	Mock.failTaskAction("tsk_mock_7", "cancel", { reason: "quota_exceeded" });
+	const cancelFail = await req("/v1/namespaces/default/tasks/tsk_mock_7/cancel", jsonInit("POST", {}));
+	assert.equal(cancelFail.status, 500);
+	assert.equal(cancelFail.body.reason, "quota_exceeded");
+	const cancelOk = await req("/v1/namespaces/default/tasks/tsk_mock_7/cancel", jsonInit("POST", {}));
+	assert.equal(cancelOk.status, 200);
+	assert.equal(cancelOk.body.status.phase, "cancelled");
+	Mock.failTaskAction("tsk_mock_1", "rerun", { status: 409, reason: "Conflict", message: "blocked" });
+	assert.equal(Mock.clearTaskActionFailures(), 1);
+	const cleared = await req("/v1/namespaces/default/tasks/tsk_mock_1/rerun", jsonInit("POST", {}));
+	assert.equal(cleared.status, 200);
+});
+
+test("#1390 task actions: four locales keep full key/placeholder parity and ui.css defines shared classes", () => {
+	const required = [
+		"task_actions.group_label",
+		"task_actions.rerun",
+		"task_actions.abandon",
+		"task_actions.cancel",
+		"task_actions.rerun_title",
+		"task_actions.abandon_title",
+		"task_actions.cancel_title",
+		"task_actions.confirm_rerun",
+		"task_actions.confirm_abandon",
+		"task_actions.confirm_cancel",
+		"task_actions.selected_total",
+		"task_actions.eligible_count",
+		"task_actions.skipped_count",
+		"task_actions.phase_distribution",
+		"task_actions.phase_item",
+		"task_actions.non_idempotent_warning",
+		"task_actions.skipped_title",
+		"task_actions.skipped_item",
+		"task_actions.rerun_consequence",
+		"task_actions.abandon_consequence",
+		"task_actions.cancel_consequence",
+		"task_actions.receipt_title",
+		"task_actions.receipt_progress",
+		"task_actions.receipt_complete",
+		"task_actions.retry_failed",
+		"task_actions.retry_item",
+		"task_actions.close",
+		"task_actions.rerun_created",
+		"task_actions.status_ok",
+		"task_actions.status_failed",
+		"task_actions.status_skipped",
+		"task_actions.status_pending",
+		"task_actions.status_running",
+		"task_actions.error.unknown",
+		"task_actions.error.malformed",
+		"task_actions.reason.unknown_action",
+		"task_actions.reason.missing_task",
+		"task_actions.reason.capability_missing",
+		"task_actions.reason.rerun_terminal",
+		"task_actions.reason.active_only",
+		"task_actions.reason.stopping",
+	];
+	const placeholderKeys = {
+		"task_actions.selected_total": ["{n}"],
+		"task_actions.eligible_count": ["{n}"],
+		"task_actions.skipped_count": ["{n}"],
+		"task_actions.phase_item": ["{phase}", "{n}"],
+		"task_actions.non_idempotent_warning": ["{n}"],
+		"task_actions.skipped_title": ["{n}"],
+		"task_actions.skipped_item": ["{id}", "{reason}"],
+		"task_actions.receipt_progress": ["{done}", "{total}"],
+		"task_actions.receipt_complete": ["{ok}", "{fail}", "{skip}"],
+		"task_actions.rerun_created": ["{id}"],
+	};
+	let baseline = null;
+	for (const lang of LANGS) {
+		const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), "utf8"), lang).entries;
+		const keys = [...entries.keys()].filter((key) => key.startsWith("task_actions.")).sort();
+		if (!baseline) baseline = keys;
+		else assert.deepEqual(keys, baseline, lang + " shares the exact task_actions key set");
+		for (const key of required) {
+			const entry = entries.get(key);
+			assert.ok(entry && entry.value.trim().length > 0, `${lang} missing ${key}`);
+		}
+		for (const [key, placeholders] of Object.entries(placeholderKeys)) {
+			const value = entries.get(key).value;
+			for (const placeholder of placeholders) assert.ok(value.includes(placeholder), `${lang} ${key} keeps ${placeholder}`);
+		}
+		for (const key of firstKeysOf(entries)) {
+			const bad = bannedTermHit(lang, key, entries.get(key).value);
+			assert.equal(bad, null, `${lang} ${key} avoids banned terms: ${bad && bad.why}`);
+		}
+	}
+	const css = readFileSync(path.join(ROOT, "web/ui.css"), "utf8");
+	for (const cls of ["ta-actions", "ta-panel", "ta-summary", "ta-warn", "ta-skipped-list", "ta-receipt-row", "ta-receipt-link"]) {
+		assert.match(TASK_ACTIONS_SRC, new RegExp(cls), "task-actions.js uses " + cls);
+		assert.match(css, new RegExp("\\." + cls + "\\b"), "ui.css defines ." + cls);
+	}
+	assert.match(TASK_ACTIONS_SRC, /window\.AnotifyTaskActions = api/);
+	assert.match(TASK_ACTIONS_SRC, /window\.Anotify\.taskActions = api/);
+});
+
+function firstKeysOf(entries) {
+	return [...entries.keys()].filter((key) => key.startsWith("task_actions."));
+}

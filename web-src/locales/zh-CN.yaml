@@ -586,6 +586,51 @@ tasks:
   attempt_label: 尝试
   created_label: 创建
 
+task_actions:
+  group_label: "任务操作"
+  rerun: "重跑"
+  abandon: "放弃"
+  cancel: "取消任务"
+  rerun_title: "重跑所选任务"
+  abandon_title: "放弃所选任务"
+  cancel_title: "取消所选任务"
+  confirm_rerun: "确认重跑"
+  confirm_abandon: "确认放弃"
+  confirm_cancel: "确认取消"
+  selected_total: "已选择 {n} 个任务"
+  eligible_count: "可执行 {n} 个"
+  skipped_count: "跳过 {n} 个"
+  phase_distribution: "状态分布"
+  phase_item: "{phase} {n}"
+  non_idempotent_warning: "其中 {n} 个任务没有重复执行保护，重跑可能重复副作用（外部调用、消息发送等）。"
+  skipped_title: "将跳过 {n} 个不满足条件的任务"
+  skipped_item: "{id}：{reason}"
+  rerun_consequence: "重跑会为每个任务新建一条任务，沿用原链路，原任务保持不变。"
+  abandon_consequence: "放弃会停止任务，它们不会自动重试；正在执行的任务会在节点确认进程退出后结束。"
+  cancel_consequence: "取消会撤回执行授权并停止任务。"
+  receipt_title: "执行结果"
+  receipt_progress: "正在执行 {done}/{total}…"
+  receipt_complete: "已完成：成功 {ok} · 失败 {fail} · 跳过 {skip}"
+  retry_failed: "重试失败项"
+  retry_item: "重试"
+  close: "关闭"
+  rerun_created: "已新建 {id}"
+  status_ok: "成功"
+  status_failed: "失败"
+  status_skipped: "已跳过"
+  status_pending: "待执行"
+  status_running: "执行中"
+  error:
+    unknown: "操作失败"
+    malformed: "服务端返回的任务缺少名称"
+  reason:
+    unknown_action: "不支持的操作"
+    missing_task: "任务缺少名称或命名空间"
+    capability_missing: "任务没有能力名，无法重跑"
+    rerun_terminal: "只有已结束的任务可以重跑"
+    active_only: "只有尚未结束的任务可以放弃或取消"
+    stopping: "任务正在停止中，请等待节点确认"
+
 login:
   title: 登录
   welcome: 欢迎回到
