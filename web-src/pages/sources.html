@@ -228,6 +228,7 @@ spec:
 </div>
 {{end}}
 {{define "script"}}
+<script src="/plan-preview.js"></script>
 <script src="/source-editor.js"></script>
 <script>
 const A = window.Anotify;
@@ -360,14 +361,10 @@ function pair(label,value,muted){
   return cell;
 }
 function preview(box, res){
-  box.replaceChildren(el("h4","card-title",t("preview")));
-  if(!res.targets.length)box.append(el("p","card-sub",t("no_target")));
-  for(const row of res.targets){
-    const p=el("div","source-target");
-    p.append(el("strong","source-wrap",row.capability+(row.version ? "@"+row.version : "")+" · "+row.state),el("pre","source-json mono",JSON.stringify(row.params,null,2)));
-    if(row.reason)p.append(el("p","source-error",row.reason+": "+row.detail));
-    box.append(p);
-  }for(const row of res.pruned)box.append(el("p","source-error",[row.capability,row.reason,row.detail].filter(Boolean).join(" · ")));
+  A.planPreview.render(box,{
+    preview:res,
+    namespace:(FIRING && FIRING.metadata && FIRING.metadata.namespace) || A.readScope().namespace
+  });
 }
 function receipt(box, res){
   box.replaceChildren(el("h4","card-title",t("receipt")));
@@ -835,7 +832,7 @@ function render(){
     titleWrap.append(a,badges);
     const acts=el("div","src-acts");
     /* #376：5 个平铺按钮 → 1 主（编辑）+ 1 次（立即运行）+ ⋯。
-       「试运行（不写入）」与「立即运行」不再并列：后者是行内次动作，
+       「计划预览（不写入）」与「立即运行」不再并列：后者是行内次动作，
        前者进菜单并带一句差异说明（只解析目标，不写事件、不派发）。 */
     const editBtn=el("button","btn btn-sm",t("edit"));
     editBtn.type="button";
