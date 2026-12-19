@@ -963,3 +963,170 @@ test("#1297 kept_config / kept_target 不再把只读 YAML 说成编辑出口", 
 		}
 	}
 });
+
+test("#1387 新建非 GitHub 源保存后回调宿主 created 并关闭弹层", async () => {
+	const h = loadEditorHarness();
+	const saved = {
+		apiVersion: "anotify/v1",
+		kind: "Source",
+		metadata: { name: "manual-new", namespace: "default", resourceVersion: "1" },
+		spec: { kind: "manual", enabled: true, config: {}, targets: [] },
+	};
+	const seen = [];
+	h.setApi((url, opts = {}) => {
+		if ((opts.method || "GET") === "POST" && /\/sources$/.test(url)) return saved;
+		return { items: [] };
+	});
+	await h.A.sourceEditor.open({
+		resource: null,
+		namespace: "default",
+		caps: [],
+		onSaved: (resource, meta) => seen.push({ resource, meta }),
+	});
+	h.document.getElementById("f-name").value = "manual-new";
+	await clickSave(h);
+	assert.equal(seen.length, 1);
+	assert.equal(seen[0].resource, saved);
+	assert.equal(seen[0].meta.created, true);
+	assert.equal(seen[0].meta.done, false);
+	assert.equal(h.document.getElementById("src-modal").classList.contains("hidden"), true);
+	assert.equal(h.document.getElementById("src-done").classList.contains("hidden"), true);
+});
+
+test("#1387 新建 GitHub webhook 完成页保留步骤并接入立即运行与查看源", async () => {
+	const h = loadEditorHarness();
+	const saved = {
+		apiVersion: "anotify/v1",
+		kind: "Source",
+		metadata: { name: "gh-new", namespace: "default", resourceVersion: "1" },
+		spec: {
+			kind: "webhook",
+			enabled: true,
+			config: { hookUrl: "/v1/hooks/tok", secretSet: true },
+			targets: [],
+		},
+	};
+	const seen = [];
+	const runs = [];
+	h.setApi((url, opts = {}) => {
+		if ((opts.method || "GET") === "POST" && /\/sources$/.test(url)) return saved;
+		return { items: [] };
+	});
+	await h.A.sourceEditor.open({
+		resource: null,
+		namespace: "default",
+		caps: [],
+		onSaved: (resource, meta) => seen.push({ resource, meta }),
+		onRun: (resource) => runs.push(resource),
+	});
+	h.document.getElementById("f-kind").value = "webhook";
+	h.document.getElementById("f-kind").dispatchEvent({ type: "change" });
+	h.document.getElementById("f-name").value = "gh-new";
+	h.document.getElementById("f-secret").value = "s3cret";
+	await clickSave(h);
+	assert.equal(seen.length, 1);
+	assert.equal(seen[0].meta.created, true);
+	assert.equal(seen[0].meta.done, true);
+	assert.equal(h.document.getElementById("src-modal").classList.contains("hidden"), false);
+	assert.equal(h.document.getElementById("src-done").classList.contains("hidden"), false);
+	const steps = h.document.getElementById("src-done-steps").textContent;
+	assert.match(steps, /\/v1\/hooks\/tok/);
+	const view = h.document.getElementById("src-done-view");
+	assert.equal(view.classList.contains("hidden"), false);
+	assert.equal(view.getAttribute("href"), "source-detail.html?namespace=default&name=gh-new");
+	const run = h.document.getElementById("src-done-run");
+	assert.equal(run.classList.contains("hidden"), false);
+	await run.onclick();
+	assert.equal(h.document.getElementById("src-modal").classList.contains("hidden"), true);
+	assert.equal(runs.length, 1);
+	assert.equal(runs[0], saved);
+});
+
+test("#1387 没有运行回调时完成页隐藏立即运行，查看源仍可用", async () => {
+	const h = loadEditorHarness();
+	const saved = {
+		apiVersion: "anotify/v1",
+		kind: "Source",
+		metadata: { name: "gh-norun", namespace: "default" },
+		spec: { kind: "webhook", enabled: true, config: { hookUrl: "/v1/hooks/x", secretSet: true }, targets: [] },
+	};
+	h.setApi((url, opts = {}) => {
+		if ((opts.method || "GET") === "POST" && /\/sources$/.test(url)) return saved;
+		return { items: [] };
+	});
+	await h.A.sourceEditor.open({ resource: null, namespace: "default", caps: [] });
+	h.document.getElementById("f-kind").value = "webhook";
+	h.document.getElementById("f-kind").dispatchEvent({ type: "change" });
+	h.document.getElementById("f-name").value = "gh-norun";
+	h.document.getElementById("f-secret").value = "s3cret";
+	await clickSave(h);
+	assert.equal(h.document.getElementById("src-done").classList.contains("hidden"), false);
+	assert.equal(h.document.getElementById("src-done-run").classList.contains("hidden"), true);
+	assert.equal(h.document.getElementById("src-done-view").classList.contains("hidden"), false);
+	assert.equal(
+		h.document.getElementById("src-done-view").getAttribute("href"),
+		"source-detail.html?namespace=default&name=gh-norun",
+	);
+	h.A.sourceEditor.close();
+});
+
+test("#1387 新建停用 GitHub webhook 源完成页隐藏立即运行，查看源仍可用", async () => {
+	const h = loadEditorHarness();
+	const saved = {
+		apiVersion: "anotify/v1",
+		kind: "Source",
+		metadata: { name: "gh-disabled", namespace: "default" },
+		spec: { kind: "webhook", enabled: false, config: { hookUrl: "/v1/hooks/x", secretSet: true }, targets: [] },
+	};
+	h.setApi((url, opts = {}) => {
+		if ((opts.method || "GET") === "POST" && /\/sources$/.test(url)) return saved;
+		return { items: [] };
+	});
+	await h.A.sourceEditor.open({ resource: null, namespace: "default", caps: [], onRun: () => { throw new Error("停用源不应可运行"); } });
+	h.document.getElementById("f-kind").value = "webhook";
+	h.document.getElementById("f-kind").dispatchEvent({ type: "change" });
+	h.document.getElementById("f-name").value = "gh-disabled";
+	h.document.getElementById("f-secret").value = "s3cret";
+	await clickSave(h);
+	assert.equal(h.document.getElementById("src-done").classList.contains("hidden"), false);
+	assert.equal(h.document.getElementById("src-done-run").classList.contains("hidden"), true);
+	assert.equal(h.document.getElementById("src-done-view").classList.contains("hidden"), false);
+	assert.equal(
+		h.document.getElementById("src-done-view").getAttribute("href"),
+		"source-detail.html?namespace=default&name=gh-disabled",
+	);
+	h.A.sourceEditor.close();
+});
+
+test("#1387 编辑保存不带新建完成态，四语言补齐完成态文案", async () => {
+	const h = loadEditorHarness();
+	const seen = [];
+	const stored = sourceResource({ payload: {}, secretSet: true, hookUrl: "/v1/hooks/t" }, "manual");
+	const saved = JSON.parse(JSON.stringify(stored));
+	delete saved.metadata.displayName;
+	h.setApi((url, opts = {}) => {
+		if ((opts.method || "GET") === "PATCH") return saved;
+		return { items: [] };
+	});
+	await h.A.sourceEditor.open({
+		resource: stored,
+		namespace: "default",
+		caps: [],
+		onSaved: (resource, meta) => seen.push({ resource, meta }),
+	});
+	await clickSave(h);
+	assert.equal(seen.length, 1);
+	assert.equal(seen[0].meta.created, false);
+	assert.equal(seen[0].meta.done, false);
+	assert.equal(h.document.getElementById("src-modal").classList.contains("hidden"), true);
+	for (const lang of ["zh-CN", "en", "ja", "es"]) {
+		const yaml = readFileSync(path.join(ROOT, "web-src/locales", lang + ".yaml"), "utf8");
+		const block = yaml.split("sources:\n  v4:\n")[1].split(/\n  [^ ]/)[0];
+		for (const key of ["view", "saved_next_title"]) {
+			const line = block.match(new RegExp("^    " + key + ":.*$", "m"));
+			assert.ok(line, lang + " 缺键 " + key);
+			assert.match(line[0], /[^\s:']/, lang + " 的 " + key + " 不能为空");
+		}
+		assert.match(block.match(/^    saved_next_title:.*$/m)[0], /\{name\}/, lang + " 的 saved_next_title 必须带 {name}");
+	}
+});

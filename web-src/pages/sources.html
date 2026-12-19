@@ -59,6 +59,7 @@
 .src-toolbar .input{max-width:320px;min-width:180px}
 .src-toolbar-count{color:var(--muted);font-size:12px;margin-left:auto;font-variant-numeric:tabular-nums}
 .src-more-wrap{display:flex;justify-content:center;padding:12px 0 2px}
+#src-next{margin:12px 0 0}
 </style>
 {{end}}
 {{define "content"}}
@@ -83,6 +84,8 @@
 </div>
 </div>
 <div id="action-error" aria-live="polite">
+</div>
+<div id="src-next" class="card card-pad hidden" aria-live="polite">
 </div>
 <!-- #377：本地搜索 + 已加载计数（搜索只过滤已加载的页，不重新请求） -->
 <div class="src-toolbar">
@@ -247,14 +250,58 @@ const link = (page, params={
    这里只做适配 —— 打开时把整份资源与已加载的能力列表交给它，保存成功后刷新本页列表。 */
 const openEditor = (src, origin) => {
   const restore = A.focusAfterRender($("src-list"), origin);
+  hideNext();
   return A.sourceEditor.open({
     resource: src,
     namespace: (src && src.metadata && src.metadata.namespace) || A.readScope().namespace,
     caps: CAPS,
     capsTruncated: CAPS_TRUNCATED,
-    onSaved: () => load(),
+    onSaved: async (saved, meta) => {
+      await load();
+      if (meta && meta.created) showNext(saved);
+    },
+    onRun: saved => openFire(saved),
     onClose: () => restore()
   });
+};
+let NEXT_SRC=null;
+const hideNext=()=>{
+  NEXT_SRC=null;
+  const box=$("src-next");
+  if(!box)return;
+  box.classList.add("hidden");
+  box.replaceChildren();
+};
+const showNext=saved=>{
+  const box=$("src-next");
+  const meta=(saved&&saved.metadata)||{};
+  const name=meta.name||"";
+  if(!box||!name)return;
+  NEXT_SRC=saved;
+  const ns=meta.namespace||A.readScope().namespace;
+  const view=el("a","btn btn-ghost",t("view"));
+  view.id="src-next-view";
+  view.setAttribute("href","source-detail.html?"+new URLSearchParams(Object.assign({namespace:ns},{name})).toString());
+  view.onclick=()=>hideNext();
+  const text=el("div");
+  text.append(el("p","card-title",t("saved_next_title",{name})));
+  const acts=el("div","card-actions");
+  acts.append(view);
+  if(!saved.spec || saved.spec.enabled!==false){
+    const run=el("button","btn btn-primary",t("fire"));
+    run.id="src-next-run";
+    run.type="button";
+    run.onclick=()=>{
+      const target=NEXT_SRC;
+      hideNext();
+      if(target)openFire(target);
+    };
+    acts.append(run);
+  }
+  const head=el("div","card-head");
+  head.append(text,acts);
+  box.replaceChildren(head);
+  box.classList.remove("hidden");
 };
 const action = (key, fn) => {
   const b=el("button","btn btn-ghost btn-sm",t(key));
@@ -275,6 +322,18 @@ const json = (box, optional=false) => {
 const initScope = async () => {
   A.adoptUrlNamespace();
   await A.ready();
+};
+const dropQueryParam = key => {
+  let params;
+  try{ params=new URLSearchParams(location.search); }catch(err){ return; }
+  if(!params.has(key))return;
+  params.delete(key);
+  const qs=params.toString();
+  const target=location.pathname+(qs ? "?"+qs : "")+(location.hash||"");
+  try{
+    if(typeof history!=="undefined" && history.replaceState)history.replaceState(history.state,null,target);
+  }catch(err){
+  }
 };
 const path = name => A.nsPath("sources",name);
 const request = (name, body, suffix="", method="POST") => A.api(path(name)+suffix,{
@@ -663,6 +722,7 @@ function showActionError(src,err){
 let CAPS=[];
 let CAPS_TRUNCATED=false;
 let editHandled=false;
+let newHandled=false;
 const SOURCES_PAGE=20;
 const state=A.listState({
   page:"sources.html",
@@ -691,6 +751,7 @@ A.mountLayout({
 });
 async function load(){
   const list=$("src-list"),refresh=$("btn-refresh");
+  hideNext();
   list.setAttribute("aria-busy","true");
   list.replaceChildren(...SRC_SKEL);
   refresh.setAttribute("aria-busy","true");
@@ -700,7 +761,8 @@ async function load(){
     const [caps]=await Promise.all([A.nsList("capabilities"),sources.load()]);
     CAPS=caps.items;
     CAPS_TRUNCATED=caps.truncated===true;
-    const edit=new URLSearchParams(location.search).get("edit");
+    const params=new URLSearchParams(location.search);
+    const edit=params.get("edit");
     if(edit && !editHandled){
       editHandled=true;
       let src=sources.items.find(s=>s.metadata.name===edit);
@@ -710,6 +772,10 @@ async function load(){
       }
       if(src)await openEditor(src);
       else throw new Error(t("notfound"));
+    }else if(params.get("new")==="1" && !newHandled){
+      newHandled=true;
+      dropQueryParam("new");
+      await openEditor(null);
     }
   }catch(err){
     $("src-list").replaceChildren(A.loadErrorNode(err,load));
@@ -893,11 +959,12 @@ $("src-yaml-submit").onclick=async()=>{
   yamlMsg([]);
   btn.disabled=true;
   try{
-    await request("yaml",{yaml:text});
+    const saved=await request("yaml",{yaml:text});
     A.toast(t("yaml_create.created"));
     closeYamlEditor(true);
     /* 不自动跳转：留在列表上，新行就是这次创建的回执 */
     await load();
+    showNext(saved);
   }catch(err){
     yamlMsg(yamlErrorLines(err));
   }finally{

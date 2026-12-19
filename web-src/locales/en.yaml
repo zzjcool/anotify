@@ -2434,6 +2434,8 @@ sources:
     done_copy: "Copy"
     done_later: "Later"
     done_finish: "Done"
+    view: "View source"
+    saved_next_title: "Source created: {name}"
     namespace: "Namespace"
     rv: 'Version token'
     health: "Health"
