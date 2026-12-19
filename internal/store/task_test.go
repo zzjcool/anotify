@@ -1553,3 +1553,139 @@ func TestRecoverLostLeasesGraceForOfflineNode(t *testing.T) {
 	}
 	v4MustPhase(t, db, nsID, task.ID, TaskPending)
 }
+
+func TestListTasksTimeWindowAndKeysetPagination(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	nsID, _ := newTestNS(t, db)
+	c := v4Cap(t, db, nsID, "review", 1)
+	base := int64(1700000000)
+	seed := func(id string, at int64, phase string) string {
+		task := mkTask(nsID, "tr_"+id, c)
+		task.ID = "tsk_" + id
+		task.CreatedAt = at
+		if err := db.CreateTasks(ctx, []*Task{task}); err != nil {
+			t.Fatalf("create %s: %v", id, err)
+		}
+		if phase != TaskPending {
+			pushToPhase(t, db, task.ID, phase)
+		}
+		return task.ID
+	}
+	t0 := seed("t0", base, TaskFailed)
+	t1 := seed("t1", base+1, TaskSucceeded)
+	t2a := seed("t2a", base+2, TaskFailed)
+	t2b := seed("t2b", base+2, TaskFailed)
+	t3 := seed("t3", base+3, TaskSucceeded)
+	all := []string{t3, t2b, t2a, t1, t0}
+	ids := func(rows []*Task) []string {
+		out := make([]string, 0, len(rows))
+		for _, r := range rows {
+			out = append(out, r.ID)
+		}
+		return out
+	}
+	same := func(got, want []string) bool {
+		if len(got) != len(want) {
+			return false
+		}
+		for i := range got {
+			if got[i] != want[i] {
+				return false
+			}
+		}
+		return true
+	}
+	hero, err := db.ListTasks(ctx, nsID, TaskFilter{})
+	if err != nil {
+		t.Fatalf("list all: %v", err)
+	}
+	if !same(ids(hero), all) {
+		t.Fatalf("default order = %v, want %v", ids(hero), all)
+	}
+	cases := []struct {
+		name string
+		f    TaskFilter
+		want []string
+	}{
+		{"window inclusive", TaskFilter{Since: base + 1, Until: base + 2}, []string{t2b, t2a, t1}},
+		{"since only", TaskFilter{Since: base + 2}, []string{t3, t2b, t2a}},
+		{"until only", TaskFilter{Until: base + 1}, []string{t1, t0}},
+		{"single second", TaskFilter{Since: base, Until: base}, []string{t0}},
+		{"phase and window", TaskFilter{Phase: TaskFailed, Since: base + 1, Until: base + 2}, []string{t2b, t2a}},
+	}
+	for _, tc := range cases {
+		rows, err := db.ListTasks(ctx, nsID, tc.f)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if !same(ids(rows), tc.want) {
+			t.Fatalf("%s = %v, want %v", tc.name, ids(rows), tc.want)
+		}
+	}
+	var paged []string
+	var beforeAt int64
+	var beforeID string
+	for page := 0; page < 5; page++ {
+		if page == 1 {
+			extra := mkTask(nsID, "tr_extra", c)
+			extra.ID = "tsk_extra"
+			extra.CreatedAt = base + 10
+			if err := db.CreateTasks(ctx, []*Task{extra}); err != nil {
+				t.Fatalf("create concurrent newer task: %v", err)
+			}
+		}
+		rows, err := db.ListTasks(ctx, nsID, TaskFilter{
+			Limit: 2, BeforeCreatedAt: beforeAt, BeforeID: beforeID,
+		})
+		if err != nil {
+			t.Fatalf("keyset page %d: %v", page, err)
+		}
+		if len(rows) == 0 {
+			break
+		}
+		paged = append(paged, ids(rows)...)
+		last := rows[len(rows)-1]
+		beforeAt, beforeID = last.CreatedAt, last.ID
+	}
+	if !same(paged, all) {
+		t.Fatalf("keyset pages = %v, want %v", paged, all)
+	}
+	var failedPage []string
+	beforeAt, beforeID = 0, ""
+	for page := 0; page < 5; page++ {
+		rows, err := db.ListTasks(ctx, nsID, TaskFilter{
+			Phase: TaskFailed, Limit: 1, BeforeCreatedAt: beforeAt, BeforeID: beforeID,
+		})
+		if err != nil {
+			t.Fatalf("filtered keyset page %d: %v", page, err)
+		}
+		if len(rows) == 0 {
+			break
+		}
+		failedPage = append(failedPage, ids(rows)...)
+		last := rows[len(rows)-1]
+		beforeAt, beforeID = last.CreatedAt, last.ID
+	}
+	if !same(failedPage, []string{t2b, t2a, t0}) {
+		t.Fatalf("filtered keyset pages = %v, want [%s %s %s]", failedPage, t2b, t2a, t0)
+	}
+}
+
+func TestListTasksKeysetUsesCreatedIndex(t *testing.T) {
+	db := newTestDB(t)
+	nsID, _ := newTestNS(t, db)
+	q, args := taskListQuery(nsID, TaskFilter{
+		Since: 100, Until: 200, BeforeCreatedAt: 150, BeforeID: "tsk_x",
+	}, 51)
+	plan := strings.Join(explainQueryPlan(t, db, q, args...), "\n")
+	t.Logf("EXPLAIN QUERY PLAN:\n%s", plan)
+	if !strings.Contains(plan, "idx_tasks_ns_created") {
+		t.Fatalf("keyset query plan lacks idx_tasks_ns_created:\n%s", plan)
+	}
+	for _, line := range strings.Split(plan, "\n") {
+		if strings.Contains(line, "SCAN tasks") {
+			t.Fatalf("keyset query degrades to scan:\n%s", plan)
+		}
+	}
+}
