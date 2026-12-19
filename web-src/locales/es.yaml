@@ -2464,6 +2464,8 @@ sources:
     done_copy: "Copiar"
     done_later: "Más tarde"
     done_finish: "Listo"
+    view: "Ver origen"
+    saved_next_title: "Origen creado: {name}"
     namespace: "Espacio de nombres"
     rv: 'Token de versión'
     health: "Estado de salud"
