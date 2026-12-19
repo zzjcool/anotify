@@ -76,7 +76,16 @@
     cursor: pointer;
   }
   .pb-values { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 14px; }
+  .pb-param-desc { margin-top: 4px; }
+  .pb-param-desc > summary { cursor: pointer; }
+  .pb-param-desc > p { margin-top: 4px; overflow-wrap: anywhere; }
   .pb-receipt-grid { display: grid; gap: 12px; }
+  .pb-change { display: grid; gap: 4px; padding-top: 8px; border-top: 1px solid var(--line); }
+  .pb-change:first-of-type { border-top: 0; padding-top: 0; }
+  .pb-diff { display: grid; gap: 8px; }
+  .pb-diff-entry { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-sm); overflow-wrap: anywhere; }
+  .pb-diff-values { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+  .pb-confirm { color: var(--warn); margin-bottom: 8px; max-width: 100%; overflow-wrap: anywhere; }
   .pb-deploy { display: grid; gap: 10px; }
   .pb-deploy-results { display: grid; gap: 8px; }
   .pb-template { display: grid; gap: 14px; margin-top: 14px; }
@@ -264,6 +273,12 @@
         <select id="pb-version-select" class="select mono"></select>
         <p class="field-hint">{{t "pb.v4.version_pick_hint"}}</p>
       </div>
+      <div id="pb-baseline-section" class="field pb-section">
+        <label class="field-label" for="pb-baseline-select">{{t "pb.v4.baseline_label"}}</label>
+        <select id="pb-baseline-select" class="select mono"></select>
+        <p class="field-hint">{{t "pb.v4.baseline_hint"}}</p>
+        <div id="pb-baseline-diff" class="pb-diff" aria-live="polite"></div>
+      </div>
       <details class="pb-section pb-details">
         <summary><span class="field-label">{{t "pb.v4.values_json"}}</span></summary>
         <label class="field-label" for="pb-values-json">{{t "pb.v4.values_json_hint"}}</label>
@@ -285,6 +300,7 @@
       </div>
     </div>
     <div class="modal-foot">
+      <p id="pb-confirm-summary" class="field-hint pb-confirm" hidden></p>
       <button id="btn-install" type="button" class="btn btn-primary"
         title="{{t "pb.v4.install"}}" aria-label="{{t "pb.v4.install"}}">{{t "work.install_short"}}</button>
     </div>
@@ -296,7 +312,7 @@
 {{define "script"}}
 <script>
   (() => {
-    const { api, ready, nsPath, readScope: getScope, model, el: dom, loadErrorNode, localError, errorFacts, copyText,
+    const { api, ready, nsPath, readScope: getScope, model, valuesDiff, el: dom, loadErrorNode, localError, errorFacts, copyText,
       confirmDanger, requestUninstall, undoBar, errorBar, openModal, closeModal, loginHref, guardUnload, t, toast } = Anotify;
     const $ = id => document.getElementById(id);
     const el = (tag, cls, text) => dom(tag, { class: cls }, text);
@@ -375,6 +391,7 @@
     Anotify.mountLayout({ active: "playbooks", title: t("pb.detail_title") });
     let resource, schema, draft, filePath, templateRV, draftBaseline = null;
     let fields = [], jsonValues = null, loading = false, currentVersion = 0;
+    let installGroups = [], releaseGroups = new Map(), releaseGroupLoads = new Map(), releaseGroupsEpoch = 0, baselineForRelease = null, baselineDiffCount = 0, dryRunUpgrades = 0;
     const installedReleases = new Set();
     const uninstalledReleases = new Set();
     function paintInstallButton() {
@@ -415,7 +432,56 @@
       a.href = kind === "source" ? scoped("source-detail", "name", identifier) : scoped("capabilities", "name", identifier);
       return a;
     }
+    function readableReceiptSection(axis, rows) {
+      const box = el("div", "pb-check");
+      box.dataset.receiptReadable = axis;
+      box.append(el("h4", "field-label", t("pb.v4." + axis) + " · " + String(rows.length)));
+      if (axis === "upgraded") {
+        for (const raw of rows) {
+          const entry = raw && typeof raw === "object" ? raw : {};
+          const cap = entry.capability == null ? "" : String(entry.capability);
+          const row = el("div", "pb-change");
+          row.dataset.upgradeCapability = cap;
+          row.append(cap ? resourceLink("capability", cap) : el("span", "field-hint", "—"), el("span", "badge badge-neutral", "v" + String(entry.from == null ? "?" : entry.from) + " → v" + String(entry.to == null ? "?" : entry.to)));
+          if (entry.affects && typeof entry.affects === "object") {
+            const edges = Number.isFinite(Number(entry.affects.edges)) ? Number(entry.affects.edges) : 0;
+            const sources = Number.isFinite(Number(entry.affects.sources)) ? Number(entry.affects.sources) : 0;
+            row.append(el("p", "field-hint", t("pb.v4.upgrade_affects", { e: String(edges), s: String(sources) })));
+          }
+          box.append(row);
+        }
+      } else if (axis === "notes") {
+        for (const raw of rows) {
+          const note = raw && typeof raw === "object" ? raw : { message: String(raw == null ? "" : raw) };
+          const code = note.code == null ? "" : String(note.code);
+          const key = noteLabels[code];
+          const label = key ? t(key) : String(note.message || code || "");
+          const row = el("div", "pb-change");
+          if (code) row.dataset.noteCode = code;
+          row.append(el("span", "field-label", label));
+          if (note.ref != null && String(note.ref) !== "") row.append(el("span", "field-hint mono", String(note.ref)));
+          box.append(row);
+        }
+      } else {
+        for (const raw of rows) {
+          const ref = raw == null ? "" : String(raw);
+          const row = el("div", "pb-change");
+          row.dataset.receiptRef = ref;
+          row.append(ref ? resourceLink("capability", ref) : el("span", "field-hint", "—"));
+          box.append(row);
+        }
+      }
+      return box;
+    }
     const unappliedLabels = { routing_unapplied: "pb.v4.unapplied_routing", targets_unapplied: "pb.v4.unapplied_targets" };
+    const noteLabels = {
+      routing_unapplied: "pb.v4.unapplied_routing",
+      targets_unapplied: "pb.v4.unapplied_targets",
+      unreachable: "pb.v4.note_unreachable",
+      pending_ref: "pb.v4.note_pending_ref",
+      source_disabled: "pb.v4.note_source_disabled",
+      no_node: "pb.v4.note_no_node",
+    };
     function unfoldedDetails(label, ...children) {
       const details = el("details", "pb-section");
       details.append(el("summary", "field-hint", label), ...children);
@@ -692,12 +758,22 @@
         if ("default" in sub && !sub.writeOnly) input.value = input.tagName === "SELECT" ? JSON.stringify(sub.default) : typeof sub.default === "object" ? JSON.stringify(sub.default) : String(sub.default);
         if (input.tagName === "INPUT" && sub.pattern) input.pattern = sub.pattern;
         if (input.tagName === "INPUT" && sub.type === "integer") input.step = "1";
-        wrap.append(label, input, el("p", "field-hint", sub.description || sub.type || ""));
+        const description = typeof sub.description === "string" ? sub.description.trim() : "";
+        if (description && (description.length > 80 || description.includes("\n"))) {
+          const details = el("details", "pb-param-desc");
+          details.append(el("summary", "field-hint", t("pb.v4.field_description")), el("p", "field-hint", description));
+          wrap.append(label, input, details);
+        } else {
+          wrap.append(label, input, el("p", "field-hint", description || sub.type || ""));
+        }
         $("pb-values").append(wrap); fields.push({ parts, sub, input, wrap });
-        input.addEventListener("input", () => { jsonValues = null; clearFieldHint(input, wrap); });
+        const onEdit = () => { jsonValues = null; clearFieldHint(input, wrap); invalidateInputFeedback(); refreshBaselineDiff(); };
+        input.addEventListener("input", onEdit);
+        input.addEventListener("change", onEdit);
       };
       if (schema.properties) for (const [key, sub] of Object.entries(schema.properties)) walk(sub, [key], (schema.required || []).includes(key));
       $("pb-schema-state").replaceChildren(el("p", "field-hint", t("pb.v4.schema_loaded")));
+      refreshBaselineDiff();
     }
     function values() {
       if (jsonValues) return jsonValues;
@@ -722,6 +798,145 @@
       }
       return result;
     }
+    function releaseName() {
+      return ($("pb-release").value || "").trim() || name;
+    }
+    function groupsForRelease(release) {
+      if (releaseGroups.has(release)) {
+        const loaded = releaseGroups.get(release);
+        if (loaded) return loaded;
+      }
+      return installGroups.filter(group => group && group.release === release);
+    }
+    function loadReleaseGroups(release) {
+      if (!release || releaseGroups.has(release) || releaseGroupLoads.has(release)) return;
+      if (!installGroups.some(group => group && group.release === release)) return;
+      const epoch = releaseGroupsEpoch;
+      const request = api(nsPath("playbooks", name) + "/releases/" + encodeURIComponent(release) + "?include=uninstalled")
+        .then(detail => {
+          if (!detail || !Array.isArray(detail.groups)) throw new Error("invalid release groups");
+          if (epoch !== releaseGroupsEpoch) return;
+          releaseGroups.set(release, detail.groups.map(group => Object.assign(model.installGroup(group), { release })));
+        })
+        .catch(() => {
+          if (epoch === releaseGroupsEpoch) releaseGroups.set(release, null);
+        })
+        .finally(() => {
+          if (epoch === releaseGroupsEpoch) releaseGroupLoads.delete(release);
+          if (releaseName() === release) syncBaselineOptions(false);
+        });
+      releaseGroupLoads.set(release, request);
+    }
+    function baselineGroupValue(group, index) {
+      return group.valuesDigest || "group-" + index;
+    }
+    function selectedBaselineGroup() {
+      const select = $("pb-baseline-select");
+      if (!select || !select.value || select.value === "none") return null;
+      const groups = groupsForRelease(releaseName());
+      for (const [index, group] of groups.entries()) {
+        if (baselineGroupValue(group, index) === select.value) return group;
+      }
+      return null;
+    }
+    function formatDiffValue(value) {
+      if (value === null) return "null";
+      if (typeof value === "string") return value === "" ? '""' : value;
+      if (typeof value === "number" || typeof value === "boolean") return String(value);
+      try { return JSON.stringify(value); } catch (error) { return String(value); }
+    }
+    function paintConfirmSummary() {
+      const node = $("pb-confirm-summary");
+      if (!node) return;
+      const parts = [];
+      if (dryRunUpgrades > 0) parts.push(t("pb.v4.confirm_upgrade", { n: String(dryRunUpgrades) }));
+      if (baselineDiffCount > 0) parts.push(t("pb.v4.confirm_param_changes", { n: String(baselineDiffCount) }));
+      node.textContent = parts.join(" · ");
+      node.hidden = parts.length === 0;
+    }
+    function refreshBaselineDiff() {
+      const host = $("pb-baseline-diff");
+      if (!host) return;
+      const groups = groupsForRelease(releaseName());
+      const group = selectedBaselineGroup();
+      host.replaceChildren();
+      baselineDiffCount = 0;
+      if (!groups.length) {
+        host.append(el("p", "field-hint", t("pb.v4.baseline_empty")));
+        paintConfirmSummary();
+        return;
+      }
+      if (!group) {
+        host.append(el("p", "field-hint", t("pb.v4.baseline_off")));
+        paintConfirmSummary();
+        return;
+      }
+      let next;
+      try {
+        next = values();
+      } catch (error) {
+        host.append(el("p", "field-error", errorMessage(error)));
+        paintConfirmSummary();
+        return;
+      }
+      const diff = valuesDiff(schema || {}, next, group.values || {});
+      baselineDiffCount = diff.entries.length;
+      if (!diff.hasChanges) {
+        const same = el("p", "field-hint", t("pb.v4.diff_same"));
+        same.dataset.diffSame = "";
+        host.append(same);
+        paintConfirmSummary();
+        return;
+      }
+      const head = el("div", "pb-row");
+      head.append(el("span", "field-label", t("pb.v4.diff_title")));
+      const sum = el("span", "field-hint", t("pb.v4.diff_summary", { a: String(diff.added), c: String(diff.changed), r: String(diff.removed) }));
+      sum.dataset.diffSummary = "";
+      head.append(sum);
+      host.append(head);
+      for (const entry of diff.entries) {
+        const row = el("div", "pb-diff-entry");
+        row.dataset.diffPath = entry.path;
+        row.dataset.diffKind = entry.kind;
+        if (entry.sensitive) row.dataset.diffSensitive = "1";
+        row.append(el("span", "mono", entry.path));
+        const kindKey = entry.kind === "added" ? "pb.v4.diff_added" : entry.kind === "removed" ? "pb.v4.diff_removed" : "pb.v4.diff_changed";
+        const kindTone = entry.kind === "added" ? "badge-success" : entry.kind === "removed" ? "badge-warn" : "badge-neutral";
+        row.append(el("span", "badge " + kindTone, t(kindKey)));
+        let oldText;
+        let newText;
+        if (entry.sensitive) {
+          oldText = entry.kind === "added" ? "—" : t("pb.v4.diff_sensitive_set");
+          newText = entry.kind === "added" ? t("pb.v4.diff_sensitive_set") : t("pb.v4.diff_sensitive_changed");
+        } else {
+          oldText = entry.kind === "added" ? "—" : formatDiffValue(entry.before);
+          newText = entry.kind === "removed" ? "—" : formatDiffValue(entry.after);
+        }
+        row.append(el("span", "pb-diff-values mono", oldText + " → " + newText));
+        host.append(row);
+      }
+      paintConfirmSummary();
+    }
+    function syncBaselineOptions(forceDefault) {
+      const select = $("pb-baseline-select");
+      if (!select) return;
+      const release = releaseName();
+      const groups = groupsForRelease(release);
+      const sameRelease = baselineForRelease === release;
+      const previous = !forceDefault && sameRelease && !select.disabled ? select.value : "";
+      baselineForRelease = release;
+      select.replaceChildren();
+      for (const [index, group] of groups.entries()) {
+        const label = t("pb.v4.baseline_option", { n: String(index + 1), a: String(group.attempts || 0) });
+        select.append(new Option(label, baselineGroupValue(group, index)));
+      }
+      select.append(new Option(t("pb.v4.baseline_none_option"), "none"));
+      const kept = previous === "none" || groups.some((group, index) => baselineGroupValue(group, index) === previous);
+      select.value = kept ? previous : groups.length ? baselineGroupValue(groups[0], 0) : "none";
+      select.disabled = groups.length === 0;
+      refreshBaselineDiff();
+      loadReleaseGroups(release);
+    }
     function receiptSummary(r) {
       const added = r.created.capabilities.length + r.created.sources.length;
       const reused = r.skipped.capabilities.length + r.skipped.sources.length;
@@ -733,7 +948,7 @@
         const section = el("div", "pb-check"); section.dataset.receiptAxis = axis;
         section.append(el("h4", "field-label", t("pb.v4." + axis)));
         for (const kind of ["capabilities", "sources"]) {
-          section.append(el("p", "field-hint", kind));
+          section.append(el("p", "field-hint", t(kind === "sources" ? "release.sources" : "release.capabilities")));
           if (!r[axis][kind].length) section.append(el("p", "field-hint", t("pb.v4.none")));
           for (const ref of r[axis][kind]) section.append(resourceLink(kind === "sources" ? "source" : "capability", ref));
         }
@@ -741,6 +956,7 @@
       }
       for (const axis of ["upgraded", "external", "pending", "notes"]) {
         if (!r[axis].length) continue;
+        grid.append(readableReceiptSection(axis, r[axis]));
         const section = unfoldedDetails(t("pb.v4." + axis) + " · " + String(r[axis].length), code(r[axis]));
         section.dataset.receiptAxis = axis;
         grid.append(section);
@@ -779,6 +995,8 @@
       }
       paintReceipt({ preview: $("pb-preview"), receipt: $("pb-receipt") }, r);
       if (mirrorDrawer) paintReceipt({ preview: $("pb-drawer-preview"), receipt: $("pb-drawer-receipt") }, r);
+      dryRunUpgrades = r.install.dryRun ? r.upgraded.length : 0;
+      paintConfirmSummary();
     }
     function revealResult() { $("pb-result").hidden = false; }
     function setActionState(text) {
@@ -789,6 +1007,8 @@
       }
     }
     function clearActionFeedback() {
+      dryRunUpgrades = 0;
+      paintConfirmSummary();
       const dry = $("pb-dry-summary");
       if (dry) {
         dry.hidden = true;
@@ -802,6 +1022,8 @@
       }
     }
     function resetDrawerFeedback() {
+      dryRunUpgrades = 0;
+      paintConfirmSummary();
       const dry = $("pb-dry-summary");
       if (dry) {
         dry.hidden = true;
@@ -814,6 +1036,10 @@
         node.textContent = "";
       }
       $("pb-drawer-result").hidden = true;
+    }
+    function invalidateInputFeedback() {
+      clearActionFeedback();
+      resetDrawerFeedback();
     }
     function conflictNode(error) {
       if (error.reason === "playbook_conflict") {
@@ -1155,6 +1381,10 @@
           throw err;
         }
         const rows = releaseRows(data.installs);
+        installGroups = data.installs.map(group => Object.assign(model.installGroup(group), { release: group && typeof group.release === "string" ? group.release : "" }));
+        releaseGroupsEpoch += 1;
+        releaseGroups = new Map();
+        releaseGroupLoads = new Map();
         for (const group of data.installs) {
           if (!group || typeof group.release !== "string" || !group.release) continue;
           if (group.uninstalledAt) uninstalledReleases.add(group.release);
@@ -1167,13 +1397,22 @@
         status.instances = t("pb.v4.status_instances", { n: String(active.length) });
         renderStatus();
         paintInstallButton();
+        syncBaselineOptions(false);
         const host = $("pb-installs");
         host.replaceChildren();
         if (!active.length) host.append(el("p", "field-hint", t(history.length ? "pb.v4.no_active_installs" : "pb.v4.no_installs")));
         for (const row of active) host.append(releaseRow(row));
         if (history.length) host.append(uninstalledGroup(history));
         highlightRestored();
-      } catch (error) { $("pb-installs").replaceChildren(loadErrorNode(error, installs)); }
+      } catch (error) {
+        installGroups = [];
+        releaseGroupsEpoch += 1;
+        releaseGroups = new Map();
+        releaseGroupLoads = new Map();
+        baselineForRelease = null;
+        syncBaselineOptions(true);
+        $("pb-installs").replaceChildren(loadErrorNode(error, installs));
+      }
     }
     async function singleReceipt(id) {
       try {
@@ -1210,6 +1449,7 @@
     function openDrawer() {
       resetDrawerFeedback();
       paintInstallButton();
+      syncBaselineOptions(true);
       openModal($("pb-install-drawer"));
       const first = $("pb-values").querySelector("input, select, textarea") || $("pb-release");
       if (first) first.focus({ preventScroll: true });
@@ -1378,6 +1618,8 @@
     $("pb-values-json").addEventListener("input", () => {
       jsonValues = null;
       clearFieldHint($("pb-values-json"), $("pb-schema-state"));
+      invalidateInputFeedback();
+      refreshBaselineDiff();
     });
     $("pb-use-json").addEventListener("click", () => {
       const control = $("pb-values-json");
@@ -1388,10 +1630,14 @@
         catch (e) { throw localError(t("common.invalid_json", { msg: e.message }, "不是合法 JSON：{msg}")); }
         if (!value || typeof value !== "object" || Array.isArray(value)) throw localError(t("pb.v4.values_object"));
         jsonValues = value; $("pb-schema-state").textContent = t("pb.v4.json_selected");
+        invalidateInputFeedback();
+        refreshBaselineDiff();
       } catch (error) {
         jsonValues = null;
         $("pb-schema-state").replaceChildren();
         showFieldHint(control, errorMessage(error), $("pb-schema-state"));
+        invalidateInputFeedback();
+        refreshBaselineDiff();
       }
     });
     $("pb-delete").addEventListener("click", async () => {
@@ -1423,8 +1669,9 @@
     $("btn-install").addEventListener("click", () => action("install"));
     $("btn-rescan").addEventListener("click", load);
     $("pb-install-open").addEventListener("click", openDrawer);
-    $("pb-release").addEventListener("input", paintInstallButton);
-    $("pb-version-select").addEventListener("change", paintInstallButton);
+    $("pb-release").addEventListener("input", () => { paintInstallButton(); invalidateInputFeedback(); syncBaselineOptions(true); });
+    $("pb-version-select").addEventListener("change", () => { paintInstallButton(); invalidateInputFeedback(); });
+    $("pb-baseline-select").addEventListener("change", () => refreshBaselineDiff());
     $("pb-drawer-close").addEventListener("click", closeDrawer);
     $("pb-install-drawer").addEventListener("click", event => { if (event.target === $("pb-install-drawer")) closeDrawer(); });
     document.addEventListener("DOMContentLoaded", load);
