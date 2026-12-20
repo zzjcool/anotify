@@ -12965,7 +12965,7 @@ test('#1425 节点登记向导可选标签：校验、删除与 spec.tags 创建
 	blank.get('reg-name').value = 'no-tag-node'; blank.get('reg-name').oninput();
 	await blank.get('reg-submit').onclick(); await blank.settle();
 	const blankPost = blank.calls.find(c => c.url === '/v1/nodes' && c.opts.method === 'POST');
-	assert.deepEqual(JSON.parse(blankPost.opts.body).spec.tags, [], '空标签登记发送空数组且不阻塞');
+	assert.equal('tags' in JSON.parse(blankPost.opts.body).spec, false, '空标签登记不发送 tags 且不阻塞');
 	assert.ok(blank.get('reg-token').textContent);
 	blank.get('reg-close').onclick();
 });

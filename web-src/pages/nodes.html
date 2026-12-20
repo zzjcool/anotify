@@ -373,7 +373,8 @@
       const namespaces = REG_NS.slice(), key = namespaces.join(',');
       const tags = REG_TAGS.slice(), tagKey = tags.join(',');
       if (createdName !== name || createdNs !== key || createdTags !== tagKey) {
-        await write('/v1/nodes', { apiVersion: 'anotify/v1', kind: 'Node', metadata: { name }, spec: { namespaces, tags } }, 'POST');
+        const spec = tags.length ? { namespaces, tags } : { namespaces };
+        await write('/v1/nodes', { apiVersion: 'anotify/v1', kind: 'Node', metadata: { name }, spec }, 'POST');
         createdName = name; createdNs = key; createdTags = tagKey;
       }
       const response = await write('/v1/nodes/' + encodeURIComponent(name) + '/tokens', {}, 'POST');
