@@ -8,8 +8,7 @@ A2（父会话正式执行细则补齐）：新增 `ANOTIFY_ARTIFACT_DIR` 作为
 rev2（父会话实施编排修订）：在 T1 的纯协议/产物已稳定后拆出 T3 anode 并行，消除串行关键链，不减少功能或测试。T3 接收只读产物快照并成为 `internal/protocol` 唯一作者，T1 消费其冻结更新；新增传输接缝见 §7。
 
 状态：用户已授权实施；父会话冻结分工与技术边界。设计基线 `368b489`。
-语义权威：本文 §0 的 V4-D1～D7 决策索引 + `api/` 五份 OpenAPI + 代码与测试。原设计文档（含 `decisions.md`）已于
-2026-11-19 整套移除（见 `docs/README.md`）；决策号只能锚定到本文。实现不得自行修改已冻结决策迁就旧代码/测试。
+语义权威：本文 §0 的 V4-D1～D8 决策索引 + `api/` 五份 OpenAPI + 代码与测试。原设计文档（含 `decisions.md`）已于 2026-11-19 整套移除（见 `docs/README.md`）；决策号只能锚定到本文。实现不得自行修改已冻结决策迁就旧代码/测试。
 
 ## 0. V4 已批准决策索引（唯一落点）
 
@@ -25,13 +24,13 @@ rev2（父会话实施编排修订）：在 T1 的纯协议/产物已稳定后�
 | V4-D5 | 运行环境与凭证：中枢只下发变量名，值留本机 | `cmd/anode/internal/execenv/execenv.go`；`internal/protocol/env.go` |
 | V4-D6 | 有限保留与引用完整性：tombstone 物理回收 + 保留窗口 | `internal/server/capability_gc.go`；`internal/store` 的 prune 路径 |
 | V4-D7 | **推送域整体退役**（用户决定，2026-11-25）：不再做「中枢把结果推送到手机」这件事。删除 `internal/push` 包、`devices` 表、`/v1/devices*`、`/v1/vapid-public-key`、`ANOTIFY_VAPID_*`、`notify:receive` / `devices:read` 两个 scope、`web-src/pages/receivers.html` 与其文案，以及所有把「推送到所有设备」当作产品承诺的文档与测试。**不保留 dormant 形态**：没有 `PUSH_UI_ENABLED` 开关、没有死代码 Sender、没有「以后翻成 true 即可」的注释 | 见 `docs/reports/retire-push.md`（删除清单 + 验证方式）；唯一残留 scope 是 `notify:send`（它护的是事件入口 `POST /v1/namespaces/{ns}/events`，与推送无关） |
-
+| V4-D8 | **受控自动放置**：允许节点 tags 与能力级 placement 规则（`manual` 默认；`auto` 用扁平 `matchTags` 全部命中，空数组 = 所有已授权且未排空节点）；允许一个窄同步器只对账 `deployments` 意图行。明确不做 K8s labels/operators/taints、不做通用 reconciler、不加 `observedGeneration`、不改任务派发资格算法；标签不是权限（授权仍是节点申报 ∩ 中枢授权）；P1 不改节点协议。冻结 HTTP 面：`GET`/`PUT /v1/namespaces/{namespace}/capabilities/{name}/placement`（kind `CapabilityPlacement`，PUT 严格信封解码、`status` 不可写、未知字段 400、创建可省略 `metadata.resourceVersion`、更新必须 CAS 缺失 400 / 旧值 409 带 `details.current`，保存规则不改能力行 digest/版本/`updated_at`；`spec.mode` ∈ `manual`/`auto`，`spec.matchTags` 最多 16 个、去重、trim 后 1–32、匹配 `^[a-z0-9][a-z0-9._-]*$`，`manual` 必须为 `[]`；`status` 读时派生 `matchedNodes{name,online,tags,state}` 与 `excludedNodes{name,reason,missingTags}`，`state` 沿用能力 `status.nodes` 口径（`deployed`/`stale`/`pending`/`failed`/`missing`），`reason` 封闭集 `draining`/`namespace_not_declared`/`namespace_unauthorized`/`tag_mismatch` 且单节点只报一个、`missingTags` 仅在 `tag_mismatch` 时非空，离线节点仍可匹配、`draining` 排除，`manual` 两个数组皆 `[]`）；`auto` 模式下 `POST …/deploy` 无论是否带 `nodes` 一律 409 `placement_auto`；Node tags 在 `POST /v1/nodes`、`PATCH /v1/nodes/{name}`、`PUT /v1/nodes/{name}/yaml` 三个写入口用同一校验（400 `value_invalid`，`details.causes[].field` 指向 `spec.tags` 或数组下标），旧库历史 tags 读取不受影响；不新增 `capability_audit` action，写成功打结构化日志 `capability.placement.updated` | `internal/server/resource_capability.go`（`@decision V4-D8`）；`internal/store` 的 placement 路径；`api/resource.yaml` |
 
 ## 1. 交付范围与非目标
 
 - 全量切到 v4，不提供 v3 API/字段/端口/WS 帧/旧数据库迁移兼容分支。`schema.sql` 直建 v4 baseline，旧库明确拒绝，绝不自动删用户库。
 - 能力只有脚本实现；删旧 handler/outputs/ports/priority/sticky/中枢能力 executor/notify-phone。认证、passkey、**设备授权（CLI / Passkey 补建）**等未被设计退役的独立域不得误删；推送域（VAPID / `devices` 订阅 / `receivers` 页）已由 V4-D7 整体退役，不得以「恢复误删」为名加回来——要重启必须新开决策。
-- 保留 spec/status 信封与统一错误，status 读取时从事实派生，保留 resolved/observed 明细。不造持久化派生 status、reconciler、generation/独立 CapabilityRevision、labels/selectors、finalizer/级联卸载。
+- 保留 spec/status 信封与统一错误，status 读取时从事实派生，保留 resolved/observed 明细。不造持久化派生 status、通用 reconciler、generation/独立 CapabilityRevision、K8s labels/operators/taints、finalizer/级联卸载；受控自动放置（V4-D8）的例外边界仅限于节点 tags、能力级 placement 规则与只对账 `deployments` 意图行的窄同步器，不改任务派发资格算法、不加 `observedGeneration`、不改节点协议。
 - 不加多中枢、RBAC、sandbox、中枢凭证模型、replay API，不擅自扩大功能。
 - `.pi/settings.json` 是用户既有改动；禁止修改、暂存或提交它。禁止改 `.env*`、`.git`、`node_modules`。没有自动重置用户修改、删除用户目录的权限。
 
@@ -77,7 +76,7 @@ G1后产出可读的 `EXPORTED-INTERFACES.md`（团队自己的进度目录）�
 - vars `local > node > namespace`，limits仅local/node两层并递归逐叶合并；Node cluster、授权=申报∩中枢授权；applied只机器层，namespace默认随任务内存使用。
 - 同逻辑 Task 一行，attempt计数器；grant后attempt生效；重试钉版/params/ns输入，新执行节点重解析机器值；每attempt运行期间值固定。非幂等默认false，maxAttempts总尝试默认3，失联是否重排只看maxAttempts预算（idempotent仅为事实投影，见V4-D4）。
 - 安装只INSERT新对象，不改已有路由，不删资源；能力next/源targets差异unapplied；kind/config/显式版本真conflict单事务整包0写。归一化defaults，省略自动token保留已有，显式token参与比较且差异脱敏。
-- 用户显式删除可留下逻辑缺失引用，引用方状态报告，不新增in_use/finalizer。已被task钉住执行事实保留到引用安全GC。install不自动部署，保留人工部署动作。
+- 用户显式删除可留下逻辑缺失引用，引用方状态报告，不新增in_use/finalizer。已被task钉住执行事实保留到引用安全GC。install不自动部署，部署默认是人工动作（placement `manual`）；placement `auto` 时由受控放置同步器（V4-D8）按扁平 `matchTags` 全部命中（空数组 = 所有已授权且未排空节点）对账 `deployments` 意图行，标签不绕过授权（节点申报 ∩ 中枢授权），不改节点协议。
 
 ### Node协议 / 执行
 
@@ -118,8 +117,8 @@ G1后产出可读的 `EXPORTED-INTERFACES.md`（团队自己的进度目录）�
 
 - 导出环境常量：`EnvEmitEndpoint`、`EnvTaskToken`、`EnvTaskID`、`EnvParamPrefix` 及 A2 正式补充的 `EnvArtifactDir`（`ANOTIFY_ARTIFACT_DIR`），值沿批准契约；统一参数环境名函数（例如 `ParamEnvName(string) string`），行为必须与现有 artifact 归一化/碰撞规则相同，测试大写/数字/符号/碰撞。T1 artifact 校验在后续闭包直接调用共享函数，避免两套。
 - 导出机器配置hash函数（例如 `MachineConfigHash(map[string]string, Limits) (string,error)`）：默认值归一化后，以字段 `vars`、`limits` 的 canonical JSON（map按键排序）算 SHA-256、输出 `sha256:<hex>`；空map与nil归一为 `{}`，limits中的perCapability同理。不包含 revision、namespace默认、token、宿主凭证、envPassthrough；两侧只用同一实现。
-- 能力投递是人工部署动作的传输接缝，不新增自收敛控制器：`capability.deploy` 中枢→node 只带 `requestId/namespace/name/version/digest`；节点按身份认证 `GET /v1/node/capabilities/{digest}` 获取不可变 Artifact 文档并校验digest/路径/规格后缓存；`capability.deployed` node→中枢回 `requestId/namespace/name/version/digest/status/error?`（applied/failed）。两帧进入统一Decode/方向表，不别造同名snake版本。
-- T1 人工deploy动作写部署意图/事实，向目标在线节点发送通知；离线节点在重连时重放已明确请求的未完成部署，不运行通用reconciler。artifact GET只允许有效Node身份且该digest在本节点允许ns的明确部署目标中，不能凭已知digest跨ns读私有代码。namespace交集/节点身份验证仍适用。
+- 能力投递是人工部署动作（及 V4-D8 受控放置同步器写入的部署意图）的传输接缝，不新增自收敛控制器（受控放置同步器只对账 `deployments` 意图行，不是通用 reconciler）：`capability.deploy` 中枢→node 只带 `requestId/namespace/name/version/digest`；节点按身份认证 `GET /v1/node/capabilities/{digest}` 获取不可变 Artifact 文档并校验digest/路径/规格后缓存；`capability.deployed` node→中枢回 `requestId/namespace/name/version/digest/status/error?`（applied/failed）。两帧进入统一Decode/方向表，不别造同名snake版本。
+- T1 人工deploy动作写部署意图/事实，向目标在线节点发送通知；离线节点在重连时重放已明确请求的未完成部署，不运行通用reconciler（V4-D8 窄同步器只对账意图行，不在节点侧运行控制器）。artifact GET只允许有效Node身份且该digest在本节点允许ns的明确部署目标中，不能凭已知digest跨ns读私有代码。namespace交集/节点身份验证仍适用。
 - 标准节点WS端点是 `/v1/node/stream`（protocol导出 `NodeStreamPath`），不新增 `/v1/node/ws`、`/v1/agent/ws` 或旧路径兼容alias。anode.server空path或仅`/`时补标准path；显式非根path保留用于反向代理映射，凭证不塞query。`GET /v1/node/capabilities/{digest}` 200直接返回完整 `artifact.Artifact` JSON（apiVersion/kind/metadata/spec和run.files，无data/artifact wrapper和派生status），客户端验证规范/digest与deployrefs后原子缓存；这是受Node鉴权的内容通道，不适用公开Resource四键status要求。
 - T1负责新Node GET路由、部署通知producer及回执落事实；T3负责客户端获取/校验/cache/回执。不把整份脚本塞进受软上限约束的WS帧，不把安装包安装与部署合并。
 - 已有配置/执行/升级/logs帧语义不变；shared协议更新必须包含实际Go字段、JSONtag、Decode、方向校验和具名测试，N1交 `PROTOCOL-HANDOFF.md` 后冻结，T1再接快照开始G2。必要修正经父协调，不双方私下改字段。
