@@ -131,6 +131,9 @@ func (a *nodeAPI) nodeApplyYAML(r *http.Request, meta objectMeta, in nodeYAMLSpe
 	if err != nil {
 		return nil, err
 	}
+	if err := nodeValidateTags(in.Tags); err != nil {
+		return nil, err
+	}
 	n, err := a.d.DB.UpdateNode(r.Context(), name, store.NodePatch{
 		Namespaces: in.Namespaces,
 		Vars:       in.Vars,

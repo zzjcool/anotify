@@ -419,6 +419,10 @@ func (a *nodeAPI) create(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
+	if err := nodeValidateTags(in.Tags); err != nil {
+		writeAPIError(w, err)
+		return
+	}
 
 	n := &store.Node{Name: name}
 	if in.Tags != nil {
@@ -469,6 +473,10 @@ func (a *nodeAPI) patch(w http.ResponseWriter, r *http.Request) {
 	}
 	rv, err := casTokenFromMeta(meta)
 	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	if err := nodeValidateTags(in.Tags); err != nil {
 		writeAPIError(w, err)
 		return
 	}
@@ -1071,6 +1079,26 @@ func nodeCheckPathName(meta objectMeta, pathName string) error {
 	}
 	return errStatus(http.StatusBadRequest, reasonNameImmutable,
 		"metadata.name is immutable and must match the path")
+}
+
+func nodeValidateTags(tags *[]string) error {
+	if tags == nil {
+		return nil
+	}
+	if err := store.ValidateNodeTags(*tags); err != nil {
+		msg := strings.TrimPrefix(err.Error(), store.ErrConfigInvalid.Error()+": ")
+		return &apiError{
+			Code:    http.StatusBadRequest,
+			Reason:  reasonValueInvalid,
+			Message: msg,
+			Details: &statusDetails{Causes: []statusCause{{
+				Reason:  reasonValueInvalid,
+				Field:   "spec.tags",
+				Message: msg,
+			}}},
+		}
+	}
+	return nil
 }
 
 // nodeValidateConfigInput 在落库前校验可写配置（避免"节点建好了但配置被拒"）。

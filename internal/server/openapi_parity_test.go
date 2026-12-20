@@ -31,7 +31,7 @@ package server
 // - **每个 component schema 都有归属**（F1）：必须要么在 `parityPairs` 里，
 // 要么被某对 pair 顺着 `$ref` 递归比对到（`schemaReachability` 的真实可达集），要么在
 // `unpairedSchemas` 里（理由 + 源码证人）。Go 侧形状可以直接反射具名类型，也可以从
-// handler 源码里读（`goWire`：`writeJSON` 的 map 字面量 / 函数内的匿名 struct）。实测 287 个 schema @count go test ./internal/server -run TestOpenAPIParityDTOFields -count=1 -v
+// handler 源码里读（`goWire`：`writeJSON` 的 map 字面量 / 函数内的匿名 struct）。实测 293 个 schema @count go test ./internal/server -run TestOpenAPIParityDTOFields -count=1 -v
 // - **宽投影不许静默退出比对**（F3）：`additionalProperties` 的 schema 必须登记在
 // `wideSchemas`（理由 + 证人），未登记 = 红；证人符号消失 = 红。
 // - **注册语句里有真实中间件**（F4）：adminSession / consoleKey / nodeToken 三种方案靠
@@ -126,7 +126,7 @@ const (
 	// bareMountFloor 是 bareMountSpec() 的条目数。
 	bareMountFloor = 27
 	// muxPatternCount 是静态收集到的真实 mux pattern 总数（含裸挂载与兜底），历史见提交信息。
-	muxPatternCount = 149
+	muxPatternCount = 151
 	// bareOpFloor 是裸挂载表登记的 spec operation 总数。
 	bareOpFloor = 34
 	// specSchemaFloor 是五份 spec 的 components.schemas 总数（历史区间见 git log）。
@@ -163,8 +163,8 @@ func TestOpenAPIParitySpecLoadAndRefs(t *testing.T) {
 
 	ops, _ := collectSpecOps(docs)
 	// 快照逐次只增（历次增量见 git log）：#554 的凭据 CRUD 四条 + #555 的立即拉取 + #561 的按快照重装。
-	if len(ops) != 156 {
-		t.Errorf("五份 spec 的 operation 总数 = %d，本门禁冻结的是 156（155 + #1271 退出其他全部设备）", len(ops))
+	if len(ops) != 158 {
+		t.Errorf("五份 spec 的 operation 总数 = %d，本门禁冻结的是 158（156 + #1423 placement GET/PUT）", len(ops))
 	}
 	// 至少一条来自 components.pathItems（agent.yaml 四条 + events/ingress 的共享 pathItem）。
 	fromPathItems := 0
@@ -325,8 +325,8 @@ func TestOpenAPIParityDTOFields(t *testing.T) {
 		t.Fatalf("只有 %d 个 schema 进了字段级 pair（快照下限 %d）—— auth/ingress/agent 的 DTO 又掉出门禁了",
 			stats.paired, parityPairsFloor)
 	}
-	if stats.unpaired > 16 {
-		t.Fatalf("unpairedSchemas 涨到 %d 条（快照上限 16）—— 每一对都是「没门禁」的口子，加条必须写理由并改这个数字", stats.unpaired)
+	if stats.unpaired > 17 {
+		t.Fatalf("unpairedSchemas 涨到 %d 条（快照上限 17）—— 每一对都是「没门禁」的口子，加条必须写理由并改这个数字", stats.unpaired)
 	}
 }
 
@@ -3453,6 +3453,11 @@ func parityPairs() []parityPair {
 		{GoLabel: "capabilityDeployRequest", File: "resource.yaml", Schema: "CapabilityDeployRequest", Sample: capabilityDeployRequest{}},
 		{GoLabel: "capabilityDeployResponse", File: "resource.yaml", Schema: "CapabilityDeployResponse", Sample: capabilityDeployResponse{}},
 		{GoLabel: "capabilityDeployOutcome", File: "resource.yaml", Schema: "CapabilityDeployOutcome", Sample: capabilityDeployOutcome{}},
+		{GoLabel: "apiEnvelope", File: "resource.yaml", Schema: "CapabilityPlacement", Sample: apiEnvelope{}},
+		{GoLabel: "capabilityPlacementSpecDoc", File: "resource.yaml", Schema: "CapabilityPlacementSpec", Sample: capabilityPlacementSpecDoc{}},
+		{GoLabel: "capabilityPlacementNodeDoc", File: "resource.yaml", Schema: "CapabilityPlacementNode", Sample: capabilityPlacementNodeDoc{}},
+		{GoLabel: "capabilityPlacementExcludedDoc", File: "resource.yaml", Schema: "CapabilityPlacementExcluded", Sample: capabilityPlacementExcludedDoc{}},
+		{GoLabel: "capabilityPlacementStatusDoc", File: "resource.yaml", Schema: "CapabilityPlacementStatus", Sample: capabilityPlacementStatusDoc{}},
 		{GoLabel: "capabilityEdgeView", File: "resource.yaml", Schema: "CapabilityEdge", Sample: capabilityEdgeView{}},
 		// 启停与试跑（capability-lifecycle）：两个动作 body + 回执 + 审计列表。
 		// 回执的 tasks/pruned 复用 SourceReceiptTask / PruneFact 的既有配对（$ref 递归比对）。
@@ -4822,6 +4827,10 @@ var unpairedSchemas = map[string]schemaWitness{
 	"resource.yaml:CapabilityPatch": {
 		Witness: "internal/server/api_envelope.go:decodeWriteEnvelope",
 		Reason:  "写信封（apiVersion/kind/metadata/spec）由 decodeWriteEnvelope 解到各域自己的 spec 类型，Go 侧没有统一的具名结构体",
+	},
+	"resource.yaml:CapabilityPlacementWrite": {
+		Witness: "internal/server/capability_placement.go:placementPut",
+		Reason:  "写信封（同上）：spec 落到 capabilityPlacementSpecDoc，metadata 落到 objectMeta",
 	},
 	"resource.yaml:CapabilityWrite": {
 		Witness: "internal/server/api_envelope.go:decodeWriteEnvelope",
