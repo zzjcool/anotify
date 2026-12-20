@@ -151,19 +151,22 @@ type Hub struct {
 	gate      sessionGate
 	connsMu   sync.Mutex
 	liveConns map[*websocket.Conn]struct{}
+
+	placementSyncEvery time.Duration
 }
 
 // NewHub 构造 Hub（不启动后台循环；调度由调用方驱动 DispatchOnce 或 RunDispatchLoop）。
 func NewHub(db *store.DB, router *route.Router, opts ...Option) *Hub {
 	h := &Hub{
 		db: db, router: router, log: slog.Default(),
-		now:               func() int64 { return store.Now() },
-		helloTimeout:      10 * time.Second,
-		writeTimeout:      10 * time.Second,
-		upgradeStuckAfter: 60 * time.Second,
-		sessions:          map[string]*Session{},
-		gate:              sessionGate{done: make(chan struct{})},
-		liveConns:         map[*websocket.Conn]struct{}{},
+		now:                func() int64 { return store.Now() },
+		helloTimeout:       10 * time.Second,
+		writeTimeout:       10 * time.Second,
+		upgradeStuckAfter:  60 * time.Second,
+		placementSyncEvery: defaultPlacementSyncInterval,
+		sessions:           map[string]*Session{},
+		gate:               sessionGate{done: make(chan struct{})},
+		liveConns:          map[*websocket.Conn]struct{}{},
 	}
 	for _, opt := range opts {
 		opt(h)
@@ -341,6 +344,9 @@ func (h *Hub) handshake(ctx context.Context, sess *Session) error {
 	}
 	if err := h.applyHello(ctx, sess, hello, true); err != nil {
 		return err
+	}
+	if err := h.SyncPlacements(ctx, "", "", "node_hello"); err != nil {
+		h.log.Debug("placement sync after hello failed", "err", err)
 	}
 	if err := h.sendWelcome(ctx, sess); err != nil {
 		return err
@@ -762,6 +768,7 @@ func (h *Hub) RunDispatchLoop(ctx context.Context, interval time.Duration) {
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
+	var lastPlacementSync int64
 	for {
 		select {
 		case <-ctx.Done():
@@ -774,6 +781,19 @@ func (h *Hub) RunDispatchLoop(ctx context.Context, interval time.Duration) {
 			}
 			if _, err := h.DispatchOnce(ctx, 100); err != nil {
 				h.log.Warn("dispatch sweep failed", "err", err)
+			}
+			if h.placementSyncEvery > 0 {
+				now := h.Now()
+				interval := int64((h.placementSyncEvery + time.Second - 1) / time.Second)
+				if interval < 1 {
+					interval = 1
+				}
+				if lastPlacementSync == 0 || now-lastPlacementSync >= interval {
+					lastPlacementSync = now
+					if err := h.SyncPlacements(ctx, "", "", "periodic"); err != nil {
+						h.log.Debug("periodic placement sync failed", "err", err)
+					}
+				}
 			}
 		}
 	}

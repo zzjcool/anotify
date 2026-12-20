@@ -42,6 +42,7 @@ func (a *playbookAPI) restore(w http.ResponseWriter, r *http.Request) {
 		writePlaybookRestoreError(w, err)
 		return
 	}
+	syncPlacementAfterWrite(a.d, r.Context(), ns, "", "playbook_restore")
 	writeJSON(w, http.StatusOK, receipt)
 }
 
