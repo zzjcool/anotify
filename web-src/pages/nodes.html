@@ -63,6 +63,13 @@
   .wg-step[data-state="done"] .wg-step-n { border-color: var(--success); color: var(--pill-success-fg); }
   .wg-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .wg-row .input { flex: 1; min-width: 0; }
+  .wg-tags-row { flex-wrap: wrap; }
+  .wg-tags-row .input { flex: 1 1 180px; }
+  .wg-tags { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+  .wg-tag, .nd-tag { cursor: pointer; font-family: inherit; max-width: 100%; }
+  .wg-tag:focus-visible, .nd-tag:focus-visible, .tag-add:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .nd-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; min-width: 0; }
+  .nd-tags .nd-tag { overflow: hidden; text-overflow: ellipsis; }
   .wg-ok { color: var(--pill-success-fg); font-weight: 700; }
   .wg-fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
   .wg-legend { margin-bottom: 8px; }
@@ -107,6 +114,13 @@
       <div id="reg-ns" class="wg-opts"></div>
       <p id="reg-ns-hint" class="c2-note">{{t "nodes.v4.wizard_ns_hint"}}</p>
     </fieldset>
+    <div class="field">
+      <label class="field-label" for="reg-tags-input">{{t "nodes.v4.tags_label"}}</label>
+      <div id="reg-tags-list" class="wg-tags" hidden></div>
+      <div class="wg-row wg-tags-row"><input id="reg-tags-input" class="input" autocomplete="off" spellcheck="false" placeholder="{{t "nodes.v4.tags_ph"}}" aria-describedby="reg-tags-hint" /><button id="reg-tags-add" class="tag-add" type="button">{{t "nodes.v4.tags_add"}}</button></div>
+      <p id="reg-tags-hint" class="c2-note">{{t "nodes.v4.tags_hint"}}</p>
+      <p id="reg-tags-error" class="field-error" role="alert" hidden></p>
+    </div>
     <div class="c2-actions"><button id="reg-submit" class="btn btn-primary" type="button" disabled>{{t "nodes.v4.wizard_generate"}}</button></div>
     <div id="reg-error" class="c2-state" role="alert"></div>
   </section>
@@ -153,9 +167,9 @@
   /* 登记向导：① 名字 + 环境 → ② **一条**匹配环境的命令 → ③ 等它连上来。
      手工路径（yaml / install / serve）收进折叠：并排摆四条路径等于让新手猜。
      令牌先写 0600 文件再传 --token-file：走 argv 会进 shell 历史与 ps。 */
-  const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,62}$/;
-  let REG_ENV = 'user', REG_NS = ['*'], REG_NS_OPTIONS = [], REG_NS_LOADED = false, REG_BUSY = false;
-  let createdName = '', createdNs = '', pollTimer = 0, pollSeq = 0, pollName = '', pollStart = 0;
+  const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,62}$/, TAG_RE = /^[a-z0-9][a-z0-9._-]{0,31}$/, TAG_MAX = 16;
+  let REG_ENV = 'user', REG_NS = ['*'], REG_NS_OPTIONS = [], REG_NS_LOADED = false, REG_BUSY = false, REG_TAGS = [];
+  let createdName = '', createdNs = '', createdTags = '', pollTimer = 0, pollSeq = 0, pollName = '', pollStart = 0;
   const envLabel = env => env === 'root' ? t('wizard_env_root') : env === 'download' ? t('wizard_env_download') : t('wizard_env_user');
   function paintName() {
     const raw = $('reg-name').value.trim(), ok = NAME_RE.test(raw);
@@ -163,6 +177,41 @@
     $('reg-name-hint').textContent = ok || !raw ? t('wizard_name_hint') : t('wizard_name_invalid');
     $('reg-name-hint').classList.toggle('is-error', !ok && !!raw);
     if (!REG_BUSY) $('reg-submit').disabled = !ok;
+  }
+  function setTagError(text) {
+    const box = $('reg-tags-error'), input = $('reg-tags-input');
+    box.textContent = text; box.hidden = !text;
+    input.classList.toggle('is-invalid', !!text);
+    if (text) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid');
+  }
+  function paintTags() {
+    const box = $('reg-tags-list');
+    box.replaceChildren();
+    box.hidden = !REG_TAGS.length;
+    for (const tag of REG_TAGS) {
+      const chip = make('button', 'badge badge-neutral wg-tag');
+      chip.type = 'button'; chip.dataset.tag = tag; chip.title = t('tags_remove', { tag: tag });
+      chip.setAttribute('aria-label', t('tags_remove', { tag: tag }));
+      chip.append(make('span', null, tag), make('span', 'tag-x', '×'));
+      chip.onclick = () => { REG_TAGS = REG_TAGS.filter(v => v !== tag); setTagError(''); paintTags(); };
+      box.append(chip);
+    }
+  }
+  function addTags(raw) {
+    const parts = String(raw == null ? '' : raw).split(',').map(v => v.trim()).filter(Boolean);
+    if (!parts.length) { setTagError(''); return true; }
+    const next = REG_TAGS.concat(parts);
+    let err = '';
+    if (next.some(tag => !TAG_RE.test(tag))) err = t('tags_invalid');
+    else if (new Set(next).size !== next.length) err = t('tags_duplicate', { tag: next.find((tag, i) => next.indexOf(tag) !== i) });
+    else if (next.length > TAG_MAX) err = t('tags_max');
+    if (err) { setTagError(err); return false; }
+    REG_TAGS = next; setTagError(''); paintTags(); return true;
+  }
+  function tagCause(e) {
+    const causes = e && e.details && Array.isArray(e.details.causes) ? e.details.causes : [];
+    const hit = causes.find(c => c && typeof c.field === 'string' && (c.field === 'spec.tags' || c.field.startsWith('spec.tags[')));
+    return hit && typeof hit.message === 'string' && hit.message ? hit.message : '';
   }
   /* 环境与命名空间是「可选中的方块」（aria-pressed）：没有表单提交，选中即生效。 */
   function paintEnv() {
@@ -287,10 +336,11 @@
     $('reg-next-capability').hidden = true; $('reg-next-deploy').hidden = true;
   };
   async function openWizard(prefill = '') {
-    clearToken(); createdName = ''; createdNs = '';
+    clearToken(); createdName = ''; createdNs = ''; createdTags = '';
     $('register-panel').hidden = false; message('reg-error', ''); $('reg-name').value = prefill;
-    REG_NS = ['*']; REG_NS_LOADED = false;
-    paintEnv(); paintNs(); paintName();
+    REG_NS = ['*']; REG_NS_LOADED = false; REG_TAGS = [];
+    $('reg-tags-input').value = '';
+    paintEnv(); paintNs(); paintName(); paintTags(); setTagError('');
     $('reg-name').focus();
     try {
       const doc = await A.api('/v1/namespaces');
@@ -302,18 +352,29 @@
   $('node-register-btn').onclick = () => { openWizard(); };
   $('reg-name').oninput = paintName;
   $('reg-name').onkeydown = event => { if (event.key === 'Enter' && !$('reg-submit').disabled) $('reg-submit').onclick(); };
+  $('reg-tags-input').oninput = () => { if (!$('reg-tags-error').hidden) setTagError(''); };
+  $('reg-tags-input').onkeydown = event => {
+    if (event.key !== 'Enter' && event.key !== ',') return;
+    event.preventDefault();
+    if (!addTags($('reg-tags-input').value)) return;
+    $('reg-tags-input').value = '';
+  };
+  $('reg-tags-add').onclick = () => { if (addTags($('reg-tags-input').value)) $('reg-tags-input').value = ''; };
   $('reg-cancel').onclick = $('reg-close').onclick = () => { clearToken(); $('register-panel').hidden = true; };
   for (const id of ['token', 'yaml', 'bootstrap']) $('reg-' + id + '-copy').onclick = () => A.copyText($('reg-' + id + '-copy'), () => $('reg-' + id).textContent);
   $('reg-submit').onclick = async () => {
     const name = $('reg-name').value.trim();
     if (!NAME_RE.test(name)) { paintName(); return; }
+    if (!addTags($('reg-tags-input').value)) return;
+    $('reg-tags-input').value = '';
     REG_BUSY = true; $('reg-submit').disabled = true; $('reg-submit').setAttribute('aria-busy', 'true'); clearToken(); const epoch = regEpoch;
     message('reg-error', t('wizard_creating'));
     try {
       const namespaces = REG_NS.slice(), key = namespaces.join(',');
-      if (createdName !== name || createdNs !== key) {
-        await write('/v1/nodes', { apiVersion: 'anotify/v1', kind: 'Node', metadata: { name }, spec: { namespaces } }, 'POST');
-        createdName = name; createdNs = key;
+      const tags = REG_TAGS.slice(), tagKey = tags.join(',');
+      if (createdName !== name || createdNs !== key || createdTags !== tagKey) {
+        await write('/v1/nodes', { apiVersion: 'anotify/v1', kind: 'Node', metadata: { name }, spec: { namespaces, tags } }, 'POST');
+        createdName = name; createdNs = key; createdTags = tagKey;
       }
       const response = await write('/v1/nodes/' + encodeURIComponent(name) + '/tokens', {}, 'POST');
       if (response.kind !== 'NodeToken' || response.node?.name !== name) throw new Error('Invalid NodeToken response');
@@ -321,7 +382,9 @@
       showToken(name, response.token, { epoch, next: true }); await loadNodes();
     } catch (e) {
       clearToken();
-      if (e.status === 409 && e.reason === 'AlreadyExists') message('reg-error', t('wizard_name_taken', { name: name }), true);
+      const cause = tagCause(e);
+      if (cause) { setTagError(cause); message('reg-error', cause, true); }
+      else if (e.status === 409 && e.reason === 'AlreadyExists') message('reg-error', t('wizard_name_taken', { name: name }), true);
       else message('reg-error', A.errorLine(e), true);
     } finally { REG_BUSY = false; $('reg-submit').removeAttribute('aria-busy'); paintName(); }
   };
@@ -358,7 +421,7 @@
     try {
       const response = await write('/v1/nodes/' + encodeURIComponent(name) + '/tokens', {}, 'POST');
       if (response.kind !== 'NodeToken' || response.node?.name !== name) throw new Error('Invalid NodeToken response');
-      $('reg-name').value = name; createdName = name; createdNs = '';
+      $('reg-name').value = name; createdName = name; createdNs = ''; createdTags = '';
       showToken(name, response.token); await loadNodes();
     } catch (e) { $('register-panel').hidden = false; message('reg-error', A.errorLine(e), true); }
     finally { REG_BUSY = false; }
@@ -469,7 +532,19 @@
         demo.dataset.demo = 'true';
         head.append(demo);
       }
-      main.append(head, kvGrid(n));
+      const tags = (n.spec.tags || []).filter(tag => typeof tag === 'string' && tag && tag !== 'demo');
+      if (tags.length) {
+        const tagRow = make('div', 'nd-tags');
+        for (const tag of tags) {
+          const chip = make('button', 'badge badge-sm badge-accent nd-tag');
+          chip.type = 'button'; chip.dataset.tag = tag; chip.textContent = tag;
+          chip.title = t('tags_filter', { tag: tag });
+          chip.setAttribute('aria-label', t('tags_filter', { tag: tag }));
+          chip.onclick = () => { NODES_QUERY = tag; state.set('q', tag); renderNodes(); };
+          tagRow.append(chip);
+        }
+        main.append(head, tagRow, kvGrid(n));
+      } else main.append(head, kvGrid(n));
       row.append(main, make('div', 'nd-acts'));
       row.lastChild.append(actionMenu([
         { label: t('rotate'), act: 'rotate', danger: true, run: () => rotate(n.name) },

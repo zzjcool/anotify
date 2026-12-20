@@ -12919,6 +12919,110 @@ test("#614 从未连接 ≠ 已应用：列表/详情只报服务端事实（排
 	assert.equal(b2Find(safe.get('node-facts'), n => n && n.dataset && n.dataset.drainingAudit === 'true').length, 1, 'UI 排空之后也要显示操作人/时间');
 });
 
+test('#1425 节点登记向导可选标签：校验、删除与 spec.tags 创建', async () => {
+	const page = await b2Page('nodes', '?namespace=default', ({ sandbox }) => { sandbox.location.origin = 'https://hub.example'; });
+	await page.get('node-register-btn').onclick(); await page.settle();
+	page.get('reg-name').value = 'tag-node'; page.get('reg-name').oninput();
+	const input = page.get('reg-tags-input'), err = page.get('reg-tags-error'), list = page.get('reg-tags-list');
+	assert.equal(list.hidden, true, '空标签不显示 chips');
+	input.value = 'GPU'; await input.fire('keydown', { key: 'Enter' });
+	assert.equal(err.hidden, false, '非法标签给字段错误');
+	assert.match(b2Text(err), /nodes\.v4\.tags_invalid/);
+	assert.equal(input.classList.contains('is-invalid'), true);
+	assert.equal(list.children.length, 0);
+	await page.get('reg-submit').onclick(); await page.settle();
+	assert.equal(page.calls.some(c => c.url === '/v1/nodes' && c.opts.method === 'POST'), false, '前端非法标签不提交');
+	input.value = 'gpu, prod'; await input.fire('keydown', { key: 'Enter' });
+	assert.equal(err.hidden, true);
+	assert.equal(input.value, '');
+	assert.equal(list.hidden, false);
+	assert.deepEqual(list.children.map(c => c.dataset.tag), ['gpu', 'prod']);
+	const chip = list.children[0];
+	assert.equal(chip.tagName, 'BUTTON', '标签 chip 是按钮');
+	assert.match(chip.getAttribute('aria-label'), /nodes\.v4\.tags_remove/);
+	input.value = 'gpu'; await input.fire('keydown', { key: 'Enter' });
+	assert.match(b2Text(err), /nodes\.v4\.tags_duplicate/);
+	assert.deepEqual(list.children.map(c => c.dataset.tag), ['gpu', 'prod']);
+	list.children[1].onclick();
+	assert.deepEqual(list.children.map(c => c.dataset.tag), ['gpu'], '点击 chip 删除标签');
+	const many = Array.from({ length: 15 }, (_, i) => 'tag-' + (i + 1)).join(',');
+	input.value = many; await input.fire('keydown', { key: 'Enter' });
+	assert.equal(list.children.length, 16);
+	input.value = 'overflow'; await page.get('reg-tags-add').onclick();
+	assert.match(b2Text(err), /nodes\.v4\.tags_max/);
+	assert.equal(list.children.length, 16, '超 16 个不加入');
+	input.value = ''; input.oninput();
+	const expected = list.children.map(c => c.dataset.tag);
+	await page.get('reg-submit').onclick(); await page.settle();
+	const post = page.calls.filter(c => c.url === '/v1/nodes' && c.opts.method === 'POST');
+	assert.equal(post.length, 1);
+	assert.deepEqual(JSON.parse(post[0].opts.body).spec.tags, expected, '登记创建把 tags 写入 spec.tags');
+	assert.equal(page.get('reg-result').hidden, false, '带标签登记仍然完成签发令牌步骤');
+	assert.ok(page.get('reg-token').textContent, '令牌生成流程不变');
+	page.get('reg-close').onclick();
+	const blank = await b2Page('nodes', '?namespace=default', ({ sandbox }) => { sandbox.location.origin = 'https://hub.example'; });
+	await blank.get('node-register-btn').onclick(); await blank.settle();
+	blank.get('reg-name').value = 'no-tag-node'; blank.get('reg-name').oninput();
+	await blank.get('reg-submit').onclick(); await blank.settle();
+	const blankPost = blank.calls.find(c => c.url === '/v1/nodes' && c.opts.method === 'POST');
+	assert.deepEqual(JSON.parse(blankPost.opts.body).spec.tags, [], '空标签登记发送空数组且不阻塞');
+	assert.ok(blank.get('reg-token').textContent);
+	blank.get('reg-close').onclick();
+});
+
+test('#1425 登记向导把后端标签字段错误映射到标签区并复位登记状态', async () => {
+	const page = await b2Page('nodes', '?namespace=default', run => {
+		run.sandbox.location.origin = 'https://hub.example';
+		const base = run.A.api;
+		run.A.api = async (url, opts) => {
+			if (url === '/v1/nodes' && opts && opts.method === 'POST') {
+				const err = new Error('bad tags');
+				err.status = 400; err.reason = 'value_invalid';
+				err.details = { causes: [{ reason: 'value_invalid', field: 'spec.tags', message: '后端拒绝标签' }] };
+				throw err;
+			}
+			return base(url, opts);
+		};
+	});
+	await page.get('node-register-btn').onclick(); await page.settle();
+	page.get('reg-name').value = 'tag-400'; page.get('reg-name').oninput();
+	await page.get('reg-submit').onclick(); await page.settle();
+	assert.equal(page.get('reg-tags-error').hidden, false, '后端字段错误显示在标签区');
+	assert.equal(page.get('reg-tags-error').textContent, '后端拒绝标签');
+	assert.equal(page.get('reg-tags-input').classList.contains('is-invalid'), true);
+	assert.equal(page.get('register-panel').hidden, false, '失败后留在登记表单');
+	assert.equal(page.get('reg-result').hidden, true);
+	assert.equal(page.get('reg-submit').disabled, false, '失败后提交按钮恢复可用');
+	assert.equal(page.get('reg-submit').hasAttribute('aria-busy'), false);
+	page.get('reg-tags-input').value = 'fixed'; page.get('reg-tags-input').oninput();
+	assert.equal(page.get('reg-tags-error').hidden, true, '修改标签后清掉上一轮字段错误');
+});
+
+test('#1425 节点列表显示标签 chips、点击标签按标签筛选且保留 demo 徽章', async () => {
+	const page = await b2Page('nodes', '?namespace=default', async ({ req }) => {
+		assert.equal((await req('/v1/nodes', jsonInit('POST', c2NodeBody('tagged-node', { tags: ['gpu', 'prod', 'demo'] })))).status, 201);
+		assert.equal((await req('/v1/nodes', jsonInit('POST', c2NodeBody('plain-node')))).status, 201);
+	});
+	const rowOf = name => b2Find(page.get('nodes-list'), n => n && n.dataset && n.dataset.node === name)[0];
+	const row = rowOf('tagged-node');
+	assert.ok(row, '带标签节点渲染');
+	const chips = b2Find(row, n => n && n.dataset && n.dataset.tag);
+	assert.deepEqual(chips.map(c => c.dataset.tag), ['gpu', 'prod'], '通用标签逐个显示为 chip，demo 由专用徽章展示');
+	assert.ok(chips.every(c => c.tagName === 'BUTTON' && c.getAttribute('aria-label')), 'chip 是可聚焦按钮且有可读标签');
+	assert.equal(b2Find(row, n => n && n.dataset && n.dataset.demo === 'true').length, 1, '保留 demo 专用徽章');
+	assert.equal(b2Find(rowOf('plain-node'), n => n && n.dataset && n.dataset.tag).length, 0, '无标签节点不渲染空 chips 行');
+	const search = page.get('nodes-search');
+	chips.find(c => c.dataset.tag === 'gpu').onclick();
+	assert.equal(search.value, 'gpu', '点击标签把搜索框设为该标签');
+	assert.ok(rowOf('tagged-node'), '按标签筛选保留命中节点');
+	assert.equal(rowOf('plain-node'), undefined, '按标签筛选隐藏未命中节点');
+	search.value = ''; await search.fire('input', { target: search });
+	assert.ok(rowOf('plain-node'), '清空搜索后恢复');
+	search.value = 'prod'; await search.fire('input', { target: search });
+	assert.ok(rowOf('tagged-node'), '搜索包含 spec.tags');
+	assert.equal(rowOf('plain-node'), undefined, '搜索依旧过滤未命中');
+});
+
 test('#626 node lifecycle: drain/resume round-trip, human action results, offline undrain, typed delete', async () => {
 	const dict = plain({
 		'nodes.v4.drain_done': '已排空 {name}：现在不再接新任务。',
@@ -22662,6 +22766,7 @@ const SUBTITLE_ALLOW = {
   "security.recovery.desc_prefix": "后果：丢失全部设备时的唯一后路（恢复码的用途）",
   "index.heatmap.unit": "单位/量纲：条/天",
   "nodes.v4.wizard_name_hint": "校验规则：节点名的字符集与长度",
+  "nodes.v4.tags_hint": "校验规则：标签字符集、数量上限与长度",
   "nodes.v4.vars_local_note": "口径：本机值由节点 anode.yaml 提供，中枢只读",
   "namespace.v4.effective_hint": "口径：三层优先序与来源由服务端给出",
   "namespace.v4.vars_table_scope": "口径：折叠块看有效值，表面保存的是命名空间默认层",
