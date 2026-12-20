@@ -262,7 +262,9 @@ func TestCapabilityPlacementStatusAuto(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatal("node session not registered (Hub.Online=false)")
 		}
-		time.Sleep(10 * time.Millisecond)
+		select {
+		case <-time.After(10 * time.Millisecond):
+		}
 	}
 
 	rec := env.do(t, http.MethodPut, env.capPath(env.nsA, "place-status", "placement"),
