@@ -443,6 +443,7 @@
       msg('node-yaml-state', causes.length ? t('yaml_invalid') : reasonText(e), true);
       // 撞上版本冲突时把服务端的最新原文重新拉一次（不覆盖用户草稿）：好让人对着改。
       if (stale) await loadYAML();
+      adoptYAML($('node-yaml-text').textContent);
       throw e;
     } finally { $('node-yaml-save').disabled = false; }
   }

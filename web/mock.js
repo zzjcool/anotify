@@ -3377,14 +3377,16 @@
 	function nodeConfig(row) {
 		return { metadata: { resourceVersion: String(row.rv) }, namespaces: clone(row.spec.namespaces), vars: clone(row.spec.vars), limits: clone(row.spec.limits), configRevision: String(row.configRevision), appliedRevision: String(row.appliedRevision), appliedHash: row.appliedRevision ? mockDigest("applied-" + row.name + "-" + row.appliedRevision) : "" };
 	}
-	function updateNodeConfig(row, body) {
-		const invalid = configFields(body, ["metadata", "namespaces", "vars", "limits", "tags"]) || checkCas(body, row) || validateNodeConfig(body);
+	function updateNodeConfig(row, body, opts) {
+		const fields = ["metadata", "namespaces", "vars", "limits"];
+		if (opts && opts.tags) fields.push("tags");
+		const invalid = configFields(body, fields) || checkCas(body, row) || validateNodeConfig(body);
 		if (invalid) return invalid;
 		// Keep the last machine-applied report honest while defaults are pending.
 		const old = deriveNodeStatus(row);
 		row.facts.machineVars = clone(old.machineVars); row.facts.machineLimits = clone(old.machineLimits);
 		if (body.vars) row.overrideStale = Object.keys(row.facts.localVars || {}).some(k => body.vars[k] !== row.spec.vars[k]);
-		for (const k of ["namespaces", "vars", "limits", "tags"]) if (body[k] != null) row.spec[k] = clone(body[k]);
+		for (const k of fields) if (k !== "metadata" && body[k] != null) row.spec[k] = clone(body[k]);
 		row.rv = nextRV(); if (row.rv === body.metadata.resourceVersion) row.rv = nextRV();
 		row.configRevision = String(Number(row.configRevision) + 1);
 		return json(nodeConfig(row));
@@ -3415,7 +3417,7 @@
 	on("PUT", /^\/v1\/nodes\/([^/]+)$/, ctx => {
 		const row = findNode(decodeURIComponent(ctx.m[1])); if (!row) return notFound("Node ");
 		const invalid = validateWriteBody(ctx.body, "Node", null); if (invalid) return invalid;
-		const saved = updateNodeConfig(row, { metadata: { resourceVersion: ctx.body.metadata?.resourceVersion }, ...(ctx.body.spec || {}) });
+		const saved = updateNodeConfig(row, { metadata: { resourceVersion: ctx.body.metadata?.resourceVersion }, ...(ctx.body.spec || {}) }, { tags: true });
 		return saved.status === 200 ? json(nodeResource(row)) : saved;
 	});
 	// 删节点 = 204 无体（resource_node.go），CAS 令牌在 query（?resourceVersion=）。
@@ -3496,7 +3498,7 @@
 		const parsed = varsYAMLWrite(ctx, { kind: "Node", name: row.name, currentRV: () => row.rv });
 		if (parsed.err) return parsed.err;
 		// 复用 config 的 CAS/apply：YAML 与表单写的是同一份事实，只是输入面不同。
-		const applied = updateNodeConfig(row, { metadata: { resourceVersion: String(row.rv) }, vars: parsed.vars, tags: parsed.tags });
+		const applied = updateNodeConfig(row, { metadata: { resourceVersion: String(row.rv) }, vars: parsed.vars, tags: parsed.tags }, { tags: true });
 		if (applied.status !== 200) return applied;
 		return json({ yaml: nodeDocText(row) });
 	});

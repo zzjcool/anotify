@@ -9744,6 +9744,96 @@ test('#1425 node tags: 409 保留标签草稿，400 字段错误映射到标签�
   assert.equal(yamlErrors.length, 1);
   assert.match(b2Text(yamlErrors[0]), /tags\[0\] 不合法/);
   assert.equal(page.get('node-yaml-save').disabled, false);
+  const puts = () => page.calls.filter(c => c.opts && c.opts.method === 'PUT' && /\/v1\/nodes\/anode-1\/yaml$/.test(c.url));
+  const beforeRetry = puts().length;
+  reply = null;
+  await page.get('node-tags-save').onclick();
+  await page.settle();
+  assert.equal(puts().length, beforeRetry + 1, '400 失败后重试必须真的再发 PUT，不得走 no_changes');
+  assert.equal(page.get('node-tags-state').textContent, dict['nodes.v4.tags_saved']);
+  assert.equal(page.get('node-tags-error').hidden, true);
+  assert.deepEqual(chips(), ['build', 'prod', 'gpu']);
+  assert.deepEqual(plain(page.Mock.state.nodes.find(n => n.name === 'anode-1').spec.tags), ['build', 'prod', 'gpu']);
+  assert.equal(unloadWarns(page), false);
+});
+
+test('#1425 node tags: 500/网络失败后重置恢复服务端标签，确认取消保留草稿', async () => {
+  const dict = nodeLocaleDict();
+  const page = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
+  const chips = () => b2Find(page.get('node-tags-chips'), n => n.dataset && n.dataset.tag).map(c => c.dataset.tag);
+  const input = page.get('node-tags-input');
+  input.value = 'gpu';
+  await input.fire('keydown', { key: 'Enter' });
+  const originalFetch = page.sandbox.fetch;
+  let mode = '500';
+  let puts = 0;
+  page.sandbox.fetch = (url, opts) => {
+    if (String(url) === '/v1/nodes/anode-1/yaml' && opts && opts.method === 'PUT' && mode) {
+      puts++;
+      if (mode === 'network') return Promise.reject(new Error('offline'));
+      return jsonResponse({ apiVersion: 'anotify/v1', kind: 'Status', status: 'Failure', code: 500, reason: 'InternalError', message: 'boom' }, 500);
+    }
+    return originalFetch(url, opts);
+  };
+  await page.get('node-tags-save').onclick();
+  await page.settle();
+  assert.equal(puts, 1);
+  assert.equal(page.get('node-tags-state').classList.contains('is-error'), true);
+  assert.deepEqual(chips(), ['build', 'prod', 'gpu']);
+  mode = 'network';
+  await page.get('node-tags-save').onclick();
+  await page.settle();
+  assert.equal(puts, 2, '500/网络失败后再点保存仍发 PUT');
+  assert.equal(page.get('node-tags-save').disabled, false);
+  assert.deepEqual(chips(), ['build', 'prod', 'gpu']);
+  let answer = false;
+  const asks = [];
+  page.A.confirmDanger = async opts => { asks.push(opts || {}); return answer; };
+  await page.get('node-tags-reset').onclick();
+  assert.equal(asks.at(-1)?.body, dict['nodes.v4.tags_reset_confirm']);
+  assert.deepEqual(chips(), ['build', 'prod', 'gpu'], '取消重置保留标签草稿');
+  assert.equal(page.get('node-tags-save').disabled, false);
+  answer = true;
+  await page.get('node-tags-reset').onclick();
+  assert.deepEqual(chips(), ['build', 'prod'], '确认重置按服务端当前标签重建，而非失败草稿');
+  assert.equal(page.get('node-tags-save').disabled, true);
+  assert.equal(page.get('node-tags-error').hidden, true);
+  assert.equal(page.get('node-tags-state').textContent, '');
+});
+
+test('#1425 node tags: mock 校验非法标签并仅在 Node/YAML 写路径放行 tags，config/batch 拒绝', async () => {
+  const { req, Mock, sandbox } = loadMock();
+  const YD = sandbox.AnotifyYamlDoc;
+  const cur = (await req('/v1/nodes/anode-1/yaml')).body;
+  const nodeSpec = () => JSON.stringify(Mock.state.nodes.find(n => n.name === 'anode-1').spec);
+  const before = nodeSpec();
+  for (const bad of [['Build'], ['ok', 'ok'], Array.from({ length: 17 }, (_, i) => 't' + i)]) {
+    const yaml = YD.edit('Node', cur.yaml, { spec: { tags: bad } }).text;
+    const r = await req('/v1/nodes/anode-1/yaml', jsonInit('PUT', { yaml }));
+    assert.equal(r.status, 400);
+    assert.equal(r.body.reason, 'value_invalid');
+    assert.equal(r.body.details.causes[0].field, 'spec.tags');
+    assert.match(r.body.details.causes[0].message, /tags/);
+  }
+  assert.equal(nodeSpec(), before, '非法标签不落状态');
+  const goodYaml = YD.edit('Node', cur.yaml, { spec: { tags: ['build', 'gpu'] } }).text;
+  const good = await req('/v1/nodes/anode-1/yaml', jsonInit('PUT', { yaml: goodYaml }));
+  assert.equal(good.status, 200);
+  assert.match(good.body.yaml, /gpu/);
+  assert.deepEqual(plain(Mock.state.nodes.find(n => n.name === 'anode-1').spec.tags), ['build', 'gpu']);
+  const cfg = (await req('/v1/nodes/anode-1/config')).body;
+  const cfgTags = await req('/v1/nodes/anode-1/config', jsonInit('PUT', {
+    metadata: cfg.metadata, namespaces: cfg.namespaces, vars: cfg.vars, limits: cfg.limits, tags: ['x'],
+  }));
+  assert.equal(cfgTags.status, 400);
+  assert.equal(cfgTags.body.reason, 'unknown_field');
+  const batchTags = await req('/v1/nodes/config/batch', jsonInit('POST', {
+    updates: [{ name: 'anode-1', metadata: cfg.metadata, vars: cfg.vars, tags: ['x'] }],
+  }));
+  assert.equal(batchTags.status, 200);
+  assert.equal(batchTags.body.items[0].ok, false);
+  assert.equal(batchTags.body.items[0].error.reason, 'unknown_field');
+  assert.deepEqual(plain(Mock.state.nodes.find(n => n.name === 'anode-1').spec.tags), ['build', 'gpu'], 'config/batch 带 tags 不改状态');
 });
 
 test('#1232 capability: 条件行不再同值两次——正常态只出现一次「正常」，异常态仍带不同依据', async () => {
