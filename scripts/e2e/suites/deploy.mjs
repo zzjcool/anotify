@@ -810,7 +810,7 @@ async function partAutoPlacement(base, session) {
 		);
 		const mismatch = keep(
 			await mkMockNode(base, session, "auto-mismatch", {
-				tags: ["gpu"],
+				tags: [],
 				applyConfig: true,
 				ackDeploy: true,
 			}),
@@ -838,6 +838,39 @@ async function partAutoPlacement(base, session) {
 				tags: ["gpu", "zone-1"],
 				namespaces: [NS],
 				helloNamespaces: ["other"],
+				applyConfig: true,
+				ackDeploy: true,
+			}),
+		);
+		const allReasonDrain = keep(
+			await mkMockNode(base, session, "auto-priority-drain", {
+				tags: [],
+				namespaces: ["other"],
+				helloNamespaces: ["other"],
+				applyConfig: true,
+				ackDeploy: true,
+			}),
+		);
+		const allReasonDrainRes = await H.req(base, `${V.P.node("auto-priority-drain")}/drain`, {
+			session,
+			method: "POST",
+			body: {},
+		});
+		V.expectStatus("drain 多原因对照节点 → 200", allReasonDrainRes, 200);
+		const notDeclaredWins = keep(
+			await mkMockNode(base, session, "auto-priority-notdeclared", {
+				tags: [],
+				namespaces: ["other"],
+				helloNamespaces: ["other"],
+				applyConfig: true,
+				ackDeploy: true,
+			}),
+		);
+		const unauthWins = keep(
+			await mkMockNode(base, session, "auto-priority-unauth", {
+				tags: [],
+				namespaces: ["other"],
+				helloNamespaces: [NS],
 				applyConfig: true,
 				ackDeploy: true,
 			}),
@@ -872,11 +905,11 @@ async function partAutoPlacement(base, session) {
 		const capV1 = { name: "auto.main", version: capV1r.json?.metadata?.version, digest: capV1r.json?.status?.digest };
 		H.eq("自动放置目标能力建出前没有部署行", (await changeRows(base, session, capV1.name)).length, 0);
 
-		const put = await putPlacement(base, session, capV1.name, "auto", ["gpu", "zone-1"]);
+		const put = await putPlacement(base, session, capV1.name, "auto", ["zone-1", "gpu"]);
 		V.expectStatus("PUT auto placement → 200", put, 200);
 		V.assertEnvelope("auto placement 响应", put.json, "CapabilityPlacement");
 		H.eq("placement.mode=auto", put.json?.spec?.mode, "auto");
-		H.eq("placement.matchTags 往返", put.json?.spec?.matchTags, ["gpu", "zone-1"]);
+		H.eq("placement.matchTags 往返", put.json?.spec?.matchTags, ["zone-1", "gpu"]);
 		H.check("创建返回 resourceVersion 令牌", V.isResourceVersion(put.json?.metadata?.resourceVersion), String(put.json?.metadata?.resourceVersion));
 
 		const matchFrame = await pollUntil(
@@ -913,6 +946,9 @@ async function partAutoPlacement(base, session) {
 			["draining", drain],
 			["未授权", unauth],
 			["未声明", undeclared],
+			["多原因 draining", allReasonDrain],
+			["多原因未声明", notDeclaredWins],
+			["多原因未授权", unauthWins],
 		]) {
 			H.eq(`${label} 节点不产生部署行`, (await changeRows(base, session, capV1.name, node.id)).length, 0);
 		}
@@ -932,10 +968,19 @@ async function partAutoPlacement(base, session) {
 		H.eq("离线匹配节点 online=false", mOff?.online, false);
 		const eMismatch = byName(excluded, mismatch.name);
 		H.eq("标签不匹配 excluded reason", eMismatch?.reason, "tag_mismatch");
-		H.eq("tag_mismatch missingTags 排序", eMismatch?.missingTags, ["zone-1"]);
+		H.eq("tag_mismatch missingTags 字典序升序", eMismatch?.missingTags, ["gpu", "zone-1"]);
 		H.eq("draining excluded reason", byName(excluded, drain.name)?.reason, "draining");
 		H.eq("未授权 excluded reason", byName(excluded, unauth.name)?.reason, "namespace_unauthorized");
 		H.eq("未声明 excluded reason", byName(excluded, undeclared.name)?.reason, "namespace_not_declared");
+		const eAllDrain = byName(excluded, allReasonDrain.name);
+		H.eq("排除原因优先级 draining 最先", eAllDrain?.reason, "draining");
+		H.eq("draining 不报 missingTags", eAllDrain?.missingTags, []);
+		const eNotDeclaredWins = byName(excluded, notDeclaredWins.name);
+		H.eq("排除原因优先级 namespace_not_declared 次之", eNotDeclaredWins?.reason, "namespace_not_declared");
+		H.eq("namespace_not_declared 不报 missingTags", eNotDeclaredWins?.missingTags, []);
+		const eUnauthWins = byName(excluded, unauthWins.name);
+		H.eq("排除原因优先级 namespace_unauthorized 再次之", eUnauthWins?.reason, "namespace_unauthorized");
+		H.eq("namespace_unauthorized 不报 missingTags", eUnauthWins?.missingTags, []);
 
 		const badAutoDeploy = await deployTo(base, session, capV1.name, [match.name]);
 		V.expectReason("auto 模式人工定向部署 → 409 placement_auto", badAutoDeploy, 409, "placement_auto");
@@ -1050,7 +1095,7 @@ async function partPlacementRules(base, session) {
 	};
 	try {
 		const flow = keep(
-			await mkMockNode(base, session, "flow-match", { tags: ["flow"], applyConfig: true, ackDeploy: true }),
+			await mkMockNode(base, session, "flow-match", { tags: ["zone-1", "flow"], applyConfig: true, ackDeploy: true }),
 		);
 		const non = keep(
 			await mkMockNode(base, session, "flow-nonmatch", { tags: ["cpu"], applyConfig: true, ackDeploy: true }),
@@ -1081,7 +1126,7 @@ async function partPlacementRules(base, session) {
 			(d) => d.nodeId === non.id && d.capability === cap.name && d.digest === cap.digest && d.state === "applied",
 		);
 
-		const putAuto = await putPlacement(base, session, cap.name, "auto", ["flow"]);
+		const putAuto = await putPlacement(base, session, cap.name, "auto", ["zone-1", "flow"]);
 		V.expectStatus("PUT auto placement flow → 200", putAuto, 200);
 		const rvAuto = putAuto.json?.metadata?.resourceVersion;
 		await pollUntil(
@@ -1115,7 +1160,7 @@ async function partPlacementRules(base, session) {
 		);
 		H.eq("manual 人工部署到非匹配节点产生行", (await changeRows(base, session, cap.name, non.id)).length, 1);
 
-		const toAuto = await putPlacement(base, session, cap.name, "auto", ["flow"], rvManual);
+		const toAuto = await putPlacement(base, session, cap.name, "auto", ["zone-1", "flow"], rvManual);
 		V.expectStatus("manual→auto → 200", toAuto, 200);
 		H.eq("manual→auto 移除非匹配节点人工部署行", (await changeRows(base, session, cap.name, non.id)).length, 0);
 		H.check("manual→auto 保留匹配节点行", (await changeRows(base, session, cap.name, flow.id)).length >= 1, "匹配节点行消失");
@@ -1143,7 +1188,7 @@ async function partPlacementRules(base, session) {
 		const statusDrop = await getPlacement(base, session, cap.name);
 		const excludedFlow = (statusDrop.json?.status?.excludedNodes || []).find((x) => x.name === flow.name);
 		H.eq("去标签后 placement 列出 tag_mismatch", excludedFlow?.reason, "tag_mismatch");
-		H.eq("tag_mismatch missingTags 点名 flow", excludedFlow?.missingTags, ["flow"]);
+		H.eq("tag_mismatch missingTags 字典序升序点名 flow", excludedFlow?.missingTags, ["flow", "zone-1"]);
 		H.check(
 			"去标签后 matchedNodes 不再含该节点",
 			!(statusDrop.json?.status?.matchedNodes || []).some((x) => x.name === flow.name),
@@ -1181,7 +1226,7 @@ async function partPlacementRules(base, session) {
 			deployFramesBefore,
 		);
 
-		await patchNodeTags(base, session, flow.name, ["flow"]);
+		await patchNodeTags(base, session, flow.name, ["zone-1", "flow"]);
 		const restored = await waitDeployment(
 			base,
 			session,

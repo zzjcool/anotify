@@ -799,6 +799,7 @@ async function waitNodeOnlineByName(name, nodeObj) {
 			if (r.status !== 200) return null;
 			const st = r.json?.status || {};
 			const ok =
+				st.online === true &&
 				!!st.agentVersion &&
 				!!st.appliedRevision &&
 				st.appliedRevision === st.configRevision &&
