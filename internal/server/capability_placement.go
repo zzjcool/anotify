@@ -177,11 +177,17 @@ func (a *capabilityAPI) placementStatus(ctx context.Context, nsID, capName strin
 				online = a.d.Hub.Online(id)
 			}
 		}
+		state := item.State
+		switch state {
+		case store.PlacementNodeStateDeployed, store.PlacementNodeStateStale:
+		default:
+			state = store.PlacementNodeStateMissing
+		}
 		status.MatchedNodes = append(status.MatchedNodes, capabilityPlacementNodeDoc{
 			Name:   item.Name,
 			Online: online,
 			Tags:   tags,
-			State:  item.State,
+			State:  state,
 		})
 	}
 	for _, item := range st.ExcludedNodes {

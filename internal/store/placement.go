@@ -24,6 +24,8 @@ const (
 
 	PlacementNodeStateDeployed = "deployed"
 	PlacementNodeStateStale    = "stale"
+	PlacementNodeStatePending  = "pending"
+	PlacementNodeStateFailed   = "failed"
 	PlacementNodeStateMissing  = "missing"
 
 	PlacementExcludedDraining              = protocol.DeployExcludedDraining
@@ -401,18 +403,30 @@ func (d *DB) PlacementStatus(ctx context.Context, namespaceID, name string, spec
 
 func placementNodeStates(rows []*Deployment, digest string) map[string]string {
 	const (
-		rankStale = iota + 1
+		rankMissing = iota
+		rankFailed
+		rankPending
+		rankStale
 		rankDeployed
 	)
 	out := make(map[string]string, len(rows))
 	ranks := make(map[string]int, len(rows))
 	for _, row := range rows {
-		if row == nil || row.NodeID == "" || row.State != DeploymentApplied {
+		if row == nil || row.NodeID == "" {
 			continue
 		}
-		state, rank := PlacementNodeStateStale, rankStale
-		if row.Digest == digest {
-			state, rank = PlacementNodeStateDeployed, rankDeployed
+		state, rank := PlacementNodeStateMissing, rankMissing
+		switch row.State {
+		case DeploymentApplied:
+			if row.Digest == digest {
+				state, rank = PlacementNodeStateDeployed, rankDeployed
+			} else {
+				state, rank = PlacementNodeStateStale, rankStale
+			}
+		case DeploymentPending:
+			state, rank = PlacementNodeStatePending, rankPending
+		case DeploymentFailed:
+			state, rank = PlacementNodeStateFailed, rankFailed
 		}
 		if current, seen := ranks[row.NodeID]; seen && current >= rank {
 			continue

@@ -444,8 +444,8 @@ func TestPlacementStatusAutoAndManual(t *testing.T) {
 	}{
 		{"n-a-deployed", true, PlacementNodeStateDeployed, 2},
 		{"n-b-stale", true, PlacementNodeStateStale, 2},
-		{"n-c-pending", true, PlacementNodeStateMissing, 2},
-		{"n-d-failed", true, PlacementNodeStateMissing, 2},
+		{"n-c-pending", true, PlacementNodeStatePending, 2},
+		{"n-d-failed", true, PlacementNodeStateFailed, 2},
 		{"n-e-missing", false, PlacementNodeStateMissing, 2},
 		{"n-j-extra", true, PlacementNodeStateMissing, 3},
 		{"n-k-explicit", true, PlacementNodeStateMissing, 2},
