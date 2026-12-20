@@ -405,7 +405,7 @@ paths:
         `resource_version_required`，旧值 → 409 `resource_version_conflict`（`details.current`
         带当前令牌）。`status` 出现 → 400 `status_not_writable`；未知字段 → 400 `unknown_field`；
         `mode` 非 manual/auto、`matchTags` 非法或 manual 带了 matchTags → 400 `value_invalid`。
-        成功只保存规则并返回 GET 同形状；本端点不做部署同步。
+        成功保存规则并触发一次自动放置部署同步，返回 GET 同形状。
       requestBody:
         required: true
         content:
@@ -414,6 +414,33 @@ paths:
       responses:
         '200':
           description: "保存后的 CapabilityPlacement（含派生 status）"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CapabilityPlacement'}
+        '400': {$ref: '#/components/responses/Status400'}
+        '401': {$ref: '#/components/responses/AuthError401'}
+        '404': {$ref: '#/components/responses/Status404'}
+        '409': {$ref: '#/components/responses/Status409'}
+        '500': {$ref: '#/components/responses/Status500'}
+
+  /v1/namespaces/{namespace}/capabilities/{name}/placement/sync:
+    parameters:
+      - $ref: '#/components/parameters/NamespacePath'
+      - $ref: '#/components/parameters/CapabilityNamePath'
+    post:
+      operationId: syncCapabilityPlacement
+      tags: [capabilities]
+      security: [{session: []}]
+      summary: "立即同步自动放置并显式重试 failed 部署"
+      description: |
+        空 body（`{}` / `null` 等同空）。仅 `mode=auto` 可用：立即按当前 live 版本与匹配规则
+        对账 deployments（与周期同步同一事务语义），并将匹配节点上当前 digest 的 `failed`
+        部署行重置为 `pending` 后重新推送一次（只重置 failed，不重置 applied/pending，不做额外重试循环）。
+        `mode=manual` → 409 `placement_manual`；能力不存在 → 404。
+        200 返回与 GET placement 相同的 `CapabilityPlacement` 信封（含最新派生 status）。
+      responses:
+        '200':
+          description: "同步后的 CapabilityPlacement（含派生 status）"
           content:
             application/json:
               schema: {$ref: '#/components/schemas/CapabilityPlacement'}
@@ -6059,6 +6086,7 @@ components:
         `not_poll_source`（`spec.kind` 不是 `poll`，没有可拉取的东西）、
         `source_disabled`（源已停用：立即拉取是写入口，与 `fire` 同口径）、
         `placement_auto`（能力放置规则为 auto：拒绝人工部署，改规则或切回 manual 再部署）、
+        `placement_manual`（能力放置规则为 manual：sync 只接受 auto 能力，改用 deploy 或切到 auto）、
         `in_flight_tasks`（该实例装出的能力上仍有 pending / running 任务钉着：卸载默认不软删它们，
         确认可用 `force=true`）等
       content:

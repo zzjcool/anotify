@@ -193,6 +193,9 @@ func (h *Hub) dispatchFrame(ctx context.Context, sess *Session, frame any) error
 		if err := h.sendWelcome(ctx, sess); err != nil {
 			return err
 		}
+		if err := h.syncPlacementScope(ctx, "", "", "node_hello", false, sess.nodeID, true); err != nil {
+			h.log.Debug("placement sync after rehello failed", "err", err)
+		}
 		return h.replayDeployments(ctx, sess)
 	case *protocol.ConfigGetFrame:
 		return h.sendWelcome(ctx, sess)

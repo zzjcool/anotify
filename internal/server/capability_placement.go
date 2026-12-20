@@ -12,7 +12,8 @@ import (
 const (
 	kindCapabilityPlacement = "CapabilityPlacement"
 
-	reasonPlacementAuto = "placement_auto"
+	reasonPlacementAuto   = "placement_auto"
+	reasonPlacementManual = "placement_manual"
 )
 
 type capabilityPlacementSpecDoc struct {
@@ -104,6 +105,7 @@ func (a *capabilityAPI) placementPut(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
+	syncPlacementAfterWrite(a.d, r.Context(), ns, name, "placement_put")
 	a.d.logger().Info("capability placement updated",
 		"event", "capability.placement.updated",
 		"namespace", a.d.namespaceDisplay(r.Context(), ns),
@@ -113,6 +115,57 @@ func (a *capabilityAPI) placementPut(w http.ResponseWriter, r *http.Request) {
 		"match_tags", placement.MatchTags,
 	)
 	env, err := a.placementEnvelope(r.Context(), ns, name, placement)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	writeEnvelope(w, http.StatusOK, env)
+}
+
+func (a *capabilityAPI) placementSync(w http.ResponseWriter, r *http.Request) {
+	ns, err := a.d.authorizePathNamespace(r)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	if err := rejectUnknownQuery(r); err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	name, err := capabilityNameOrBadRequest(r)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	if err := nodeRejectNonEmptyBody(r, "placement sync"); err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	placement, err := a.d.DB.GetCapabilityPlacement(r.Context(), ns, name)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	if placement.Mode != store.PlacementModeAuto {
+		writeAPIError(w, errStatus(http.StatusConflict, reasonPlacementManual,
+			"该能力为手动放置模式：请改用 deploy 端点或先将放置规则切为 auto"))
+		return
+	}
+	if a.d.Hub == nil {
+		writeAPIError(w, errStatus(http.StatusInternalServerError, reasonInternal,
+			"node transport is not wired: cannot sync placement"))
+		return
+	}
+	if err := a.d.Hub.RetryPlacementSync(r.Context(), ns, name, "explicit_sync"); err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	fresh, err := a.d.DB.GetCapabilityPlacement(r.Context(), ns, name)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	env, err := a.placementEnvelope(r.Context(), ns, name, fresh)
 	if err != nil {
 		writeAPIError(w, err)
 		return
