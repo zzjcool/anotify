@@ -82,31 +82,85 @@ async function pollUntil(what, fn, { timeoutMs = 8000, intervalMs = 75 } = {}) {
 	}
 }
 
-// mkMockNode 走真实产品路径登记节点 + 签令牌，再起一条真 WS 会话（v4 hello）。
-// 返回 { name, id, token, conn, frames, welcome }。
-async function mkMockNode(base, session, name) {
+async function waitNodeConfigured(base, session, name) {
+	return pollUntil(
+		`节点 ${name} 在线且配置已对齐`,
+		async () => {
+			const r = await H.req(base, V.P.node(name), { session });
+			const st = r.json?.status || {};
+			return r.status === 200 && st.online === true && !!st.appliedRevision && st.appliedRevision === st.configRevision
+				? r.json
+				: null;
+		},
+		{ timeoutMs: 5000 },
+	);
+}
+
+async function registerNode(base, session, name, { tags, namespaces = [NS] } = {}) {
+	const spec = { namespaces };
+	if (tags !== undefined) spec.tags = tags;
 	const created = await H.req(base, "/v1/nodes", {
 		session,
-		body: V.envelope("Node", { name }, { namespaces: [NS] }),
+		body: V.envelope("Node", { name }, spec),
 	});
 	V.expectStatus(`登记节点 ${name}`, created, 201);
 	const id = created.json?.metadata?.uid;
 	H.check(`节点 ${name} 有 uid`, !!id, String(id));
-
 	const tok = await H.req(base, `/v1/nodes/${encodeURIComponent(name)}/tokens`, { session, body: {} });
 	V.expectStatus(`签发 ${name} 的令牌`, tok, 200);
-	const token = tok.json?.token || "";
+	return { name, id, token: tok.json?.token || "", created: created.json };
+}
 
-	const conn = await N.wsConnect(base, token);
+async function connectMockNode(base, session, node, { helloNamespaces = [NS], slots = 1, ackDeploy = false, applyConfig = false } = {}) {
+	const conn = await N.wsConnect(base, node.token);
 	const frames = [];
-	conn.onFrame((f) => frames.push(f));
-	conn.send(N.nodeHello({ name, token, namespaces: [NS], slots: 1 }));
+	conn.onFrame((f) => {
+		frames.push(f);
+		if (ackDeploy && f.type === "capability.deploy") {
+			conn.send({
+				type: "capability.deployed",
+				requestId: f.requestId,
+				namespace: f.namespace,
+				name: f.name,
+				version: f.version,
+				digest: f.digest,
+				status: "applied",
+			});
+		}
+	});
+	conn.send(N.nodeHello({ name: node.name, token: node.token, namespaces: helloNamespaces, slots }));
 	const welcome = await pollUntil(
-		`节点 ${name} 收到 welcome`,
+		`节点 ${node.name} 收到 welcome`,
 		async () => frames.find((f) => f.type === "welcome"),
 		{ timeoutMs: 5000 },
 	);
-	return { name, id, token, conn, frames, welcome };
+	const handle = { ...node, conn, frames, welcome, slots };
+	if (applyConfig) {
+		conn.send({ type: "config.applied", revision: welcome.configRevision, hash: machineConfigHash() });
+		await waitNodeConfigured(base, session, node.name);
+	}
+	return handle;
+}
+
+// mkMockNode 走真实产品路径登记节点 + 签令牌，再起一条真 WS 会话（v4 hello）。
+// 返回 { name, id, token, conn, frames, welcome }。
+async function mkMockNode(base, session, name, opts = {}) {
+	const node = await registerNode(base, session, name, opts);
+	return connectMockNode(base, session, node, opts);
+}
+
+function sendDeployAck(node, frame, status, error) {
+	const body = {
+		type: "capability.deployed",
+		requestId: frame.requestId,
+		namespace: frame.namespace,
+		name: frame.name,
+		version: frame.version,
+		digest: frame.digest,
+		status,
+	};
+	if (error) body.error = error;
+	node.conn.send(body);
 }
 
 // deployTo 触发部署动作（nodes 是**节点名**数组，除非显式传 id）。
@@ -126,6 +180,156 @@ async function listDeployments(base, session, filter = {}) {
 	const r = await H.req(base, V.P.deployments(NS) + (q ? `?${q}` : ""), { session });
 	if (r.status !== 200) throw new Error(`GET deployments: ${r.status} ${String(r.text).slice(0, 300)}`);
 	return r.json?.deployments || [];
+}
+
+function placementPath(capName, suffix = "") {
+	return `${V.P.capability(NS, capName)}/placement${suffix}`;
+}
+
+async function getPlacement(base, session, capName) {
+	const r = await H.req(base, placementPath(capName), { session });
+	V.expectStatus(`GET placement ${capName} → 200`, r, 200);
+	return r;
+}
+
+async function putPlacement(base, session, capName, mode, tags = [], rv) {
+	const meta = { name: capName };
+	if (rv) meta.resourceVersion = rv;
+	return H.req(base, placementPath(capName), {
+		session,
+		method: "PUT",
+		body: V.envelope("CapabilityPlacement", meta, { mode, matchTags: tags }),
+	});
+}
+
+async function syncPlacement(base, session, capName) {
+	return H.req(base, placementPath(capName, "/sync"), { session, method: "POST", body: {} });
+}
+
+async function getNodeDoc(base, session, name) {
+	const r = await H.req(base, V.P.node(name), { session });
+	V.expectStatus(`GET 节点 ${name} → 200`, r, 200);
+	return r.json || {};
+}
+
+async function patchNodeSpec(base, session, name, spec) {
+	const node = await getNodeDoc(base, session, name);
+	const rv = node.metadata?.resourceVersion;
+	return H.req(base, V.P.node(name), {
+		session,
+		method: "PATCH",
+		body: V.envelope("Node", { name, resourceVersion: rv }, spec),
+	});
+}
+
+async function patchNodeTags(base, session, name, tags) {
+	const r = await patchNodeSpec(base, session, name, { tags });
+	V.expectStatus(`PATCH 节点 ${name} 标签`, r, 200);
+	return r.json || {};
+}
+
+function nodeYAMLText(name, rv, tags) {
+	const lines = ["apiVersion: anotify/v1", "kind: Node", "metadata:", `  name: ${name}`];
+	if (rv) lines.push(`  resourceVersion: ${rv}`);
+	lines.push("spec:", "  tags:");
+	for (const tag of tags) lines.push(`    - ${tag}`);
+	return lines.join("\n") + "\n";
+}
+
+async function changeRows(base, session, capName, nodeId) {
+	const rows = nodeId ? await listDeployments(base, session, { nodeId }) : await listDeployments(base, session);
+	return rows.filter((d) => d.capability === capName);
+}
+
+async function waitDeployment(base, session, what, pred, timeoutMs = 8000) {
+	return pollUntil(what, async () => (await listDeployments(base, session)).find(pred) || null, { timeoutMs });
+}
+
+async function getTaskDoc(base, session, taskId) {
+	const r = await H.req(base, V.P.task(NS, taskId), { session });
+	if (r.status !== 200) throw new Error(`GET task ${taskId}: ${r.status} ${String(r.text).slice(0, 300)}`);
+	return r.json || {};
+}
+
+async function createTestTask(base, session, capName, body = {}) {
+	const r = await H.req(base, V.P.capabilityTest(NS, capName), { session, method: "POST", body });
+	V.expectStatus(`试跑 ${capName} 建出任务 → 200`, r, 200);
+	const taskId = r.json?.tasks?.[0]?.taskId || "";
+	H.check(`试跑 ${capName} 回执带 taskId`, !!taskId, String(r.text).slice(0, 300));
+	return taskId;
+}
+
+async function acceptAndGrant(node, taskId) {
+	const dispatch = await pollUntil(
+		`节点 ${node.name} 收到任务 ${taskId} 的 task.dispatch`,
+		async () => node.frames.find((f) => f.type === "task.dispatch" && f.taskId === taskId) || null,
+		{ timeoutMs: 5000 },
+	);
+	node.conn.send({
+		type: "task.accept",
+		taskId: dispatch.taskId,
+		assignmentId: dispatch.assignmentId,
+		proposedAttempt: dispatch.proposedAttempt,
+		node: node.name,
+		slot: 0,
+	});
+	const grant = await pollUntil(
+		`任务 ${taskId} 收到 lease.grant`,
+		async () => node.frames.find((f) => f.type === "lease.grant" && f.taskId === taskId) || null,
+		{ timeoutMs: 5000 },
+	);
+	return { dispatch, grant };
+}
+
+async function finishMockTask(base, session, node, taskId, { summary = "e2e mock task ok" } = {}) {
+	const { dispatch, grant } = await acceptAndGrant(node, taskId);
+	const now = new Date().toISOString();
+	node.conn.send({
+		type: "task.result",
+		taskId: grant.taskId,
+		attempt: grant.attempt,
+		node: node.name,
+		leaseId: grant.leaseId,
+		phase: "succeeded",
+		result: { summary, artifacts: [] },
+		startedAt: now,
+		finishedAt: now,
+	});
+	const doc = await pollUntil(
+		`任务 ${taskId} 到终态 succeeded`,
+		async () => {
+			const d = await getTaskDoc(base, session, taskId);
+			return d.status?.phase === "succeeded" ? d : null;
+		},
+		{ timeoutMs: 5000 },
+	);
+	return { dispatch, grant, doc };
+}
+
+async function cancelMockRunningTask(base, session, node, taskId) {
+	const requested = await H.req(base, `${V.P.task(NS, taskId)}/cancel`, { session, method: "POST", body: {} });
+	V.expectStatus(`取消任务 ${taskId} → 200`, requested, 200);
+	const cancel = await pollUntil(
+		`任务 ${taskId} 收到 task.cancel`,
+		async () => node.frames.find((f) => f.type === "task.cancel" && f.taskId === taskId) || null,
+		{ timeoutMs: 5000 },
+	);
+	node.conn.send({
+		type: "cancel.ack",
+		taskId: cancel.taskId,
+		attempt: cancel.attempt,
+		leaseId: cancel.leaseId,
+		slot: cancel.slot,
+		processGroupReaped: true,
+	});
+	return pollUntil(
+		`任务 ${taskId} 取消后进入 cancelled`,
+		async () => {
+			const d = await getTaskDoc(base, session, taskId);
+			return d.status?.phase === "cancelled" ? d : null;
+		},
+		{ timeoutMs: 5000 },
+	);
 }
 
 // ---------- 1. 内置模板 ----------
@@ -466,6 +670,633 @@ async function partOnlineNodes(base, session, cap, onlineNode, otherNode) {
 	}
 }
 
+async function partNodeTags(base, session, dbPath) {
+	console.log("--- 12. 节点标签三入口校验与往返 ---");
+	const badCases = [
+		["empty", [""]],
+		["spaces", ["   "]],
+		["uppercase", ["GPU"]],
+		["leading-dash", ["-gpu"]],
+		["space", ["bad tag"]],
+		["long", ["a".repeat(33)]],
+		["duplicate", ["gpu", "gpu"]],
+		["toomany", Array.from({ length: 17 }, (_, i) => `tag${i}`)],
+	];
+	for (const [label, tags] of badCases) {
+		const name = `dep-bad-tags-${label}`;
+		const r = await H.req(base, "/v1/nodes", {
+			session,
+			body: V.envelope("Node", { name }, { namespaces: [NS], tags }),
+		});
+		V.expectReason(`POST 节点非法标签 ${label} → 400`, r, 400, "value_invalid");
+		H.eq(`POST 非法标签 ${label} 指向 spec.tags`, r.json?.details?.causes?.[0]?.field, "spec.tags");
+	}
+	const listAfterBad = await H.req(base, V.P.nodes(), { session });
+	H.check(
+		"非法标签的节点一个都没建出来",
+		!((V.itemNames(listAfterBad) || []).some((n) => String(n).startsWith("dep-bad-tags-"))),
+		JSON.stringify(V.itemNames(listAfterBad)),
+	);
+
+	const created = await H.req(base, "/v1/nodes", {
+		session,
+		body: V.envelope("Node", { name: "dep-tag-roundtrip" }, { namespaces: [NS], tags: ["gpu", "zone-1"] }),
+	});
+	V.expectStatus("POST 合法标签节点 → 201", created, 201);
+	H.eq("POST 响应带回 spec.tags", created.json?.spec?.tags, ["gpu", "zone-1"]);
+	let doc = await getNodeDoc(base, session, "dep-tag-roundtrip");
+	H.eq("GET 节点 spec.tags 往返一致", doc.spec?.tags, ["gpu", "zone-1"]);
+	const yamlRead = await H.req(base, `${V.P.node("dep-tag-roundtrip")}/yaml`, { session });
+	V.expectStatus("GET 节点 YAML → 200", yamlRead, 200);
+	H.check(
+		"YAML 读面带 tags",
+		/- gpu/.test(String(yamlRead.json?.yaml || "")) && /- zone-1/.test(String(yamlRead.json?.yaml || "")),
+		String(yamlRead.json?.yaml),
+	);
+
+	const badPatch = await patchNodeSpec(base, session, "dep-tag-roundtrip", { tags: ["GPU"] });
+	V.expectReason("PATCH 非法标签 → 400", badPatch, 400, "value_invalid");
+	H.eq("PATCH 非法标签指向 spec.tags", badPatch.json?.details?.causes?.[0]?.field, "spec.tags");
+	doc = await getNodeDoc(base, session, "dep-tag-roundtrip");
+	H.eq("被拒 PATCH 没有改动标签", doc.spec?.tags, ["gpu", "zone-1"]);
+
+	const goodPatch = await patchNodeSpec(base, session, "dep-tag-roundtrip", { tags: ["cpu", "zone-2"] });
+	V.expectStatus("PATCH 合法标签 → 200", goodPatch, 200);
+	H.eq("PATCH 后响应标签更新", goodPatch.json?.spec?.tags, ["cpu", "zone-2"]);
+
+	const rv = goodPatch.json?.metadata?.resourceVersion;
+	const badYaml = await H.req(base, `${V.P.node("dep-tag-roundtrip")}/yaml`, {
+		session,
+		method: "PUT",
+		body: { yaml: nodeYAMLText("dep-tag-roundtrip", rv, ["BAD"]) },
+	});
+	V.expectReason("PUT YAML 非法标签 → 400", badYaml, 400, "value_invalid");
+	H.eq("PUT YAML 非法标签指向 spec.tags", badYaml.json?.details?.causes?.[0]?.field, "spec.tags");
+	doc = await getNodeDoc(base, session, "dep-tag-roundtrip");
+	H.eq("被拒 YAML 没有改动标签", doc.spec?.tags, ["cpu", "zone-2"]);
+
+	const goodYaml = await H.req(base, `${V.P.node("dep-tag-roundtrip")}/yaml`, {
+		session,
+		method: "PUT",
+		body: { yaml: nodeYAMLText("dep-tag-roundtrip", rv, ["gpu", "zone-1"]) },
+	});
+	V.expectStatus("PUT YAML 合法标签 → 200", goodYaml, 200);
+	doc = await getNodeDoc(base, session, "dep-tag-roundtrip");
+	H.eq("YAML 写入后的标签往返一致", doc.spec?.tags, ["gpu", "zone-1"]);
+	const keepOut = await patchNodeTags(base, session, "dep-tag-roundtrip", ["tag-check-only"]);
+	H.eq("收尾标签避开后续自动放置规则", keepOut.spec?.tags, ["tag-check-only"]);
+
+	const legacyCreate = await H.req(base, "/v1/nodes", {
+		session,
+		body: V.envelope("Node", { name: "dep-legacy-tags" }, { namespaces: [NS], tags: ["gpu"] }),
+	});
+	V.expectStatus("登记旧标签测试节点 → 201", legacyCreate, 201);
+	V.withDB(dbPath, (db) => {
+		db.prepare("UPDATE nodes SET tags = ? WHERE name = ?").run('["BAD","bad","bad",""]', "dep-legacy-tags");
+	});
+	const legacyDoc = await getNodeDoc(base, session, "dep-legacy-tags");
+	H.eq("旧库非法 tags 仍可读（GET 节点不炸）", legacyDoc.spec?.tags, ["BAD", "bad", "bad", ""]);
+	const legacyList = await H.req(base, V.P.nodes(), { session });
+	V.expectStatus("旧库非法 tags 的节点列表仍可读 → 200", legacyList, 200);
+	const legacyYaml = await H.req(base, `${V.P.node("dep-legacy-tags")}/yaml`, { session });
+	V.expectStatus("旧库非法 tags 的 YAML 读面仍可读 → 200", legacyYaml, 200);
+	const legacyPatch = await patchNodeSpec(base, session, "dep-legacy-tags", { tags: ["fixed"] });
+	V.expectStatus("PATCH 修复旧非法标签 → 200", legacyPatch, 200);
+	H.eq("修复后的标签往返一致", legacyPatch.json?.spec?.tags, ["fixed"]);
+}
+
+async function partManualDefaults(base, session) {
+	console.log("--- 13. manual 默认回归 ---");
+	const created = await V.createCapability(
+		base,
+		session,
+		NS,
+		V.capabilityBody({
+			name: "auto.manual",
+			run: { entrypoint: "run.sh", files: { "run.sh": OK_SCRIPT } },
+		}),
+	);
+	V.expectStatus("建 manual 默认能力 → 201", created, 201);
+	const cap = { name: "auto.manual", version: created.json?.metadata?.version, digest: created.json?.status?.digest };
+	const got = await getPlacement(base, session, cap.name);
+	V.assertEnvelope("默认 placement", got.json, "CapabilityPlacement");
+	H.eq("默认 placement.mode=manual", got.json?.spec?.mode, "manual");
+	H.eq("默认 placement.matchTags=[]", got.json?.spec?.matchTags, []);
+	H.eq("manual 的 matchedNodes=[]", got.json?.status?.matchedNodes, []);
+	H.eq("manual 的 excludedNodes=[]", got.json?.status?.excludedNodes, []);
+	H.check("默认 placement 无 resourceVersion", !got.json?.metadata?.resourceVersion, String(got.json?.metadata?.resourceVersion));
+	H.eq("manual 能力不会被自动写部署行", (await changeRows(base, session, cap.name)).length, 0);
+	const bad = await putPlacement(base, session, cap.name, "manual", ["gpu"]);
+	V.expectReason("manual 带 matchTags → 400 value_invalid", bad, 400, "value_invalid");
+	const manual = await putPlacement(base, session, cap.name, "manual", []);
+	V.expectStatus("PUT manual placement → 200", manual, 200);
+	H.eq("PUT manual 后仍无自动部署行", (await changeRows(base, session, cap.name)).length, 0);
+}
+
+async function partAutoPlacement(base, session) {
+	console.log("--- 14. 自动放置主链：匹配/排除/派发/新版本/新节点/离线重连 ---");
+	const localNodes = [];
+	const keep = (n) => {
+		localNodes.push(n);
+		return n;
+	};
+	try {
+		const match = keep(
+			await mkMockNode(base, session, "auto-match", {
+				tags: ["gpu", "zone-1"],
+				applyConfig: true,
+				ackDeploy: true,
+			}),
+		);
+		const mismatch = keep(
+			await mkMockNode(base, session, "auto-mismatch", {
+				tags: ["gpu"],
+				applyConfig: true,
+				ackDeploy: true,
+			}),
+		);
+		const drain = keep(
+			await mkMockNode(base, session, "auto-drain", {
+				tags: ["gpu", "zone-1"],
+				applyConfig: true,
+				ackDeploy: true,
+			}),
+		);
+		const drainRes = await H.req(base, `${V.P.node("auto-drain")}/drain`, { session, method: "POST", body: {} });
+		V.expectStatus("drain 自动放置对照节点 → 200", drainRes, 200);
+		const unauth = keep(
+			await mkMockNode(base, session, "auto-unauth", {
+				tags: ["gpu", "zone-1"],
+				namespaces: ["other"],
+				helloNamespaces: [NS],
+				applyConfig: true,
+				ackDeploy: true,
+			}),
+		);
+		const undeclared = keep(
+			await mkMockNode(base, session, "auto-undeclared", {
+				tags: ["gpu", "zone-1"],
+				namespaces: [NS],
+				helloNamespaces: ["other"],
+				applyConfig: true,
+				ackDeploy: true,
+			}),
+		);
+		const offline = keep(
+			await mkMockNode(base, session, "auto-offline", {
+				tags: ["gpu", "zone-1"],
+				applyConfig: true,
+				ackDeploy: true,
+			}),
+		);
+		offline.conn.close();
+		await pollUntil(
+			"离线对照节点断连落库",
+			async () => {
+				const d = await getNodeDoc(base, session, offline.name);
+				return d.status?.online === false ? d : null;
+			},
+			{ timeoutMs: 5000 },
+		);
+
+		const capV1r = await V.createCapability(
+			base,
+			session,
+			NS,
+			V.capabilityBody({
+				name: "auto.main",
+				run: { entrypoint: "run.sh", files: { "run.sh": "#!/bin/bash\necho auto-main-v1\n" } },
+			}),
+		);
+		V.expectStatus("建 auto.main 能力 → 201", capV1r, 201);
+		const capV1 = { name: "auto.main", version: capV1r.json?.metadata?.version, digest: capV1r.json?.status?.digest };
+		H.eq("自动放置目标能力建出前没有部署行", (await changeRows(base, session, capV1.name)).length, 0);
+
+		const put = await putPlacement(base, session, capV1.name, "auto", ["gpu", "zone-1"]);
+		V.expectStatus("PUT auto placement → 200", put, 200);
+		V.assertEnvelope("auto placement 响应", put.json, "CapabilityPlacement");
+		H.eq("placement.mode=auto", put.json?.spec?.mode, "auto");
+		H.eq("placement.matchTags 往返", put.json?.spec?.matchTags, ["gpu", "zone-1"]);
+		H.check("创建返回 resourceVersion 令牌", V.isResourceVersion(put.json?.metadata?.resourceVersion), String(put.json?.metadata?.resourceVersion));
+
+		const matchFrame = await pollUntil(
+			"匹配节点收到 capability.deploy",
+			async () =>
+				match.frames.find((f) => f.type === "capability.deploy" && f.name === capV1.name && f.digest === capV1.digest) || null,
+		);
+		H.eq("自动部署帧 ns", matchFrame.namespace, NS);
+		H.eq("自动部署帧能力名", matchFrame.name, capV1.name);
+		H.eq("自动部署帧版本", matchFrame.version, capV1.version);
+		H.eq("自动部署帧 digest", matchFrame.digest, capV1.digest);
+		H.check("自动部署帧带 requestId", typeof matchFrame.requestId === "string" && matchFrame.requestId.length > 0, JSON.stringify(matchFrame));
+
+		const matchRow = await waitDeployment(
+			base,
+			session,
+			"匹配节点部署行 applied",
+			(d) => d.nodeId === match.id && d.capability === capV1.name && d.digest === capV1.digest && d.state === "applied",
+		);
+		H.eq("匹配节点部署行版本", matchRow.version, capV1.version);
+		H.check("部署帧 requestId 对应部署行 id", matchFrame.requestId === `dep_${matchRow.id}`, `${matchFrame.requestId} vs ${matchRow.id}`);
+		const content = await H.req(base, `/v1/node/capabilities/${capV1.digest}`, { key: match.token });
+		V.expectStatus("自动部署后节点可取产物正文 → 200", content, 200);
+
+		const offlineRow = await waitDeployment(
+			base,
+			session,
+			"离线匹配节点部署行 pending",
+			(d) => d.nodeId === offline.id && d.capability === capV1.name && d.digest === capV1.digest,
+		);
+		H.eq("离线匹配节点部署行 pending", offlineRow.state, "pending");
+		for (const [label, node] of [
+			["标签不匹配", mismatch],
+			["draining", drain],
+			["未授权", unauth],
+			["未声明", undeclared],
+		]) {
+			H.eq(`${label} 节点不产生部署行`, (await changeRows(base, session, capV1.name, node.id)).length, 0);
+		}
+
+		const placement = await getPlacement(base, session, capV1.name);
+		const matched = placement.json?.status?.matchedNodes || [];
+		const excluded = placement.json?.status?.excludedNodes || [];
+		const byName = (arr, name) => arr.find((x) => x.name === name);
+		const mMatch = byName(matched, match.name);
+		H.check("matchedNodes 含在线匹配节点", !!mMatch, JSON.stringify(matched));
+		H.eq("匹配节点 state=deployed", mMatch?.state, "deployed");
+		H.eq("匹配节点 online=true", mMatch?.online, true);
+		H.eq("匹配节点 tags 回显", mMatch?.tags, ["gpu", "zone-1"]);
+		const mOff = byName(matched, offline.name);
+		H.check("matchedNodes 含离线匹配节点", !!mOff, JSON.stringify(matched));
+		H.eq("离线匹配节点 state=missing（pending 投影）", mOff?.state, "missing");
+		H.eq("离线匹配节点 online=false", mOff?.online, false);
+		const eMismatch = byName(excluded, mismatch.name);
+		H.eq("标签不匹配 excluded reason", eMismatch?.reason, "tag_mismatch");
+		H.eq("tag_mismatch missingTags 排序", eMismatch?.missingTags, ["zone-1"]);
+		H.eq("draining excluded reason", byName(excluded, drain.name)?.reason, "draining");
+		H.eq("未授权 excluded reason", byName(excluded, unauth.name)?.reason, "namespace_unauthorized");
+		H.eq("未声明 excluded reason", byName(excluded, undeclared.name)?.reason, "namespace_not_declared");
+
+		const badAutoDeploy = await deployTo(base, session, capV1.name, [match.name]);
+		V.expectReason("auto 模式人工定向部署 → 409 placement_auto", badAutoDeploy, 409, "placement_auto");
+		const badAutoDeployAll = await deployTo(base, session, capV1.name, []);
+		V.expectReason("auto 模式人工省略目标部署 → 409 placement_auto", badAutoDeployAll, 409, "placement_auto");
+		H.check("409 文案说明自动放置", /自动放置/.test(String(badAutoDeploy.json?.message || "")), String(badAutoDeploy.json?.message));
+		H.eq("409 不写额外部署行", (await changeRows(base, session, capV1.name, match.id)).length, 1);
+
+		const task1 = await createTestTask(base, session, capV1.name);
+		const done1 = await finishMockTask(base, session, match, task1);
+		H.eq("自动部署后任务派发到匹配节点", done1.doc.status?.nodeName, match.name);
+		H.eq("自动部署后任务执行成功", done1.doc.status?.phase, "succeeded");
+		H.eq("任务绑定最新版本", done1.dispatch.capability?.version, capV1.version);
+
+		const capV2r = await V.createCapability(
+			base,
+			session,
+			NS,
+			V.capabilityBody({
+				name: capV1.name,
+				version: capV1.version + 1,
+				run: { entrypoint: "run.sh", files: { "run.sh": "#!/bin/bash\necho auto-main-v2\n" } },
+			}),
+		);
+		V.expectStatus("给 auto.main 发布 v2 → 201", capV2r, 201);
+		const capV2 = { name: capV1.name, version: capV2r.json?.metadata?.version, digest: capV2r.json?.status?.digest };
+		H.check("v2 digest 与 v1 不同", capV2.digest !== capV1.digest, `${capV2.digest} vs ${capV1.digest}`);
+		const matchV2Frame = await pollUntil(
+			"匹配节点收到 v2 部署帧",
+			async () =>
+				match.frames.find((f) => f.type === "capability.deploy" && f.name === capV1.name && f.digest === capV2.digest) || null,
+		);
+		H.eq("新版本部署帧版本", matchV2Frame.version, capV2.version);
+		const matchV2Row = await waitDeployment(
+			base,
+			session,
+			"v2 部署行 applied",
+			(d) => d.nodeId === match.id && d.capability === capV1.name && d.digest === capV2.digest && d.state === "applied",
+		);
+		H.eq("v2 部署行版本", matchV2Row.version, capV2.version);
+		const matchRows = await changeRows(base, session, capV1.name, match.id);
+		H.check(
+			"旧版本部署行保留",
+			matchRows.some((d) => d.digest === capV1.digest && d.version === capV1.version && d.state === "applied"),
+			JSON.stringify(matchRows),
+		);
+		H.check("新旧两版行并存", matchRows.some((d) => d.digest === capV2.digest && d.version === capV2.version), JSON.stringify(matchRows));
+
+		const oldTask = await createTestTask(base, session, capV1.name, { version: capV1.version });
+		const oldDone = await finishMockTask(base, session, match, oldTask);
+		H.eq("旧版任务派发钉住旧 digest", oldDone.dispatch.capability?.digest, capV1.digest);
+		H.eq("旧版任务成功", oldDone.doc.status?.phase, "succeeded");
+		const latestTask = await createTestTask(base, session, capV1.name);
+		const latestDone = await finishMockTask(base, session, match, latestTask);
+		H.eq("最新任务派发钉住新 digest", latestDone.dispatch.capability?.digest, capV2.digest);
+		H.eq("最新任务成功", latestDone.doc.status?.phase, "succeeded");
+
+		const newNode = keep(
+			await mkMockNode(base, session, "auto-new", {
+				tags: ["gpu", "zone-1"],
+				applyConfig: true,
+				ackDeploy: true,
+			}),
+		);
+		const newFrame = await pollUntil(
+			"新节点 hello 自动收到匹配能力的部署帧",
+			async () =>
+				newNode.frames.find((f) => f.type === "capability.deploy" && f.name === capV1.name && f.digest === capV2.digest) || null,
+		);
+		H.check("新节点部署帧 requestId 非空", typeof newFrame.requestId === "string" && newFrame.requestId.length > 0, JSON.stringify(newFrame));
+		const newRow = await waitDeployment(
+			base,
+			session,
+			"新节点部署行 applied",
+			(d) => d.nodeId === newNode.id && d.capability === capV1.name && d.digest === capV2.digest && d.state === "applied",
+		);
+		H.eq("新节点自动部署当前版", newRow.version, capV2.version);
+
+		const offlineConn = keep(await connectMockNode(base, session, offline, { applyConfig: true, ackDeploy: true }));
+		const replayFrame = await pollUntil(
+			"离线匹配节点重连 hello 后收到部署帧",
+			async () =>
+				offlineConn.frames.find((f) => f.type === "capability.deploy" && f.name === capV1.name && f.digest === capV1.digest) ||
+				offlineConn.frames.find((f) => f.type === "capability.deploy" && f.name === capV1.name && f.digest === capV2.digest) ||
+				null,
+		);
+		const offlineV1Frame = offlineConn.frames.find(
+			(f) => f.type === "capability.deploy" && f.name === capV1.name && f.digest === capV1.digest,
+		);
+		if (offlineV1Frame) {
+			H.eq("重放旧 pending 行沿用同一 requestId", offlineV1Frame.requestId, `dep_${offlineRow.id}`);
+		}
+		H.check("离线节点重连收到部署帧", !!replayFrame, JSON.stringify(offlineConn.frames.map((f) => f.type)));
+		const offlineApplied = await waitDeployment(
+			base,
+			session,
+			"离线节点重连后既有行变 applied",
+			(d) => d.nodeId === offline.id && d.capability === capV1.name && d.digest === capV2.digest && d.state === "applied",
+		);
+		H.eq("离线节点重连应用当前版", offlineApplied.version, capV2.version);
+	} finally {
+		for (const n of localNodes) n.conn?.close?.();
+	}
+}
+
+async function partPlacementRules(base, session) {
+	console.log("--- 15. 标签/规则变化：auto↔manual / 去标签不取消 / 加回重部署 / rehello 不复活 ---");
+	const localNodes = [];
+	const keep = (n) => {
+		localNodes.push(n);
+		return n;
+	};
+	try {
+		const flow = keep(
+			await mkMockNode(base, session, "flow-match", { tags: ["flow"], applyConfig: true, ackDeploy: true }),
+		);
+		const non = keep(
+			await mkMockNode(base, session, "flow-nonmatch", { tags: ["cpu"], applyConfig: true, ackDeploy: true }),
+		);
+		const capR = await V.createCapability(
+			base,
+			session,
+			NS,
+			V.capabilityBody({
+				name: "auto.flow",
+				run: { entrypoint: "run.sh", files: { "run.sh": "#!/bin/bash\necho auto-flow\n" } },
+			}),
+		);
+		V.expectStatus("建 auto.flow 能力 → 201", capR, 201);
+		const cap = { name: "auto.flow", version: capR.json?.metadata?.version, digest: capR.json?.status?.digest };
+
+		const manualDep = await deployTo(base, session, cap.name, [non.name]);
+		V.expectStatus("manual 显式部署到非匹配节点 → 200", manualDep, 200);
+		const nonFrame = await pollUntil(
+			"非匹配节点收到 manual 部署帧",
+			async () => non.frames.find((f) => f.type === "capability.deploy" && f.name === cap.name && f.digest === cap.digest) || null,
+		);
+		H.eq("manual 部署帧 digest", nonFrame.digest, cap.digest);
+		await waitDeployment(
+			base,
+			session,
+			"非匹配节点 manual 部署行 applied",
+			(d) => d.nodeId === non.id && d.capability === cap.name && d.digest === cap.digest && d.state === "applied",
+		);
+
+		const putAuto = await putPlacement(base, session, cap.name, "auto", ["flow"]);
+		V.expectStatus("PUT auto placement flow → 200", putAuto, 200);
+		const rvAuto = putAuto.json?.metadata?.resourceVersion;
+		await pollUntil(
+			"匹配节点收到自动部署帧",
+			async () => flow.frames.find((f) => f.type === "capability.deploy" && f.name === cap.name && f.digest === cap.digest) || null,
+		);
+		await waitDeployment(
+			base,
+			session,
+			"匹配节点自动部署行 applied",
+			(d) => d.nodeId === flow.id && d.capability === cap.name && d.digest === cap.digest && d.state === "applied",
+		);
+		H.eq("manual→auto 移除不匹配节点的部署行", (await changeRows(base, session, cap.name, non.id)).length, 0);
+		H.eq("匹配节点自动部署行保留", (await changeRows(base, session, cap.name, flow.id)).length, 1);
+
+		const toManual = await putPlacement(base, session, cap.name, "manual", [], rvAuto);
+		V.expectStatus("auto→manual → 200", toManual, 200);
+		const rvManual = toManual.json?.metadata?.resourceVersion;
+		H.check("auto→manual resourceVersion 前进", rvManual !== rvAuto && V.isResourceVersion(rvManual), `${rvAuto} -> ${rvManual}`);
+		H.eq("auto→manual 保留匹配节点部署行", (await changeRows(base, session, cap.name, flow.id)).length, 1);
+		const manualAgain = await deployTo(base, session, cap.name, [flow.name]);
+		V.expectStatus("切回 manual 后可人工部署 → 200", manualAgain, 200);
+		H.eq("人工部署响应仍给 sent=true", (manualAgain.json?.deployed || [])[0]?.sent, true);
+		const manualNon = await deployTo(base, session, cap.name, [non.name]);
+		V.expectStatus("manual 人工部署到非匹配节点 → 200", manualNon, 200);
+		await waitDeployment(
+			base,
+			session,
+			"manual 人工部署非匹配节点行 applied",
+			(d) => d.nodeId === non.id && d.capability === cap.name && d.state === "applied",
+		);
+		H.eq("manual 人工部署到非匹配节点产生行", (await changeRows(base, session, cap.name, non.id)).length, 1);
+
+		const toAuto = await putPlacement(base, session, cap.name, "auto", ["flow"], rvManual);
+		V.expectStatus("manual→auto → 200", toAuto, 200);
+		H.eq("manual→auto 移除非匹配节点人工部署行", (await changeRows(base, session, cap.name, non.id)).length, 0);
+		H.check("manual→auto 保留匹配节点行", (await changeRows(base, session, cap.name, flow.id)).length >= 1, "匹配节点行消失");
+
+		const runningTask = await createTestTask(base, session, cap.name);
+		const { grant: runGrant } = await acceptAndGrant(flow, runningTask);
+		H.check("运行中任务拿到 lease.grant", !!runGrant.leaseId, JSON.stringify(runGrant));
+		const runningDoc = await pollUntil(
+			"自动放置任务进入 running",
+			async () => {
+				const d = await getTaskDoc(base, session, runningTask);
+				return d.status?.phase === "running" && d.status?.attempt >= 1 ? d : null;
+			},
+		);
+		H.eq("运行中任务绑定 flow 节点", runningDoc.status?.nodeName, flow.name);
+
+		await patchNodeTags(base, session, flow.name, ["cpu-removed"]);
+		await pollUntil(
+			"去掉标签后部署行被移除",
+			async () => ((await changeRows(base, session, cap.name, flow.id)).length === 0 ? true : null),
+		);
+		H.eq("去掉标签 → 该节点部署行移除", (await changeRows(base, session, cap.name, flow.id)).length, 0);
+		H.eq("去标签不取消运行中任务", (await getTaskDoc(base, session, runningTask)).status?.phase, "running");
+
+		const statusDrop = await getPlacement(base, session, cap.name);
+		const excludedFlow = (statusDrop.json?.status?.excludedNodes || []).find((x) => x.name === flow.name);
+		H.eq("去标签后 placement 列出 tag_mismatch", excludedFlow?.reason, "tag_mismatch");
+		H.eq("tag_mismatch missingTags 点名 flow", excludedFlow?.missingTags, ["flow"]);
+		H.check(
+			"去标签后 matchedNodes 不再含该节点",
+			!(statusDrop.json?.status?.matchedNodes || []).some((x) => x.name === flow.name),
+			JSON.stringify(statusDrop.json?.status?.matchedNodes),
+		);
+
+		const cancelled = await cancelMockRunningTask(base, session, flow, runningTask);
+		H.eq("清理运行中任务", cancelled.status?.phase, "cancelled");
+
+		const pendingTask = await createTestTask(base, session, cap.name);
+		const gotDispatch = await V.tryPoll(
+			async () => flow.frames.some((f) => f.type === "task.dispatch" && f.taskId === pendingTask),
+			{ timeoutMs: 600 },
+		);
+		H.check("去标签后新任务不被派给该节点", !gotDispatch, "仍收到 task.dispatch 帧");
+		const pendingDoc = await getTaskDoc(base, session, pendingTask);
+		H.eq("去标签后新任务停在 pending", pendingDoc.status?.phase, "pending");
+		H.eq("去标签后新任务未授权", pendingDoc.status?.attempt, 0);
+		H.check("去标签后新任务未绑定节点", !pendingDoc.status?.nodeName, String(pendingDoc.status?.nodeName));
+
+		const deployFramesBefore = flow.frames.filter((f) => f.type === "capability.deploy" && f.name === cap.name).length;
+		flow.conn.send(N.nodeHello({ name: flow.name, token: flow.token, namespaces: [NS], slots: 1 }));
+		await pollUntil(
+			"rehello 后收到第二个 welcome",
+			async () => (flow.frames.filter((f) => f.type === "welcome").length >= 2 ? true : null),
+		);
+		const revived = await V.tryPoll(
+			async () => (await changeRows(base, session, cap.name, flow.id)).length > 0,
+			{ timeoutMs: 400 },
+		);
+		H.check("去标签后 rehello 不复活部署行", !revived, "部署行被复活");
+		H.eq(
+			"rehello 后不再推已移除部署的帧",
+			flow.frames.filter((f) => f.type === "capability.deploy" && f.name === cap.name).length,
+			deployFramesBefore,
+		);
+
+		await patchNodeTags(base, session, flow.name, ["flow"]);
+		const restored = await waitDeployment(
+			base,
+			session,
+			"加回标签后自动部署行恢复",
+			(d) => d.nodeId === flow.id && d.capability === cap.name && d.digest === cap.digest && d.state === "applied",
+		);
+		H.eq("加回标签重推到当前版本", restored.version, cap.version);
+		const resumedTask = await createTestTask(base, session, cap.name);
+		const resumedDone = await finishMockTask(base, session, flow, resumedTask);
+		H.eq("加回标签后新任务成功派发执行", resumedDone.doc.status?.phase, "succeeded");
+		H.eq("加回标签后派发到原节点", resumedDone.doc.status?.nodeName, flow.name);
+	} finally {
+		for (const n of localNodes) n.conn?.close?.();
+	}
+}
+
+async function partPlacementFailure(base, session) {
+	console.log("--- 16. 自动部署失败 / 同步重试 / 周期同步不重复 ---");
+	const localNodes = [];
+	try {
+		const failNode = await mkMockNode(base, session, "auto-fail", {
+			tags: ["fail"],
+			applyConfig: true,
+			ackDeploy: false,
+		});
+		localNodes.push(failNode);
+		const capR = await V.createCapability(
+			base,
+			session,
+			NS,
+			V.capabilityBody({
+				name: "auto.fail",
+				run: { entrypoint: "run.sh", files: { "run.sh": "#!/bin/bash\necho auto-fail\n" } },
+			}),
+		);
+		V.expectStatus("建 auto.fail 能力 → 201", capR, 201);
+		const cap = { name: "auto.fail", version: capR.json?.metadata?.version, digest: capR.json?.status?.digest };
+		const put = await putPlacement(base, session, cap.name, "auto", ["fail"]);
+		V.expectStatus("PUT auto placement fail → 200", put, 200);
+		const placementRV = put.json?.metadata?.resourceVersion;
+		const firstFrame = await pollUntil(
+			"失败对照节点收到部署帧",
+			async () => failNode.frames.find((f) => f.type === "capability.deploy" && f.name === cap.name && f.digest === cap.digest) || null,
+		);
+		const pendingRow = await waitDeployment(
+			base,
+			session,
+			"失败对照节点部署行 pending",
+			(d) => d.nodeId === failNode.id && d.capability === cap.name && d.digest === cap.digest,
+		);
+		H.eq("回执前部署行 pending", pendingRow.state, "pending");
+		sendDeployAck(failNode, firstFrame, "failed", "e2e simulated failure");
+		const failedRow = await waitDeployment(
+			base,
+			session,
+			"失败回执让部署行落到 failed",
+			(d) => d.id === pendingRow.id && d.state === "failed",
+		);
+		H.check("failed 行保留失败原因", String(failedRow.reason || "").includes("e2e simulated failure"), String(failedRow.reason));
+		const framesBeforePeriodic = failNode.frames.filter((f) => f.type === "capability.deploy" && f.name === cap.name).length;
+		const rowsBeforePeriodic = await changeRows(base, session, cap.name, failNode.id);
+		await sleep(6500);
+		H.eq(
+			"周期同步不重推 failed 行",
+			failNode.frames.filter((f) => f.type === "capability.deploy" && f.name === cap.name).length,
+			framesBeforePeriodic,
+		);
+		H.eq(
+			"周期同步不改写/重建 failed 行",
+			(await changeRows(base, session, cap.name, failNode.id)).map((d) => `${d.id}:${d.state}:${d.reason}`),
+			rowsBeforePeriodic.map((d) => `${d.id}:${d.state}:${d.reason}`),
+		);
+
+		const sync = await syncPlacement(base, session, cap.name);
+		V.expectStatus("POST placement/sync → 200", sync, 200);
+		V.assertEnvelope("placement sync 响应", sync.json, "CapabilityPlacement");
+		H.eq("sync 不改 placement resourceVersion", sync.json?.metadata?.resourceVersion, placementRV);
+		const retriedRow = await waitDeployment(
+			base,
+			session,
+			"显式 sync 重置 failed 行为 pending",
+			(d) => d.id === failedRow.id && d.state === "pending",
+		);
+		H.eq("重置后 reason 清空", retriedRow.reason, "");
+		const retryFrame = await pollUntil(
+			"显式 sync 重推 capability.deploy",
+			async () => {
+				const frames = failNode.frames.filter((f) => f.type === "capability.deploy" && f.name === cap.name);
+				return frames.length > framesBeforePeriodic ? frames[frames.length - 1] : null;
+			},
+		);
+		H.eq("重推帧沿用同一 requestId", retryFrame.requestId, firstFrame.requestId);
+		H.eq("重推行 id 未变", retriedRow.id, failedRow.id);
+		const framesAfterRetry = failNode.frames.filter((f) => f.type === "capability.deploy" && f.name === cap.name).length;
+		const secondSync = await syncPlacement(base, session, cap.name);
+		V.expectStatus("重复 POST placement/sync → 200", secondSync, 200);
+		const pushedAgain = await V.tryPoll(
+			async () => failNode.frames.filter((f) => f.type === "capability.deploy" && f.name === cap.name).length > framesAfterRetry,
+			{ timeoutMs: 400 },
+		);
+		H.check("重复 sync 不再重推 pending 行", !pushedAgain, "收到额外 capability.deploy 帧");
+		H.eq("重复 sync 不重建行", (await changeRows(base, session, cap.name, failNode.id)).map((d) => d.id), [failedRow.id]);
+		sendDeployAck(failNode, retryFrame, "applied");
+		const appliedRow = await waitDeployment(
+			base,
+			session,
+			"重推后回执 applied 收敛",
+			(d) => d.id === failedRow.id && d.state === "applied",
+		);
+		H.eq("重推后行收敛 applied", appliedRow.state, "applied");
+	} finally {
+		for (const n of localNodes) n.conn?.close?.();
+	}
+}
+
 // ---------- 主流程 ----------
 async function main() {
 	H.startTimer();
@@ -501,6 +1332,11 @@ async function main() {
 		const other = await mkMockNode(server.base, session, "dep-other-node");
 		nodes = [online, other];
 		await partOnlineNodes(server.base, session, cap, online, other);
+		await partNodeTags(server.base, session, server.dbPath);
+		await partManualDefaults(server.base, session);
+		await partAutoPlacement(server.base, session);
+		await partPlacementRules(server.base, session);
+		await partPlacementFailure(server.base, session);
 	} finally {
 		for (const n of nodes) n.conn.close();
 		server.stop();

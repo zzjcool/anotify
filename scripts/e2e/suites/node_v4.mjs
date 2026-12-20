@@ -208,11 +208,13 @@ async function startAnode({ bin, token, dataDir, name }) {
 //
 // 故意声明空的 requires.commands：这个套件验的是**核心链**，不是命令探测
 // （CommandMissing 的匹配另有其测）。入口脚本用 /bin/sh，节点上必然存在。
-async function mkCapability({ name, script, timeoutSec = 30, next = [] }) {
+async function mkCapability({ name, script, timeoutSec = 30, next = [], requestedVersion }) {
+	const metadata = { name };
+	if (requestedVersion !== undefined) metadata.version = requestedVersion;
 	const body = {
 		apiVersion: "anotify/v1",
 		kind: "Capability",
-		metadata: { name },
+		metadata,
 		spec: {
 			params: {},
 			next,
@@ -767,6 +769,445 @@ async function waitSentFalse(cap) {
 	);
 }
 
+function logOf(nodeObj, tail = 4000) {
+	if (!nodeObj) return "（anode 未启动）";
+	try {
+		const raw = readFileSync(nodeObj.logPath, "utf8");
+		return raw.length > tail ? "…" + raw.slice(-tail) : raw;
+	} catch (e) {
+		return `（读不到 anode 日志 ${nodeObj.logPath}: ${e && e.message}）`;
+	}
+}
+
+function nodeBody(name, spec, rv) {
+	const metadata = { name };
+	if (rv) metadata.resourceVersion = rv;
+	return { apiVersion: "anotify/v1", kind: "Node", metadata, spec };
+}
+
+function placementBody(name, mode, tags, rv) {
+	const metadata = { name };
+	if (rv) metadata.resourceVersion = rv;
+	return { apiVersion: "anotify/v1", kind: "CapabilityPlacement", metadata, spec: { mode, matchTags: tags } };
+}
+
+async function waitNodeOnlineByName(name, nodeObj) {
+	return poll(
+		`节点 ${name} 上线并完成配置对齐`,
+		async () => {
+			const r = await H.req(server.base, `/v1/nodes/${encodeURIComponent(name)}`, { session });
+			if (r.status !== 200) return null;
+			const st = r.json?.status || {};
+			const ok =
+				!!st.agentVersion &&
+				!!st.appliedRevision &&
+				st.appliedRevision === st.configRevision &&
+				Array.isArray(st.instances) &&
+				st.instances.length >= 1;
+			return ok ? r.json || {} : null;
+		},
+		{ timeoutMs: T.handshake },
+	).catch((e) => {
+		throw new Error(`${e.message}\nanode 日志:\n${logOf(nodeObj, 3000)}`);
+	});
+}
+
+async function getPlacementDoc(capName) {
+	const r = await reqJ(
+		`GET placement ${capName}`,
+		`/v1/namespaces/${NS}/capabilities/${encodeURIComponent(capName)}/placement`,
+		{ session },
+		200,
+	);
+	return r.json || {};
+}
+
+async function putPlacementDoc(capName, mode, tags, rv) {
+	const r = await reqJ(
+		`PUT placement ${capName}`,
+		`/v1/namespaces/${NS}/capabilities/${encodeURIComponent(capName)}/placement`,
+		{ session, method: "PUT", body: placementBody(capName, mode, tags, rv) },
+		200,
+	);
+	return r.json || {};
+}
+
+async function syncPlacementDoc(capName) {
+	const r = await reqJ(
+		`POST placement/sync ${capName}`,
+		`/v1/namespaces/${NS}/capabilities/${encodeURIComponent(capName)}/placement/sync`,
+		{ session, method: "POST", body: {} },
+		200,
+	);
+	return r.json || {};
+}
+
+async function deploymentRowsFor(nodeIdFilter, capName) {
+	const r = await reqJ("GET deployments", `/v1/namespaces/${NS}/deployments`, { session }, 200);
+	return (r.json?.deployments || []).filter(
+		(d) => (nodeIdFilter ? d.nodeId === nodeIdFilter : true) && (capName ? d.capability === capName : true),
+	);
+}
+
+async function waitDeploymentRow(pred, what, timeoutMs = T.deploy) {
+	return poll(
+		what,
+		async () => {
+			const rows = await deploymentRowsFor("", "");
+			return rows.find(pred) || null;
+		},
+		{ timeoutMs },
+	);
+}
+
+async function patchNodeTagsV4(name, tags) {
+	const doc = await reqJ(`GET 节点 ${name}`, `/v1/nodes/${encodeURIComponent(name)}`, { session }, 200);
+	const rv = doc.json?.metadata?.resourceVersion;
+	const r = await reqJ(
+		`PATCH 节点 ${name} 标签`,
+		`/v1/nodes/${encodeURIComponent(name)}`,
+		{ session, method: "PATCH", body: nodeBody(name, { tags }, rv) },
+		200,
+	);
+	return r.json || {};
+}
+
+async function createTestTask(capName, body = {}) {
+	const r = await reqJ(
+		`试跑 ${capName} 建出任务`,
+		`/v1/namespaces/${NS}/capabilities/${encodeURIComponent(capName)}/test`,
+		{ session, method: "POST", body },
+		200,
+	);
+	const taskId = r.json?.tasks?.[0]?.taskId || "";
+	H.check(`试跑 ${capName} 回执带 taskId`, !!taskId, String(r.text).slice(0, 300));
+	return taskId;
+}
+
+async function waitTaskSucceeded(taskId, nodeObj, what) {
+	const done = await poll(
+		what,
+		async () => {
+			const d = await getTask(taskId);
+			const s = d.status || {};
+			return ["succeeded", "failed", "cancelled", "abandoned"].includes(s.phase) ? d : null;
+		},
+		{ timeoutMs: T.run, intervalMs: 50 },
+	).catch((e) => {
+		throw new Error(`${e.message}\nanode 日志:\n${logOf(nodeObj, 3000)}`);
+	});
+	H.eq(`${what}：终态成功`, done.status?.phase, "succeeded");
+	return done;
+}
+
+async function taskLogsText(taskId) {
+	const r = await reqJ("读任务日志", `/v1/namespaces/${NS}/tasks/${encodeURIComponent(taskId)}/logs`, { session }, 200);
+	return (r.json?.lines || []).map((l) => l.text).join("\n");
+}
+
+async function tryObserve(ms, fn) {
+	const deadline = Date.now() + ms;
+	for (;;) {
+		if (await fn()) return true;
+		if (Date.now() >= deadline) return false;
+		await sleep(100);
+	}
+}
+
+async function partAutoPlacement(bin) {
+	console.log("--- 13. 自动放置真节点链：标签/自动部署/同步/新版本/标签变化/离线重连 ---");
+	const autoName = "node-v4-auto";
+	const autoTags = ["gpu", "zone-1"];
+	let autoAnode = null;
+	try {
+		const created = await reqJ(
+			"登记带标签真节点",
+			"/v1/nodes",
+			{ session, body: nodeBody(autoName, { namespaces: [NS], tags: autoTags }) },
+			201,
+		);
+		H.eq("登记响应回显 tags", created.json?.spec?.tags, autoTags);
+		const autoId = created.json?.metadata?.uid || "";
+		H.check("自动放置节点有 uid", !!autoId, String(autoId));
+		const tok = await reqJ(
+			"签发自动放置节点令牌",
+			`/v1/nodes/${encodeURIComponent(autoName)}/tokens`,
+			{ session, body: {} },
+			200,
+		);
+		const autoToken = tok.json?.token || "";
+		H.check("自动放置节点令牌非空", autoToken.length >= 20, `len=${autoToken.length}`);
+		const doc0 = await reqJ("GET 自动放置节点", `/v1/nodes/${encodeURIComponent(autoName)}`, { session }, 200);
+		H.eq("GET 节点 tags 往返", doc0.json?.spec?.tags, autoTags);
+		const badPatch = await H.req(server.base, `/v1/nodes/${encodeURIComponent(autoName)}`, {
+			session,
+			method: "PATCH",
+			body: nodeBody(autoName, { tags: ["GPU"] }, doc0.json?.metadata?.resourceVersion),
+		});
+		H.eq("PATCH 非法标签 → 400", badPatch.status, 400);
+		H.eq("PATCH 非法标签 reason", badPatch.json?.reason, "value_invalid");
+		H.eq("PATCH 非法标签指向 spec.tags", badPatch.json?.details?.causes?.[0]?.field, "spec.tags");
+		const docAfterBad = await reqJ("GET 自动放置节点", `/v1/nodes/${encodeURIComponent(autoName)}`, { session }, 200);
+		H.eq("被拒标签改动没有生效", docAfterBad.json?.spec?.tags, autoTags);
+
+		const dataDir = H.mkdtempTmp("anotify-node-v4-auto-");
+		autoAnode = await startAnode({ bin, token: autoToken, dataDir, name: autoName });
+		await waitNodeOnlineByName(autoName, autoAnode);
+
+		const capV1Script = [
+			"#!/bin/sh",
+			"set -eu",
+			'echo "node-v4 auto v1"',
+			'mkdir -p "$ANOTIFY_ARTIFACT_DIR"',
+			"printf 'auto v1\\n' > \"$ANOTIFY_ARTIFACT_DIR/auto.txt\"",
+			"",
+		].join("\n");
+		const capV1 = await mkCapability({ name: "node-v4-auto", script: capV1Script });
+		const defaultPlacement = await getPlacementDoc(capV1.name);
+		H.eq("真节点链默认 placement.mode=manual", defaultPlacement?.spec?.mode, "manual");
+		H.eq("真节点链默认 placement.matchTags=[]", defaultPlacement?.spec?.matchTags, []);
+		H.eq("真节点链默认 matchedNodes=[]", defaultPlacement?.status?.matchedNodes, []);
+		H.eq("真节点链默认 excludedNodes=[]", defaultPlacement?.status?.excludedNodes, []);
+		H.eq("真节点链默认不写部署行", (await deploymentRowsFor(autoId, capV1.name)).length, 0);
+
+		const put1 = await putPlacementDoc(capV1.name, "auto", ["gpu"]);
+		H.eq("PUT auto placement mode=auto", put1?.spec?.mode, "auto");
+		H.eq("PUT auto placement matchTags", put1?.spec?.matchTags, ["gpu"]);
+		H.check(
+			"PUT placement 返回 CAS 令牌",
+			typeof put1?.metadata?.resourceVersion === "string" && put1.metadata.resourceVersion.startsWith("rv1:"),
+			String(put1?.metadata?.resourceVersion),
+		);
+		const rowV1 = await waitDeploymentRow(
+			(d) => d.nodeId === autoId && d.capability === capV1.name && d.version === capV1.version && d.state === "applied",
+			"PUT auto 后真节点自动部署 v1 applied",
+		);
+		H.eq("自动部署 v1 行 digest", rowV1.digest, capV1.digest);
+		const cachedV1 = path.join(dataDir, "capabilities", capV1.digest.replace(/^sha256:/, ""), "artifact.yaml");
+		H.check("真节点自动缓存 v1 产物", existsSync(cachedV1) && statSync(cachedV1).size > 0, cachedV1);
+
+		const placed1 = await getPlacementDoc(capV1.name);
+		const matched1 = (placed1?.status?.matchedNodes || []).find((x) => x.name === autoName);
+		H.check("placement matchedNodes 含真节点", !!matched1, JSON.stringify(placed1?.status?.matchedNodes));
+		H.eq("匹配真节点 state=deployed", matched1?.state, "deployed");
+		H.eq("匹配真节点 online=true", matched1?.online, true);
+		H.eq("匹配真节点 tags 回显", matched1?.tags, autoTags);
+		const sync1 = await syncPlacementDoc(capV1.name);
+		H.eq("显式 placement/sync 不换 rv", sync1?.metadata?.resourceVersion, put1?.metadata?.resourceVersion);
+		H.eq("显式 sync 不新建部署行", (await deploymentRowsFor(autoId, capV1.name)).length, 1);
+
+		const task1 = await createTestTask(capV1.name);
+		const done1 = await waitTaskSucceeded(task1, autoAnode, "自动部署 v1 任务成功");
+		H.eq("v1 任务落在真节点", done1.status?.nodeName, autoName);
+		H.check("v1 任务真正被授权（attempt ≥ 1）", done1.status?.attempt >= 1, String(done1.status?.attempt));
+		const logs1 = await taskLogsText(task1);
+		H.check("v1 任务日志有 v1 标记", logs1.includes("node-v4 auto v1"), logs1.slice(0, 300));
+
+		const capV2Script = [
+			"#!/bin/sh",
+			"set -eu",
+			'echo "node-v4 auto v2"',
+			'mkdir -p "$ANOTIFY_ARTIFACT_DIR"',
+			"printf 'auto v2\\n' > \"$ANOTIFY_ARTIFACT_DIR/auto.txt\"",
+			"",
+		].join("\n");
+		const capV2 = await mkCapability({ name: capV1.name, requestedVersion: capV1.version + 1, script: capV2Script });
+		H.check("v2 digest 与 v1 不同", capV2.digest !== capV1.digest, `${capV2.digest} vs ${capV1.digest}`);
+		const rowV2 = await waitDeploymentRow(
+			(d) => d.nodeId === autoId && d.capability === capV1.name && d.version === capV2.version && d.state === "applied",
+			"自动部署 v2 applied",
+		);
+		H.eq("自动部署 v2 行 digest", rowV2.digest, capV2.digest);
+		const rowsBoth = await deploymentRowsFor(autoId, capV1.name);
+		H.check(
+			"v1 部署行保留 applied",
+			rowsBoth.some((d) => d.version === capV1.version && d.digest === capV1.digest && d.state === "applied"),
+			JSON.stringify(rowsBoth),
+		);
+		H.check("v1/v2 两版行并存", rowsBoth.some((d) => d.version === capV2.version && d.digest === capV2.digest), JSON.stringify(rowsBoth));
+		const cachedV2 = path.join(dataDir, "capabilities", capV2.digest.replace(/^sha256:/, ""), "artifact.yaml");
+		H.check("真节点自动缓存 v2 产物", existsSync(cachedV2) && statSync(cachedV2).size > 0, cachedV2);
+
+		const oldTask = await createTestTask(capV1.name, { version: capV1.version });
+		const oldDone = await waitTaskSucceeded(oldTask, autoAnode, "旧版本任务成功");
+		const oldDoc = await getTask(oldTask);
+		H.eq("旧版任务 spec 钉住 v1", oldDoc.spec?.capability?.version, capV1.version);
+		const oldLogs = await taskLogsText(oldTask);
+		H.check("旧版任务运行 v1 脚本", oldLogs.includes("node-v4 auto v1"), oldLogs.slice(0, 300));
+		H.eq("旧版任务落真节点", oldDone.status?.nodeName, autoName);
+
+		const latestTask = await createTestTask(capV1.name);
+		const latestDone = await waitTaskSucceeded(latestTask, autoAnode, "最新版本任务成功");
+		const latestDoc = await getTask(latestTask);
+		H.eq("最新任务 spec 钉住 v2", latestDoc.spec?.capability?.version, capV2.version);
+		const latestLogs = await taskLogsText(latestTask);
+		H.check("最新任务运行 v2 脚本", latestLogs.includes("node-v4 auto v2"), latestLogs.slice(0, 300));
+		H.eq("最新任务落真节点", latestDone.status?.nodeName, autoName);
+
+		const sleeperCap = await mkCapability({
+			name: "node-v4-auto-sleeper",
+			timeoutSec: 90,
+			script: ["#!/bin/sh", "set -eu", 'echo "node-v4 auto sleeper started"', "sleep 120", 'echo "node-v4 auto sleeper done"', ""].join("\n"),
+		});
+		const putSleeper = await putPlacementDoc(sleeperCap.name, "auto", ["gpu"]);
+		H.eq("PUT auto placement sleeper mode", putSleeper?.spec?.mode, "auto");
+		await waitDeploymentRow(
+			(d) => d.nodeId === autoId && d.capability === sleeperCap.name && d.version === sleeperCap.version && d.state === "applied",
+			"自动部署 sleeper applied",
+		);
+		const runTask = await createTestTask(sleeperCap.name);
+		const running = await poll(
+			"自动放置长任务进入 running",
+			async () => {
+				const d = await getTask(runTask);
+				return d.status?.phase === "running" && d.status?.attempt >= 1 ? d : null;
+			},
+			{ timeoutMs: T.cancel, intervalMs: 50 },
+		).catch((e) => {
+			throw new Error(`${e.message}\nanode 日志:\n${logOf(autoAnode, 3000)}`);
+		});
+		H.eq("自动放置长任务落在真节点", running.status?.nodeName, autoName);
+
+		const dropped = await patchNodeTagsV4(autoName, ["zone-1"]);
+		H.eq("去标签响应 tags", dropped?.spec?.tags, ["zone-1"]);
+		await poll(
+			"去标签后自动部署行移除",
+			async () => {
+				const a = await deploymentRowsFor(autoId, capV1.name);
+				const b = await deploymentRowsFor(autoId, sleeperCap.name);
+				return a.length === 0 && b.length === 0 ? true : null;
+			},
+			{ timeoutMs: T.deploy },
+		);
+		H.eq("去标签不取消运行中长任务", (await getTask(runTask)).status?.phase, "running");
+		const dropPlacement = await getPlacementDoc(capV1.name);
+		const exFlow = (dropPlacement?.status?.excludedNodes || []).find((x) => x.name === autoName);
+		H.eq("去标签后 placement reason=tag_mismatch", exFlow?.reason, "tag_mismatch");
+		H.eq("去标签 missingTags 点名 gpu", exFlow?.missingTags, ["gpu"]);
+		H.check(
+			"去标签后 matchedNodes 不含真节点",
+			!(dropPlacement?.status?.matchedNodes || []).some((x) => x.name === autoName),
+			JSON.stringify(dropPlacement?.status?.matchedNodes),
+		);
+
+		const cancelRes = await reqJ(
+			"取消自动放置长任务",
+			`/v1/namespaces/${NS}/tasks/${encodeURIComponent(runTask)}/cancel`,
+			{ session, body: {} },
+			200,
+		);
+		H.check("取消写入意图", ["running", "cancelled"].includes(cancelRes.json?.status?.phase), String(cancelRes.json?.status?.phase));
+		const cancelled = await waitPhase(runTask, "cancelled", T.cancel, "去标签后取消长任务进入 cancelled");
+		H.eq("取消原因", cancelled.status?.result?.error?.reason, "cancelled_by_user");
+		await poll(
+			"取消后真节点槽位空闲",
+			async () => {
+				const r = await reqJ("GET 自动放置节点", `/v1/nodes/${encodeURIComponent(autoName)}`, { session }, 200);
+				const instances = r.json?.status?.instances || [];
+				return instances.every((i) => i.busy === false) ? true : null;
+			},
+			{ timeoutMs: T.cancel },
+		);
+
+		const pendingTask = await createTestTask(capV1.name);
+		const dispatched = await tryObserve(600, async () => {
+			const d = await getTask(pendingTask);
+			return d.status?.phase !== "pending" || !!d.status?.nodeName;
+		});
+		H.check("去标签后新任务不派给真节点", !dispatched, "任务被派发或发生状态变化");
+		const pendingDoc = await getTask(pendingTask);
+		H.eq("去标签后新任务 pending", pendingDoc.status?.phase, "pending");
+		H.eq("去标签后新任务 attempt=0", pendingDoc.status?.attempt, 0);
+
+		const readded = await patchNodeTagsV4(autoName, autoTags);
+		H.eq("加回标签响应 tags", readded?.spec?.tags, autoTags);
+		const restored = await waitDeploymentRow(
+			(d) => d.nodeId === autoId && d.capability === capV1.name && d.version === capV2.version && d.state === "applied",
+			"加回标签自动重部署当前版",
+		);
+		H.eq("加回标签重部署 digest=v2", restored.digest, capV2.digest);
+		const rowsRestored = await deploymentRowsFor(autoId, capV1.name);
+		H.eq("加回标签只重部署当前版", rowsRestored.length, 1);
+		H.check("旧版 v1 行不随加回标签复活", !rowsRestored.some((d) => d.version === capV1.version), JSON.stringify(rowsRestored));
+		const resumedTask = await createTestTask(capV1.name);
+		const resumedDone = await waitTaskSucceeded(resumedTask, autoAnode, "加回标签后任务成功");
+		H.eq("加回标签后任务落真节点", resumedDone.status?.nodeName, autoName);
+		const resumedLogs = await taskLogsText(resumedTask);
+		H.check("加回标签后任务跑 v2 脚本", resumedLogs.includes("node-v4 auto v2"), resumedLogs.slice(0, 300));
+
+		const offlineCap = await mkCapability({
+			name: "node-v4-auto-offline",
+			script: ["#!/bin/sh", "set -eu", 'echo "node-v4 auto offline"', ""].join("\n"),
+		});
+		await autoAnode.stop();
+		await poll(
+			"自动放置真节点离线",
+			async () => {
+				const r = await H.req(server.base, `/v1/nodes/${encodeURIComponent(autoName)}`, { session });
+				return r.status === 200 && r.json?.status?.online === false ? true : null;
+			},
+			{ timeoutMs: T.deploy },
+		);
+		const putOffline = await putPlacementDoc(offlineCap.name, "auto", ["gpu"]);
+		H.eq("离线节点 PUT auto placement mode", putOffline?.spec?.mode, "auto");
+		const offlineRow = await waitDeploymentRow(
+			(d) => d.nodeId === autoId && d.capability === offlineCap.name && d.version === offlineCap.version,
+			"离线匹配真节点产生 pending 行",
+		);
+		H.eq("离线匹配真节点部署行 pending", offlineRow.state, "pending");
+		const syncOffline = await syncPlacementDoc(offlineCap.name);
+		H.eq("离线时显式 sync 不换 rv", syncOffline?.metadata?.resourceVersion, putOffline?.metadata?.resourceVersion);
+		H.eq("离线显式 sync 不新增行", (await deploymentRowsFor(autoId, offlineCap.name)).length, 1);
+
+		autoAnode = await startAnode({ bin, token: autoToken, dataDir, name: autoName });
+		await waitNodeOnlineByName(autoName, autoAnode);
+		const offlineApplied = await waitDeploymentRow(
+			(d) => d.id === offlineRow.id && d.state === "applied",
+			"离线真节点重连 hello 后既有行 applied",
+		);
+		H.eq("离线重连应用 digest", offlineApplied.digest, offlineCap.digest);
+		const cachedOffline = path.join(dataDir, "capabilities", offlineCap.digest.replace(/^sha256:/, ""), "artifact.yaml");
+		H.check("离线重连后真节点缓存产物", existsSync(cachedOffline) && statSync(cachedOffline).size > 0, cachedOffline);
+		const offlineTask = await createTestTask(offlineCap.name);
+		const offlineDone = await waitTaskSucceeded(offlineTask, autoAnode, "离线重连后任务成功");
+		H.eq("离线重连后任务落真节点", offlineDone.status?.nodeName, autoName);
+		const offlineLogs = await taskLogsText(offlineTask);
+		H.check("离线重连后任务真运行", offlineLogs.includes("node-v4 auto offline"), offlineLogs.slice(0, 300));
+
+		await autoAnode.stop();
+		await poll(
+			"自动放置真节点再次离线",
+			async () => {
+				const r = await H.req(server.base, `/v1/nodes/${encodeURIComponent(autoName)}`, { session });
+				return r.status === 200 && r.json?.status?.online === false ? true : null;
+			},
+			{ timeoutMs: T.deploy },
+		);
+		const droppedOffline = await patchNodeTagsV4(autoName, ["zone-1"]);
+		H.eq("离线去标签响应 tags", droppedOffline?.spec?.tags, ["zone-1"]);
+		await poll(
+			"离线去标签后部署行移除",
+			async () => ((await deploymentRowsFor(autoId, offlineCap.name)).length === 0 ? true : null),
+			{ timeoutMs: T.deploy },
+		);
+		autoAnode = await startAnode({ bin, token: autoToken, dataDir, name: autoName });
+		await waitNodeOnlineByName(autoName, autoAnode);
+		const revived = await tryObserve(600, async () => (await deploymentRowsFor(autoId, offlineCap.name)).length > 0);
+		H.check("离线去标签后 hello 不复活部署行", !revived, "部署行被复活");
+		H.eq("离线去标签后节点仍无部署行", (await deploymentRowsFor(autoId, offlineCap.name)).length, 0);
+		const pendingOffTask = await createTestTask(offlineCap.name);
+		const offDispatched = await tryObserve(600, async () => {
+			const d = await getTask(pendingOffTask);
+			return d.status?.phase !== "pending" || !!d.status?.nodeName;
+		});
+		H.check("去标签重连后新任务不派给节点", !offDispatched, "任务被派发或发生状态变化");
+		const pendingOffDoc = await getTask(pendingOffTask);
+		H.eq("去标签重连后任务 pending", pendingOffDoc.status?.phase, "pending");
+	} finally {
+		if (autoAnode) await autoAnode.stop();
+	}
+}
+
 // ---------- 主流程 ----------
 async function main() {
 	suiteStart = Date.now();
@@ -837,6 +1278,7 @@ async function main() {
 	// 11/12. 运行中 SIGTERM 的回收回执 + 重启后的派发；以及节点退出后的中枢口径。
 	await partSigtermReapThenRestart({ bin, token, cap: sleeperCap });
 	await partNodeExit(probeCap);
+	await partAutoPlacement(bin);
 
 	const elapsed = Date.now() - suiteStart;
 	H.check(`套件整体有界（${(elapsed / 1000).toFixed(1)}s < ${SUITE_BUDGET_MS / 1000}s）`, elapsed < SUITE_BUDGET_MS, `${elapsed}ms`);
