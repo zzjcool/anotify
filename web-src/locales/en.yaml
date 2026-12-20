@@ -2425,6 +2425,25 @@ nodes:
     yaml_dirty: 'Draft changed; the server normalizes it on save.'
     yaml_reset_done: 'Rewritten from the current config (not saved yet).'
     yaml_unparsable: 'The form cannot read this document as written: edit it in the text box instead (the server validates on save).'
+    tags_title: "Tags"
+    tags_hint: "Tags match this node when capabilities are placed automatically; they do not affect namespace authorization."
+    tags_empty: "No tags"
+    tags_input_label: "Add a tag"
+    tags_placeholder: "For example build, prod; press Enter or comma to confirm"
+    tags_add: "+ Add tag"
+    tags_save: "Save tags"
+    tags_reset: "Discard changes"
+    tags_reset_confirm: "Discard unsaved tag changes and redraw from the server?"
+    tags_save_yaml_confirm: "Saving tags overwrites the unsaved draft in the text box. Save anyway?"
+    tags_saved: "Saved: the node's tags are updated."
+    tags_dirty: "Tags changed; not saved yet."
+    tags_no_changes: "No changes."
+    tags_invalid: "The tags did not validate; fix them as noted below."
+    tags_err_empty: "Enter a tag name first."
+    tags_err_shape: "Invalid tag: start with a lowercase letter or digit, use only lowercase letters, digits, dots, underscores and hyphens, at most 32 characters."
+    tags_err_dup: "That tag is already added."
+    tags_err_max: "At most 16 tags."
+    tags_remove: "Remove tag {tag}"
     authorized_title: 'Allowed by the hub (who may use this node)'
     effective_title: 'Effective (read-only)'
     open_namespace: "Open a namespace page"

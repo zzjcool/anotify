@@ -2425,6 +2425,25 @@ nodes:
     yaml_dirty: '下書きが変更されています。保存時にサーバーが正規化します。'
     yaml_reset_done: '現在の設定から書き直しました（未保存）。'
     yaml_unparsable: 'この文書はフォームでは解釈できません：テキスト欄で直接編集してください（保存時にサーバーが検証します）。'
+    tags_title: "タグ"
+    tags_hint: "タグは能力の自動配置でノードを照合するために使われます。名前空間の認可には影響しません。"
+    tags_empty: "タグなし"
+    tags_input_label: "タグを追加"
+    tags_placeholder: "例：build、prod。Enter またはカンマで確定"
+    tags_add: "+ タグを追加"
+    tags_save: "タグを保存"
+    tags_reset: "変更を破棄"
+    tags_reset_confirm: "タグの未保存の変更を破棄し、サーバーの現在値で描き直しますか？"
+    tags_save_yaml_confirm: "タグを保存すると、テキスト欄の未保存の下書きが上書きされます。続けますか？"
+    tags_saved: "保存しました：ノードのタグを更新しました。"
+    tags_dirty: "タグが変更されています（未保存）。"
+    tags_no_changes: "変更はありません。"
+    tags_invalid: "タグが検証に通りませんでした。下のメッセージに従って修正してください。"
+    tags_err_empty: "先にタグ名を入力してください。"
+    tags_err_shape: "タグが不正です：小文字の英字または数字で始め、小文字の英字・数字・ピリオド・アンダースコア・ハイフンのみ、32 文字以内にしてください。"
+    tags_err_dup: "このタグはすでに追加されています。"
+    tags_err_max: "タグは最大 16 個です。"
+    tags_remove: "タグ {tag} を削除"
     authorized_title: '中枢が許可（このノードを使える範囲）'
     effective_title: '実際に有効（読み取り専用）'
     open_namespace: "ネームスペースページを開く"
