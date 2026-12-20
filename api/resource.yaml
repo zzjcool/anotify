@@ -348,6 +348,8 @@ paths:
         而不是逐节点 `deployed` 里的失败项。
         响应逐节点给 `deployed` 结论；节点离线是 `state=offline`，不是 5xx。
         动作 POST 不套 CAS（api-conventions §4.5）。
+        能力放置规则为 `auto` 时本端点一律 409 `placement_auto`（即使省略 `nodes`）：
+        修改放置规则或切回 `manual` 后再人工部署（auto 同步由受控放置同步器负责）。
       requestBody:
         required: false
         content:
@@ -362,8 +364,62 @@ paths:
         '400': {$ref: '#/components/responses/Status400'}
         '401': {$ref: '#/components/responses/AuthError401'}
         '404': {$ref: '#/components/responses/Status404'}
+        '409': {$ref: '#/components/responses/Status409'}
         '500': {$ref: '#/components/responses/Status500'}
         '403': {$ref: '#/components/responses/Status403'}
+
+  /v1/namespaces/{namespace}/capabilities/{name}/placement:
+    parameters:
+      - $ref: '#/components/parameters/NamespacePath'
+      - $ref: '#/components/parameters/CapabilityNamePath'
+    get:
+      operationId: getCapabilityPlacement
+      tags: [capabilities]
+      security: [{session: []}]
+      summary: "读取能力放置规则与派生匹配结果"
+      description: |
+        `spec` 是保存的规则（无行 = `mode: manual`, `matchTags: []`，此时不带
+        `metadata.resourceVersion`）；`status` 是读时派生、不落库的匹配/排除结果。
+        manual 模式恒回空数组（不把全部节点列成 excluded）。auto 模式的匹配/排除按
+        节点名稳定排序；授权判据始终是「节点申报 ∩ 中枢授权覆盖本命名空间」，标签不能绕过授权。
+      responses:
+        '200':
+          description: "CapabilityPlacement"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CapabilityPlacement'}
+        '400': {$ref: '#/components/responses/Status400'}
+        '401': {$ref: '#/components/responses/AuthError401'}
+        '404': {$ref: '#/components/responses/Status404'}
+        '500': {$ref: '#/components/responses/Status500'}
+    put:
+      operationId: putCapabilityPlacement
+      tags: [capabilities]
+      security: [{session: []}]
+      summary: "保存能力放置规则（创建不需要 CAS；更新必须带 metadata.resourceVersion）"
+      description: |
+        规则按能力名保存、跨版本有效，不改能力行（digest / 版本 / resourceVersion 都不动）。
+        创建（此前无行）不需要 CAS；已存在时 `metadata.resourceVersion` 缺失 → 400
+        `resource_version_required`，旧值 → 409 `resource_version_conflict`（`details.current`
+        带当前令牌）。`status` 出现 → 400 `status_not_writable`；未知字段 → 400 `unknown_field`；
+        `mode` 非 manual/auto、`matchTags` 非法或 manual 带了 matchTags → 400 `value_invalid`。
+        成功只保存规则并返回 GET 同形状；本端点不做部署同步。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CapabilityPlacementWrite'}
+      responses:
+        '200':
+          description: "保存后的 CapabilityPlacement（含派生 status）"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CapabilityPlacement'}
+        '400': {$ref: '#/components/responses/Status400'}
+        '401': {$ref: '#/components/responses/AuthError401'}
+        '404': {$ref: '#/components/responses/Status404'}
+        '409': {$ref: '#/components/responses/Status409'}
+        '500': {$ref: '#/components/responses/Status500'}
 
   /v1/namespaces/{namespace}/capabilities/{name}/enable:
     parameters:
@@ -3474,6 +3530,83 @@ components:
         online:
           type: boolean
           description: "此刻是否有已认证的节点 WS 会话；离线的候选仍可接部署意图（行落成 pending，重连时补齐）"
+    CapabilityPlacement:
+      type: object
+      description: "能力放置规则信封（spec 为保存的规则；status 为读时派生的匹配/排除结果）"
+      required: [apiVersion, kind, metadata, spec, status]
+      properties:
+        apiVersion: {type: string, enum: [anotify/v1]}
+        kind: {type: string, enum: [CapabilityPlacement]}
+        metadata: {$ref: '#/components/schemas/ObjectMeta'}
+        spec: {$ref: '#/components/schemas/CapabilityPlacementSpec'}
+        status: {$ref: '#/components/schemas/CapabilityPlacementStatus'}
+        warnings:
+          type: array
+          items: {type: string}
+    CapabilityPlacementSpec:
+      type: object
+      required: [mode, matchTags]
+      properties:
+        mode:
+          type: string
+          enum: [manual, auto]
+          description: "manual（默认）= 只接受人工部署；auto = 由受控放置同步器按 matchTags 对账部署意图"
+        matchTags:
+          type: array
+          description: "auto 模式下节点必须全部命中的标签（最多 16 个，去重，每个 1–32 字符且匹配 ^[a-z0-9][a-z0-9._-]*$）；manual 必须为 []"
+          items: {type: string}
+    CapabilityPlacementNode:
+      type: object
+      required: [name, online, tags, state]
+      properties:
+        name: {type: string}
+        online: {type: boolean}
+        tags:
+          type: array
+          items: {type: string}
+        state:
+          type: string
+          description: "deployed = 当前 digest applied；stale = 只持有旧 digest；pending / failed = 最近部署行状态；missing = 尚无部署事实"
+    CapabilityPlacementExcluded:
+      type: object
+      required: [name, reason, missingTags]
+      properties:
+        name: {type: string}
+        reason:
+          type: string
+          description: "draining / namespace_not_declared / namespace_unauthorized / tag_mismatch（同一节点只报一个，按此优先级）"
+        missingTags:
+          type: array
+          description: "仅 reason=tag_mismatch 时给出缺失的规则标签（升序稳定）；其它 reason 恒为 []"
+          items: {type: string}
+    CapabilityPlacementStatus:
+      type: object
+      required: [matchedNodes, excludedNodes]
+      properties:
+        matchedNodes:
+          type: array
+          items: {$ref: '#/components/schemas/CapabilityPlacementNode'}
+        excludedNodes:
+          type: array
+          items: {$ref: '#/components/schemas/CapabilityPlacementExcluded'}
+    CapabilityPlacementWrite:
+      type: object
+      description: "写请求（PUT）：status 非空 → 400 status_not_writable；未知字段 → 400 unknown_field；已存在时必须带 metadata.resourceVersion（CAS）"
+      required: [apiVersion, kind, metadata, spec]
+      properties:
+        apiVersion: {type: string, enum: [anotify/v1]}
+        kind: {type: string, enum: [CapabilityPlacement]}
+        metadata:
+          type: object
+          properties:
+            name: {type: string}
+            namespace: {type: string}
+            resourceVersion:
+              type: string
+              description: "更新已有规则时必填（CAS）"
+          additionalProperties: false
+        spec: {$ref: '#/components/schemas/CapabilityPlacementSpec'}
+      additionalProperties: false
     Capability:
       type: object
       description: "能力文档（信封）"
@@ -5038,6 +5171,7 @@ components:
           description: "显式 null（total / perCapability / 能力项）= 该项不设置；0 / 负数 / 字符串仍 400"
         tags:
           type: array
+          description: "节点池标签：最多 16 个、无重复、每个 1–32 字符且匹配 ^[a-z0-9][a-z0-9._-]*$；写入口（POST /v1/nodes、PATCH /v1/nodes/{name}、PUT /v1/nodes/{name}/yaml）违反 → 400 value_invalid（details.causes[].field=spec.tags），旧库既有非法 tags 仍可读"
           items: {type: string}
     NodeCapacity:
       type: object
@@ -5896,6 +6030,7 @@ components:
         `poll_in_progress`（该源已有一轮拉取在飞：手动与定时共用同一把锁，不排队）、
         `not_poll_source`（`spec.kind` 不是 `poll`，没有可拉取的东西）、
         `source_disabled`（源已停用：立即拉取是写入口，与 `fire` 同口径）、
+        `placement_auto`（能力放置规则为 auto：拒绝人工部署，改规则或切回 manual 再部署）、
         `in_flight_tasks`（该实例装出的能力上仍有 pending / running 任务钉着：卸载默认不软删它们，
         确认可用 `force=true`）等
       content:

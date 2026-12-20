@@ -20,6 +20,7 @@
     "internal/server/agent_binary.go": { "family": "status" },
     "internal/server/api_cas.go": { "family": "status" },
     "internal/server/api_status.go": { "family": "status" },
+    "internal/server/capability_placement.go": { "family": "status" },
     "internal/server/artifact_download.go": { "family": "status" },
     "internal/server/artifact_support.go": {
       "family": "nodeUpload",

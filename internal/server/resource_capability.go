@@ -144,6 +144,8 @@ func (a *capabilityAPI) register(mux *http.ServeMux) {
 		{"GET " + base + "/{name}/versions", a.listVersions},
 		{"GET " + base + "/{name}/versions/{version}", a.getVersion},
 		{"POST " + base + "/{name}/deploy", a.deploy},
+		{"GET " + base + "/{name}/placement", a.placementGet},
+		{"PUT " + base + "/{name}/placement", a.placementPut},
 		// 启停与试跑（capability-lifecycle L-D1..L-D8）：三个动作 POST + 一个只读审计面。
 		// 动作 POST 一律**不套 CAS**（与 deploy 一致：`enable`/`disable`/`test` 都不带
 		// resourceVersion，两个管理员同时按 = 最后写赢，两条审计都留）。
@@ -634,6 +636,16 @@ func (a *capabilityAPI) deploy(w http.ResponseWriter, r *http.Request) {
 	body, err := decodeCapabilityDeployBody(r)
 	if err != nil {
 		writeAPIError(w, err)
+		return
+	}
+	placement, err := a.d.DB.GetCapabilityPlacement(r.Context(), ns, name)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	if placement.Mode == store.PlacementModeAuto {
+		writeAPIError(w, errStatus(http.StatusConflict, reasonPlacementAuto,
+			"该能力已启用自动放置：修改放置规则或切回手动部署后再指定节点"))
 		return
 	}
 	if a.d.Hub == nil {
