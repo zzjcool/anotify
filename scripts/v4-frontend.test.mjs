@@ -38,6 +38,7 @@ const VARS_VIEW_SRC = readFileSync(path.join(ROOT, "web/vars-view.js"), "utf8");
 const NAMESPACE_LIST_SRC = readFileSync(path.join(ROOT, "web/namespace-list.js"), "utf8");
 const TASK_ACTIONS_SRC = readFileSync(path.join(ROOT, "web/task-actions.js"), "utf8");
 const PLAN_PREVIEW_SRC = readFileSync(path.join(ROOT, "web/plan-preview.js"), "utf8");
+const PLACEMENT_SRC = readFileSync(path.join(ROOT, "web/placement.js"), "utf8");
 const MOCK_SRC = readFileSync(path.join(ROOT, "web/mock.js"), "utf8");
 const GRAPHS_SRC = readFileSync(path.join(ROOT, "web/graphs.js"), "utf8");
 const FLOGRAPH_SRC = readFileSync(path.join(ROOT, "web/flograph.js"), "utf8");
@@ -5435,6 +5436,7 @@ async function b2Page(pageName, search, setup = () => {}, options = {}) {
   const source = readFileSync(path.join(ROOT, 'web-src/pages/' + pageName + '.html'), 'utf8');
   if (source.includes('src="/namespace-list.js"')) vm.runInContext(NAMESPACE_LIST_SRC, run.ctx, { filename: 'web/namespace-list.js' });
   if (source.includes('src="/plan-preview.js"')) vm.runInContext(PLAN_PREVIEW_SRC, run.ctx, { filename: 'web/plan-preview.js' });
+  if (source.includes('src="/placement.js"')) vm.runInContext(PLACEMENT_SRC, run.ctx, { filename: 'web/placement.js' });
   /* 步骤分组/步骤条是静态标记（真浏览器由 HTML 解析器建），页面脚本只对它们 toggle class：
      按源码里真实的 data-cap-step 值造同构节点挂进 #cap-modal，「非当前步带 hidden」才可断言。 */
   const stepBodies = [];
@@ -27716,4 +27718,411 @@ test("#1397 playbook JSON values validate required keys locally and map backend 
   assert.match(b2Text(page.get("pb-drawer-action-state")), /backend exploded/);
   assert.equal(page.get("btn-dry-run").disabled, false);
   page.sandbox.fetch = originalFetch;
+});
+
+
+test("#1426 capability placement: pure validation/preview/write rules and manual card keeps deploy entry", async () => {
+  const run = await b2Page('capability', '?namespace=default&name=analyze-pr');
+  const placementCalls = run.calls.filter((c) => /\/capabilities\/analyze-pr\/placement$/.test(c.url) && (!c.opts || !c.opts.method || c.opts.method === 'GET'));
+  const capCalls = run.calls.filter((c) => /\/capabilities\/analyze-pr(?:\?|$)/.test(c.url) && (!c.opts || !c.opts.method || c.opts.method === 'GET'));
+  assert.equal(placementCalls.length, 1, '详情载入时并行读取能力放置规则');
+  assert.ok(capCalls.length >= 1, '能力详情同时读取能力本体');
+  const psec = b2Find(run.get('cap-body'), (n) => n.getAttribute && n.getAttribute('data-sec') === 'placement')[0];
+  assert.ok(psec, '详情页必须渲染放置区块');
+  assert.equal(psec.getAttribute('data-placement-mode'), 'manual');
+  assert.match(b2Text(psec), /手动部署/);
+  assert.match(b2Text(psec), /编辑放置规则/);
+  const edit = b2Find(psec, (n) => n.getAttribute && n.getAttribute('data-placement-act') === 'edit')[0];
+  assert.ok(edit, '手动模式放置卡必须有编辑入口');
+  assert.ok(b2Find(run.get('cap-actions'), (n) => n.dataset && n.dataset.act === 'deploy')[0], '手动模式保持现有部署入口');
+
+  const P = run.sandbox.AnotifyPlacement;
+  assert.ok(P, 'placement 逻辑模块必须挂在 window 上');
+  assert.equal(P.validateTag('build', []).ok, true);
+  assert.equal(P.validateTag('Bad Tag', []).ok, false);
+  assert.equal(P.validateTag('a'.repeat(33), []).reason, 'too_long');
+  assert.equal(P.validateTag('build', ['build']).reason, 'duplicate');
+  const sixteen = Array.from({ length: 16 }, (_, i) => 'tag' + i);
+  assert.equal(P.validateTags(sixteen).ok, true);
+  assert.equal(P.validateTags(sixteen.concat('tag16')).reason, 'too_many');
+  assert.equal(P.validateTags(['build', 'build']).reason, 'duplicate');
+  const noRv = P.buildWrite({ name: 'fixer', namespace: 'default', mode: 'auto', matchTags: [' build ', 'prod'] });
+  assert.equal('resourceVersion' in noRv.metadata, false, '首次创建省略 resourceVersion');
+  assert.deepEqual(plain(noRv.spec), { mode: 'auto', matchTags: ['build', 'prod'] });
+  const withRv = P.buildWrite({ name: 'fixer', namespace: 'default', resourceVersion: '7', mode: 'manual', matchTags: ['build'] });
+  assert.equal(withRv.metadata.resourceVersion, '7', '更新带 metadata.resourceVersion');
+  assert.deepEqual(plain(withRv.spec), { mode: 'manual', matchTags: [] }, 'manual 必须提交空 tags');
+
+  const nodes = [
+    { metadata: { name: 'z' }, spec: { tags: ['x'], namespaces: ['default'] }, status: { effectiveNamespaces: ['default'], draining: false } },
+    { metadata: { name: 'a' }, spec: { tags: ['x', 'y'], namespaces: ['default'] }, status: { effectiveNamespaces: ['default'], draining: false } },
+    { metadata: { name: 'drain' }, spec: { tags: ['x'], namespaces: ['default'] }, status: { effectiveNamespaces: ['default'], draining: true } },
+    { metadata: { name: 'unauth' }, spec: { tags: ['x'], namespaces: ['prod'] }, status: { effectiveNamespaces: [] } },
+    { metadata: { name: 'undecl' }, spec: { tags: ['x'], namespaces: ['default'] }, status: { effectiveNamespaces: [] } },
+    { metadata: { name: 'miss' }, spec: { tags: ['y'], namespaces: ['default'] }, status: { effectiveNamespaces: ['default'] } },
+  ];
+  const prev = P.preview({ current: { matchedNodes: [{ name: 'z' }, { name: 'a' }, { name: 'gone' }] }, draft: { mode: 'auto', matchTags: ['x'] }, nodes, namespace: 'default' });
+  assert.deepEqual(plain(prev.keep), ['a', 'z']);
+  assert.deepEqual(plain(prev.add), []);
+  assert.deepEqual(plain(prev.remove), ['gone']);
+  assert.deepEqual(plain(prev.excluded.map((x) => [x.name, x.reason])), [
+    ['drain', 'draining'],
+    ['miss', 'tag_mismatch'],
+    ['unauth', 'namespace_unauthorized'],
+    ['undecl', 'namespace_not_declared'],
+  ]);
+  assert.deepEqual(plain(prev.excluded.find((x) => x.name === 'miss').missingTags), ['x']);
+  const next = P.preview({ current: { matchedNodes: [{ name: 'z' }, { name: 'a' }, { name: 'gone' }] }, draft: { mode: 'auto', matchTags: ['y'] }, nodes, namespace: 'default' });
+  assert.deepEqual(plain(next.keep), ['a']);
+  assert.deepEqual(plain(next.add), ['miss']);
+  assert.deepEqual(plain(next.remove), ['gone', 'z']);
+  const manual = P.preview({ current: { matchedNodes: [{ name: 'z' }, { name: 'a' }] }, draft: { mode: 'manual', matchTags: ['x'] }, nodes, namespace: 'default' });
+  assert.deepEqual(plain(manual.remove), ['a', 'z']);
+  assert.equal(manual.mode, 'manual');
+
+  const langs = ['zh-CN', 'en', 'ja', 'es'];
+  const dicts = langs.map((lang) => new Map(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales', lang + '.yaml'), 'utf8'), lang).entries]
+      .map(([k, v]) => [k, v.value]),
+  ));
+  const zhPlacement = [...dicts[0].keys()].filter((k) => k.startsWith('caps.placement.')).sort();
+  assert.ok(zhPlacement.length >= 50, '四语言都补齐放置规则词条');
+  for (let i = 0; i < langs.length; i++) {
+    const keys = [...dicts[i].keys()].filter((k) => k.startsWith('caps.placement.')).sort();
+    assert.deepEqual(keys, zhPlacement, langs[i] + ' 的 caps.placement key 集合必须齐全');
+    for (const key of zhPlacement) assert.ok(dicts[i].get(key), langs[i] + ' 空词条 ' + key);
+  }
+  assert.match(dicts[0].get('caps.placement.preview_remove_note'), /新部署.*派发/);
+  assert.match(dicts[0].get('caps.placement.preview_remove_note'), /运行中任务不中断/);
+  assert.match(dicts[0].get('caps.placement.preview_manual_note'), /保留现有部署/);
+  assert.match(dicts[0].get('caps.placement.preview_all_authorized'), /全部已授权节点/);
+});
+
+test("#1426 capability placement: auto card shows tags, matched/excluded nodes, states, empty tags and hides deploy entries", async () => {
+  const run = await b2Page('capability', '?namespace=default&name=analyze-pr', ({ Mock }) => {
+    Mock.state.placements.push({ ns: 'default', name: 'analyze-pr', mode: 'auto', matchTags: [], rv: '4' });
+    const node = (name) => Mock.state.nodes.find((n) => n.name === name);
+    node('anode-2').connected = false;
+    node('anode-offline').draining = true;
+  });
+  const body = run.get('cap-body');
+  const psec = b2Find(body, (n) => n.getAttribute && n.getAttribute('data-sec') === 'placement')[0];
+  assert.equal(psec.getAttribute('data-placement-mode'), 'auto');
+  assert.match(b2Text(psec), /自动放置/);
+  assert.match(b2Text(psec), /所有已授权节点/, '空标签必须明确展示全部已授权节点');
+  assert.ok(b2Find(psec, (n) => n.getAttribute && n.getAttribute('data-placement-act') === 'sync')[0], '自动模式必须有立即同步按钮');
+  assert.equal(b2Find(run.get('cap-actions'), (n) => n.dataset && n.dataset.act === 'deploy').length, 0, '自动模式隐藏部署新版本入口');
+  assert.equal(run.get('cap-deploy-banner').classList.contains('hidden'), true, '自动模式隐藏部署横幅');
+  assert.equal(b2Find(body, (n) => n.getAttribute && n.getAttribute('data-act') === 'fix-deploy').length, 0, '自动模式不提供节点部署入口');
+
+  const rows = b2Find(psec, (n) => n.getAttribute && n.getAttribute('data-placement-row') === 'matched');
+  assert.deepEqual(rows.map((n) => n.getAttribute('data-node')), ['anode-1', 'anode-2', 'anode-laptop'], '匹配节点按节点名稳定排序');
+  assert.ok(b2Text(rows[0]).includes('已部署当前版本'));
+  assert.ok(b2Text(rows[0]).includes('在线'));
+  assert.ok(b2Text(rows[1]).includes('离线'), '离线节点仍可匹配，但要显示离线');
+  assert.ok(b2Text(rows[1]).includes('尚未部署'));
+  assert.ok(b2Text(rows[2]).includes('运行较早版本'));
+  const excluded = b2Find(psec, (n) => n.getAttribute && n.getAttribute('data-placement-row') === 'excluded');
+  assert.deepEqual(excluded.map((n) => [n.getAttribute('data-node'), n.getAttribute('data-reason')]), [
+    ['anode-3', 'namespace_unauthorized'],
+    ['anode-offline', 'draining'],
+  ]);
+  assert.ok(b2Text(excluded[0]).includes('未授权本命名空间'));
+  assert.ok(b2Text(excluded[1]).includes('排空中'));
+
+  const tagged = await b2Page('capability', '?namespace=default&name=analyze-pr', ({ Mock }) => {
+    Mock.state.placements.push({ ns: 'default', name: 'analyze-pr', mode: 'auto', matchTags: ['build'], rv: '5' });
+  });
+  const tp = b2Find(tagged.get('cap-body'), (n) => n.getAttribute && n.getAttribute('data-sec') === 'placement')[0];
+  const tagBox = b2Find(tp, (n) => n.getAttribute && n.getAttribute('data-placement-tags') === 'auto')[0];
+  assert.ok(b2Text(tagBox).includes('build'), '非空规则显示匹配标签 chip');
+  const trows = b2Find(tp, (n) => n.getAttribute && n.getAttribute('data-placement-row') === 'matched');
+  assert.deepEqual(trows.map((n) => n.getAttribute('data-node')), ['anode-1', 'anode-2']);
+  const tex = b2Find(tp, (n) => n.getAttribute && n.getAttribute('data-placement-row') === 'excluded');
+  const laptop = tex.find((n) => n.getAttribute('data-node') === 'anode-laptop');
+  assert.ok(laptop, '缺少标签的节点必须进排除列表');
+  assert.equal(laptop.getAttribute('data-reason'), 'tag_mismatch');
+  assert.ok(b2Text(laptop).includes('缺少匹配标签'));
+  assert.ok(b2Text(laptop).includes('build'), '排除行显示缺少的标签');
+  assert.equal(tex.find((n) => n.getAttribute('data-node') === 'anode-offline').getAttribute('data-reason'), 'namespace_not_declared');
+});
+
+test("#1426 capability placement: load failure shows local retry and never pretends manual", async () => {
+  let failedOnce = false;
+  let placementGets = 0;
+  const run = await b2Page('capability', '?namespace=default&name=analyze-pr', ({ sandbox }) => {
+    const original = sandbox.fetch;
+    sandbox.fetch = async (url, opts) => {
+      const method = String((opts && opts.method) || 'GET').toUpperCase();
+      if (method === 'GET' && /\/capabilities\/analyze-pr\/placement$/.test(String(url))) {
+        placementGets += 1;
+        if (!failedOnce) {
+          failedOnce = true;
+          return jsonResponse({ kind: 'Status', status: 'Failure', code: 500, reason: 'internal', message: 'boom' }, 500);
+        }
+      }
+      return original(url, opts);
+    };
+  });
+  const section = () => b2Find(run.get('cap-body'), (n) => n.getAttribute && n.getAttribute('data-sec') === 'placement')[0];
+  assert.equal(section().getAttribute('data-placement-status'), 'error');
+  assert.notEqual(section().getAttribute('data-placement-mode'), 'manual');
+  assert.match(b2Text(section()), /放置规则加载失败/);
+  assert.equal(b2Text(section()).includes('当前为手动部署'), false, '加载失败不得伪装成手动模式');
+  const retry = b2Find(section(), (n) => n.getAttribute && n.getAttribute('data-placement-act') === 'retry')[0];
+  assert.ok(retry, '加载失败必须给本地重试按钮');
+  await retry.fire('click');
+  await b2WaitUntil(() => section().getAttribute('data-placement-status') === 'ready', 'placement retry resolves');
+  assert.equal(placementGets, 2);
+  assert.equal(section().getAttribute('data-placement-mode'), 'manual');
+  assert.match(b2Text(section()), /当前为手动部署/);
+  assert.equal(retry.getAttribute('aria-busy'), null, '重试后不残留 busy');
+});
+
+test("#1426 capability placement editor: node tag suggestions, inline validation, live diff preview and PUT", async () => {
+  const toasts = [];
+  const run = await b2Page('capability', '?namespace=default&name=analyze-pr', ({ Mock, A }) => {
+    Mock.state.placements.push({ ns: 'default', name: 'analyze-pr', mode: 'auto', matchTags: ['build'], rv: '7' });
+    A.toast = (text) => toasts.push(String(text));
+  });
+  const capGetsBefore = run.calls.filter((c) => /\/capabilities\/analyze-pr(?:\?|$)/.test(c.url) && (!c.opts || !c.opts.method || c.opts.method === 'GET')).length;
+  const placementGetsBefore = run.calls.filter((c) => /\/capabilities\/analyze-pr\/placement$/.test(c.url) && (!c.opts || !c.opts.method || c.opts.method === 'GET')).length;
+  const psec = () => b2Find(run.get('cap-body'), (n) => n.getAttribute && n.getAttribute('data-sec') === 'placement')[0];
+  await b2Find(psec(), (n) => n.getAttribute && n.getAttribute('data-placement-act') === 'edit')[0].fire('click');
+  await b2WaitUntil(() => !run.get('placement-modal').classList.contains('hidden') && !run.get('placement-form-fields').classList.contains('hidden'), 'placement editor loads');
+  assert.ok(run.calls.some((c) => /\/v1\/nodes$/.test(c.url)), '编辑时读取节点列表提供标签建议与预览');
+  assert.equal(run.get('placement-mode-auto').checked, true);
+  const initialTags = run.get('placement-tags');
+  assert.ok(b2Text(initialTags).includes('build'));
+  const dl = run.get('placement-tag-suggestions');
+  const suggestions = b2Find(dl, (n) => n.tagName === 'OPTION').map((n) => n.getAttribute('value')).sort();
+  assert.deepEqual(suggestions, ['dev', 'prod', 'team-a'], '节点标签并集作为候选，已选 build 不重复');
+  const pre = () => run.get('placement-preview');
+  const section = (kind) => b2Find(pre(), (n) => n.getAttribute && n.getAttribute('data-placement-preview-section') === kind)[0];
+  assert.ok(b2Text(section('keep')).includes('anode-1, anode-2'));
+  assert.ok(b2Text(section('add')).includes('无'));
+  assert.ok(b2Text(section('remove')).includes('无'));
+
+  const input = run.get('placement-tag-input');
+  input.value = 'Bad Tag';
+  await run.get('placement-tag-add').fire('click');
+  assert.equal(run.get('placement-tags-error').classList.contains('hidden'), false, '非法标签就地报错');
+  assert.match(b2Text(run.get('placement-tags-error')), /标签不合法/);
+  assert.equal(run.calls.filter((c) => c.opts && c.opts.method === 'PUT').length, 0, '非法标签不发请求');
+  assert.ok(b2Text(run.get('placement-tags')).includes('Bad Tag') === false);
+
+  const chips = () => b2Find(run.get('placement-tags'), (n) => n.getAttribute && String(n.className).includes('cap-place-tag-x'));
+  await chips()[0].fire('click');
+  assert.equal(run.get('placement-tags-error').classList.contains('hidden'), true, '移除标签清掉错误');
+  assert.ok(b2Text(pre()).includes('全部已授权节点'), '空标签自动模式明确显示全部已授权节点');
+  const summary = b2Find(pre(), (n) => n.getAttribute && n.getAttribute('data-placement-preview-summary'))[0];
+  assert.equal(summary.getAttribute('data-placement-preview-summary'), 'all');
+  assert.match(b2Text(summary), /全部已授权节点（将覆盖 3 台）/);
+  assert.ok(b2Text(section('add')).includes('anode-laptop'), '空标签后新增匹配包含原先缺标签的节点');
+  assert.ok(b2Text(section('keep')).includes('anode-1, anode-2'));
+
+  input.value = 'dev';
+  await run.get('placement-tag-add').fire('click');
+  assert.ok(b2Text(run.get('placement-tags')).includes('dev'));
+  input.value = 'fresh-tag';
+  await run.get('placement-tag-add').fire('click');
+  assert.ok(b2Text(run.get('placement-tags')).includes('fresh-tag'), '支持输入不属于节点标签并集的新标签');
+  assert.equal(run.calls.filter((c) => c.opts && c.opts.method === 'PUT').length, 0);
+  await chips()[1].fire('click');
+  assert.equal(b2Text(run.get('placement-tags')).includes('fresh-tag'), false);
+  assert.ok(b2Text(run.get('placement-tags')).includes('dev'));
+  assert.ok(b2Text(section('keep')).includes('无'));
+  assert.ok(b2Text(section('add')).includes('anode-laptop'));
+  assert.ok(b2Text(section('remove')).includes('anode-1, anode-2'), '预览列出将移除节点');
+  const exRows = b2Find(section('excluded'), (n) => n.getAttribute && n.getAttribute('data-placement-preview-row') === 'excluded');
+  const excludedNames = exRows.map((n) => n.getAttribute('data-node'));
+  assert.deepEqual(excludedNames, ['anode-1', 'anode-2', 'anode-3', 'anode-offline'], '排除节点按名称排序');
+  assert.ok(exRows.some((n) => n.getAttribute('data-reason') === 'tag_mismatch' && b2Text(n).includes('dev')));
+  const notes = b2Text(pre());
+  assert.ok(notes.includes('运行中任务不中断'));
+  assert.ok(notes.includes('切回手动保留现有部署'));
+
+  await run.get('placement-submit').fire('click');
+  await b2WaitUntil(() => run.get('placement-modal').classList.contains('hidden'), 'placement save closes modal');
+  const puts = run.calls.filter((c) => c.url.endsWith('/capabilities/analyze-pr/placement') && c.opts && c.opts.method === 'PUT');
+  assert.equal(puts.length, 1);
+  const body = JSON.parse(puts[0].opts.body);
+  assert.equal(body.apiVersion, 'anotify/v1');
+  assert.equal(body.kind, 'CapabilityPlacement');
+  assert.equal(body.metadata.resourceVersion, '7');
+  assert.equal(body.spec.mode, 'auto');
+  assert.deepEqual(body.spec.matchTags, ['dev']);
+  assert.ok(toasts.some((text) => text.includes('放置规则已保存')));
+  assert.ok(run.calls.filter((c) => /\/capabilities\/analyze-pr(?:\?|$)/.test(c.url) && (!c.opts || !c.opts.method || c.opts.method === 'GET')).length > capGetsBefore, '保存后刷新能力详情');
+  assert.ok(run.calls.filter((c) => /\/capabilities\/analyze-pr\/placement$/.test(c.url) && (!c.opts || !c.opts.method || c.opts.method === 'GET')).length > placementGetsBefore, '保存后刷新 placement');
+  assert.equal(psec().getAttribute('data-placement-mode'), 'auto');
+  assert.ok(b2Text(psec()).includes('dev'));
+});
+
+test("#1426 capability placement editor: double submit guard, 400 field errors, 409 keeps draft and reload discards", async () => {
+  const toasts = [];
+  let putMode = 'hold400';
+  let putCalls = 0;
+  let pendingResolve = null;
+  let serveLatest = false;
+  const run = await b2Page('capability', '?namespace=default&name=analyze-pr', ({ Mock, sandbox, A }) => {
+    Mock.state.placements.push({ ns: 'default', name: 'analyze-pr', mode: 'auto', matchTags: ['build'], rv: '3' });
+    A.toast = (text) => toasts.push(String(text));
+    const original = sandbox.fetch;
+    sandbox.fetch = (url, opts) => {
+      const s = String(url);
+      const method = String((opts && opts.method) || 'GET').toUpperCase();
+      if (method === 'GET' && /\/capabilities\/analyze-pr\/placement$/.test(s) && serveLatest) {
+        return Promise.resolve(jsonResponse({
+          apiVersion: 'anotify/v1', kind: 'CapabilityPlacement',
+          metadata: { name: 'analyze-pr', namespace: 'default', resourceVersion: '9' },
+          spec: { mode: 'auto', matchTags: ['dev'] },
+          status: { matchedNodes: [{ name: 'anode-laptop', online: true, tags: ['dev'], state: 'stale' }], excludedNodes: [] },
+        }, 200));
+      }
+      if (method === 'PUT' && /\/capabilities\/analyze-pr\/placement$/.test(s)) {
+        putCalls += 1;
+        if (putMode === 'hold400') {
+          return new Promise((resolve) => {
+            pendingResolve = () => resolve(jsonResponse({
+              kind: 'Status', status: 'Failure', code: 400, reason: 'value_invalid', message: 'invalid',
+              details: { causes: [{ reason: 'value_invalid', field: 'spec.matchTags', message: '服务端拒绝标签' }] },
+            }, 400));
+          });
+        }
+        if (putMode === '409') {
+          return Promise.resolve(jsonResponse({
+            kind: 'Status', status: 'Failure', code: 409, reason: 'resource_version_conflict', message: 'conflict',
+            details: { current: { resourceVersion: '9' } },
+          }, 409));
+        }
+        const body = JSON.parse(opts.body);
+        const row = Mock.state.placements.find((p) => p.ns === 'default' && p.name === 'analyze-pr');
+        row.mode = body.spec.mode;
+        row.matchTags = body.spec.matchTags;
+        row.rv = '10';
+        return Promise.resolve(jsonResponse({
+          apiVersion: 'anotify/v1', kind: 'CapabilityPlacement',
+          metadata: { ...body.metadata, resourceVersion: '10' },
+          spec: body.spec,
+          status: { matchedNodes: [], excludedNodes: [] },
+        }, 200));
+      }
+      return original(url, opts);
+    };
+  });
+  const psec = () => b2Find(run.get('cap-body'), (n) => n.getAttribute && n.getAttribute('data-sec') === 'placement')[0];
+  await b2Find(psec(), (n) => n.getAttribute && n.getAttribute('data-placement-act') === 'edit')[0].fire('click');
+  await b2WaitUntil(() => !run.get('placement-modal').classList.contains('hidden') && !run.get('placement-form-fields').classList.contains('hidden'), 'editor loads');
+  const chipX = () => b2Find(run.get('placement-tags'), (n) => n.getAttribute && String(n.className).includes('cap-place-tag-x'))[0];
+  await chipX().fire('click');
+  run.get('placement-tag-input').value = 'prod';
+  await run.get('placement-tag-add').fire('click');
+  assert.ok(b2Text(run.get('placement-tags')).includes('prod'));
+
+  await run.get('placement-submit').fire('click');
+  await b2WaitUntil(() => pendingResolve !== null, 'first PUT held');
+  assert.equal(putCalls, 1);
+  assert.equal(run.get('placement-submit').disabled, true, '保存中禁用提交');
+  assert.equal(run.get('placement-submit').getAttribute('aria-busy'), 'true');
+  await run.get('placement-submit').fire('click');
+  assert.equal(putCalls, 1, '提交中再次点击不发第二个请求');
+  pendingResolve();
+  await b2WaitUntil(() => run.get('placement-submit').disabled === false && run.get('placement-submit').getAttribute('aria-busy') === null, '400 clears busy');
+  assert.equal(run.get('placement-tags-error').classList.contains('hidden'), false);
+  assert.ok(b2Text(run.get('placement-tags-error')).includes('服务端拒绝标签'), '400 causes 映射到标签字段');
+  assert.ok(b2Text(run.get('placement-tags')).includes('prod'), '400 后保留草稿');
+  assert.equal(run.get('placement-modal').classList.contains('hidden'), false);
+
+  putMode = '409';
+  await run.get('placement-submit').fire('click');
+  await b2WaitUntil(() => !run.get('placement-banner').classList.contains('hidden'), '409 conflict banner');
+  assert.equal(putCalls, 2);
+  assert.match(b2Text(run.get('placement-banner-title')), /规则已被别人改动/);
+  assert.match(b2Text(run.get('placement-banner-text')), /本地的修改仍然保留/);
+  const reload = b2Find(run.get('placement-banner-actions'), (n) => n.getAttribute && n.getAttribute('data-placement-act') === 'reload')[0];
+  assert.ok(reload, '409 提示重载最新');
+  assert.ok(b2Text(run.get('placement-tags')).includes('prod'), '409 保留本地草稿');
+  assert.equal(run.get('placement-modal').classList.contains('hidden'), false);
+  assert.equal(run.get('placement-submit').disabled, false, '409 后按钮恢复可用');
+
+  serveLatest = true;
+  await reload.fire('click');
+  await b2WaitUntil(() => run.get('placement-banner').classList.contains('hidden') && b2Text(run.get('placement-tags')).includes('dev'), 'reload latest');
+  assert.ok(b2Text(run.get('placement-tags')).includes('dev'));
+  assert.equal(b2Text(run.get('placement-tags')).includes('prod'), false, '显式重载丢弃本地草稿并载入最新');
+  assert.equal(run.get('placement-mode-auto').checked, true);
+
+  putMode = 'success';
+  await run.get('placement-submit').fire('click');
+  await b2WaitUntil(() => run.get('placement-modal').classList.contains('hidden'), 'success closes modal');
+  assert.equal(putCalls, 3);
+  const finalPut = run.calls.filter((c) => c.url.endsWith('/capabilities/analyze-pr/placement') && c.opts && c.opts.method === 'PUT')[2];
+  const finalBody = JSON.parse(finalPut.opts.body);
+  assert.equal(finalBody.metadata.resourceVersion, '9', '重载后使用最新 resourceVersion');
+  assert.deepEqual(finalBody.spec.matchTags, ['dev']);
+  assert.ok(toasts.some((text) => text.includes('放置规则已保存')));
+});
+
+test("#1426 capability placement sync: busy state, failure keeps reason and re-enables, success refreshes both reads", async () => {
+  const toasts = [];
+  let syncMode = 'fail';
+  let syncCalls = 0;
+  let pendingResolve = null;
+  const run = await b2Page('capability', '?namespace=default&name=analyze-pr', ({ Mock, sandbox, A }) => {
+    Mock.state.placements.push({ ns: 'default', name: 'analyze-pr', mode: 'auto', matchTags: ['build'], rv: '2' });
+    A.toast = (text) => toasts.push(String(text));
+    const original = sandbox.fetch;
+    sandbox.fetch = (url, opts) => {
+      if (String(url).endsWith('/capabilities/analyze-pr/placement/sync') && opts && opts.method === 'POST') {
+        syncCalls += 1;
+        return new Promise((resolve) => {
+          pendingResolve = async () => {
+            if (syncMode === 'fail') {
+              resolve(jsonResponse({
+                kind: 'Status', status: 'Failure', code: 409, reason: 'placement_manual', message: '手动放置的能力请使用部署入口',
+                details: { causes: [] },
+              }, 409));
+            } else {
+              resolve(await original(url, opts));
+            }
+          };
+        });
+      }
+      return original(url, opts);
+    };
+  });
+  const capGets = () => run.calls.filter((c) => /\/capabilities\/analyze-pr(?:\?|$)/.test(c.url) && (!c.opts || !c.opts.method || c.opts.method === 'GET')).length;
+  const placementGets = () => run.calls.filter((c) => /\/capabilities\/analyze-pr\/placement$/.test(c.url) && (!c.opts || !c.opts.method || c.opts.method === 'GET')).length;
+  const capBefore = capGets();
+  const placementBefore = placementGets();
+  const syncBtn = () => b2Find(b2Find(run.get('cap-body'), (n) => n.getAttribute && n.getAttribute('data-sec') === 'placement')[0], (n) => n.getAttribute && n.getAttribute('data-placement-act') === 'sync')[0];
+  await syncBtn().fire('click');
+  await b2WaitUntil(() => pendingResolve !== null, 'sync request held');
+  assert.equal(syncCalls, 1);
+  assert.equal(syncBtn().disabled, true, '同步中禁用按钮');
+  assert.equal(syncBtn().getAttribute('aria-busy'), 'true');
+  assert.match(b2Text(syncBtn()), /同步中…/);
+  pendingResolve();
+  await b2WaitUntil(() => syncBtn().disabled === false && syncBtn().getAttribute('aria-busy') === null, 'sync failure clears busy');
+  const failed = b2Find(run.get('cap-body'), (n) => n.getAttribute && String(n.className).includes('cap-place-feedback'))[0];
+  assert.ok(failed, '同步失败显示在放置卡内');
+  assert.ok(b2Text(failed).includes('placement_manual') && b2Text(failed).includes('手动放置的能力请使用部署入口'), '失败保留原因且不是原始 JSON');
+  assert.equal(b2Text(failed).includes('{"'), false);
+  assert.equal(capGets(), capBefore, '同步失败不刷新能力');
+  assert.equal(placementGets(), placementBefore);
+
+  syncMode = 'success';
+  pendingResolve = null;
+  await syncBtn().fire('click');
+  await b2WaitUntil(() => pendingResolve !== null, 'second sync held');
+  pendingResolve();
+  await b2WaitUntil(() => b2Text(run.get('cap-body')).includes('节点状态已同步'), 'sync success feedback');
+  assert.equal(syncCalls, 2);
+  assert.ok(capGets() > capBefore, '同步成功刷新能力详情');
+  assert.ok(placementGets() > placementBefore, '同步成功刷新放置规则');
+  assert.ok(toasts.some((text) => text.includes('已触发放置同步')));
+  assert.equal(b2Find(run.get('cap-body'), (n) => n.getAttribute && n.getAttribute('data-sec') === 'placement')[0].getAttribute('data-placement-mode'), 'auto');
+  assert.equal(syncBtn().disabled, false, '同步成功后按钮不卡在 busy');
+  assert.equal(syncBtn().getAttribute('aria-busy'), null);
 });

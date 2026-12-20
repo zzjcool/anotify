@@ -573,6 +573,168 @@
       #test-modal .modal-panel {
         width: min(680px, calc(100vw - 24px));
       }
+
+      .cap-place {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        min-width: 0;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .cap-place-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+      }
+      .cap-place-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-left: auto;
+      }
+      .cap-place-desc,
+      .cap-place-note {
+        margin: 0;
+        font-size: 11px;
+        line-height: 1.6;
+        color: var(--muted);
+        overflow-wrap: anywhere;
+      }
+      .cap-place-tags {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+      }
+      .cap-place-list {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        min-width: 0;
+      }
+      .cap-place-sub {
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--text);
+      }
+      .cap-place-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+        padding: 3px 0;
+        border-bottom: 1px dashed var(--line);
+        font-size: 11px;
+        color: var(--muted);
+        overflow-wrap: anywhere;
+      }
+      .cap-place-row:last-child {
+        border-bottom: 0;
+      }
+      .cap-place-reason {
+        color: var(--pill-warn-fg);
+      }
+      .cap-place-missing {
+        color: var(--pill-error-fg);
+      }
+      .cap-place-feedback {
+        margin: 0;
+        font-size: 11px;
+        line-height: 1.5;
+      }
+      .cap-place-feedback.is-ok {
+        color: var(--pill-success-fg);
+      }
+      .cap-place-feedback.is-error {
+        color: var(--pill-error-fg);
+      }
+      .cap-place-tag-x {
+        padding: 0;
+        border: 0;
+        background: transparent;
+        color: inherit;
+        font: inherit;
+        line-height: 1;
+        cursor: pointer;
+      }
+      .cap-place-preview {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        min-width: 0;
+        padding: 8px 10px;
+        border: 1px solid var(--line);
+        border-radius: var(--r-sm);
+        background: var(--surface-2);
+      }
+      .cap-place-preview-title {
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--text);
+      }
+      .cap-place-preview-section {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+      }
+      .cap-place-tags-edit {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+      }
+      .cap-place-tag-input {
+        flex: 1 1 12rem;
+        min-width: 0;
+      }
+      .cap-place-mode {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .cap-place-mode-option {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        padding: 8px 10px;
+        border: 1px solid var(--line);
+        border-radius: var(--r-sm);
+        background: var(--surface-2);
+        cursor: pointer;
+      }
+      .cap-place-mode-option input {
+        margin-top: 2px;
+        accent-color: var(--accent);
+      }
+      .cap-place-mode-text {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+      }
+      .cap-place-mode-title {
+        font-size: 12.5px;
+        font-weight: 500;
+        color: var(--text);
+      }
+      .cap-place-mode-desc {
+        font-size: 11px;
+        line-height: 1.55;
+        color: var(--muted);
+      }
+      .cap-placement-panel {
+        max-width: 620px;
+      }
+      .cap-place-form {
+        display: flex;
+        flex-direction: column;
+      }
     </style>
 {{end}}
 
@@ -824,6 +986,62 @@
   </div>
 </div>
 
+<div id="placement-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="placement-title">
+  <div class="modal-panel cap-placement-panel">
+    <div class="modal-head">
+      <h3 id="placement-title">{{t "caps.placement.edit"}}</h3>
+      <button id="placement-close" type="button" class="btn btn-ghost btn-icon" aria-label="{{t "common.close"}}">×</button>
+    </div>
+    <div class="modal-body">
+      <div id="placement-banner" class="cap-banner hidden" role="alert">
+        <span id="placement-banner-title" class="cap-banner-title"></span>
+        <span id="placement-banner-text"></span>
+        <div id="placement-banner-actions" class="cap-banner-actions"></div>
+      </div>
+      <p id="placement-loading" class="cap-detail-empty">{{t "caps.placement.loading_rule"}}</p>
+      <div id="placement-form-fields" class="cap-place-form hidden">
+        <div class="field">
+          <span class="field-label">{{t "caps.placement.mode"}}</span>
+          <div class="cap-place-mode">
+            <label class="cap-place-mode-option" for="placement-mode-manual">
+              <input id="placement-mode-manual" type="radio" name="placement-mode" value="manual" />
+              <span class="cap-place-mode-text">
+                <span class="cap-place-mode-title">{{t "caps.placement.mode_manual"}}</span>
+                <span class="cap-place-mode-desc">{{t "caps.placement.mode_manual_desc"}}</span>
+              </span>
+            </label>
+            <label class="cap-place-mode-option" for="placement-mode-auto">
+              <input id="placement-mode-auto" type="radio" name="placement-mode" value="auto" />
+              <span class="cap-place-mode-text">
+                <span class="cap-place-mode-title">{{t "caps.placement.mode_auto"}}</span>
+                <span class="cap-place-mode-desc">{{t "caps.placement.mode_auto_desc"}}</span>
+              </span>
+            </label>
+          </div>
+          <p id="placement-mode-error" class="field-error hidden"></p>
+        </div>
+        <div id="placement-tags-field" class="field mt-3">
+          <label class="field-label" for="placement-tag-input">{{t "caps.placement.match_tags"}}</label>
+          <div id="placement-tags" class="cap-place-tags"></div>
+          <div class="cap-place-tags-edit mt-2">
+            <input id="placement-tag-input" class="input mono cap-place-tag-input" list="placement-tag-suggestions" autocomplete="off" spellcheck="false" placeholder="{{t "caps.placement.tag_ph"}}" />
+            <datalist id="placement-tag-suggestions"></datalist>
+            <button id="placement-tag-add" type="button" class="btn btn-ghost btn-sm">{{t "caps.placement.tag_add"}}</button>
+          </div>
+          <p class="field-hint">{{t "caps.placement.tags_hint"}}</p>
+          <p id="placement-tags-error" class="field-error hidden"></p>
+        </div>
+        <div id="placement-preview" class="cap-place-preview mt-3"></div>
+      </div>
+      <p id="placement-msg" class="field-hint"></p>
+    </div>
+    <div class="modal-foot">
+      <button id="placement-cancel" type="button" class="btn btn-ghost">{{t "caps.form.cancel"}}</button>
+      <button id="placement-submit" type="button" class="btn">{{t "caps.placement.save"}}</button>
+    </div>
+  </div>
+</div>
+
 <!-- 删除：直接删逻辑资源，不级联改引用方；CAS 用 ?resourceVersion= -->
 <div id="del-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="del-title">
   <div class="modal-panel">
@@ -897,6 +1115,7 @@
 {{end}}
 
 {{define "script"}}
+    <script src="/placement.js"></script>
     <script>
       /* 能力详情页（v4）：capability.html?namespace=<ns>&name=<cap>
        *
@@ -948,6 +1167,11 @@
       let EDIT = null; // {res}：编辑中的完整文档（含 run.files）
       let CAP_GUARD = null;
       let DEPLOY = null; // {res, versions, version, selected}
+      let PLACEMENT = { status: "idle", raw: null, data: null, err: null };
+      let PLACEMENT_SYNC = { busy: false, ok: false, error: null };
+      let PLACEMENT_RETRY = false;
+      let PEDIT = null;
+      let PEDIT_SEQ = 0;
       let DEL = null; // {res, snapshot}
       let BUSY = false;
       let SWITCH_BTN = null, SWITCH_BADGE = null, SWITCHING = false;
@@ -1275,8 +1499,13 @@
         const wrap = el("span", { class: "cap-next" });
         let btn = null;
         if (action === "deploy") {
-          btn = el("button", { type: "button", class: "btn btn-primary btn-sm", text: t("caps.detail.deploy", "部署新版本") });
-          btn.addEventListener("click", () => openDeploy());
+          const auto = isPlacementAuto();
+          btn = el("button", {
+            type: "button",
+            class: "btn btn-primary btn-sm",
+            text: auto ? t("caps.placement.edit", "编辑放置规则") : t("caps.detail.deploy", "部署新版本"),
+          });
+          btn.addEventListener("click", () => { if (auto) openPlacementEditor(); else openDeploy(); });
         } else if (action === "edit") {
           btn = el("button", { type: "button", class: "btn btn-primary btn-sm", text: t("caps.detail.edit", "编辑") });
           btn.addEventListener("click", () => openEditor());
@@ -1372,6 +1601,12 @@
           return link;
         }
         if (reason === "NotDeployed" || reason === "CommandMissing") {
+          if (isPlacementAuto()) {
+            const edit = el("button", { type: "button", class: "btn btn-ghost btn-sm", text: t("caps.placement.edit", "编辑放置规则") });
+            edit.setAttribute("data-act", "fix-placement");
+            edit.addEventListener("click", () => openPlacementEditor());
+            return edit;
+          }
           const btn = el("button", { type: "button", class: "btn btn-ghost btn-sm", text: t("caps.cond.fix.deploy", "去部署") });
           btn.setAttribute("data-act", "fix-deploy");
           btn.addEventListener("click", () => openDeploy([nodeName]));
@@ -1967,9 +2202,9 @@
         const testBtn = el("button", { type: "button", class: "btn btn-ghost btn-sm", text: t("caps.act.test", "真跑一次") });
         testBtn.setAttribute("data-act", "test");
         testBtn.addEventListener("click", () => openTest());
+        actions.append(editBtn);
+        if (!isPlacementAuto()) actions.append(deployBtn);
         actions.append(
-          editBtn,
-          deployBtn,
           switchBtn,
           testBtn,
           actionMenu([{ label: t("caps.detail.delete", "删除"), act: "delete", run: () => openDelete() }]),
@@ -1984,6 +2219,10 @@
         state.classList.add("hidden");
 
         body.append(verdictBlock(m));
+        const placementSec = el("div", { class: "cap-sec" });
+        placementSec.setAttribute("data-sec", "placement");
+        body.append(placementSec);
+        paintPlacement();
 
         const warnItems = [];
         for (const w of Array.isArray(res.warnings) ? res.warnings : []) warnItems.push(w);
@@ -2634,6 +2873,10 @@
       function renderGone() {
         CAP = null;
         META = null;
+        PLACEMENT = { status: "idle", raw: null, data: null, err: null };
+        PLACEMENT_SYNC = { busy: false, ok: false, error: null };
+        PEDIT = null;
+        PEDIT_SEQ += 1;
         REF_SEQ += 1;
         REF = { seq: REF_SEQ, status: "idle", sources: [], caps: [], err: null };
         hideDeployBanner();
@@ -3348,6 +3591,10 @@
         }
       }
       function renderDeployBanner(m) {
+        if (isPlacementAuto()) {
+          hideDeployBanner();
+          return;
+        }
         if (!m || !m.name || m.version == null) {
           hideDeployBanner();
           return;
@@ -3593,9 +3840,604 @@
         }
       }
 
+      function placementApi() {
+        return window.AnotifyPlacement || null;
+      }
+      function isPlacementAuto() {
+        return PLACEMENT.status === "ready" && PLACEMENT.data && PLACEMENT.data.mode === "auto";
+      }
+      function placementErrorText(err) {
+        if (!err) return "";
+        const reason = err.reason ? String(err.reason) : "";
+        const message = typeof err.message === "string" ? err.message : "";
+        const parts = [];
+        if (reason) parts.push(reason);
+        if (message && message !== "HTTP " + (err.status || "")) parts.push(message);
+        return parts.length ? parts.join(" · ") : t("caps.placement.error_unknown", "请求没有成功");
+      }
+      function placementStateLabel(state) {
+        switch (state) {
+          case "deployed": return t("caps.placement.state.deployed", "已部署当前版本");
+          case "pending": return t("caps.placement.state.pending", "等待部署");
+          case "failed": return t("caps.placement.state.failed", "部署失败");
+          case "stale": return t("caps.placement.state.stale", "运行较早版本");
+          case "missing": return t("caps.placement.state.missing", "尚未部署");
+          default: return state == null ? "—" : String(state);
+        }
+      }
+      function placementReasonLabel(reason) {
+        switch (reason) {
+          case "draining": return t("caps.placement.reason.draining", "排空中");
+          case "namespace_not_declared": return t("caps.placement.reason.namespace_not_declared", "未申报本命名空间");
+          case "namespace_unauthorized": return t("caps.placement.reason.namespace_unauthorized", "未授权本命名空间");
+          case "tag_mismatch": return t("caps.placement.reason.tag_mismatch", "缺少匹配标签");
+          default: return reason == null ? "" : String(reason);
+        }
+      }
+      function placementOnlineLabel(online) {
+        return online ? t("caps.placement.online", "在线") : t("caps.placement.offline", "离线");
+      }
+      function placementTagErrorText(reason, tag) {
+        switch (reason) {
+          case "empty": return t("caps.placement.err_tag_empty", "标签不能为空");
+          case "too_long": return t("caps.placement.err_tag_long", { tag: tag || "" }, "标签过长：{tag}");
+          case "duplicate": return t("caps.placement.err_tag_duplicate", { tag: tag || "" }, "标签重复：{tag}");
+          case "too_many": return t("caps.placement.err_tag_count", "最多 16 个标签");
+          default: return t("caps.placement.err_tag_invalid", { tag: tag || "" }, "标签不合法：{tag}");
+        }
+      }
+      function showFieldError(node, message) {
+        if (!node) return;
+        if (message) {
+          node.textContent = message;
+          node.classList.remove("hidden");
+        } else {
+          node.textContent = "";
+          node.classList.add("hidden");
+        }
+      }
+      async function loadPlacement(name) {
+        PLACEMENT = { status: "loading", raw: null, data: null, err: null };
+        try {
+          await ready();
+          const raw = await api(nsPath("capabilities", name) + "/placement");
+          const mod = placementApi();
+          if (!mod) throw new Error("placement module missing");
+          PLACEMENT = { status: "ready", raw: raw, data: mod.modelPlacement(raw), err: null };
+        } catch (e) {
+          PLACEMENT = { status: "error", raw: null, data: null, err: e };
+        }
+        return PLACEMENT;
+      }
+      function paintPlacement() {
+        const sec = document.querySelector('#cap-body [data-sec="placement"]');
+        if (!sec) return;
+        sec.replaceChildren();
+        sec.setAttribute("data-placement-status", PLACEMENT.status);
+        sec.setAttribute("data-placement-mode", PLACEMENT.status === "ready" && PLACEMENT.data ? PLACEMENT.data.mode : "");
+        sec.append(txt("div", "cap-sec-title", t("caps.placement.title", "放置")));
+        const box = el("div", { class: "cap-place" });
+        sec.append(box);
+        if (PLACEMENT.status === "error") {
+          box.append(txt("p", "cap-place-desc", t("caps.placement.load_failed", "放置规则加载失败，无法判断当前是手动还是自动放置。")));
+          const detail = placementErrorText(PLACEMENT.err);
+          if (detail) box.append(txt("p", "cap-detail-empty", detail));
+          const retry = el("button", { type: "button", class: "btn btn-ghost btn-sm", text: t("caps.placement.retry", "重试") });
+          retry.setAttribute("data-placement-act", "retry");
+          retry.addEventListener("click", () => { void retryPlacementLoad(retry); });
+          box.append(retry);
+          return;
+        }
+        if (PLACEMENT.status !== "ready" || !PLACEMENT.data) {
+          box.append(txt("p", "cap-place-desc", t("caps.placement.loading", "正在读取放置规则…")));
+          return;
+        }
+        const p = PLACEMENT.data;
+        const head = el("div", { class: "cap-place-head" });
+        head.append(txt(
+          "span",
+          "badge " + (p.mode === "auto" ? "badge-accent" : "badge-neutral"),
+          p.mode === "auto" ? t("caps.placement.mode_auto", "自动放置") : t("caps.placement.mode_manual", "手动部署"),
+        ));
+        const acts = el("div", { class: "cap-place-actions" });
+        const edit = el("button", { type: "button", class: "btn btn-ghost btn-sm", text: t("caps.placement.edit", "编辑放置规则") });
+        edit.setAttribute("data-placement-act", "edit");
+        edit.addEventListener("click", () => openPlacementEditor());
+        acts.append(edit);
+        if (p.mode === "auto") {
+          const syncing = PLACEMENT_SYNC.busy;
+          const sync = el("button", {
+            type: "button",
+            class: "btn btn-sm",
+            text: syncing ? t("caps.placement.syncing", "同步中…") : t("caps.placement.sync", "立即同步"),
+          });
+          sync.disabled = syncing;
+          if (syncing) sync.setAttribute("aria-busy", "true");
+          sync.setAttribute("data-placement-act", "sync");
+          sync.addEventListener("click", () => { void syncPlacement(); });
+          acts.append(sync);
+        }
+        head.append(acts);
+        box.append(head);
+        if (p.mode !== "auto") {
+          box.append(txt("p", "cap-place-desc", t("caps.placement.manual_desc", "当前为手动部署：在节点上部署哪个版本由你选择。")));
+          return;
+        }
+        box.append(txt("p", "cap-place-desc", t("caps.placement.auto_hint", "自动模式下由规则维护节点；切回手动后可回滚版本或指定节点。")));
+        const tagRow = el("div", { class: "cap-place-tags" });
+        tagRow.setAttribute("data-placement-tags", "auto");
+        if (!p.matchTags.length) {
+          tagRow.append(txt("span", "cap-detail-empty", t("caps.placement.all_authorized", "所有已授权节点")));
+        } else {
+          for (const tag of p.matchTags) tagRow.append(txt("span", "badge badge-accent", tag));
+        }
+        box.append(tagRow);
+        const matchedBlock = el("div", { class: "cap-place-list" });
+        matchedBlock.setAttribute("data-placement-list", "matched");
+        matchedBlock.append(txt("div", "cap-place-sub", t("caps.placement.matched_title", { n: p.matchedNodes.length }, "匹配节点（{n}）")));
+        if (!p.matchedNodes.length) {
+          matchedBlock.append(txt("p", "cap-detail-empty", t("caps.placement.matched_empty", "没有节点匹配当前规则。")));
+        }
+        for (const n of p.matchedNodes) {
+          const row = el("div", { class: "cap-place-row" });
+          row.setAttribute("data-placement-row", "matched");
+          row.setAttribute("data-node", n.name);
+          row.append(
+            el("span", { class: "cap-dot " + (n.online ? "is-ok" : "is-missing") }),
+            txt("span", "cap-kv-val mono", n.name),
+            txt("span", null, placementOnlineLabel(n.online)),
+            txt("span", null, placementStateLabel(n.state)),
+          );
+          matchedBlock.append(row);
+        }
+        box.append(matchedBlock);
+        if (p.excludedNodes.length) {
+          const exBlock = el("div", { class: "cap-place-list" });
+          exBlock.setAttribute("data-placement-list", "excluded");
+          exBlock.append(txt("div", "cap-place-sub", t("caps.placement.excluded_title", { n: p.excludedNodes.length }, "排除节点（{n}）")));
+          for (const n of p.excludedNodes) {
+            const row = el("div", { class: "cap-place-row" });
+            row.setAttribute("data-placement-row", "excluded");
+            row.setAttribute("data-node", n.name);
+            row.setAttribute("data-reason", n.reason);
+            row.append(
+              txt("span", "cap-kv-val mono", n.name),
+              txt("span", "cap-place-reason", placementReasonLabel(n.reason)),
+            );
+            if (n.missingTags.length) {
+              row.append(txt("span", "cap-place-missing", t("caps.placement.missing_tags", { tags: n.missingTags.join(", ") }, "缺少标签：{tags}")));
+            }
+            exBlock.append(row);
+          }
+          box.append(exBlock);
+        }
+        if (PLACEMENT_SYNC.ok) {
+          box.append(txt("p", "cap-place-feedback is-ok", t("caps.placement.sync_ok", "节点状态已同步")));
+        }
+        if (PLACEMENT_SYNC.error) {
+          box.append(txt("p", "cap-place-feedback is-error", t("caps.placement.sync_failed", { reason: placementErrorText(PLACEMENT_SYNC.error) }, "同步失败：{reason}")));
+        }
+      }
+      async function retryPlacementLoad(btn) {
+        if (PLACEMENT_RETRY) return;
+        PLACEMENT_RETRY = true;
+        if (btn) {
+          btn.disabled = true;
+          btn.setAttribute("aria-busy", "true");
+        }
+        try {
+          await load();
+        } finally {
+          PLACEMENT_RETRY = false;
+          if (btn) {
+            btn.disabled = false;
+            btn.removeAttribute("aria-busy");
+          }
+        }
+      }
+      async function syncPlacement() {
+        if (PLACEMENT_SYNC.busy || !META) return;
+        PLACEMENT_SYNC = { busy: true, ok: false, error: null };
+        paintPlacement();
+        try {
+          await ready();
+          await api(nsPath("capabilities", META.name) + "/placement/sync", { method: "POST" });
+          PLACEMENT_SYNC = { busy: false, ok: true, error: null };
+          toast(t("caps.placement.sync_toast", "已触发放置同步"));
+          await load({ keepSync: true });
+        } catch (e) {
+          PLACEMENT_SYNC = { busy: false, ok: false, error: e };
+          paintPlacement();
+        }
+      }
+      function clearPlacementBanner() {
+        const box = $("placement-banner");
+        if (!box) return;
+        box.classList.add("hidden");
+        const title = $("placement-banner-title");
+        if (title) title.textContent = "";
+        const text = $("placement-banner-text");
+        if (text) text.textContent = "";
+        const actions = $("placement-banner-actions");
+        if (actions) actions.replaceChildren();
+      }
+      function showPlacementBanner(banner) {
+        const box = $("placement-banner");
+        if (!box) return;
+        box.className = "cap-banner" + (banner && banner.tone === "warn" ? " is-warn" : "");
+        const title = $("placement-banner-title");
+        if (title) title.textContent = banner && banner.title ? banner.title : "";
+        const text = $("placement-banner-text");
+        if (text) text.textContent = banner && banner.text ? banner.text : "";
+        const actions = $("placement-banner-actions");
+        if (actions) {
+          actions.replaceChildren();
+          if (banner && banner.kind === "load-error") {
+            const retry = el("button", { type: "button", class: "btn btn-ghost btn-sm", text: t("caps.placement.retry", "重试") });
+            retry.setAttribute("data-placement-act", "retry");
+            retry.addEventListener("click", reloadPlacementEditorData);
+            actions.append(retry);
+          } else if (banner && banner.kind === "conflict") {
+            const reload = el("button", { type: "button", class: "btn btn-sm", text: t("caps.conflict.reload", "重新载入最新（丢弃本地修改）") });
+            reload.setAttribute("data-placement-act", "reload");
+            reload.addEventListener("click", reloadPlacementEditorData);
+            actions.append(reload);
+          }
+        }
+        box.classList.remove("hidden");
+      }
+      function openPlacementEditor() {
+        if (!META) return;
+        const seq = ++PEDIT_SEQ;
+        PEDIT = {
+          seq: seq,
+          status: "loading",
+          err: null,
+          current: null,
+          nodes: null,
+          nodesErr: null,
+          suggestedTags: [],
+          mode: "manual",
+          tags: [],
+          tagError: "",
+          modeError: "",
+          banner: null,
+          busy: false,
+        };
+        openModal($("placement-modal"));
+        paintPlacementEditor();
+        void loadPlacementEditorData(seq);
+      }
+      function reloadPlacementEditorData() {
+        if (!PEDIT || PEDIT.busy) return;
+        const seq = ++PEDIT_SEQ;
+        PEDIT.seq = seq;
+        PEDIT.status = "loading";
+        PEDIT.err = null;
+        PEDIT.banner = null;
+        PEDIT.tagError = "";
+        PEDIT.modeError = "";
+        paintPlacementEditor();
+        void loadPlacementEditorData(seq);
+      }
+      async function loadPlacementEditorData(seq) {
+        const placementAsk = capApi(META.name, "/placement").then(
+          (value) => ({ ok: true, value: value }),
+          (error) => ({ ok: false, error: error }),
+        );
+        const nodesAsk = api("/v1/nodes").then(
+          (value) => ({ ok: true, value: value }),
+          (error) => ({ ok: false, error: error }),
+        );
+        const results = await Promise.all([placementAsk, nodesAsk]);
+        if (!PEDIT || PEDIT.seq !== seq) return;
+        const placementRes = results[0];
+        const nodesRes = results[1];
+        if (!placementRes.ok) {
+          PEDIT.status = "error";
+          PEDIT.err = placementRes.error;
+          PEDIT.banner = {
+            kind: "load-error",
+            tone: "error",
+            title: t("caps.placement.edit_load_failed", "无法读取放置规则"),
+            text: placementErrorText(placementRes.error),
+          };
+          paintPlacementEditor();
+          return;
+        }
+        const mod = placementApi();
+        if (!mod) {
+          PEDIT.status = "error";
+          PEDIT.err = new Error("placement module missing");
+          PEDIT.banner = {
+            kind: "load-error",
+            tone: "error",
+            title: t("caps.placement.edit_load_failed", "无法读取放置规则"),
+            text: placementErrorText(PEDIT.err),
+          };
+          paintPlacementEditor();
+          return;
+        }
+        const current = mod.modelPlacement(placementRes.value);
+        let nodes = null;
+        let nodesErr = null;
+        if (nodesRes.ok) {
+          try {
+            nodes = itemsOf(nodesRes.value);
+          } catch (e) {
+            nodesErr = e;
+          }
+        } else {
+          nodesErr = nodesRes.error;
+        }
+        PEDIT.current = current;
+        PEDIT.mode = current.mode;
+        PEDIT.tags = current.matchTags.slice();
+        PEDIT.nodes = Array.isArray(nodes) ? nodes : null;
+        PEDIT.nodesErr = nodesErr;
+        PEDIT.suggestedTags = mod.tagSuggestions(PEDIT.nodes || []);
+        PEDIT.status = "ready";
+        PEDIT.err = null;
+        PEDIT.tagError = "";
+        PEDIT.modeError = "";
+        PEDIT.banner = null;
+        paintPlacementEditor();
+      }
+      function closePlacementEditor() {
+        if (PEDIT && PEDIT.busy) return;
+        PEDIT = null;
+        PEDIT_SEQ += 1;
+        closeModal($("placement-modal"));
+      }
+      function appendPlacementPreviewList(host, kind, titleKey, fallback, names) {
+        const box = el("div", { class: "cap-place-preview-section" });
+        box.setAttribute("data-placement-preview-section", kind);
+        box.append(txt("div", "cap-place-sub", t(titleKey, { n: names.length }, fallback)));
+        box.append(txt("p", "cap-detail-empty", names.length ? names.join(", ") : t("caps.placement.preview_none", "无")));
+        host.append(box);
+      }
+      function paintPlacementPreview() {
+        const host = $("placement-preview");
+        if (!host || !PEDIT || !PEDIT.current) return;
+        host.replaceChildren();
+        const mod = placementApi();
+        if (!mod) return;
+        const draft = { mode: PEDIT.mode, matchTags: PEDIT.mode === "auto" ? PEDIT.tags.slice() : [] };
+        const prev = mod.preview({
+          current: PEDIT.current,
+          draft: draft,
+          nodes: PEDIT.nodes,
+          namespace: PEDIT.current.namespace || resNs(),
+        });
+        host.setAttribute("data-placement-preview", prev.mode);
+        host.append(txt("div", "cap-place-preview-title", t("caps.placement.preview_title", "保存前预览")));
+        host.append(txt("p", "cap-place-note", t("caps.placement.preview_remove_note", "移除只会停止新部署与新派发；运行中任务不中断。")));
+        host.append(txt("p", "cap-place-note", t("caps.placement.preview_manual_note", "切回手动保留现有部署。")));
+        if (!prev.available) {
+          host.append(txt("p", "cap-place-missing", t("caps.placement.nodes_unavailable", "节点列表读取失败，无法计算完整差量；现有匹配节点仍会保留在预览中。")));
+        }
+        if (prev.mode === "auto") {
+          const summary = prev.allAuthorized
+            ? t("caps.placement.preview_all_authorized", { n: prev.matchedCount }, "全部已授权节点（将覆盖 {n} 台）")
+            : t("caps.placement.preview_matched_summary", { n: prev.matchedCount }, "匹配 {n} 台节点");
+          const line = el("div", { class: "cap-place-note" });
+          line.setAttribute("data-placement-preview-summary", prev.allAuthorized ? "all" : "tags");
+          line.textContent = summary;
+          host.append(line);
+        } else {
+          host.append(txt("p", "cap-place-note", t("caps.placement.preview_manual_switch", "切回手动后，当前自动匹配的节点不再由规则维护。")));
+        }
+        appendPlacementPreviewList(host, "keep", "caps.placement.preview_keep", "继续保留（{n}）", prev.keep);
+        appendPlacementPreviewList(host, "add", "caps.placement.preview_add", "新增匹配（将自动部署）（{n}）", prev.add);
+        appendPlacementPreviewList(host, "remove", "caps.placement.preview_remove", "移除（不再匹配或规则切换）（{n}）", prev.remove);
+        const exBox = el("div", { class: "cap-place-preview-section" });
+        exBox.setAttribute("data-placement-preview-section", "excluded");
+        exBox.append(txt("div", "cap-place-sub", t("caps.placement.preview_excluded", { n: prev.excluded.length }, "排除节点（{n}）")));
+        if (!prev.excluded.length) {
+          exBox.append(txt("p", "cap-detail-empty", t("caps.placement.preview_none", "无")));
+        }
+        for (const item of prev.excluded) {
+          const row = el("div", { class: "cap-place-row" });
+          row.setAttribute("data-placement-preview-row", "excluded");
+          row.setAttribute("data-node", item.name);
+          row.setAttribute("data-reason", item.reason);
+          row.append(
+            txt("span", "cap-kv-val mono", item.name),
+            txt("span", "cap-place-reason", placementReasonLabel(item.reason)),
+          );
+          if (item.missingTags && item.missingTags.length) {
+            row.append(txt("span", "cap-place-missing", t("caps.placement.missing_tags", { tags: item.missingTags.join(", ") }, "缺少标签：{tags}")));
+          }
+          exBox.append(row);
+        }
+        host.append(exBox);
+      }
+      function paintPlacementEditor() {
+        if (!PEDIT) return;
+        const loading = $("placement-loading");
+        const fields = $("placement-form-fields");
+        const submit = $("placement-submit");
+        if (loading) loading.classList.toggle("hidden", PEDIT.status !== "loading");
+        if (fields) fields.classList.toggle("hidden", PEDIT.status !== "ready");
+        if (submit) {
+          submit.disabled = PEDIT.status !== "ready" || PEDIT.busy;
+          if (PEDIT.busy) submit.setAttribute("aria-busy", "true");
+          else submit.removeAttribute("aria-busy");
+          submit.textContent = PEDIT.busy ? t("caps.placement.saving", "保存中…") : t("caps.placement.save", "保存");
+        }
+        if (PEDIT.banner) showPlacementBanner(PEDIT.banner);
+        else clearPlacementBanner();
+        if (PEDIT.status !== "ready") return;
+        const manual = $("placement-mode-manual");
+        const auto = $("placement-mode-auto");
+        if (manual) {
+          manual.checked = PEDIT.mode === "manual";
+          manual.disabled = PEDIT.busy;
+        }
+        if (auto) {
+          auto.checked = PEDIT.mode === "auto";
+          auto.disabled = PEDIT.busy;
+        }
+        showFieldError($("placement-mode-error"), PEDIT.modeError);
+        const tagsField = $("placement-tags-field");
+        if (tagsField) tagsField.classList.toggle("hidden", PEDIT.mode !== "auto");
+        const tagsBox = $("placement-tags");
+        if (tagsBox) {
+          tagsBox.replaceChildren();
+          if (!PEDIT.tags.length) {
+            tagsBox.append(txt("span", "cap-detail-empty", t("caps.placement.all_authorized", "所有已授权节点")));
+          }
+          for (let i = 0; i < PEDIT.tags.length; i++) {
+            const chip = el("span", { class: "badge badge-accent" });
+            chip.append(document.createTextNode(PEDIT.tags[i]));
+            const remove = el("button", { type: "button", class: "cap-place-tag-x", text: "×" });
+            remove.disabled = PEDIT.busy;
+            remove.setAttribute("aria-label", t("caps.placement.tag_remove", { tag: PEDIT.tags[i] }, "移除标签 {tag}"));
+            const idx = i;
+            remove.addEventListener("click", () => {
+              if (!PEDIT || PEDIT.busy) return;
+              PEDIT.tags.splice(idx, 1);
+              PEDIT.tagError = "";
+              paintPlacementEditor();
+            });
+            chip.append(remove);
+            tagsBox.append(chip);
+          }
+        }
+        const input = $("placement-tag-input");
+        if (input) {
+          input.disabled = PEDIT.busy || PEDIT.mode !== "auto";
+          input.placeholder = t("caps.placement.tag_ph", "输入标签后添加");
+        }
+        const add = $("placement-tag-add");
+        if (add) add.disabled = PEDIT.busy || PEDIT.mode !== "auto";
+        const dl = $("placement-tag-suggestions");
+        if (dl) {
+          dl.replaceChildren();
+          for (const suggestion of PEDIT.suggestedTags || []) {
+            if (PEDIT.tags.indexOf(suggestion) >= 0) continue;
+            dl.append(el("option", { value: suggestion, text: suggestion }));
+          }
+        }
+        showFieldError($("placement-tags-error"), PEDIT.tagError);
+        paintPlacementPreview();
+      }
+      function addPlacementTag() {
+        if (!PEDIT || PEDIT.busy || PEDIT.status !== "ready" || PEDIT.mode !== "auto") return;
+        const input = $("placement-tag-input");
+        const raw = input && input.value != null ? String(input.value) : "";
+        const mod = placementApi();
+        if (!mod) return;
+        const check = mod.validateTag(raw, PEDIT.tags);
+        if (!check.ok) {
+          PEDIT.tagError = placementTagErrorText(check.reason, check.tag);
+          paintPlacementEditor();
+          return;
+        }
+        PEDIT.tags.push(check.tag);
+        PEDIT.tagError = "";
+        if (input) input.value = "";
+        paintPlacementEditor();
+      }
+      function placementCauseMessage(cause, fallback) {
+        if (cause && typeof cause.message === "string" && cause.message) return cause.message;
+        if (cause && typeof cause.reason === "string" && cause.reason) return cause.reason;
+        return fallback || "";
+      }
+      function applyPlacementCauses(e) {
+        const causes = Array.isArray(e && e.details && e.details.causes) ? e.details.causes : [];
+        let mapped = false;
+        for (const cause of causes) {
+          const field = cause && cause.field ? String(cause.field) : "";
+          const message = placementCauseMessage(cause, placementErrorText(e));
+          if (field === "spec.mode" || field.indexOf("mode") >= 0) {
+            PEDIT.modeError = message;
+            mapped = true;
+          } else if (field === "spec.matchTags" || field.indexOf("matchTags") >= 0) {
+            PEDIT.tagError = message;
+            mapped = true;
+          }
+        }
+        return mapped;
+      }
+      async function submitPlacement() {
+        if (!PEDIT || PEDIT.busy || PEDIT.status !== "ready" || !META) return;
+        const mod = placementApi();
+        if (!mod) return;
+        let tags = [];
+        if (PEDIT.mode === "auto") {
+          const check = mod.validateTags(PEDIT.tags);
+          if (!check.ok) {
+            PEDIT.tagError = placementTagErrorText(check.reason, check.tag);
+            paintPlacementEditor();
+            return;
+          }
+          tags = check.tags;
+        }
+        PEDIT.modeError = "";
+        PEDIT.tagError = "";
+        PEDIT.banner = null;
+        PEDIT.busy = true;
+        paintPlacementEditor();
+        const current = PEDIT.current || {};
+        const body = mod.buildWrite({
+          name: current.name || META.name,
+          namespace: current.namespace || META.namespace || resNs(),
+          resourceVersion: current.resourceVersion,
+          mode: PEDIT.mode,
+          matchTags: tags,
+        });
+        try {
+          await ready();
+          await api(nsPath("capabilities", META.name) + "/placement", writeOpts("PUT", body));
+          PEDIT = null;
+          closeModal($("placement-modal"));
+          toast(t("caps.placement.saved", "放置规则已保存"));
+          await load();
+        } catch (e) {
+          if (!PEDIT) return;
+          PEDIT.busy = false;
+          if (isConflict(e)) {
+            PEDIT.banner = {
+              kind: "conflict",
+              tone: "error",
+              title: t("caps.placement.conflict_title", "规则已被别人改动"),
+              text: t("caps.placement.conflict_desc", "你本地的修改仍然保留。重新载入最新会丢弃本地修改。"),
+            };
+          } else if (e && e.status === 400) {
+            const mapped = applyPlacementCauses(e);
+            if (!mapped) {
+              PEDIT.banner = {
+                kind: "error",
+                tone: "error",
+                title: t("caps.placement.save_failed_title", "保存失败"),
+                text: placementErrorText(e),
+              };
+            }
+          } else {
+            PEDIT.banner = {
+              kind: "error",
+              tone: "error",
+              title: t("caps.placement.save_failed_title", "保存失败"),
+              text: placementErrorText(e),
+            };
+          }
+          paintPlacementEditor();
+        } finally {
+          if (PEDIT) {
+            PEDIT.busy = false;
+            paintPlacementEditor();
+          }
+        }
+      }
+
       /* ============================ 人工部署 ============================ */
       async function openDeploy(preselect) {
         if (!META) return;
+        if (isPlacementAuto()) {
+          toast(t("caps.placement.auto_hint", "自动模式下由规则维护节点；切回手动后可回滚版本或指定节点。"));
+          return;
+        }
         DEPLOY = { res: CAP, versions: [], version: META.version, selected: new Set(Array.isArray(preselect) ? preselect : []) };
         $("deploy-title").textContent = t("caps.deploy.title", { name: META.name }, "为 {name} 部署新版本");
         $("deploy-msg").classList.add("hidden");
@@ -4251,7 +5093,9 @@
         await ready();
       };
 
-      async function load() {
+      async function load(options) {
+        const keepSync = !!(options && options.keepSync === true);
+        if (!keepSync) PLACEMENT_SYNC = { busy: false, ok: false, error: null };
         /* 名字在 catch 里也要用（404 的空态标题要带它），所以提前取一次。 */
         const name = new URLSearchParams(location.search).get("name") || "";
         try {
@@ -4261,6 +5105,7 @@
           if (!name) {
             // 缺 name："链接不完整"空态（含返回列表），不请求、不编 id。
             hideVarsWarn();
+            PLACEMENT = { status: "idle", raw: null, data: null, err: null };
             $("cap-badges").replaceChildren();
             $("cap-actions").replaceChildren();
             $("cap-body").replaceChildren();
@@ -4275,7 +5120,9 @@
             }));
             return;
           }
+          const placementPromise = loadPlacement(name);
           const res = await nsApi("capabilities", name);
+          await placementPromise;
           render(res);
           const query = new URLSearchParams(location.search);
           const wishRerun = query.get("rerun") === "1";
@@ -4304,6 +5151,10 @@
           // reason / message 是英文协议串，不拼进页面文案（排查看请求 ID 与日志）。
           CAP = null;
           META = null;
+          PLACEMENT = { status: "idle", raw: null, data: null, err: null };
+          PLACEMENT_SYNC = { busy: false, ok: false, error: null };
+          PEDIT = null;
+          PEDIT_SEQ += 1;
           REF_SEQ += 1;
           REF = { seq: REF_SEQ, status: "idle", sources: [], caps: [], err: null };
           $("cap-badges").replaceChildren();
@@ -4379,6 +5230,31 @@
           }
         });
 
+        const setPlacementMode = (mode) => {
+          if (!PEDIT || PEDIT.busy) return;
+          PEDIT.mode = mode;
+          PEDIT.modeError = "";
+          paintPlacementEditor();
+        };
+        for (const [id, mode] of [["placement-mode-manual", "manual"], ["placement-mode-auto", "auto"]]) {
+          const radio = $(id);
+          radio.addEventListener("change", () => setPlacementMode(mode));
+          radio.addEventListener("click", () => setPlacementMode(mode));
+        }
+        $("placement-tag-add").addEventListener("click", () => addPlacementTag());
+        $("placement-tag-input").addEventListener("keydown", (e) => {
+          if (e && e.key === "Enter") {
+            if (typeof e.preventDefault === "function") e.preventDefault();
+            addPlacementTag();
+          }
+        });
+        $("placement-submit").addEventListener("click", () => { void submitPlacement(); });
+        $("placement-close").addEventListener("click", closePlacementEditor);
+        $("placement-cancel").addEventListener("click", closePlacementEditor);
+        $("placement-modal").addEventListener("click", (e) => {
+          if (e.target === e.currentTarget) closePlacementEditor();
+        });
+
         $("del-submit").addEventListener("click", submitDelete);
         $("del-close").addEventListener("click", () => {
           DEL = null;
@@ -4421,6 +5297,12 @@
           if (capModal && !capModal.classList.contains("hidden")) {
             e.preventDefault();
             requestCloseEditor();
+            return;
+          }
+          const placementModal = $("placement-modal");
+          if (placementModal && !placementModal.classList.contains("hidden")) {
+            e.preventDefault();
+            closePlacementEditor();
             return;
           }
           const depModal = $("deploy-modal");
