@@ -441,6 +441,9 @@ func (a *playbookAPI) install(w http.ResponseWriter, r *http.Request) {
 		writePlaybookAPIError(w, err)
 		return
 	}
+	if !body.DryRun {
+		syncPlacementAfterWrite(a.d, r.Context(), ns, "", "playbook_install")
+	}
 	// InstallReceipt 是动作文档（W3 明确例外）。
 	writeJSON(w, http.StatusOK, rcpt)
 }
@@ -492,6 +495,9 @@ func (a *playbookAPI) uninstallRelease(w http.ResponseWriter, r *http.Request) {
 	}
 	if res.Kept == nil {
 		res.Kept = []store.PlaybookUninstallKept{}
+	}
+	if !res.AlreadyUninstalled {
+		syncPlacementAfterWrite(a.d, r.Context(), ns, "", "playbook_uninstall")
 	}
 	writeJSON(w, http.StatusOK, res)
 }

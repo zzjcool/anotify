@@ -144,6 +144,7 @@ func (a *nodeAPI) nodeApplyYAML(r *http.Request, meta objectMeta, in nodeYAMLSpe
 		return nil, err
 	}
 	a.notifyConfigChanged(r.Context(), n.ID)
+	syncPlacementAfterWrite(a.d, r.Context(), "", "", "node_yaml")
 	// 回读一次：UpdateNode 只回节点行，文档要的是配置行（revision / 归一化后的
 	// namespaces 缺省值）。用入参拼响应会把「省略 = 不动」读成「写成了空」。
 	fresh, err := a.d.DB.GetNodeConfig(r.Context(), n.ID)
