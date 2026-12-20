@@ -117,8 +117,8 @@
     <div class="field">
       <label class="field-label" for="reg-tags-input">{{t "nodes.v4.tags_label"}}</label>
       <div id="reg-tags-list" class="wg-tags" hidden></div>
-      <div class="wg-row wg-tags-row"><input id="reg-tags-input" class="input" autocomplete="off" spellcheck="false" placeholder="{{t "nodes.v4.tags_ph"}}" aria-describedby="reg-tags-hint" /><button id="reg-tags-add" class="tag-add" type="button">{{t "nodes.v4.tags_add"}}</button></div>
-      <p id="reg-tags-hint" class="c2-note">{{t "nodes.v4.tags_hint"}}</p>
+      <div class="wg-row wg-tags-row"><input id="reg-tags-input" class="input" autocomplete="off" spellcheck="false" placeholder="{{t "nodes.v4.tags_ph"}}" aria-describedby="reg-tags-hint" /><button id="reg-tags-add" class="tag-add" type="button">{{t "nodes.v4.wizard_tags_add"}}</button></div>
+      <p id="reg-tags-hint" class="c2-note">{{t "nodes.v4.wizard_tags_hint"}}</p>
       <p id="reg-tags-error" class="field-error" role="alert" hidden></p>
     </div>
     <div class="c2-actions"><button id="reg-submit" class="btn btn-primary" type="button" disabled>{{t "nodes.v4.wizard_generate"}}</button></div>
@@ -190,8 +190,8 @@
     box.hidden = !REG_TAGS.length;
     for (const tag of REG_TAGS) {
       const chip = make('button', 'badge badge-neutral wg-tag');
-      chip.type = 'button'; chip.dataset.tag = tag; chip.title = t('tags_remove', { tag: tag });
-      chip.setAttribute('aria-label', t('tags_remove', { tag: tag }));
+      chip.type = 'button'; chip.dataset.tag = tag; chip.title = t('wizard_tags_remove', { tag: tag });
+      chip.setAttribute('aria-label', t('wizard_tags_remove', { tag: tag }));
       chip.append(make('span', null, tag), make('span', 'tag-x', '×'));
       chip.onclick = () => { REG_TAGS = REG_TAGS.filter(v => v !== tag); setTagError(''); paintTags(); };
       box.append(chip);
@@ -202,7 +202,7 @@
     if (!parts.length) { setTagError(''); return true; }
     const next = REG_TAGS.concat(parts);
     let err = '';
-    if (next.some(tag => !TAG_RE.test(tag))) err = t('tags_invalid');
+    if (next.some(tag => !TAG_RE.test(tag))) err = t('wizard_tags_invalid');
     else if (new Set(next).size !== next.length) err = t('tags_duplicate', { tag: next.find((tag, i) => next.indexOf(tag) !== i) });
     else if (next.length > TAG_MAX) err = t('tags_max');
     if (err) { setTagError(err); return false; }

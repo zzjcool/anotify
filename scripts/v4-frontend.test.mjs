@@ -13222,7 +13222,7 @@ test('#1425 节点登记向导可选标签：校验、删除与 spec.tags 创建
 	assert.equal(list.hidden, true, '空标签不显示 chips');
 	input.value = 'GPU'; await input.fire('keydown', { key: 'Enter' });
 	assert.equal(err.hidden, false, '非法标签给字段错误');
-	assert.match(b2Text(err), /nodes\.v4\.tags_invalid/);
+	assert.match(b2Text(err), /nodes\.v4\.wizard_tags_invalid/);
 	assert.equal(input.classList.contains('is-invalid'), true);
 	assert.equal(list.children.length, 0);
 	await page.get('reg-submit').onclick(); await page.settle();
@@ -13234,7 +13234,7 @@ test('#1425 节点登记向导可选标签：校验、删除与 spec.tags 创建
 	assert.deepEqual(list.children.map(c => c.dataset.tag), ['gpu', 'prod']);
 	const chip = list.children[0];
 	assert.equal(chip.tagName, 'BUTTON', '标签 chip 是按钮');
-	assert.match(chip.getAttribute('aria-label'), /nodes\.v4\.tags_remove/);
+	assert.match(chip.getAttribute('aria-label'), /nodes\.v4\.wizard_tags_remove/);
 	input.value = 'gpu'; await input.fire('keydown', { key: 'Enter' });
 	assert.match(b2Text(err), /nodes\.v4\.tags_duplicate/);
 	assert.deepEqual(list.children.map(c => c.dataset.tag), ['gpu', 'prod']);
@@ -23061,7 +23061,7 @@ const SUBTITLE_ALLOW = {
   "security.recovery.desc_prefix": "后果：丢失全部设备时的唯一后路（恢复码的用途）",
   "index.heatmap.unit": "单位/量纲：条/天",
   "nodes.v4.wizard_name_hint": "校验规则：节点名的字符集与长度",
-  "nodes.v4.tags_hint": "校验规则：标签字符集、数量上限与长度",
+  "nodes.v4.wizard_tags_hint": "校验规则：标签字符集、数量上限与长度",
   "nodes.v4.vars_local_note": "口径：本机值由节点 anode.yaml 提供，中枢只读",
   "nodes.v4.tags_hint": "口径：标签用于自动放置匹配，不影响命名空间授权",
   "namespace.v4.effective_hint": "口径：三层优先序与来源由服务端给出",
