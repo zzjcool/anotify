@@ -214,6 +214,51 @@ func TestPlacementSyncSkipsExcludedAndCleansOnTagDrop(t *testing.T) {
 	}
 }
 
+func TestPlacementSyncHelloTriggersAndDoesNotReviveRemovedRow(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	setNodeTags(t, e, e.node.ID, []string{"gpu"})
+	capability := e.capability(t, "place-hello", "", false, nil)
+	if _, err := e.db.PutCapabilityPlacement(ctx, e.ns.ID, capability.Name, store.CapabilityPlacementSpec{
+		Mode: store.PlacementModeAuto, MatchTags: []string{"gpu"},
+	}, "", "test"); err != nil {
+		t.Fatalf("put auto placement: %v", err)
+	}
+	conn := e.dial(t)
+	frame := e.read(t, conn)
+	deploy, ok := frame.(*protocol.CapabilityDeployFrame)
+	if !ok || deploy.Name != capability.Name || deploy.Digest != capability.Digest {
+		t.Fatalf("hello should trigger sync and replay deploy, got %+v", frame)
+	}
+	rows := e.deployments(t)
+	row := rows[capability.Digest]
+	if row == nil || row.State != store.DeploymentPending {
+		t.Fatalf("hello-triggered deployment = %+v, want pending", rows)
+	}
+
+	setNodeTags(t, e, e.node.ID, []string{})
+	if err := e.hub.SyncPlacements(ctx, e.ns.ID, capability.Name, "tag_drop"); err != nil {
+		t.Fatalf("sync after tag drop: %v", err)
+	}
+	if rows = e.deployments(t); len(rows) != 0 {
+		t.Fatalf("deployment rows should be removed: %+v", rows)
+	}
+	e.send(t, conn, &protocol.HelloFrame{
+		Type: protocol.FrameHello, Name: e.node.Name, Token: e.token,
+		Namespaces: []string{"default"},
+		Instances:  []protocol.HelloInstance{{Slot: intPtr(0)}},
+	})
+	if _, ok := e.read(t, conn).(*protocol.WelcomeFrame); !ok {
+		t.Fatal("rehello should return welcome")
+	}
+	if rows = e.deployments(t); len(rows) != 0 {
+		t.Fatalf("rehello must not revive removed deployment: %+v", rows)
+	}
+	if _, _, err := e.readRaw(t, conn, 200*time.Millisecond); err == nil {
+		t.Fatal("rehello must not push a deployment for a removed row")
+	}
+}
+
 func TestPlacementSyncPeriodicAndExplicitRetry(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()

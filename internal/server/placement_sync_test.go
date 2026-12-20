@@ -160,6 +160,29 @@ func TestCapabilityCreateTriggersPlacementSync(t *testing.T) {
 	}
 }
 
+func TestPlacementSyncRemovalRevokesContentChannel(t *testing.T) {
+	env := newNodeCapabilityEnv(t)
+	ctx := context.Background()
+	if rr := env.get(env.capSharedA.Digest, env.tokenAll); rr.Code != http.StatusOK {
+		t.Fatalf("content before placement sync = %d body=%s, want 200", rr.Code, rr.Body.String())
+	}
+	if _, err := env.db.PutCapabilityPlacement(ctx, env.nsA.ID, "shared", store.CapabilityPlacementSpec{
+		Mode: store.PlacementModeAuto, MatchTags: []string{"gpu"},
+	}, "", "test"); err != nil {
+		t.Fatalf("put auto placement: %v", err)
+	}
+	if _, err := env.db.SyncAutoPlacements(ctx, env.nsA.ID, "shared", false); err != nil {
+		t.Fatalf("sync placements: %v", err)
+	}
+	rr := env.get(env.capSharedA.Digest, env.tokenAll)
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("content after deployment removal = %d body=%s, want 403", rr.Code, rr.Body.String())
+	}
+	if got := capString(t, decodeCapJSON(t, rr), "reason"); got != reasonForbidden {
+		t.Fatalf("content denial reason = %q, want %q", got, reasonForbidden)
+	}
+}
+
 func TestNodeWritesTriggerPlacementSync(t *testing.T) {
 	env := newNodeTestEnv(t)
 	ctx := context.Background()
