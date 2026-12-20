@@ -142,6 +142,7 @@
 		nodes: [],
 		// 部署事实：{ns, capability, version, digest, node, updatedAt}
 		deployments: [],
+		placements: [],
 		// 派发事实：任务派出了什么 / 剪掉了什么
 		emissions: [],
 		prunes: [],
@@ -4282,6 +4283,111 @@
 	const CAPS = /^\/v1\/namespaces\/([^/]+)\/capabilities$/;
 	const CAP_ONE = /^\/v1\/namespaces\/([^/]+)\/capabilities\/([^/]+)$/;
 
+	function placementRow(ns, name) {
+		return state.placements.find((p) => p.ns === ns && p.name === name) || null;
+	}
+
+	function placementAllows(list, ns) {
+		return Array.isArray(list) && (list.indexOf("*") >= 0 || list.indexOf(ns) >= 0);
+	}
+
+	function placementExcludedReason(node, ns, matchTags) {
+		const declared = Array.isArray(node.declared) ? node.declared : [];
+		const authorized = node.spec && Array.isArray(node.spec.namespaces) ? node.spec.namespaces : ["*"];
+		if (node.draining === true) return { reason: "draining", missingTags: [] };
+		if (!placementAllows(declared, ns)) return { reason: "namespace_not_declared", missingTags: [] };
+		if (!placementAllows(authorized, ns)) return { reason: "namespace_unauthorized", missingTags: [] };
+		const tags = node.spec && Array.isArray(node.spec.tags) ? node.spec.tags : [];
+		const missing = (matchTags || []).filter((t) => tags.indexOf(t) < 0).sort();
+		if (missing.length) return { reason: "tag_mismatch", missingTags: missing };
+		return null;
+	}
+
+	function placementNodeState(ns, name, capRow, node) {
+		let stale = false;
+		for (const d of state.deployments) {
+			if (d.ns !== ns || d.capability !== name || d.node !== node.name) continue;
+			if (d.state === "pending" || d.state === "failed") continue;
+			if (d.digest === capRow.digest) return "deployed";
+			stale = true;
+		}
+		return stale ? "stale" : "missing";
+	}
+
+	function placementStatus(ns, name, spec, capRow) {
+		if (!capRow || !spec || spec.mode !== "auto") return { matchedNodes: [], excludedNodes: [] };
+		const matches = [];
+		const excluded = [];
+		const nodes = state.nodes.slice().sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+		for (const node of nodes) {
+			const ex = placementExcludedReason(node, ns, spec.matchTags || []);
+			if (ex) {
+				excluded.push({ name: node.name, reason: ex.reason, missingTags: ex.missingTags });
+				continue;
+			}
+			matches.push({
+				name: node.name,
+				online: nodeOnline(node),
+				tags: clone((node.spec && node.spec.tags) || []),
+				state: placementNodeState(ns, name, capRow, node),
+			});
+		}
+		return { matchedNodes: matches, excludedNodes: excluded };
+	}
+
+	function placementEnvelope(ns, name, row) {
+		const capRow = findCap(ns, name);
+		const spec = row
+			? { mode: row.mode, matchTags: clone(row.matchTags || []) }
+			: { mode: "manual", matchTags: [] };
+		const metadata = { name: name, namespace: ns };
+		if (row && row.rv != null && row.rv !== "") metadata.resourceVersion = String(row.rv);
+		return {
+			apiVersion: API_VERSION,
+			kind: "CapabilityPlacement",
+			metadata: metadata,
+			spec: spec,
+			status: placementStatus(ns, name, spec, capRow),
+		};
+	}
+
+	function placementValueInvalid(field, message) {
+		return statusErr(400, "value_invalid", message, {
+			causes: [{ reason: "value_invalid", field: field, message: message }],
+		});
+	}
+
+	function validatePlacementSpec(spec) {
+		if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+			return { err: badRequest("BadRequest", "spec 必须是对象") };
+		}
+		if (spec.mode !== "manual" && spec.mode !== "auto") {
+			return { err: placementValueInvalid("spec.mode", "spec.mode 必须是 manual 或 auto") };
+		}
+		if (!Array.isArray(spec.matchTags)) {
+			return { err: placementValueInvalid("spec.matchTags", "spec.matchTags 必须是数组") };
+		}
+		const tags = [];
+		for (let i = 0; i < spec.matchTags.length; i++) {
+			const raw = spec.matchTags[i];
+			if (typeof raw !== "string") {
+				return { err: placementValueInvalid("spec.matchTags[" + i + "]", "标签必须是字符串") };
+			}
+			const tag = raw.trim();
+			if (!tag || tag.length < 1 || tag.length > 32 || !/^[a-z0-9][a-z0-9._-]*$/.test(tag)) {
+				return { err: placementValueInvalid("spec.matchTags[" + i + "]", "标签不合法：" + tag) };
+			}
+			if (tags.indexOf(tag) < 0) tags.push(tag);
+		}
+		if (tags.length > 16) {
+			return { err: placementValueInvalid("spec.matchTags", "标签最多 16 个") };
+		}
+		if (spec.mode === "manual" && tags.length) {
+			return { err: placementValueInvalid("spec.matchTags", "manual 模式 matchTags 必须为空") };
+		}
+		return { mode: spec.mode, matchTags: tags };
+	}
+
 	on("GET", CAPS, (ctx) => {
 		const ns = decodeURIComponent(ctx.m[1]);
 		const miss = nsMissing(ns);
@@ -4436,6 +4542,87 @@
 		return json(currentVersionResource(row, ctx.query.get("includeBody") === "true"));
 	});
 
+	on("GET", /^\/v1\/namespaces\/([^/]+)\/capabilities\/([^/]+)\/placement$/, (ctx) => {
+		const ns = decodeURIComponent(ctx.m[1]);
+		const miss = nsMissing(ns);
+		if (miss) return miss;
+		const name = decodeURIComponent(ctx.m[2]);
+		if (!findCap(ns, name)) return notFound("能力 ");
+		return json(placementEnvelope(ns, name, placementRow(ns, name)));
+	});
+
+	on("PUT", /^\/v1\/namespaces\/([^/]+)\/capabilities\/([^/]+)\/placement$/, (ctx) => {
+		const ns = decodeURIComponent(ctx.m[1]);
+		const miss = nsMissing(ns);
+		if (miss) return miss;
+		const name = decodeURIComponent(ctx.m[2]);
+		if (!findCap(ns, name)) return notFound("能力 ");
+		const body = ctx.body;
+		if (!body || typeof body !== "object" || Array.isArray(body)) {
+			return badRequest("BadRequest", "请求体必须是 JSON 对象");
+		}
+		const topAllowed = ["apiVersion", "kind", "metadata", "spec"];
+		const topExtra = Object.keys(body).filter((k) => topAllowed.indexOf(k) < 0);
+		if (topExtra.length) return badRequest("unknown_field", "未知字段: " + topExtra.join(", "));
+		if (body.status != null) return badRequest("status_not_writable", "status 不可写");
+		if (body.apiVersion !== API_VERSION) return badRequest("BadRequest", "apiVersion 不匹配");
+		if (body.kind !== "CapabilityPlacement") return badRequest("kind_mismatch", "kind 必须是 CapabilityPlacement");
+		const meta = body.metadata;
+		if (!meta || typeof meta !== "object" || Array.isArray(meta)) {
+			return badRequest("BadRequest", "metadata 必须是对象");
+		}
+		const metaExtra = Object.keys(meta).filter((k) => ["name", "namespace", "resourceVersion"].indexOf(k) < 0);
+		if (metaExtra.length) return badRequest("unknown_field", "metadata 含未知字段: " + metaExtra.join(", "));
+		if (meta.name != null && String(meta.name) !== name) return badRequest("name_immutable", "metadata.name 不可变");
+		if (meta.namespace != null && String(meta.namespace) !== ns) return badRequest("namespace_mismatch", "metadata.namespace 与路径不一致");
+		const checked = validatePlacementSpec(body.spec);
+		if (checked.err) return checked.err;
+		const existing = placementRow(ns, name);
+		const rv = meta.resourceVersion == null ? "" : String(meta.resourceVersion);
+		if (existing) {
+			if (!rv) return statusErr(400, "resource_version_required", "metadata.resourceVersion 必填");
+			if (rv !== String(existing.rv)) {
+				return statusErr(409, "resource_version_conflict", "放置规则已被并发修改", {
+					current: { resourceVersion: String(existing.rv) },
+				});
+			}
+			existing.mode = checked.mode;
+			existing.matchTags = checked.matchTags;
+			const num = Number(existing.rv);
+			existing.rv = String((Number.isFinite(num) ? num : 0) + 1);
+		} else {
+			if (rv) {
+				return statusErr(409, "resource_version_conflict", "放置规则尚未创建", {
+					current: { resourceVersion: "" },
+				});
+			}
+			state.placements.push({ ns: ns, name: name, mode: checked.mode, matchTags: checked.matchTags, rv: "1" });
+		}
+		return json(placementEnvelope(ns, name, placementRow(ns, name)));
+	});
+
+	on("POST", /^\/v1\/namespaces\/([^/]+)\/capabilities\/([^/]+)\/placement\/sync$/, (ctx) => {
+		const ns = decodeURIComponent(ctx.m[1]);
+		const miss = nsMissing(ns);
+		if (miss) return miss;
+		const name = decodeURIComponent(ctx.m[2]);
+		const capRow = findCap(ns, name);
+		if (!capRow) return notFound("能力 ");
+		const row = placementRow(ns, name);
+		if (!row || row.mode !== "auto") {
+			return statusErr(409, "placement_manual", "手动放置的能力请使用部署入口");
+		}
+		const before = placementEnvelope(ns, name, row);
+		for (const m of before.status.matchedNodes) {
+			for (const d of state.deployments) {
+				if (d.ns === ns && d.capability === name && d.node === m.name && d.digest === capRow.digest && d.state === "failed") {
+					d.state = "pending";
+				}
+			}
+		}
+		return json(placementEnvelope(ns, name, row));
+	});
+
 	on("PATCH", CAP_ONE, (ctx) => {
 		const ns = decodeURIComponent(ctx.m[1]);
 		const miss = nsMissing(ns);
@@ -4531,6 +4718,10 @@
 		if (!row) return notFound("能力 ");
 		const body = ctx.body || {};
 		if (body.status != null) return badRequest("status_not_writable", "deploy 不接受 status");
+		const placement = placementRow(ns, row.name);
+		if (placement && placement.mode === "auto") {
+			return statusErr(409, "placement_auto", "该能力已启用自动放置：切回手动放置后再指定节点");
+		}
 		const version = body.version == null ? row.version : Number(body.version);
 		if (!Number.isInteger(version) || version < 1) {
 			return badRequest("BadRequest", "version 必须是 ≥1 的整数");
