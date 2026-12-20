@@ -9543,6 +9543,301 @@ test('#1299 命名空间页把节点有效值收进独立折叠块，两页都�
   assert.match(node.get('node-vars-layers').textContent, /本机值 \d+ · 节点默认 \d+ · 命名空间默认 \d+/);
 });
 
+function nodeLocaleDict() {
+  return Object.fromEntries(
+    [...parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries].map(([k, v]) => [k, v.value]),
+  );
+}
+
+test('#1425 node tags: chips 展示与空态、添加/删除校验、经 YAML 文档保存保留其余字段', async () => {
+  const dict = nodeLocaleDict();
+  const page = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
+  const chips = () => b2Find(page.get('node-tags-chips'), n => n.tagName === 'BUTTON' && n.dataset && n.dataset.tag);
+  const tags = () => chips().map(c => c.dataset.tag);
+  assert.deepEqual(tags(), ['build', 'prod'], '初始标签来自服务端文档');
+  assert.equal(chips()[0].getAttribute('aria-label'), dict['nodes.v4.tags_remove'].replace('{tag}', 'build'), '删除按钮有可读标签');
+  assert.equal(page.get('node-tags-save').disabled, true, '未改动不可保存');
+  assert.equal(unloadWarns(page), false);
+  const input = page.get('node-tags-input');
+  input.value = 'gpu';
+  await input.fire('keydown', { key: 'Enter' });
+  assert.deepEqual(tags(), ['build', 'prod', 'gpu'], '回车确认新标签');
+  assert.equal(input.value, '');
+  assert.equal(page.get('node-tags-save').disabled, false);
+  assert.equal(unloadWarns(page), true, '标签草稿也要拦离开');
+  assert.equal(page.get('node-tags-state').textContent, dict['nodes.v4.tags_dirty']);
+  for (const bad of ['GPU', '-bad', 'bad tag', 'a'.repeat(33)]) {
+    input.value = bad;
+    await input.fire('keydown', { key: 'Enter' });
+    assert.equal(page.get('node-tags-error').hidden, false);
+    assert.equal(page.get('node-tags-error').textContent, dict['nodes.v4.tags_err_shape']);
+    assert.equal(input.getAttribute('aria-invalid'), 'true');
+    assert.deepEqual(tags(), ['build', 'prod', 'gpu'], '非法标签不入列');
+  }
+  input.value = 'build';
+  await input.fire('keydown', { key: 'Enter' });
+  assert.equal(page.get('node-tags-error').textContent, dict['nodes.v4.tags_err_dup']);
+  assert.deepEqual(tags(), ['build', 'prod', 'gpu'], '重复标签不入列');
+  const puts = () => page.calls.filter(c => c.opts && c.opts.method === 'PUT' && /\/v1\/nodes\/anode-1\/yaml$/.test(c.url));
+  input.value = 'BAD';
+  await page.get('node-tags-save').onclick();
+  assert.equal(page.get('node-tags-error').textContent, dict['nodes.v4.tags_err_shape']);
+  assert.equal(puts().length, 0, '非法输入拦住保存且不发请求');
+  assert.deepEqual(tags(), ['build', 'prod', 'gpu']);
+  input.value = ' team-a , , team-b,';
+  await input.fire('input');
+  assert.deepEqual(tags(), ['build', 'prod', 'gpu', 'team-a', 'team-b'], '逗号确认并 trim/去空段');
+  assert.equal(input.value, '');
+  assert.equal(page.get('node-tags-error').hidden, true);
+  await chips().find(c => c.dataset.tag === 'gpu').fire('click');
+  assert.deepEqual(tags(), ['build', 'prod', 'team-a', 'team-b'], '点 chip 删除');
+  const textHost = page.get('node-yaml-text');
+  textHost.textContent = textHost.textContent.replace('spec:\n', 'spec:\n  futureField: keep-me\n');
+  await page.get('node-tags-save').onclick();
+  await page.settle();
+  const put = puts().at(-1);
+  assert.ok(put, '标签保存走 PUT /v1/nodes/{name}/yaml');
+  const sent = JSON.parse(put.opts.body).yaml;
+  assert.match(sent, /resourceVersion:/, 'CAS 令牌随文档原样发出');
+  assert.match(sent, /TOOLCHAIN: "\/opt\/go1\.25"/, '其它 spec 字段不丢');
+  assert.match(sent, /futureField: keep-me/, '未知字段不丢');
+  const doc = page.sandbox.AnotifyYamlDoc.parse('Node', sent).model;
+  assert.deepEqual(plain(doc.spec.tags), ['build', 'prod', 'team-a', 'team-b']);
+  assert.deepEqual(plain(doc.spec.namespaces), ['default', 'prod']);
+  assert.deepEqual(plain(doc.spec.vars), { TOOLCHAIN: '/opt/go1.25' });
+  assert.equal(doc.spec.futureField, 'keep-me');
+  assert.equal(page.get('node-tags-state').textContent, dict['nodes.v4.tags_saved']);
+  assert.equal(unloadWarns(page), false);
+  assert.equal(page.get('node-tags-save').disabled, true);
+  assert.deepEqual(tags(), ['build', 'prod', 'team-a', 'team-b']);
+  const html = readFileSync(path.join(ROOT, 'web-src/pages/node.html'), 'utf8');
+  assert.match(html, /id="node-tags-error"[^>]*role="alert"/);
+  assert.match(html, /aria-describedby="node-tags-error"/);
+  const css = pageStyleCss('web-src/pages/node.html');
+  assert.match(cssRuleBodies(css, '.nd-tags')[0] || '', /flex-wrap:\s*wrap/);
+  assert.match(cssRuleBodies(css, '.nd-tags-input')[0] || '', /min-width:\s*0/);
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+    const keys = [...entries.keys()].filter(k => k.startsWith('nodes.v4.tags_'));
+    assert.ok(keys.length >= 10, `${lang} 必须有完整的标签文案键`);
+    for (const key of keys) {
+      const value = entries.get(key).value;
+      assert.ok(String(value || '').length > 0, `${lang} ${key} 不得为空`);
+      assert.equal(bannedTermHit(lang, key, value), null, `${lang} ${key} 不得回退到旧措辞`);
+    }
+  }
+});
+
+test('#1425 node tags: 空标签给出提示，超过 16 个被前端拦住且不发请求', async () => {
+  const dict = nodeLocaleDict();
+  const empty = await b2Page('node', '?id=anode-1&namespace=default', ({ Mock, sandbox }) => {
+    sandbox.AnotifyI18n = dict;
+    Mock.state.nodes.find(n => n.name === 'anode-1').spec.tags = [];
+  });
+  assert.equal(empty.get('node-tags-chips').children.map(c => c.textContent).join(''), dict['nodes.v4.tags_empty']);
+  assert.equal(b2Find(empty.get('node-tags-chips'), n => n.tagName === 'BUTTON').length, 0);
+  const maxed = await b2Page('node', '?id=anode-1&namespace=default', ({ Mock, sandbox }) => {
+    sandbox.AnotifyI18n = dict;
+    Mock.state.nodes.find(n => n.name === 'anode-1').spec.tags = Array.from({ length: 16 }, (_, i) => 't' + i);
+  });
+  const chips = () => b2Find(maxed.get('node-tags-chips'), n => n.tagName === 'BUTTON' && n.dataset && n.dataset.tag);
+  assert.equal(chips().length, 16);
+  const input = maxed.get('node-tags-input');
+  input.value = 'extra';
+  await input.fire('keydown', { key: 'Enter' });
+  assert.equal(maxed.get('node-tags-error').textContent, dict['nodes.v4.tags_err_max']);
+  assert.equal(chips().length, 16);
+  assert.equal(maxed.get('node-tags-save').disabled, true);
+  assert.equal(maxed.calls.some(c => c.opts && c.opts.method !== 'GET'), false, '被拦住时不发请求');
+});
+
+test('#1425 node tags: YAML 保存后标签区同步，保存标签前确认覆盖 YAML 草稿', async () => {
+  const dict = nodeLocaleDict();
+  const page = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
+  const chips = () => b2Find(page.get('node-tags-chips'), n => n.dataset && n.dataset.tag).map(c => c.dataset.tag);
+  const yamlInput = page.get('node-yaml-input');
+  const YD = page.sandbox.AnotifyYamlDoc;
+  yamlInput.value = YD.edit('Node', yamlInput.value, { spec: { tags: ['release'] } }).text;
+  await yamlInput.fire('input');
+  await page.get('node-yaml-save').onclick();
+  await page.settle();
+  assert.deepEqual(chips(), ['release'], 'YAML 保存成功后标签区按服务端文档重建');
+  const tagInput = page.get('node-tags-input');
+  tagInput.value = 'team-x';
+  await tagInput.fire('keydown', { key: 'Enter' });
+  const yamlDraft = yamlInput.value + '\n';
+  yamlInput.value = yamlDraft;
+  await yamlInput.fire('input');
+  let answer = false;
+  const asks = [];
+  page.A.confirmDanger = async opts => { asks.push(opts || {}); return answer; };
+  const puts = () => page.calls.filter(c => c.opts && c.opts.method === 'PUT');
+  const before = puts().length;
+  await page.get('node-tags-save').onclick();
+  await page.settle();
+  assert.equal(asks.at(-1)?.body, dict['nodes.v4.tags_save_yaml_confirm']);
+  assert.equal(puts().length, before, '取消后不写');
+  assert.equal(yamlInput.value, yamlDraft, '取消后 YAML 草稿保留');
+  assert.deepEqual(chips(), ['release', 'team-x'], '取消后标签草稿保留');
+  answer = true;
+  await page.get('node-tags-save').onclick();
+  await page.settle();
+  assert.equal(puts().length, before + 1);
+  const sent = JSON.parse(puts().at(-1).opts.body).yaml;
+  assert.deepEqual(plain(YD.parse('Node', sent).model.spec.tags), ['release', 'team-x']);
+  assert.notEqual(yamlInput.value, yamlDraft, '确认后文本框改为生成的文档');
+  assert.equal(page.get('node-tags-state').textContent, dict['nodes.v4.tags_saved']);
+});
+
+test('#1425 node tags: 刷新确认计入标签草稿，取消保留、确认重读', async () => {
+  const dict = nodeLocaleDict();
+  const page = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
+  const chips = () => b2Find(page.get('node-tags-chips'), n => n.dataset && n.dataset.tag).map(c => c.dataset.tag);
+  const input = page.get('node-tags-input');
+  input.value = 'gpu';
+  await input.fire('keydown', { key: 'Enter' });
+  let answer = false;
+  const asks = [];
+  page.A.confirmDanger = async opts => { asks.push(opts || {}); return answer; };
+  const before = page.calls.length;
+  await page.get('node-refresh').onclick();
+  assert.equal(asks.at(-1)?.body, dict['nodes.v4.vars_refresh_confirm']);
+  assert.equal(page.calls.length, before, '取消刷新不发请求');
+  assert.deepEqual(chips(), ['build', 'prod', 'gpu']);
+  answer = true;
+  await page.get('node-refresh').onclick();
+  await page.settle();
+  assert.deepEqual(chips(), ['build', 'prod']);
+  assert.equal(unloadWarns(page), false);
+});
+
+test('#1425 node tags: 409 保留标签草稿，400 字段错误映射到标签区并释放 busy', async () => {
+  const dict = nodeLocaleDict();
+  const page = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
+  const chips = () => b2Find(page.get('node-tags-chips'), n => n.dataset && n.dataset.tag).map(c => c.dataset.tag);
+  const input = page.get('node-tags-input');
+  input.value = 'gpu';
+  await input.fire('keydown', { key: 'Enter' });
+  const originalFetch = page.sandbox.fetch;
+  let reply = null;
+  page.sandbox.fetch = (url, opts) => String(url) === '/v1/nodes/anode-1/yaml' && opts && opts.method === 'PUT' && reply
+    ? reply()
+    : originalFetch(url, opts);
+  reply = () => jsonResponse({ apiVersion: 'anotify/v1', kind: 'Status', status: 'Failure', code: 409, reason: 'resource_version_conflict', message: 'conflict', details: { currentResourceVersion: '9' } }, 409);
+  await page.get('node-tags-save').onclick();
+  await page.settle();
+  assert.deepEqual(chips(), ['build', 'prod', 'gpu'], '409 保留标签草稿');
+  assert.equal(page.get('node-tags-state').textContent, dict['nodes.v4.stale']);
+  assert.equal(page.get('node-tags-state').classList.contains('is-error'), true);
+  assert.equal(page.get('node-tags-save').disabled, false, '失败后可再试');
+  assert.equal(page.get('node-tags-input').disabled, false, 'busy 已释放');
+  assert.match(page.get('node-yaml-input').value, /gpu/, '整份草稿文本也保留');
+  reply = () => jsonResponse({ apiVersion: 'anotify/v1', kind: 'Status', status: 'Failure', code: 400, reason: 'value_invalid', message: 'tags[0] 不合法', details: { causes: [{ reason: 'value_invalid', field: 'spec.tags', message: 'tags[0] 不合法（需匹配 ^[a-z0-9][a-z0-9._-]*$）' }] } }, 400);
+  await page.get('node-tags-save').onclick();
+  await page.settle();
+  assert.equal(page.get('node-tags-error').hidden, false);
+  assert.match(page.get('node-tags-error').textContent, /tags\[0\] 不合法/);
+  assert.equal(page.get('node-tags-state').textContent, dict['nodes.v4.tags_invalid']);
+  assert.equal(page.get('node-tags-state').classList.contains('is-error'), true);
+  assert.equal(page.get('node-tags-save').disabled, false, '400 失败后 busy 也清零');
+  assert.equal(page.get('node-tags-input').disabled, false);
+  assert.deepEqual(chips(), ['build', 'prod', 'gpu'], '400 也保留草稿');
+  const yamlErrors = b2Find(page.get('node-yaml-errors'), n => n.tagName === 'LI');
+  assert.equal(yamlErrors.length, 1);
+  assert.match(b2Text(yamlErrors[0]), /tags\[0\] 不合法/);
+  assert.equal(page.get('node-yaml-save').disabled, false);
+  const puts = () => page.calls.filter(c => c.opts && c.opts.method === 'PUT' && /\/v1\/nodes\/anode-1\/yaml$/.test(c.url));
+  const beforeRetry = puts().length;
+  reply = null;
+  await page.get('node-tags-save').onclick();
+  await page.settle();
+  assert.equal(puts().length, beforeRetry + 1, '400 失败后重试必须真的再发 PUT，不得走 no_changes');
+  assert.equal(page.get('node-tags-state').textContent, dict['nodes.v4.tags_saved']);
+  assert.equal(page.get('node-tags-error').hidden, true);
+  assert.deepEqual(chips(), ['build', 'prod', 'gpu']);
+  assert.deepEqual(plain(page.Mock.state.nodes.find(n => n.name === 'anode-1').spec.tags), ['build', 'prod', 'gpu']);
+  assert.equal(unloadWarns(page), false);
+});
+
+test('#1425 node tags: 500/网络失败后重置恢复服务端标签，确认取消保留草稿', async () => {
+  const dict = nodeLocaleDict();
+  const page = await b2Page('node', '?id=anode-1&namespace=default', ({ sandbox }) => { sandbox.AnotifyI18n = dict; });
+  const chips = () => b2Find(page.get('node-tags-chips'), n => n.dataset && n.dataset.tag).map(c => c.dataset.tag);
+  const input = page.get('node-tags-input');
+  input.value = 'gpu';
+  await input.fire('keydown', { key: 'Enter' });
+  const originalFetch = page.sandbox.fetch;
+  let mode = '500';
+  let puts = 0;
+  page.sandbox.fetch = (url, opts) => {
+    if (String(url) === '/v1/nodes/anode-1/yaml' && opts && opts.method === 'PUT' && mode) {
+      puts++;
+      if (mode === 'network') return Promise.reject(new Error('offline'));
+      return jsonResponse({ apiVersion: 'anotify/v1', kind: 'Status', status: 'Failure', code: 500, reason: 'InternalError', message: 'boom' }, 500);
+    }
+    return originalFetch(url, opts);
+  };
+  await page.get('node-tags-save').onclick();
+  await page.settle();
+  assert.equal(puts, 1);
+  assert.equal(page.get('node-tags-state').classList.contains('is-error'), true);
+  assert.deepEqual(chips(), ['build', 'prod', 'gpu']);
+  mode = 'network';
+  await page.get('node-tags-save').onclick();
+  await page.settle();
+  assert.equal(puts, 2, '500/网络失败后再点保存仍发 PUT');
+  assert.equal(page.get('node-tags-save').disabled, false);
+  assert.deepEqual(chips(), ['build', 'prod', 'gpu']);
+  let answer = false;
+  const asks = [];
+  page.A.confirmDanger = async opts => { asks.push(opts || {}); return answer; };
+  await page.get('node-tags-reset').onclick();
+  assert.equal(asks.at(-1)?.body, dict['nodes.v4.tags_reset_confirm']);
+  assert.deepEqual(chips(), ['build', 'prod', 'gpu'], '取消重置保留标签草稿');
+  assert.equal(page.get('node-tags-save').disabled, false);
+  answer = true;
+  await page.get('node-tags-reset').onclick();
+  assert.deepEqual(chips(), ['build', 'prod'], '确认重置按服务端当前标签重建，而非失败草稿');
+  assert.equal(page.get('node-tags-save').disabled, true);
+  assert.equal(page.get('node-tags-error').hidden, true);
+  assert.equal(page.get('node-tags-state').textContent, '');
+});
+
+test('#1425 node tags: mock 校验非法标签并仅在 Node/YAML 写路径放行 tags，config/batch 拒绝', async () => {
+  const { req, Mock, sandbox } = loadMock();
+  const YD = sandbox.AnotifyYamlDoc;
+  const cur = (await req('/v1/nodes/anode-1/yaml')).body;
+  const nodeSpec = () => JSON.stringify(Mock.state.nodes.find(n => n.name === 'anode-1').spec);
+  const before = nodeSpec();
+  for (const bad of [['Build'], ['ok', 'ok'], Array.from({ length: 17 }, (_, i) => 't' + i)]) {
+    const yaml = YD.edit('Node', cur.yaml, { spec: { tags: bad } }).text;
+    const r = await req('/v1/nodes/anode-1/yaml', jsonInit('PUT', { yaml }));
+    assert.equal(r.status, 400);
+    assert.equal(r.body.reason, 'value_invalid');
+    assert.equal(r.body.details.causes[0].field, 'spec.tags');
+    assert.match(r.body.details.causes[0].message, /tags/);
+  }
+  assert.equal(nodeSpec(), before, '非法标签不落状态');
+  const goodYaml = YD.edit('Node', cur.yaml, { spec: { tags: ['build', 'gpu'] } }).text;
+  const good = await req('/v1/nodes/anode-1/yaml', jsonInit('PUT', { yaml: goodYaml }));
+  assert.equal(good.status, 200);
+  assert.match(good.body.yaml, /gpu/);
+  assert.deepEqual(plain(Mock.state.nodes.find(n => n.name === 'anode-1').spec.tags), ['build', 'gpu']);
+  const cfg = (await req('/v1/nodes/anode-1/config')).body;
+  const cfgTags = await req('/v1/nodes/anode-1/config', jsonInit('PUT', {
+    metadata: cfg.metadata, namespaces: cfg.namespaces, vars: cfg.vars, limits: cfg.limits, tags: ['x'],
+  }));
+  assert.equal(cfgTags.status, 400);
+  assert.equal(cfgTags.body.reason, 'unknown_field');
+  const batchTags = await req('/v1/nodes/config/batch', jsonInit('POST', {
+    updates: [{ name: 'anode-1', metadata: cfg.metadata, vars: cfg.vars, tags: ['x'] }],
+  }));
+  assert.equal(batchTags.status, 200);
+  assert.equal(batchTags.body.items[0].ok, false);
+  assert.equal(batchTags.body.items[0].error.reason, 'unknown_field');
+  assert.deepEqual(plain(Mock.state.nodes.find(n => n.name === 'anode-1').spec.tags), ['build', 'gpu'], 'config/batch 带 tags 不改状态');
+});
+
 test('#1232 capability: 条件行不再同值两次——正常态只出现一次「正常」，异常态仍带不同依据', async () => {
   const has = (node, cls) => String(node?.className || '').split(/\s+/).includes(cls);
   const bodyOf = row => b2Find(row, n => has(n, 'cap-cond-body'))[0];
@@ -22665,6 +22960,7 @@ const SUBTITLE_ALLOW = {
   "index.heatmap.unit": "单位/量纲：条/天",
   "nodes.v4.wizard_name_hint": "校验规则：节点名的字符集与长度",
   "nodes.v4.vars_local_note": "口径：本机值由节点 anode.yaml 提供，中枢只读",
+  "nodes.v4.tags_hint": "口径：标签用于自动放置匹配，不影响命名空间授权",
   "namespace.v4.effective_hint": "口径：三层优先序与来源由服务端给出",
   "namespace.v4.vars_table_scope": "口径：折叠块看有效值，表面保存的是命名空间默认层",
   "nodes.v4.wizard_ns_hint": "后果/口径：选择全部或部分命名空间决定派发范围",

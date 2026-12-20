@@ -2485,6 +2485,25 @@ nodes:
     yaml_dirty: '草稿已改动；保存后由服务端规范化。'
     yaml_reset_done: '已按当前配置重写文本（尚未保存）。'
     yaml_unparsable: '这份文档的写法表单读不懂：请在文本框里直接改（保存时由服务端校验）。'
+    tags_title: "标签"
+    tags_hint: "标签用于能力自动放置时匹配节点，不影响命名空间授权。"
+    tags_empty: "无标签"
+    tags_input_label: "添加标签"
+    tags_placeholder: "例如 build、prod，按回车或逗号确认"
+    tags_add: "+ 添加标签"
+    tags_save: "保存标签"
+    tags_reset: "放弃改动"
+    tags_reset_confirm: "放弃标签区未保存的改动，按服务器当前值重画？"
+    tags_save_yaml_confirm: "保存标签会覆盖文本框里未保存的草稿。继续保存？"
+    tags_saved: "已保存：节点标签已更新。"
+    tags_dirty: "标签已改动，尚未保存。"
+    tags_no_changes: "没有改动。"
+    tags_invalid: "标签未通过校验，请按下方提示修改。"
+    tags_err_empty: "先填标签名。"
+    tags_err_shape: "标签不合法：小写字母或数字开头，仅小写字母、数字、点、下划线和连字符，最多 32 个字符。"
+    tags_err_dup: "这个标签已经加过了。"
+    tags_err_max: "标签最多 16 个。"
+    tags_remove: "移除标签 {tag}"
     authorized_title: '中枢允许（谁可以使用这台节点）'
     effective_title: '实际生效（只读）'
     open_namespace: "打开命名空间页"

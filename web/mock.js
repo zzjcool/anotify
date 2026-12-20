@@ -3372,19 +3372,22 @@
 		if (body.vars != null && (!configObject(body.vars) || Object.entries(body.vars).some(([k,v]) => !/^[A-Z][A-Z0-9_]{0,63}$/.test(k) || typeof v !== "string" || !v || v.includes("\0") || unescape(encodeURIComponent(v)).length > 4096))) return badRequest("vars_invalid", "vars must contain nonempty, nonsecret strings with uppercase names");
 		const limits = body.limits;
 		if (limits != null && (!configObject(limits) || Object.keys(limits).some(k => !["total", "perCapability"].includes(k)) || (limits.total != null && (!Number.isInteger(limits.total) || limits.total < 1)) || (limits.perCapability != null && (!configObject(limits.perCapability) || Object.entries(limits.perCapability).some(([k,v]) => (k !== "*" && !NAME_RE.test(k)) || !Number.isInteger(v) || v < 1))))) return badRequest("limits_invalid", "limits.total/perCapability leaves must be positive integers; no namespace limits");
+		if (body.tags != null && (!Array.isArray(body.tags) || body.tags.length > 16 || new Set(body.tags).size !== body.tags.length || body.tags.some(t => typeof t !== "string" || !/^[a-z0-9][a-z0-9._-]{0,31}$/.test(t)))) return statusErr(400, "value_invalid", "tags 最多 16 个且每个须匹配 ^[a-z0-9][a-z0-9._-]{0,31}$ 且不重复", { causes: [{ reason: "value_invalid", field: "spec.tags", message: "tags 最多 16 个且每个须匹配 ^[a-z0-9][a-z0-9._-]{0,31}$ 且不重复" }] });
 		return null;
 	}
 	function nodeConfig(row) {
 		return { metadata: { resourceVersion: String(row.rv) }, namespaces: clone(row.spec.namespaces), vars: clone(row.spec.vars), limits: clone(row.spec.limits), configRevision: String(row.configRevision), appliedRevision: String(row.appliedRevision), appliedHash: row.appliedRevision ? mockDigest("applied-" + row.name + "-" + row.appliedRevision) : "" };
 	}
-	function updateNodeConfig(row, body) {
-		const invalid = configFields(body, ["metadata", "namespaces", "vars", "limits"]) || checkCas(body, row) || validateNodeConfig(body);
+	function updateNodeConfig(row, body, opts) {
+		const fields = ["metadata", "namespaces", "vars", "limits"];
+		if (opts && opts.tags) fields.push("tags");
+		const invalid = configFields(body, fields) || checkCas(body, row) || validateNodeConfig(body);
 		if (invalid) return invalid;
 		// Keep the last machine-applied report honest while defaults are pending.
 		const old = deriveNodeStatus(row);
 		row.facts.machineVars = clone(old.machineVars); row.facts.machineLimits = clone(old.machineLimits);
 		if (body.vars) row.overrideStale = Object.keys(row.facts.localVars || {}).some(k => body.vars[k] !== row.spec.vars[k]);
-		for (const k of ["namespaces", "vars", "limits"]) if (body[k] != null) row.spec[k] = clone(body[k]);
+		for (const k of fields) if (k !== "metadata" && body[k] != null) row.spec[k] = clone(body[k]);
 		row.rv = nextRV(); if (row.rv === body.metadata.resourceVersion) row.rv = nextRV();
 		row.configRevision = String(Number(row.configRevision) + 1);
 		return json(nodeConfig(row));
@@ -3415,7 +3418,7 @@
 	on("PUT", /^\/v1\/nodes\/([^/]+)$/, ctx => {
 		const row = findNode(decodeURIComponent(ctx.m[1])); if (!row) return notFound("Node ");
 		const invalid = validateWriteBody(ctx.body, "Node", null); if (invalid) return invalid;
-		const saved = updateNodeConfig(row, { metadata: { resourceVersion: ctx.body.metadata?.resourceVersion }, ...(ctx.body.spec || {}) });
+		const saved = updateNodeConfig(row, { metadata: { resourceVersion: ctx.body.metadata?.resourceVersion }, ...(ctx.body.spec || {}) }, { tags: true });
 		return saved.status === 200 ? json(nodeResource(row)) : saved;
 	});
 	// 删节点 = 204 无体（resource_node.go），CAS 令牌在 query（?resourceVersion=）。
@@ -3467,7 +3470,7 @@
 			if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(key)) return { err: badRequest("value_invalid", "变量名 " + key + " 必须是 ^[A-Z][A-Z0-9_]{0,63}$") };
 			if (typeof vars[key] !== "string" || vars[key] === "") return { err: badRequest("value_invalid", "变量 " + key + " 的值必须是非空字符串") };
 		}
-		return { vars };
+		return { vars, tags: doc.spec ? doc.spec.tags : undefined };
 	}
 	/* ② Node YAML（IA 重构）：读面把同一份事实序列化成规范化文档。
 	 * 写面在预览里刻意**不实现**：YAML 解析器只能有一份（服务端 internal/yamldoc），
@@ -3496,7 +3499,7 @@
 		const parsed = varsYAMLWrite(ctx, { kind: "Node", name: row.name, currentRV: () => row.rv });
 		if (parsed.err) return parsed.err;
 		// 复用 config 的 CAS/apply：YAML 与表单写的是同一份事实，只是输入面不同。
-		const applied = updateNodeConfig(row, { metadata: { resourceVersion: String(row.rv) }, vars: parsed.vars });
+		const applied = updateNodeConfig(row, { metadata: { resourceVersion: String(row.rv) }, vars: parsed.vars, tags: parsed.tags }, { tags: true });
 		if (applied.status !== 200) return applied;
 		return json({ yaml: nodeDocText(row) });
 	});

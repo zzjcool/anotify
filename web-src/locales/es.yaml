@@ -2484,6 +2484,25 @@ nodes:
     yaml_dirty: 'Borrador modificado; el servidor lo normaliza al guardar.'
     yaml_reset_done: 'Reescrito desde la configuración actual (sin guardar).'
     yaml_unparsable: 'El formulario no puede interpretar este documento: edítelo en el cuadro de texto (el servidor lo valida al guardar).'
+    tags_title: "Etiquetas"
+    tags_hint: "Las etiquetas se usan para emparejar este nodo al colocar capacidades automáticamente; no afectan la autorización de espacios de nombres."
+    tags_empty: "Sin etiquetas"
+    tags_input_label: "Añadir etiqueta"
+    tags_placeholder: "Por ejemplo build, prod; pulse Intro o coma para confirmar"
+    tags_add: "+ Añadir etiqueta"
+    tags_save: "Guardar etiquetas"
+    tags_reset: "Descartar cambios"
+    tags_reset_confirm: "¿Descartar los cambios sin guardar de las etiquetas y redibujar con los valores del servidor?"
+    tags_save_yaml_confirm: "Guardar las etiquetas sobrescribe el borrador sin guardar del cuadro de texto. ¿Guardar igualmente?"
+    tags_saved: "Guardado: las etiquetas del nodo quedaron actualizadas."
+    tags_dirty: "Etiquetas modificadas; aún sin guardar."
+    tags_no_changes: "Sin cambios."
+    tags_invalid: "Las etiquetas no pasaron la validación; corríjalas según el mensaje de abajo."
+    tags_err_empty: "Escriba primero un nombre de etiqueta."
+    tags_err_shape: "Etiqueta no válida: debe empezar por minúscula o dígito, usar solo minúsculas, dígitos, puntos, guiones bajos y guiones, y tener como máximo 32 caracteres."
+    tags_err_dup: "Esa etiqueta ya está añadida."
+    tags_err_max: "Como máximo 16 etiquetas."
+    tags_remove: "Quitar etiqueta {tag}"
     authorized_title: 'Permitido por el hub (quién puede usar este nodo)'
     effective_title: 'Efectivo (solo lectura)'
     open_namespace: "Abrir un espacio de nombres"
