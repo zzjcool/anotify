@@ -2261,7 +2261,9 @@
           }
         }
         if (!nodeRows.length) {
-          nsec.append(txt("p", "cap-detail-empty", t("caps.nodes.held_empty", "还没有节点持有这份能力（点「部署新版本」开始）")));
+          nsec.append(txt("p", "cap-detail-empty", isPlacementAuto()
+            ? t("caps.nodes.held_empty_auto", "还没有节点持有这份能力（按放置规则同步后会自动部署）")
+            : t("caps.nodes.held_empty", "还没有节点持有这份能力（点「部署新版本」开始）")));
         }
         if (roll.total > 0) {
           const summary = el("div", { class: "cap-line", "data-rollout": "summary" });
@@ -3542,6 +3544,16 @@
       }
 
       function updateStaleButton() {
+        if (isPlacementAuto()) {
+          const edit = el("button", {
+            type: "button",
+            class: "btn btn-sm",
+            text: t("caps.placement.edit", "编辑放置规则"),
+          });
+          edit.setAttribute("data-act", "fix-placement");
+          edit.addEventListener("click", () => openPlacementEditor());
+          return edit;
+        }
         const update = el("button", {
           type: "button",
           class: "btn btn-sm",
@@ -3552,7 +3564,7 @@
         return update;
       }
       async function updateStaleNodes(btn) {
-        if (BUSY || !META || META.version == null) return;
+        if (BUSY || !META || META.version == null || isPlacementAuto()) return;
         const roll = nodeRollout(META);
         if (!roll.behind.length) {
           renderDeployBanner(META);
@@ -3755,7 +3767,7 @@
           submit.textContent = t("caps.form.save", "保存");
           return;
         }
-        if (show && online.length) {
+        if (!isPlacementAuto() && show && online.length) {
           deployBtn.classList.remove("hidden");
           deployBtn.textContent = t("caps.save.and_deploy", { n: online.length }, "保存并部署新版本到 {n} 台节点");
           submit.className = "btn btn-ghost";
@@ -3790,7 +3802,7 @@
             await ready();
             const created = await api(nsPath("capabilities"), writeOpts("POST", writable(body, { create: true })));
             const newVersion = created && isObj(created.metadata) ? Number(created.metadata.version) : NaN;
-            const wantDeploy = mode === "deploy" && Number.isInteger(newVersion) && newVersion > 0;
+            const wantDeploy = mode === "deploy" && !isPlacementAuto() && Number.isInteger(newVersion) && newVersion > 0;
             let deployed = 0;
             if (wantDeploy) {
               try {

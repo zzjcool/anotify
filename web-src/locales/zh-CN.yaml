@@ -1754,6 +1754,7 @@ caps:
   nodes:
     deployed: '已部署当前版本'
     held_empty: '还没有节点持有这份能力（点「部署新版本」开始）'
+    held_empty_auto: '还没有节点持有这份能力（按放置规则同步后会自动部署）'
     missing: '当前版本未部署'
     stale: '运行较早版本'
     title: '节点上的部署状态'

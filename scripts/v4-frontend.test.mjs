@@ -27814,6 +27814,19 @@ test("#1426 capability placement: auto card shows tags, matched/excluded nodes, 
   assert.equal(b2Find(run.get('cap-actions'), (n) => n.dataset && n.dataset.act === 'deploy').length, 0, '自动模式隐藏部署新版本入口');
   assert.equal(run.get('cap-deploy-banner').classList.contains('hidden'), true, '自动模式隐藏部署横幅');
   assert.equal(b2Find(body, (n) => n.getAttribute && n.getAttribute('data-act') === 'fix-deploy').length, 0, '自动模式不提供节点部署入口');
+  const nodesSec = b2Find(body, (n) => n.getAttribute && n.getAttribute('data-sec') === 'nodes')[0];
+  const summary = b2Find(nodesSec, (n) => n.getAttribute && n.getAttribute('data-rollout') === 'summary')[0];
+  assert.ok(summary, '节点区必须仍显示在线节点汇总');
+  assert.match(b2Text(summary), /1 台未部署当前版本/, '用例必须处于有落后节点的状态');
+  assert.equal(b2Find(body, (n) => n.getAttribute && n.getAttribute('data-act') === 'update-stale').length, 0, '自动模式不渲染「部署新版本到落后节点」');
+  const placementEntry = b2Find(summary, (n) => n.getAttribute && n.getAttribute('data-act') === 'fix-placement')[0];
+  assert.ok(placementEntry, '自动模式把落后节点动作替换为编辑放置规则');
+  assert.equal(b2Text(placementEntry).trim(), '编辑放置规则');
+  await placementEntry.fire('click');
+  await b2WaitUntil(() => !run.get('placement-modal').classList.contains('hidden') && !run.get('placement-form-fields').classList.contains('hidden'), '落后节点入口打开放置规则编辑器');
+  assert.equal(run.get('placement-mode-auto').checked, true);
+  await run.get('placement-close').fire('click');
+  await b2WaitUntil(() => run.get('placement-modal').classList.contains('hidden'), '关闭放置规则编辑器');
 
   const rows = b2Find(psec, (n) => n.getAttribute && n.getAttribute('data-placement-row') === 'matched');
   assert.deepEqual(rows.map((n) => n.getAttribute('data-node')), ['anode-1', 'anode-2', 'anode-laptop'], '匹配节点按节点名稳定排序');
@@ -27845,6 +27858,78 @@ test("#1426 capability placement: auto card shows tags, matched/excluded nodes, 
   assert.ok(b2Text(laptop).includes('缺少匹配标签'));
   assert.ok(b2Text(laptop).includes('build'), '排除行显示缺少的标签');
   assert.equal(tex.find((n) => n.getAttribute('data-node') === 'anode-offline').getAttribute('data-reason'), 'namespace_not_declared');
+});
+
+test("#1426 capability placement: auto mode editor shows save only, never save-and-deploy, and empty nodes use auto wording", async () => {
+  const toasts = [];
+  const run = await b2Page('capability', '?namespace=default&name=analyze-pr', ({ Mock, A }) => {
+    Mock.state.placements.push({ ns: 'default', name: 'analyze-pr', mode: 'auto', matchTags: ['build'], rv: '6' });
+    A.toast = (text) => toasts.push(String(text));
+  });
+  const edit = b2Find(run.get('cap-actions'), (n) => n.getAttribute && n.getAttribute('data-act') === 'edit')[0];
+  assert.ok(edit, '详情页必须有编辑按钮');
+  await edit.fire('click');
+  await run.settle();
+  run.get('cap-concurrency').value = '3';
+  vm.runInContext('refreshSaveAffordance()', run.ctx);
+  assert.equal(run.get('cap-version-warn').classList.contains('hidden'), false, '内容变更仍提示会生成新版本');
+  await run.get('cap-step-next').fire('click');
+  await run.get('cap-step-next').fire('click');
+  await run.settle();
+  assert.equal(plain(vm.runInContext('STEPS.step', run.ctx)), 3, '到达编辑器末步');
+  assert.equal(run.get('cap-save-deploy').classList.contains('hidden'), true, '自动模式末步不显示「保存并部署新版本到 N 台节点」');
+  assert.equal(b2Text(run.get('cap-submit')).trim(), '保存', '自动模式保存按钮退化为只保存新版本');
+  await run.get('cap-submit').fire('click');
+  await run.settle();
+  assert.equal(run.calls.filter((c) => c.opts && c.opts.method === 'POST' && /\/capabilities\/analyze-pr\/deploy$/.test(c.url)).length, 0, '自动模式保存不触发 /deploy');
+  assert.ok(run.calls.some((c) => c.opts && c.opts.method === 'POST' && /\/v1\/namespaces\/default\/capabilities$/.test(c.url)), '内容变更只创建新版本');
+  assert.ok(toasts.some((text) => text.includes('已保存')), '保存成功提示而不是部署提示');
+
+  const empty = await b2Page('capability', '?namespace=default&name=analyze-pr', ({ Mock, sandbox }) => {
+    Mock.state.placements.push({ ns: 'default', name: 'analyze-pr', mode: 'auto', matchTags: ['build'], rv: '8' });
+    const raw = sandbox.fetch;
+    sandbox.fetch = async (p, init) => {
+      const res = await raw(p, init);
+      if (String(p) === '/v1/namespaces/default/capabilities/analyze-pr' && (!init || !init.method || init.method === 'GET')) {
+        const body = await res.json();
+        body.status.nodes = [];
+        body.status.deployCandidates = [];
+        return jsonResponse(body, res.status);
+      }
+      return res;
+    };
+  });
+  const emptyNodes = b2Find(empty.get('cap-body'), (n) => n.getAttribute && n.getAttribute('data-sec') === 'nodes')[0];
+  const emptyText = b2Text(emptyNodes);
+  assert.match(emptyText, /按放置规则同步后会自动部署/, '自动模式空态改用自动放置口径');
+  assert.equal(emptyText.includes('点「部署新版本」开始'), false, '自动模式空态不再提示已隐藏的部署新版本按钮');
+});
+
+test("#1426 capability placement: manual capability switching to auto from editor saves without resourceVersion on first create", async () => {
+  const toasts = [];
+  const run = await b2Page('capability', '?namespace=default&name=analyze-pr', ({ A }) => {
+    A.toast = (text) => toasts.push(String(text));
+  });
+  const psec = () => b2Find(run.get('cap-body'), (n) => n.getAttribute && n.getAttribute('data-sec') === 'placement')[0];
+  assert.equal(psec().getAttribute('data-placement-mode'), 'manual', '没有放置规则行时默认为手动');
+  await b2Find(psec(), (n) => n.getAttribute && n.getAttribute('data-placement-act') === 'edit')[0].fire('click');
+  await b2WaitUntil(() => !run.get('placement-modal').classList.contains('hidden') && !run.get('placement-form-fields').classList.contains('hidden'), '放置规则编辑器加载完成');
+  assert.equal(run.get('placement-mode-manual').checked, true, '首次打开为手动模式');
+  await run.get('placement-mode-auto').fire('click');
+  assert.equal(run.get('placement-mode-auto').checked, true, '切到自动模式');
+  run.get('placement-tag-input').value = 'build';
+  await run.get('placement-tag-add').fire('click');
+  assert.ok(b2Text(run.get('placement-tags')).includes('build'));
+  await run.get('placement-submit').fire('click');
+  await b2WaitUntil(() => run.get('placement-modal').classList.contains('hidden'), '首次创建保存后关闭编辑器');
+  const puts = run.calls.filter((c) => c.url.endsWith('/capabilities/analyze-pr/placement') && c.opts && c.opts.method === 'PUT');
+  assert.equal(puts.length, 1);
+  const body = JSON.parse(puts[0].opts.body);
+  assert.equal('resourceVersion' in body.metadata, false, '首次创建 PUT 省略 metadata.resourceVersion');
+  assert.equal(body.spec.mode, 'auto');
+  assert.deepEqual(body.spec.matchTags, ['build']);
+  assert.equal(psec().getAttribute('data-placement-mode'), 'auto', '保存后放置卡刷新为自动');
+  assert.ok(toasts.some((text) => text.includes('放置规则已保存')));
 });
 
 test("#1426 capability placement: load failure shows local retry and never pretends manual", async () => {

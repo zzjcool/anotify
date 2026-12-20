@@ -1753,6 +1753,7 @@ caps:
   nodes:
     deployed: 'Current version deployed'
     held_empty: 'No node holds this capability yet (click "Deploy new version" to start)'
+    held_empty_auto: 'No node holds this capability yet (auto placement deploys to matched nodes after syncing the rule)'
     missing: 'Current version not deployed'
     stale: 'Running an older version'
     title: 'Deployment state on nodes'

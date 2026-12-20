@@ -1753,6 +1753,7 @@ caps:
   nodes:
     deployed: 'Versión actual desplegada'
     held_empty: 'Ningún nodo tiene todavía esta capacidad (pulsa «Desplegar nueva versión» para empezar)'
+    held_empty_auto: 'Ningún nodo tiene todavía esta capacidad (el despliegue automático despliega en los nodos coincidentes al sincronizar la regla)'
     missing: 'Versión actual sin desplegar'
     stale: 'Ejecuta una versión anterior'
     title: 'Estado de despliegue en los nodos'
