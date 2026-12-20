@@ -21,6 +21,8 @@ import { capabilitySaveCauses } from './f3-capability-causes.mjs';
 import { editorDirtyGuard } from './f3-dirty-guard.mjs';
 import { playbook } from './f3-playbook.mjs';
 import { nodeRetained } from './f3-node-retained.mjs';
+import { nodeTags } from './f3-node-tags.mjs';
+import { placementCard } from './f3-placement-card.mjs';
 import { nsScopeTopbar } from './f3-ns-scope.mjs';
 import { bootstrap, aba, matrix, historyMask } from './f3-extra.mjs';
 const definitions = [];
@@ -452,6 +454,10 @@ add('graph-prod-node-click',async d=>{
   assert.equal(await d.page.locator('#msg-sub').innerText(),'prod · '+id);
   d.check('F3-GRAPH real physical node click -> exact original-namespace Task GET and displayed Task.name');
 });
+add('node-tags',nodeTags,{lang:'en'});
+add('capability-placement-card',placementCard,{lang:'en',expectHttpStatus:[
+  {status:409,path:'/v1/namespaces/default/capabilities/f3-place-ui/placement',exact:true,note:'resource_version_conflict：并发修改后旧 rv 保存必须 409 且保留本地草稿'},
+]});
 export const CASES=Object.freeze(definitions);
 export async function runCase(id){
   const item=CASES.find(c=>c.id===id);assert.ok(item,'Unknown registered F3 case: '+id);
