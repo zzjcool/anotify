@@ -1808,9 +1808,9 @@ paths:
       summary: "登记节点"
       description: |
         登记时**不**返回令牌明文（`POST …/tokens` 才是唯一一次）；响应里没有任何
-        密钥材料。`spec.tags` 按 NodeSpec 的约束校验（最多 16 个、不重复、长度 1–32、
-        小写 `[a-z0-9._-]`），非法 → 400 `value_invalid`（`details.causes[].field` 指向
-        `spec.tags` 或 `spec.tags[i]`）。
+        密钥材料。`spec.tags` 按 NodeSpec 的约束校验（最多 16 个、不重复、每个长度 1–32 且
+        匹配 `^[a-z0-9][a-z0-9._-]*$`，按原始字符串校验、不做 trim 归一），非法 → 400 `value_invalid`
+        （`details.causes[].field` 指向 `spec.tags` 或 `spec.tags[i]`）。
       requestBody:
         required: true
         content:
@@ -3309,7 +3309,7 @@ components:
         name: {type: string}
         state:
           type: string
-          description: "节点侧该 digest 的部署状态（deployed / pending / offline / …）"
+          description: "节点侧该 digest 的部署状态（deployed / stale / missing；pending / failed 部署行投影为 missing）"
         reason:
           type: string
           description: |
@@ -5053,7 +5053,7 @@ components:
           type: array
           description: |
             节点标签（能力 placement 的 matchTags 匹配依据）。最多 16 个、不得重复；
-            每个 trim 后长度 1–32，匹配 `^[a-z0-9][a-z0-9._-]*$`。
+            每个长度 1–32，匹配 `^[a-z0-9][a-z0-9._-]*$`（按原始字符串校验，不做 trim 归一）。
             只在写入（POST/PATCH/PUT /yaml）时校验；旧库里的历史 tags 读取不受影响。
           maxItems: 16
           uniqueItems: true
@@ -5272,7 +5272,7 @@ components:
               type: array
               description: |
                 节点标签（能力 placement 的 matchTags 匹配依据）。最多 16 个、不得重复；
-                每个 trim 后长度 1–32，匹配 `^[a-z0-9][a-z0-9._-]*$`。
+                每个长度 1–32，匹配 `^[a-z0-9][a-z0-9._-]*$`（按原始字符串校验，不做 trim 归一）。
               maxItems: 16
               uniqueItems: true
               items:
