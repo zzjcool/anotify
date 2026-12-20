@@ -146,6 +146,7 @@ func (a *capabilityAPI) register(mux *http.ServeMux) {
 		{"POST " + base + "/{name}/deploy", a.deploy},
 		{"GET " + base + "/{name}/placement", a.placementGet},
 		{"PUT " + base + "/{name}/placement", a.placementPut},
+		{"POST " + base + "/{name}/placement/sync", a.placementSync},
 		// 启停与试跑（capability-lifecycle L-D1..L-D8）：三个动作 POST + 一个只读审计面。
 		// 动作 POST 一律**不套 CAS**（与 deploy 一致：`enable`/`disable`/`test` 都不带
 		// resourceVersion，两个管理员同时按 = 最后写赢，两条审计都留）。
@@ -514,6 +515,7 @@ func (a *capabilityAPI) createCore(w http.ResponseWriter, r *http.Request, meta 
 		writeAPIError(w, err)
 		return
 	}
+	syncPlacementAfterWrite(a.d, r.Context(), ns, name, "capability_create")
 	env, err := a.envelope(r.Context(), cv, includeBodyQuery(r))
 	if err != nil {
 		writeAPIError(w, err)
@@ -618,6 +620,7 @@ func (a *capabilityAPI) remove(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
+	syncPlacementAfterWrite(a.d, r.Context(), ns, name, "capability_delete")
 	w.WriteHeader(http.StatusNoContent)
 }
 

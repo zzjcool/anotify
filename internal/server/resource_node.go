@@ -446,6 +446,7 @@ func (a *nodeAPI) create(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	syncPlacementAfterWrite(a.d, r.Context(), "", "", "node_create")
 	env, err := a.readEnvelope(r.Context(), n, "")
 	if err != nil {
 		writeAPIError(w, err)
@@ -487,6 +488,7 @@ func (a *nodeAPI) patch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.notifyConfigChanged(r.Context(), n.ID)
+	syncPlacementAfterWrite(a.d, r.Context(), "", "", "node_patch")
 	env, err := a.readEnvelope(r.Context(), n, "")
 	if err != nil {
 		writeAPIError(w, err)
@@ -515,6 +517,7 @@ func (a *nodeAPI) delete(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
+	syncPlacementAfterWrite(a.d, r.Context(), "", "", "node_delete")
 	a.revokeSession(n.ID, "node deleted") // 删成功后必须关掉还挂着的会话（#619）：否则节点页仍显示在线、中枢继续往已删节点投 task.dispatch，TCP 也一直 ESTABLISHED
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -629,6 +632,7 @@ func (a *nodeAPI) configPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.notifyConfigChanged(r.Context(), n.ID)
+	syncPlacementAfterWrite(a.d, r.Context(), "", "", "node_config")
 	// 回读一次拿 applied_*（节点回报的事实）：写入口只写中枢默认值，不碰 applied_*，
 	// 用入参拼响应会把 appliedRevision 谎报成 0。
 	fresh, err := a.d.DB.GetNodeConfig(r.Context(), n.ID)
@@ -655,6 +659,7 @@ func (a *nodeAPI) configBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	items := make([]nodeConfigBatchItem, 0, len(in.Updates))
+	anyOK := false
 	for _, upd := range in.Updates {
 		item, err := a.putOneConfig(r.Context(), upd)
 		if err != nil {
@@ -669,7 +674,11 @@ func (a *nodeAPI) configBatch(w http.ResponseWriter, r *http.Request) {
 			})
 			continue
 		}
+		anyOK = true
 		items = append(items, nodeConfigBatchItem{Name: strings.TrimSpace(upd.Name), OK: true, Config: item})
+	}
+	if anyOK {
+		syncPlacementAfterWrite(a.d, r.Context(), "", "", "node_config_batch")
 	}
 	writeJSON(w, http.StatusOK, nodeConfigBatchResponse{Items: items})
 }
@@ -752,6 +761,7 @@ func (a *nodeAPI) drain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if changed {
+		syncPlacementAfterWrite(a.d, r.Context(), "", "", "node_drain")
 		a.d.logger().Info("node drained",
 			"event", "api.nodes.drain", "node", n.Name, "node_id", n.ID, "actor", actorID)
 	}
@@ -790,6 +800,7 @@ func (a *nodeAPI) undrain(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, errStatus(http.StatusConflict, "node_not_draining", "node is not draining"))
 		return
 	}
+	syncPlacementAfterWrite(a.d, r.Context(), "", "", "node_undrain")
 	a.d.logger().Info("node undrained",
 		"event", "api.nodes.undrain", "node", n.Name, "node_id", n.ID,
 		"actor", auth.UserIDFromContext(r.Context()))
