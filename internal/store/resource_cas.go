@@ -169,6 +169,9 @@ func (d *DB) DeleteCapability(ctx context.Context, namespaceID, name, expectedVe
 		if _, err := ex.execContext(ctx, `DELETE FROM edges WHERE namespace_id = ? AND from_is_source = 0 AND from_ref = ?`, namespaceID, name); err != nil {
 			return fmt.Errorf("delete capability projection: %w", err)
 		}
+		if _, err := ex.execContext(ctx, `DELETE FROM capability_placements WHERE namespace_id = ? AND name = ?`, namespaceID, name); err != nil {
+			return fmt.Errorf("delete capability placement: %w", err)
+		}
 		return nil
 	})
 }
@@ -276,6 +279,11 @@ func nodeConfigOn(ctx context.Context, ex queryExec, n *Node) (*NodeConfig, erro
 func (d *DB) UpdateNode(ctx context.Context, name string, patch NodePatch, expectedVersion string) (*Node, error) {
 	if _, _, err := parseResourceVersion(expectedVersion); err != nil {
 		return nil, err
+	}
+	if patch.Tags != nil {
+		if err := ValidateNodeTags(*patch.Tags); err != nil {
+			return nil, err
+		}
 	}
 	var retv0 *Node
 	if err := d.writeTx(ctx, "update node", func(ex txExec) error {

@@ -108,6 +108,9 @@ func (d *DB) CreateNode(ctx context.Context, n *Node) (token string, err error) 
 	if strings.TrimSpace(n.Name) == "" {
 		return "", fmt.Errorf("create node: empty name")
 	}
+	if err := ValidateNodeTags(n.Tags); err != nil {
+		return "", err
+	}
 	if n.TokenHash == "" {
 		token, n.TokenHash, err = NewNodeToken()
 		if err != nil {

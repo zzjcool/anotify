@@ -280,6 +280,11 @@ func (d *DB) UninstallPlaybookReleaseWithOptions(ctx context.Context, namespaceI
 					namespaceID, name); err != nil {
 					return fmt.Errorf("uninstall playbook: drop projection of %q: %w", name, err)
 				}
+				if _, err := ex.execContext(ctx,
+					`DELETE FROM capability_placements WHERE namespace_id = ? AND name = ?`,
+					namespaceID, name); err != nil {
+					return fmt.Errorf("uninstall playbook: drop placement of %q: %w", name, err)
+				}
 			case err != nil:
 				return err
 			default:

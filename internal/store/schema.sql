@@ -1016,7 +1016,6 @@ CREATE INDEX idx_namespace_secret_audit_ns
 ALTER TABLE users ADD COLUMN bootstrap_only INTEGER NOT NULL DEFAULT 0;
 
 -- +migration 35 event_created_index
--- #953：events 的保留期删除取的是**全局**最老的 N 行，idx_events_retention 的前导列帮不到这个排序
 CREATE INDEX IF NOT EXISTS idx_events_created_at ON events(created_at);
 
 -- +migration 36 task_domain
@@ -1054,3 +1053,16 @@ ALTER TABLE task_joins ADD COLUMN scope TEXT NOT NULL DEFAULT 'direct';
 -- +migration 39 session_source
 ALTER TABLE sessions ADD COLUMN ip TEXT NOT NULL DEFAULT '';
 ALTER TABLE sessions ADD COLUMN user_agent TEXT NOT NULL DEFAULT '';
+
+-- +migration 40 capability_placements
+CREATE TABLE IF NOT EXISTS capability_placements (
+    id               TEXT PRIMARY KEY,
+    namespace_id     TEXT NOT NULL REFERENCES namespaces(id) ON DELETE CASCADE,
+    name             TEXT NOT NULL,
+    mode             TEXT NOT NULL DEFAULT 'manual' CHECK (mode IN ('manual', 'auto')),
+    match_tags       TEXT NOT NULL DEFAULT '[]',
+    resource_version INTEGER NOT NULL DEFAULT 1,
+    updated_at       INTEGER NOT NULL,
+    updated_by       TEXT NOT NULL DEFAULT '',
+    UNIQUE (namespace_id, name)
+);
