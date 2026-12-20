@@ -621,6 +621,7 @@ func (a *capabilityAPI) remove(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// @decision V4-D8
 // deploy 处理 POST …/capabilities/{name}/deploy：**人工部署**（不是控制器）。
 //
 // 写入 deployments 事实（可选目标节点；不传则按现有候选策略选），节点重连时按事实

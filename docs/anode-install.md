@@ -333,7 +333,7 @@ envPassthrough:
 配置是 strict YAML：键名写错/类型不对是**启动失败**，不是静默忽略——这台机器上只有这一处能配它。
 代价说清楚：「忙等的死循环」在 CPU 面看和真在干活一样，这种只有 `timeoutSec` 能兜住。
 
-namespaces 是申报，与中枢授权取交集。机器值 local > node，下游 ns defaults 只在任务内存中合并，不落 applied。修改本机 YAML 需重启。能力仅由管理员 **manual deploy** 请求：Node Bearer GET `/v1/node/capabilities/{digest}` 返回直接 Artifact JSON（无 wrapper），验证 refs/spec/digest 后原子缓存；install 与重连都不是自动部署。
+namespaces 是申报，与中枢授权取交集。机器值 local > node，下游 ns defaults 只在任务内存中合并，不落 applied。修改本机 YAML 需重启。能力部署默认由管理员 **manual deploy** 请求；能力放置规则为 `auto` 时由中枢的受控放置同步器写入部署意图行（V4-D8），节点侧协议不变。Node Bearer GET `/v1/node/capabilities/{digest}` 返回直接 Artifact JSON（无 wrapper），验证 refs/spec/digest 后原子缓存；install 与重连都不是自动部署。
 
 ### 环境和宿主权限（不是 sandbox）
 

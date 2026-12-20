@@ -342,14 +342,16 @@ paths:
       security: [{session: []}]
       summary: "人工部署到指定节点（写「某节点持有某 digest」事实并推 capability.deploy）"
       description: |
-        部署是**人工**动作（v4 不做自动收敛）。省略 `nodes` 时由中枢自己挑合格节点
+        部署是**人工**动作（默认 placement mode=`manual`；`auto` 模式由受控放置同步器按
+        placement 规则对账，见 V4-D8）。省略 `nodes` 时由中枢自己挑合格节点
         （已授权该 ns + 在线 + 配置已 apply + 命令齐 + 所需 vars 可解析）；显式给
         `nodes` 时未获授权该 ns 的节点 → **403**（`ErrEmitNamespaceDenied`），
         而不是逐节点 `deployed` 里的失败项。
+        能力 placement 规则为 `auto` 时，任何人工部署请求（带 `nodes` 定向部署，或省略
+        `nodes` 的批量展开）都返回 **409** `placement_auto`：修改放置规则或切回 `manual`
+        后再人工部署，避免绕过规则批量铺开。
         响应逐节点给 `deployed` 结论；节点离线是 `state=offline`，不是 5xx。
         动作 POST 不套 CAS（api-conventions §4.5）。
-        能力放置规则为 `auto` 时本端点一律 409 `placement_auto`（即使省略 `nodes`）：
-        修改放置规则或切回 `manual` 后再人工部署（auto 同步由受控放置同步器负责）。
       requestBody:
         required: false
         content:
@@ -1859,7 +1861,9 @@ paths:
       summary: "登记节点"
       description: |
         登记时**不**返回令牌明文（`POST …/tokens` 才是唯一一次）；响应里没有任何
-        密钥材料。
+        密钥材料。`spec.tags` 按 NodeSpec 的约束校验（最多 16 个、不重复、每个长度 1–32 且
+        匹配 `^[a-z0-9][a-z0-9._-]*$`，按原始字符串校验、不做 trim 归一），非法 → 400 `value_invalid`
+        （`details.causes[].field` 指向 `spec.tags` 或 `spec.tags[i]`）。
       requestBody:
         required: true
         content:
@@ -1931,6 +1935,10 @@ paths:
       tags: [nodes]
       security: [{session: []}]
       summary: "merge-patch 更新节点期望（namespaces/vars/limits/tags）"
+      description: |
+        `spec.tags` 与创建同一套写入校验（见 NodeSpec.tags）；非法 → 400 `value_invalid`
+        且 `details.causes[].field` 指向 `spec.tags` 或数组下标。旧库中已有的历史 tags
+        不受读取路径重校验。
       requestBody:
         required: true
         content:
@@ -2067,6 +2075,8 @@ paths:
         - `metadata.resourceVersion` 必填（CAS）；旧值 → 409 `resource_version_conflict`
           （`details.current.resourceVersion` 给当前令牌）；
         - `status` / `metadata.uid` 等只读面 → 400 `status_not_writable` / `unknown_field`；
+        - `spec.tags` 与创建/`PATCH` 同一套写入校验（见 NodeSpec.tags），非法 → 400
+          `value_invalid` 且 `details.causes[].field` 指向 `spec.tags` 或数组下标；
         - 文档层问题一律 400，`details.causes[].reason` ∈
           `invalid_yaml` / `unknown_field` / `value_invalid`；
         - `apiVersion` / `kind` 写错 → 400（`kind` 不符 `kind_mismatch`、`apiVersion` 不符 `BadRequest`，
@@ -3352,7 +3362,7 @@ components:
         name: {type: string}
         state:
           type: string
-          description: "节点侧该 digest 的部署状态（deployed / pending / offline / …）"
+          description: "节点侧该 digest 的部署状态（deployed / stale / missing；pending / failed 部署行投影为 missing）"
         reason:
           type: string
           description: |
@@ -3566,7 +3576,7 @@ components:
           items: {type: string}
         state:
           type: string
-          description: "deployed = 当前 digest applied；stale = 只持有旧 digest；pending / failed = 最近部署行状态；missing = 尚无部署事实"
+          description: "deployed = 当前 digest applied；stale = 其它 digest applied；其余（含 pending / failed 部署行）投影为 missing"
     CapabilityPlacementExcluded:
       type: object
       required: [name, reason, missingTags]
@@ -5171,8 +5181,17 @@ components:
           description: "显式 null（total / perCapability / 能力项）= 该项不设置；0 / 负数 / 字符串仍 400"
         tags:
           type: array
-          description: "节点池标签：最多 16 个、无重复、每个 1–32 字符且匹配 ^[a-z0-9][a-z0-9._-]*$；写入口（POST /v1/nodes、PATCH /v1/nodes/{name}、PUT /v1/nodes/{name}/yaml）违反 → 400 value_invalid（details.causes[].field=spec.tags），旧库既有非法 tags 仍可读"
-          items: {type: string}
+          description: |
+            节点标签（能力 placement 的 matchTags 匹配依据）。最多 16 个、不得重复；
+            每个长度 1–32，匹配 `^[a-z0-9][a-z0-9._-]*$`（按原始字符串校验，不做 trim 归一）。
+            只在写入（POST/PATCH/PUT /yaml）时校验；旧库里的历史 tags 读取不受影响。
+          maxItems: 16
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 1
+            maxLength: 32
+            pattern: '^[a-z0-9][a-z0-9._-]*$'
     NodeCapacity:
       type: object
       required: [cpu]
@@ -5381,7 +5400,16 @@ components:
               description: "显式 null（total / perCapability / 能力项）= 该项不设置；0 / 负数 / 字符串仍 400"
             tags:
               type: array
-              items: {type: string}
+              description: |
+                节点标签（能力 placement 的 matchTags 匹配依据）。最多 16 个、不得重复；
+                每个长度 1–32，匹配 `^[a-z0-9][a-z0-9._-]*$`（按原始字符串校验，不做 trim 归一）。
+              maxItems: 16
+              uniqueItems: true
+              items:
+                type: string
+                minLength: 1
+                maxLength: 32
+                pattern: '^[a-z0-9][a-z0-9._-]*$'
           additionalProperties: false
       additionalProperties: false
     NodeConfig:

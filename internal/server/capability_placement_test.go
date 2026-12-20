@@ -285,8 +285,8 @@ func TestCapabilityPlacementStatusAuto(t *testing.T) {
 	}{
 		{"p-a-deployed", "deployed", false},
 		{"p-b-stale", "stale", false},
-		{"p-c-pending", "pending", false},
-		{"p-d-failed", "failed", false},
+		{"p-c-pending", "missing", false},
+		{"p-d-failed", "missing", false},
 		{"p-e-missing", "missing", false},
 		{"p-z-online", "missing", true},
 	}
