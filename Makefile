@@ -77,7 +77,8 @@ check-makefile: ## Makefile 结构：.PHONY 全覆盖 / 幽灵项 / make help �
 	@node scripts/check-makefile.mjs --self-test
 	@node scripts/check-makefile.mjs
 
-check-module-capabilities: ## 模块能力：每模块一个 implement-<area>，由 .anotify/modules.json 生成
+check-module-capabilities: ## 模块能力：单个 implement 能力与 triage 派发清单由 .anotify/modules.json 生成
+	@node scripts/gen-module-capabilities.mjs --self-test
 	@node scripts/gen-module-capabilities.mjs --check
 
 check-wire-fields: ## 契约字段守卫：前端 model 读的 spec./status. 字段必须是服务端真的会发的
@@ -603,7 +604,7 @@ ci: contract ## PR 门禁：契约静态断言、gofmt、前端 embed 产物、v
 	@# 读它的子 agent 会把错的当约定照做（本轮已真实发生过两次：迁移块规则、悬空指路）。
 	@# 放在 ci 而不是 contract：它需要 node，而 contract 目前在只有 Go 的环境也能跑。
 	$(MAKE) check-agents
-	@# implement-<area> 由 .anotify/modules.json 生成。
+	@# implement 能力与 triage.next 由 .anotify/modules.json 生成。
 	$(MAKE) check-module-capabilities
 	$(MAKE) lint-go
 	$(MAKE) fe

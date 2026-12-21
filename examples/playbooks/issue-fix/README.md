@@ -65,15 +65,15 @@ install 只**新建**缺失的能力/源；同名的已存在对象一律复用�
 
 ## 超时调参（`values.implementTimeoutSec` / `values.fixTimeoutSec` / `values.mergeTimeoutSec`）
 
-`implement-*`（12 个）、`fix` 与 `merge` 的 `lifecycle.timeoutSec` 不再写死在能力 YAML 里（#1238）：
+`implement`、`fix` 与 `merge` 的 `lifecycle.timeoutSec` 不再写死在能力 YAML 里（#1238）：
 
 | value | 默认 | 作用能力 | 校验 |
 | --- | --- | --- | --- |
-| `implementTimeoutSec` | 7200（2h） | 12 个 `implement-*` | 整数 1..86400（平台 `MaxTimeoutSec`），非法值装包期 400 `values_invalid` |
+| `implementTimeoutSec` | 7200（2h） | `implement` | 整数 1..86400（平台 `MaxTimeoutSec`），非法值装包期 400 `values_invalid` |
 | `fixTimeoutSec` | 7200（2h） | `fix` | 同上 |
 | `mergeTimeoutSec` | 7200（2h） | `merge` | 同上 |
 
-`review` 固定 5400（90m），`record` 固定 5400（90m）。`idleTimeoutSec` 不随墙钟调大：`implement-*` / `fix` / `merge` 仍是 1800
+`review` 固定 5400（90m），`record` 固定 5400（90m）。`idleTimeoutSec` 不随墙钟调大：`implement` / `fix` / `merge` 仍是 1800
 （无进展 30 min 判 `no_progress`），是挂死的唯一防线。`timeoutSec: 0` 的平台语义是
 「不设本地执行超时」，本包 schema 的 minimum 是 1，装包期就会拒绝 0，不会静默降级。
 
@@ -81,9 +81,9 @@ install 只**新建**缺失的能力/源；同名的已存在对象一律复用�
 
 triage 产出 `area`（主模块）与 `areas`（全部涉及），**路由由脚本决定**：
 
-* `areas` 只有一个且没动 `sharedHotspots` → 派给该模块的 implement：
+* `areas` 只有一个且没动 `sharedHotspots` → `implement` 带 `area=<模块>`：
   prompt 只读它的 `AGENTS.md`，验收只跑它的 `verify`，PR 打 `area:<模块>` 标签
-* 跨多个模块、或 `touchesShared: true` → 派给**全局 agent**（`area=cross`）：
+* 跨多个模块、或 `touchesShared: true` → `implement` 带 `area=cross`（缺省也是 `cross`）：
   读根 `AGENTS.md` + 每个涉及模块的约定，验收跑这些模块 `verify` 的并集，一次改完只开一个 PR
 
 为什么跨模块不拆开并行：拆开就是各开一个 PR，而共享热点（`schema.sql`、`api/*.yaml`、
@@ -98,8 +98,8 @@ triage 除了判断成立与模块，还判这条 issue **能不能一次做完*
 整层删除 40 分钟一次过）；点名 ≥2 个页面/组件且每处都有自己的 JS/CSS/守卫 → `split`（例 #1224：
 4 页各有各的 JS/CSS/守卫跑满 90 分钟被杀，拆 3 条 53/14/12 分钟全部收完）。`scope` 缺省按 `single` 走。
 
-* `scope=single`：照旧 `triage → implement-<area> → review ⇄ fix → record`。
-* `scope=split`：triage 按每个 part 的 `key` 扇出 N 条 `implement-<area>`，各带 `scope` 与
+* `scope=single`：照旧 `triage → implement（带 area）→ review ⇄ fix → record`。
+* `scope=split`：triage 按每个 part 的 `key` 扇出 N 条 `implement`，各带 `area`、`scope` 与
   `findings`（这一支的范围说明）；分支名 `pi-subagent/issue-$issue-$area-<scope>-r$round`；
   triage 声明 `spec.join: {policy: all_settled, scope: subtree, to: record}`，
   等这 N 支的**整棵子树**终态后平台派聚合 `record`（`params.join`）。
@@ -207,7 +207,7 @@ curl -fsS -X PATCH "$SERVER/v1/nodes/host-ws" -b "$COOKIE" \
 
 ## 节点侧不互斥（`concurrency.locks` 已删，见 #1242）与同链合并配额 1
 
-`triage` / `implement-*` / `review` / `fix` 不再声明节点级资源锁：每个任务都在自己的
+`triage` / `implement` / `review` / `fix` 不再声明节点级资源锁：每个任务都在自己的
 `mktemp` worktree 里干活、各自开分支与 PR（`scope=split` 时分支名带 `scope`，
 同一 issue 的 N 支是 `pi-subagent/issue-$issue-$area-<scope>-r$round`）。不同 issue、
 同一 issue 的不同 `scope` 都可以在同一节点同一 `REPO_DIR` 上直接并行，不会因为互斥
@@ -313,10 +313,10 @@ resume:
 
 ## 已知边界
 
-1. **`timeoutSec` 是整任务上限**：triage 1800s；`implement-*` / `fix` 默认 7200s（可由
+1. **`timeoutSec` 是整任务上限**：triage 1800s；`implement` / `fix` 默认 7200s（可由
    `values.implementTimeoutSec` / `values.fixTimeoutSec` 调整，范围 1..86400）；merge 默认 7200s
    （可由 `values.mergeTimeoutSec` 调整，范围 1..86400）；review 5400s；record 5400s。同链其它：`release-fix` 7200s、`nightly-check` 5400s、`nightly-fix` 3600s
-   （本次不动）。`implement-*` / `fix` 另有 `idleTimeoutSec: 1800`（无进展判 `no_progress`），
+   （本次不动）。`implement` / `fix` 另有 `idleTimeoutSec: 1800`（无进展判 `no_progress`），
    `review` 是 900；`timeoutSec: 0` 的平台语义是「不设本地超时」，平台硬上限 86400。
    这套数字是 2026-12-14 本批 8 次实测（#1237 / #1238）定的：implement 成功 12–53 min
    （另一次 90 min 超时）、review 6–38 min、fix 6–21 min；下次再调要有新的实测依据。

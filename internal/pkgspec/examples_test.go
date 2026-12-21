@@ -194,7 +194,7 @@ func TestIssueFixAgentLogIsBounded(t *testing.T) {
 	}
 }
 
-// TestIssueFixCapabilitiesHaveNoNodeLocks pins #1242：triage/implement-*/review/fix 不在节点侧互斥。
+// TestIssueFixCapabilitiesHaveNoNodeLocks pins #1242：triage/implement/review/fix 不在节点侧互斥。
 func TestIssueFixCapabilitiesHaveNoNodeLocks(t *testing.T) {
 	res := loadExample(t, "../../examples/playbooks/issue-fix")
 	want := []struct {
@@ -202,7 +202,7 @@ func TestIssueFixCapabilitiesHaveNoNodeLocks(t *testing.T) {
 		match func(string) bool
 	}{
 		{"triage", func(n string) bool { return n == "anotify-triage" }},
-		{"implement-*", func(n string) bool { return strings.Contains(n, "-implement-") }},
+		{"implement", func(n string) bool { return n == "anotify-implement" }},
 		{"review", func(n string) bool { return n == "anotify-review" }},
 		{"fix", func(n string) bool { return n == "anotify-fix" }},
 	}
@@ -837,7 +837,7 @@ func TestIssueFixFixTimeoutMatchesImplement(t *testing.T) {
 		switch {
 		case c.Metadata.Name == "anotify-fix":
 			fix = c.Spec.Lifecycle.TimeoutSec
-		case strings.Contains(c.Metadata.Name, "-implement-"):
+		case c.Metadata.Name == "anotify-implement":
 			if impl == 0 || c.Spec.Lifecycle.TimeoutSec < impl {
 				impl = c.Spec.Lifecycle.TimeoutSec
 			}
@@ -874,7 +874,7 @@ func TestIssueFixRemoteBranchCheckDistinguishesQueryFailure(t *testing.T) {
 	checked := 0
 	for _, c := range res.Capabilities {
 		name := c.Metadata.Name
-		if name != "anotify-fix" && !strings.Contains(name, "-implement-") {
+		if name != "anotify-fix" && name != "anotify-implement" {
 			continue
 		}
 		body := c.Spec.Run.Files[c.Spec.Run.Entrypoint]
@@ -889,7 +889,7 @@ func TestIssueFixRemoteBranchCheckDistinguishesQueryFailure(t *testing.T) {
 		}
 		checked++
 	}
-	if checked < 12 {
+	if checked < 2 {
 		t.Fatalf("只检查了 %d 个能力，守卫会空转", checked)
 	}
 }
@@ -903,7 +903,7 @@ func TestIssueFixPromptsMergeMainAndForbidExplanatoryComments(t *testing.T) {
 	checked := 0
 	for _, c := range res.Capabilities {
 		name := c.Metadata.Name
-		if name != "anotify-fix" && !strings.Contains(name, "-implement-") {
+		if name != "anotify-fix" && name != "anotify-implement" {
 			continue
 		}
 		body := c.Spec.Run.Files[c.Spec.Run.Entrypoint]
@@ -914,7 +914,7 @@ func TestIssueFixPromptsMergeMainAndForbidExplanatoryComments(t *testing.T) {
 		}
 		checked++
 	}
-	if checked < 12 {
+	if checked < 2 {
 		t.Fatalf("只检查了 %d 个能力，守卫会空转", checked)
 	}
 }
@@ -1062,7 +1062,7 @@ func TestIssueFixTimeoutValues(t *testing.T) {
 		for _, c := range res.Capabilities {
 			name := c.Metadata.Name
 			switch {
-			case strings.Contains(name, "-implement-"):
+			case name == "anotify-implement":
 				seen["implement"] = true
 				implementCount++
 				if c.Spec.Lifecycle.TimeoutSec != implement {
@@ -1114,7 +1114,7 @@ func TestIssueFixTimeoutValues(t *testing.T) {
 				seen["nightly-fix"] = true
 			}
 		}
-		if implementCount == 0 || !seen["fix"] || !seen["review"] || !seen["triage"] || !seen["record"] ||
+		if implementCount != 1 || !seen["fix"] || !seen["review"] || !seen["triage"] || !seen["record"] ||
 			!seen["merge"] || !seen["release-fix"] || !seen["nightly-fix"] {
 			t.Fatalf("%s: 超时断言没覆盖到全部能力：implement=%d seen=%v", label, implementCount, seen)
 		}
@@ -1173,9 +1173,9 @@ func TestIssueFixTimeoutValueChangePlansUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Render default: %v", err)
 	}
-	old := findCap(oldRes.Capabilities, "anotify-implement-web")
+	old := findCap(oldRes.Capabilities, "anotify-implement")
 	if old == nil {
-		t.Fatal("默认渲染缺 anotify-implement-web")
+		t.Fatal("默认渲染缺 anotify-implement")
 	}
 	fold, err := artifact.FoldKey(old)
 	if err != nil {
@@ -1187,7 +1187,7 @@ func TestIssueFixTimeoutValueChangePlansUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Digest: %v", err)
 	}
-	ex := newFakeExisting().withCap("anotify-implement-web", 1, fold, digest, old.Spec.Next...)
+	ex := newFakeExisting().withCap("anotify-implement", 1, fold, digest, old.Spec.Next...)
 	changed := map[string]any{
 		"project":             "anotify",
 		"repo":                "zzjcool/anotify",
@@ -1199,7 +1199,7 @@ func TestIssueFixTimeoutValueChangePlansUpgrade(t *testing.T) {
 	}
 	upgraded := false
 	for _, up := range plan.Upgraded {
-		if up.Capability == "anotify-implement-web" && up.From == 1 && up.To == 2 {
+		if up.Capability == "anotify-implement" && up.From == 1 && up.To == 2 {
 			upgraded = true
 		}
 	}
@@ -1207,7 +1207,7 @@ func TestIssueFixTimeoutValueChangePlansUpgrade(t *testing.T) {
 		t.Fatalf("改 implementTimeoutSec 后重装应升级为新版本，实际 upgraded=%+v", plan.Upgraded)
 	}
 	for _, ref := range plan.Skipped.Capabilities {
-		if ref == "anotify-implement-web@1" {
+		if ref == "anotify-implement@1" {
 			t.Fatalf("改了超时值却把旧能力当成 skipped 复用：%+v", plan.Skipped.Capabilities)
 		}
 	}

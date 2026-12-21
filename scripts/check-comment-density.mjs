@@ -189,7 +189,6 @@ export const SOURCE_EXCLUDE = [
 	"internal/server/dist/",
 	"node_modules/",
 	".pi-subagents/",
-	"examples/playbooks/issue-fix/capabilities/implement-",
 ];
 
 const LANG_BY_EXT = {

@@ -27,8 +27,8 @@ func TestIssueFixTriageSplitFansOutThreeParts(t *testing.T) {
 	wantKeys := []string{"a", "b", "c"}
 	wantTitles := []string{"capabilities 行内条件胶囊", "node 已部署与双正常", "playbooks 与 task 文案"}
 	for i, emit := range run.emits {
-		if emit.target != "anotify-implement-web" {
-			t.Fatalf("第 %d 支目标 %q，期望 anotify-implement-web\n%s", i+1, emit.target, run.output)
+		if emit.target != "anotify-implement" {
+			t.Fatalf("第 %d 支目标 %q，期望 anotify-implement\n%s", i+1, emit.target, run.output)
 		}
 		if emit.id != "triage-split-"+wantKeys[i] {
 			t.Fatalf("第 %d 支幂等 id %q，期望 triage-split-%s", i+1, emit.id, wantKeys[i])
@@ -48,6 +48,9 @@ func TestIssueFixTriageSplitFansOutThreeParts(t *testing.T) {
 		if areas, _ := emit.data["areas"].(string); areas != "web" {
 			t.Fatalf("第 %d 支 areas=%q，期望 web", i+1, areas)
 		}
+		if area, _ := emit.data["area"].(string); area != "web" {
+			t.Fatalf("第 %d 支 area=%q，期望 web", i+1, area)
+		}
 	}
 }
 
@@ -57,11 +60,19 @@ func TestIssueFixTriageSplitPartAreaOverride(t *testing.T) {
 	if run.exit != 0 {
 		t.Fatalf("带 part.area 的 split 应正常扇出，退出 %d\n%s", run.exit, run.output)
 	}
-	if len(run.emits) != 2 || run.emits[0].target != "anotify-implement-playbook" || run.emits[1].target != "anotify-implement-web" {
-		t.Fatalf("part.area 覆写没有生效：%+v\n%s", run.emits, run.output)
+	if len(run.emits) != 2 || run.emits[0].target != "anotify-implement" || run.emits[1].target != "anotify-implement" {
+		t.Fatalf("split 应统一 emit 单个 implement 能力：%+v\n%s", run.emits, run.output)
+	}
+	for i, want := range []string{"playbook", "web"} {
+		if area, _ := run.emits[i].data["area"].(string); area != want {
+			t.Fatalf("第 %d 支 area=%q，期望 %q", i+1, area, want)
+		}
 	}
 	if areas, _ := run.emits[0].data["areas"].(string); areas != "playbook" {
 		t.Fatalf("part.area=playbook 时 areas=%q，期望 playbook（不能把整条 areas 灌给单模块支）", areas)
+	}
+	if areas, _ := run.emits[1].data["areas"].(string); areas != "web" {
+		t.Fatalf("缺省 part 的 areas=%q，期望 web", areas)
 	}
 	if shared, _ := run.emits[0].data["touchesShared"].(bool); shared {
 		t.Fatal("单模块支的 touchesShared 应为 false")
@@ -116,8 +127,11 @@ func TestIssueFixTriageMissingScopeStaysSingle(t *testing.T) {
 	if run.exit != 0 {
 		t.Fatalf("旧裁决没有 scope 字段应按 single 走，退出 %d\n%s", run.exit, run.output)
 	}
-	if len(run.emits) != 1 || run.emits[0].target != "anotify-implement-web" || run.emits[0].id != "triage-implement" {
+	if len(run.emits) != 1 || run.emits[0].target != "anotify-implement" || run.emits[0].id != "triage-implement" {
 		t.Fatalf("缺省 scope 应只 emit 一条 implement，实际 %+v\n%s", run.emits, run.output)
+	}
+	if area, _ := run.emits[0].data["area"].(string); area != "web" {
+		t.Fatalf("single 路径 dispatch 必须显式带 area=web：%+v", run.emits[0].data)
 	}
 	if _, has := run.emits[0].data["scope"]; has {
 		t.Fatalf("single 路径不该带 scope 参数：%+v", run.emits[0].data)
@@ -180,7 +194,7 @@ func TestIssueFixImplementScopeBranchAndPRRef(t *testing.T) {
 	res := loadExample(t, "../../examples/playbooks/issue-fix")
 	checked := 0
 	for _, c := range res.Capabilities {
-		if !strings.Contains(c.Metadata.Name, "-implement-") {
+		if c.Metadata.Name != "anotify-implement" {
 			continue
 		}
 		checked++
@@ -190,11 +204,15 @@ func TestIssueFixImplementScopeBranchAndPRRef(t *testing.T) {
 		if err := json.Unmarshal(c.Spec.Params, &schema); err != nil {
 			t.Fatalf("%s.params 不是 JSON: %v", c.Metadata.Name, err)
 		}
-		if _, ok := schema.Properties["scope"]; !ok {
-			t.Fatalf("%s.params 没声明 scope：triage 扇出的 scope 会被剪掉", c.Metadata.Name)
+		for _, key := range []string{"area", "scope"} {
+			if _, ok := schema.Properties[key]; !ok {
+				t.Fatalf("%s.params 没声明 %s：triage 派发的参数会被剪掉", c.Metadata.Name, key)
+			}
 		}
 		body := c.Spec.Run.Files[c.Spec.Run.Entrypoint]
 		for _, want := range []string{
+			"area=${ANOTIFY_PARAM_AREA:-cross}",
+			"areas=${ANOTIFY_PARAM_AREAS:-$area}",
 			"scope=${ANOTIFY_PARAM_SCOPE:-}",
 			`branch_name="pi-subagent/issue-$issue-$area-$scope-r$round"`,
 			"Refs #$issue",
@@ -208,8 +226,8 @@ func TestIssueFixImplementScopeBranchAndPRRef(t *testing.T) {
 			}
 		}
 	}
-	if checked < 11 {
-		t.Fatalf("只检查了 %d 个 implement 能力，守卫会空转", checked)
+	if checked != 1 {
+		t.Fatalf("implement 应只有一个能力，实际检查了 %d 个", checked)
 	}
 	for _, name := range []string{"anotify-review", "anotify-fix"} {
 		c := findCap(res.Capabilities, name)
@@ -432,27 +450,53 @@ func TestIssueFixTriageSplitRejectsUnknownPartAreaBeforeAnyEmit(t *testing.T) {
 	}
 }
 
-func TestIssueFixTriageSplitAreaWhitelistMatchesNext(t *testing.T) {
+func TestIssueFixTriageSplitAreaWhitelistMatchesModules(t *testing.T) {
 	res := loadExample(t, "../../examples/playbooks/issue-fix")
 	triage := findCap(res.Capabilities, "anotify-triage")
 	if triage == nil {
 		t.Fatal("缺 anotify-triage")
 	}
+	var cfg struct {
+		Modules []struct {
+			Area string `json:"area"`
+		} `json:"modules"`
+	}
+	raw, err := os.ReadFile("../../.anotify/modules.json")
+	if err != nil {
+		t.Fatalf("读 .anotify/modules.json: %v", err)
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatalf("解析 .anotify/modules.json: %v", err)
+	}
 	var areas []string
-	for _, next := range triage.Spec.Next {
-		const marker = "-implement-"
-		if i := strings.Index(next, marker); i >= 0 {
-			areas = append(areas, next[i+len(marker):])
+	for _, m := range cfg.Modules {
+		if m.Area != "" {
+			areas = append(areas, m.Area)
 		}
 	}
 	if len(areas) < 2 {
-		t.Fatalf("triage.next 的 implement 能力太少：%v", areas)
+		t.Fatalf("modules.json 的 area 太少：%v", areas)
 	}
 	sort.Strings(areas)
 	want := `split_areas="` + strings.Join(areas, " ") + `"`
 	body := triage.Spec.Run.Files[triage.Spec.Run.Entrypoint]
 	if !strings.Contains(body, want) {
-		t.Fatalf("triage 脚本的 part.area 白名单与 spec.next 漂移：期望包含 %s\n%s", want, body)
+		t.Fatalf("triage 脚本的 part.area 白名单与 modules.json 漂移：期望包含 %s\n%s", want, body)
+	}
+	if len(triage.Spec.Next) != 3 {
+		t.Fatalf("triage.next 应只有 record/fix/implement 三项，实际 %v", triage.Spec.Next)
+	}
+	foundImplement := false
+	for _, next := range triage.Spec.Next {
+		if strings.Contains(next, "-implement-") {
+			t.Fatalf("triage.next 仍残留分模块 implement 能力：%s", next)
+		}
+		if next == "anotify-implement" {
+			foundImplement = true
+		}
+	}
+	if !foundImplement {
+		t.Fatalf("triage.next 缺单个 anotify-implement：%v", triage.Spec.Next)
 	}
 }
 
@@ -830,8 +874,8 @@ func emitParams(emit prTriageEmit) map[string]string {
 func TestIssueFixImplementSinglePathBranchPromptAndArtifacts(t *testing.T) {
 	f := newIssueFlow(t)
 	prURL := "https://github.com/acme/repo/pull/1240"
-	run := f.run("anotify-implement-web", map[string]string{
-		"repo": "acme/repo", "issue": "1234", "round": "1", "areas": "web", "touchesShared": "false",
+	run := f.run("anotify-implement", map[string]string{
+		"repo": "acme/repo", "issue": "1234", "round": "1", "area": "web", "areas": "web", "touchesShared": "false",
 	}, map[string]string{
 		"PI_MODE": "implement", "PI_PR_URL": prURL,
 	})
@@ -867,12 +911,60 @@ func TestIssueFixImplementSinglePathBranchPromptAndArtifacts(t *testing.T) {
 	}
 }
 
+func TestIssueFixImplementAreaParamDrivesPromptAndDefaultCross(t *testing.T) {
+	f := newIssueFlow(t)
+	moduleRun := f.run("anotify-implement", map[string]string{
+		"repo": "acme/repo", "issue": "1401", "round": "1",
+		"area": "playbook", "areas": "playbook", "touchesShared": "false",
+	}, map[string]string{
+		"PI_MODE": "implement", "PI_PR_URL": "https://github.com/acme/repo/pull/1401",
+	})
+	if moduleRun.exit != 0 {
+		t.Fatalf("area=playbook 的 implement 退出 %d\n%s", moduleRun.exit, moduleRun.output)
+	}
+	if moduleRun.branch != "pi-subagent/issue-1401-playbook-r1" {
+		t.Fatalf("area=playbook 分支名 %q", moduleRun.branch)
+	}
+	for _, want := range []string{"这次改动归在模块 **playbook**", "internal/pkgspec/AGENTS.md"} {
+		if !strings.Contains(moduleRun.prompt, want) {
+			t.Fatalf("area=playbook 的 prompt 缺 %q：\n%s", want, moduleRun.prompt)
+		}
+	}
+	if strings.Contains(moduleRun.prompt, "这次改动**跨模块**") {
+		t.Fatalf("显式 area 不该走跨模块说明：\n%s", moduleRun.prompt)
+	}
+
+	crossRun := f.run("anotify-implement", map[string]string{
+		"repo": "acme/repo", "issue": "1402", "round": "1",
+		"areas": "web,playbook", "touchesShared": "true",
+	}, map[string]string{
+		"PI_MODE": "implement", "PI_PR_URL": "https://github.com/acme/repo/pull/1402",
+	})
+	if crossRun.exit != 0 {
+		t.Fatalf("缺省 area 的 implement 退出 %d\n%s", crossRun.exit, crossRun.output)
+	}
+	if crossRun.branch != "pi-subagent/issue-1402-cross-r1" {
+		t.Fatalf("缺省 area 应走 cross，分支名 %q", crossRun.branch)
+	}
+	for _, want := range []string{"这次改动**跨模块**（web,playbook）", "AGENTS.md（仓库级红线）", "web-src/AGENTS.md", "internal/pkgspec/AGENTS.md"} {
+		if !strings.Contains(crossRun.prompt, want) {
+			t.Fatalf("缺省 area=cross 的 prompt 缺 %q：\n%s", want, crossRun.prompt)
+		}
+	}
+	if len(crossRun.emits) != 1 || crossRun.emits[0].target != "anotify-review" {
+		t.Fatalf("缺省 area 完成后应 emit review，实际 %+v\n%s", crossRun.emits, crossRun.output)
+	}
+	if area, _ := crossRun.emits[0].data["area"].(string); area != "cross" {
+		t.Fatalf("缺省 area 的 emit area=%q，期望 cross", area)
+	}
+}
+
 func TestIssueFixScopedFlowImplementReviewFixReview(t *testing.T) {
 	f := newIssueFlow(t)
 	prURL := "https://github.com/acme/repo/pull/1231"
 	branchName := "pi-subagent/issue-1234-web-a-r1"
-	impl := f.run("anotify-implement-web", map[string]string{
-		"repo": "acme/repo", "issue": "1234", "round": "1", "areas": "web", "touchesShared": "false",
+	impl := f.run("anotify-implement", map[string]string{
+		"repo": "acme/repo", "issue": "1234", "round": "1", "area": "web", "areas": "web", "touchesShared": "false",
 		"scope": "a", "findings": "拆分第 1/2 支（scope=a）：capabilities 行内条件胶囊；独立页面",
 	}, map[string]string{
 		"PI_MODE": "implement", "PI_PR_URL": prURL,

@@ -30,17 +30,7 @@ spec:
   next:
     - '{{values.project}}-record'
     - '{{values.project}}-fix'
-    - '{{values.project}}-implement-api'
-    - '{{values.project}}-implement-auth'
-    - '{{values.project}}-implement-cross'
-    - '{{values.project}}-implement-e2e'
-    - '{{values.project}}-implement-edge'
-    - '{{values.project}}-implement-node'
-    - '{{values.project}}-implement-playbook'
-    - '{{values.project}}-implement-routing'
-    - '{{values.project}}-implement-server'
-    - '{{values.project}}-implement-store'
-    - '{{values.project}}-implement-web'
+    - '{{values.project}}-implement'
   requires:
     commands: [pi, git, gh, jq]
     values: [vars.REPO_DIR]
@@ -439,11 +429,11 @@ spec:
               part_shared=false
             fi
             part_findings="拆分第 $((i+1))/$split_n 支（scope=$key）：${title:-$key}；${why:-独立的一支}${files:+；涉及文件：$files}"
-            if ! emit_event "triage-split-$key" "{{values.project}}-implement-$part_area" \
+            if ! emit_event "triage-split-$key" "{{values.project}}-implement" \
               --arg repo "$repo" --argjson issue "$issue" --argjson round 1 \
-              --arg areas "$part_areas" --argjson touchesShared "${part_shared:-false}" \
+              --arg area "$part_area" --arg areas "$part_areas" --argjson touchesShared "${part_shared:-false}" \
               --arg scope "$key" --arg findings "$part_findings" \
-              '{repo: $repo, issue: $issue, round: $round, areas: $areas, touchesShared: $touchesShared, scope: $scope, findings: $findings}'; then
+              '{repo: $repo, issue: $issue, round: $round, area: $area, areas: $areas, touchesShared: $touchesShared, scope: $scope, findings: $findings}'; then
               fail_record "拆分第 $key 支派发失败"
             fi
             i=$((i+1))
@@ -452,10 +442,10 @@ spec:
           exit 0
         fi
         jq -n --arg repo "$repo" --argjson issue "$issue" --argjson round 1 \
-          --arg areas "$areas" --argjson touchesShared "${touches_shared:-false}" \
-          '{repo: $repo, issue: $issue, round: $round, areas: $areas, touchesShared: $touchesShared}' \
+          --arg area "$area" --arg areas "$areas" --argjson touchesShared "${touches_shared:-false}" \
+          '{repo: $repo, issue: $issue, round: $round, area: $area, areas: $areas, touchesShared: $touchesShared}' \
           > "$art_dir/emit.json"
-        anode emit "{{values.project}}-implement-$area" --id triage-implement --data-file "$art_dir/emit.json"
+        anode emit "{{values.project}}-implement" --id triage-implement --data-file "$art_dir/emit.json"
     env:
       REPO_DIR:
         valueFrom:
