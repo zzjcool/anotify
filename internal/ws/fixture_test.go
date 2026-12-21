@@ -1,7 +1,6 @@
 package ws
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"log/slog"
@@ -27,7 +26,7 @@ func intPtr(v int) *int    { return &v }
 func boolPtr(v bool) *bool { return &v }
 
 type env struct {
-	logs      bytes.Buffer
+	logs      logBuffer
 	db        *store.DB
 	dbPath    string
 	ns        *store.Namespace
