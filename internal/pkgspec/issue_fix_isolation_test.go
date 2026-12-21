@@ -138,8 +138,8 @@ func TestIssueFixWorktreeAddAndRemoveRetryGitLock(t *testing.T) {
 esac
 `)
 	gitLog := filepath.Join(f.root, "git.log")
-	run := f.run("anotify-implement-web", map[string]string{
-		"repo": "acme/repo", "issue": "1234", "round": "1", "areas": "web", "touchesShared": "false",
+	run := f.run("anotify-implement", map[string]string{
+		"repo": "acme/repo", "issue": "1234", "round": "1", "area": "web", "areas": "web", "touchesShared": "false",
 	}, map[string]string{
 		"PI_MODE": "implement", "PI_PR_URL": "https://github.com/acme/repo/pull/1242",
 		"GIT_LOG": gitLog, "GIT_FAIL_ADD": filepath.Join(f.root, "fail-add"), "GIT_FAIL_REMOVE": filepath.Join(f.root, "fail-remove"),
@@ -167,8 +167,8 @@ func TestIssueFixWorktreeAddFailureLogsGitStderr(t *testing.T) {
     ;;
 esac
 `)
-	run := f.run("anotify-implement-web", map[string]string{
-		"repo": "acme/repo", "issue": "1234", "round": "1", "areas": "web", "touchesShared": "false",
+	run := f.run("anotify-implement", map[string]string{
+		"repo": "acme/repo", "issue": "1234", "round": "1", "area": "web", "areas": "web", "touchesShared": "false",
 	}, map[string]string{
 		"PI_MODE": "implement", "PI_PR_URL": "https://github.com/acme/repo/pull/1242",
 		"GIT_LOG": filepath.Join(f.root, "git.log"),

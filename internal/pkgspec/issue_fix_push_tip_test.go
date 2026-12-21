@@ -52,8 +52,8 @@ git push -q origin "HEAD:$branch"
 printf '{"ok":true,"pr":"%s","branch":"%s","reason":"done"}\n' "$PI_PR_URL" "$branch" > "$ANOTIFY_ARTIFACT_DIR/agent-verdict.json"
 `)
 	prURL := "https://github.com/acme/repo/pull/1259"
-	run := f.run("anotify-implement-web", map[string]string{
-		"repo": "acme/repo", "issue": "1259", "round": "1", "areas": "web", "touchesShared": "false",
+	run := f.run("anotify-implement", map[string]string{
+		"repo": "acme/repo", "issue": "1259", "round": "1", "area": "web", "areas": "web", "touchesShared": "false",
 	}, map[string]string{
 		"PI_COUNT": countFile, "PI_PR_URL": prURL,
 	})
@@ -99,8 +99,8 @@ git add -A
 git commit -q -m "local only"
 printf '{"ok":true,"pr":"%s","branch":"%s","reason":"done"}\n' "$PI_PR_URL" "$branch" > "$ANOTIFY_ARTIFACT_DIR/agent-verdict.json"
 `)
-	run := f.run("anotify-implement-web", map[string]string{
-		"repo": "acme/repo", "issue": "1259", "round": "1", "areas": "web", "touchesShared": "false",
+	run := f.run("anotify-implement", map[string]string{
+		"repo": "acme/repo", "issue": "1259", "round": "1", "area": "web", "areas": "web", "touchesShared": "false",
 	}, map[string]string{
 		"PI_PR_URL": "https://github.com/acme/repo/pull/1259",
 	})
@@ -129,8 +129,8 @@ func TestIssueFixImplementFinalTipCheckQueryFailureExits(t *testing.T) {
     ;;
 esac
 `)
-	run := f.run("anotify-implement-web", map[string]string{
-		"repo": "acme/repo", "issue": "1259", "round": "1", "areas": "web", "touchesShared": "false",
+	run := f.run("anotify-implement", map[string]string{
+		"repo": "acme/repo", "issue": "1259", "round": "1", "area": "web", "areas": "web", "touchesShared": "false",
 	}, map[string]string{
 		"PI_MODE": "implement", "PI_PR_URL": "https://github.com/acme/repo/pull/1259",
 		"GIT_LOG":          filepath.Join(f.root, "git.log"),

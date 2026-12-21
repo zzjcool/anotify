@@ -34,7 +34,7 @@ func TestIssueFixImplementPRVisibilityRetriesAllImplementCapabilities(t *testing
 	res := loadExample(t, "../../examples/playbooks/issue-fix")
 	checked := 0
 	for _, c := range res.Capabilities {
-		if !strings.Contains(c.Metadata.Name, "-implement-") {
+		if c.Metadata.Name != "anotify-implement" {
 			continue
 		}
 		checked++
@@ -56,8 +56,8 @@ func TestIssueFixImplementPRVisibilityRetriesAllImplementCapabilities(t *testing
 			t.Fatalf("%s 仍在用一次 gh pr view 定生死", c.Metadata.Name)
 		}
 	}
-	if checked < 11 {
-		t.Fatalf("只检查了 %d 个 implement-* 能力，守卫会空转", checked)
+	if checked != 1 {
+		t.Fatalf("implement 应只有一个能力，实际检查了 %d 个", checked)
 	}
 }
 
@@ -66,8 +66,8 @@ func TestIssueFixImplementPRVisibilityTransientFailureContinuesToReview(t *testi
 	writeFlowStub(t, f, "gh", prVisibleGhStub)
 	writeFlowStub(t, f, "sleep", "#!/bin/sh\nexit 0\n")
 	prURL := "https://github.com/acme/repo/pull/1407"
-	run := f.run("anotify-implement-web", map[string]string{
-		"repo": "acme/repo", "issue": "1390", "round": "1", "areas": "web", "touchesShared": "false",
+	run := f.run("anotify-implement", map[string]string{
+		"repo": "acme/repo", "issue": "1390", "round": "1", "area": "web", "areas": "web", "touchesShared": "false",
 	}, map[string]string{
 		"PI_MODE":       "implement",
 		"PI_PR_URL":     prURL,
@@ -107,7 +107,7 @@ func TestIssueFixImplementPRVisibilityPersistentFailureStuckWithStderr(t *testin
 	writeFlowStub(t, f, "sleep", "#!/bin/sh\nexit 0\n")
 	prURL := "https://github.com/acme/repo/pull/1411"
 	const errText = "HTTP 403: API rate limit exceeded"
-	run := f.run("anotify-implement-cross", map[string]string{
+	run := f.run("anotify-implement", map[string]string{
 		"repo": "acme/repo", "issue": "1392", "round": "1", "areas": "web,playbook", "touchesShared": "false",
 	}, map[string]string{
 		"PI_MODE":       "implement",

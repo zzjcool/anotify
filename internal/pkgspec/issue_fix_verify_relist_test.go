@@ -36,15 +36,18 @@ func shFuncBlock(t *testing.T, body, name string) string {
 	return name + "() {\n" + inner[:end] + "\n}\n"
 }
 
-func shAssign(t *testing.T, body, key string) string {
+func moduleAgentsSetup(t *testing.T, body string) string {
 	t.Helper()
-	for _, ln := range strings.Split(body, "\n") {
-		if strings.HasPrefix(ln, key+"=") {
-			return ln
-		}
+	start := strings.Index(body, "modules=.anotify/modules.json\n")
+	if start < 0 {
+		t.Fatal("脚本里没有 modules=.anotify/modules.json")
 	}
-	t.Fatalf("脚本里没有 %s= 赋值", key)
-	return ""
+	tail := body[start:]
+	end := strings.Index(tail, "if [ -n \"$module_agents\" ]; then")
+	if end < 0 {
+		t.Fatal("脚本里没有 module_agents 解析后的分支")
+	}
+	return tail[:end]
 }
 
 func runSh(t *testing.T, dir, script string) (string, error) {
@@ -104,7 +107,7 @@ func TestIssueFixRerunGatesRecomputeFromWorktreeModules(t *testing.T) {
 				t.Fatalf("%s 的脚本缺少 %q：退出后只会沿用它开工时算的那一份清单（#1050）", c.Metadata.Name, want)
 			}
 		}
-		if strings.Contains(c.Metadata.Name, "-implement-") && !strings.Contains(body, ".commonGuards[]?") {
+		if c.Metadata.Name == "anotify-implement" && !strings.Contains(body, ".commonGuards[]?") {
 			t.Fatalf("%s 重算清单时漏了 commonGuards", c.Metadata.Name)
 		}
 		if strings.Contains(body, `.verify[]?' "$modules" >> "$verify_file"`) {
@@ -124,14 +127,14 @@ func TestIssueFixRerunGatesRecomputeFromWorktreeModules(t *testing.T) {
 				c.Metadata.Name)
 		}
 	}
-	if checked < 12 {
+	if checked < 2 {
 		t.Fatalf("只检查了 %d 个能力，守卫会空转", checked)
 	}
 }
 
 func TestIssueFixGateListComesFromWorktreeModules(t *testing.T) {
 	t.Run("单模块按 area 取 verify 与 commonGuards", func(t *testing.T) {
-		body := issueFixScript(t, "-implement-server")
+		body := issueFixScript(t, "-implement")
 		dir := t.TempDir()
 		writeModulesJSON(t, dir, map[string]any{
 			"modules": []any{
@@ -139,8 +142,8 @@ func TestIssueFixGateListComesFromWorktreeModules(t *testing.T) {
 			},
 			"commonGuards": []any{"node scripts/check-agents.mjs"},
 		})
-		script := "set -eu\narea=server\nareas=server\nmodules=.anotify/modules.json\n" +
-			shAssign(t, body, "module_agents") + "\n" + shFuncBlock(t, body, "gate_list") + "\ngate_list\n"
+		script := "set -eu\narea=server\nareas=server\n" +
+			moduleAgentsSetup(t, body) + shFuncBlock(t, body, "gate_list") + "\ngate_list\n"
 		out, err := runSh(t, dir, script)
 		if err != nil {
 			t.Fatalf("gate_list 执行失败：%v\n%s", err, out)
@@ -152,7 +155,7 @@ func TestIssueFixGateListComesFromWorktreeModules(t *testing.T) {
 	})
 
 	t.Run("cross 取 areas 并集", func(t *testing.T) {
-		body := issueFixScript(t, "-implement-cross")
+		body := issueFixScript(t, "-implement")
 		dir := t.TempDir()
 		writeModulesJSON(t, dir, map[string]any{
 			"modules": []any{
@@ -161,8 +164,8 @@ func TestIssueFixGateListComesFromWorktreeModules(t *testing.T) {
 			},
 			"commonGuards": []any{"node scripts/check-pr-comments.mjs"},
 		})
-		script := "set -eu\narea=cross\nareas=server,store\nmodules=.anotify/modules.json\n" +
-			shAssign(t, body, "module_agents") + "\n" + shFuncBlock(t, body, "gate_list") + "\ngate_list\n"
+		script := "set -eu\narea=cross\nareas=server,store\n" +
+			moduleAgentsSetup(t, body) + shFuncBlock(t, body, "gate_list") + "\ngate_list\n"
 		out, err := runSh(t, dir, script)
 		if err != nil {
 			t.Fatalf("cross 的 gate_list 执行失败：%v\n%s", err, out)
@@ -210,14 +213,56 @@ func TestIssueFixGateListComesFromWorktreeModules(t *testing.T) {
 	})
 }
 
+func TestIssueFixImplementResolvesModuleAgentsByArea(t *testing.T) {
+	body := issueFixScript(t, "-implement")
+	setup := moduleAgentsSetup(t, body)
+	dir := t.TempDir()
+	writeModulesJSON(t, dir, map[string]any{
+		"modules": []any{
+			map[string]any{"area": "server", "agents": "internal/server/AGENTS.md", "verify": []any{"true"}},
+			map[string]any{"area": "store", "agents": "internal/store/AGENTS.md", "verify": []any{"true"}},
+		},
+	})
+	t.Run("单模块 area 从 modules.json 解析 agents", func(t *testing.T) {
+		script := "set -eu\narea=server\nareas=server\n" + setup + "printf '%s\\n' \"$module_agents\"\n"
+		out, err := runSh(t, dir, script)
+		if err != nil {
+			t.Fatalf("解析 module_agents 失败：%v\n%s", err, out)
+		}
+		if out != "internal/server/AGENTS.md\n" {
+			t.Fatalf("module_agents=%q，期望 internal/server/AGENTS.md", out)
+		}
+	})
+	t.Run("area=cross 时 module_agents 为空走跨模块分支", func(t *testing.T) {
+		script := "set -eu\narea=cross\nareas=server,store\n" + setup + "printf '%s|%s\\n' \"${module_agents:-}\" \"$area\"\n"
+		out, err := runSh(t, dir, script)
+		if err != nil {
+			t.Fatalf("area=cross 解析失败：%v\n%s", err, out)
+		}
+		if out != "|cross\n" {
+			t.Fatalf("area=cross 的 module_agents 解析结果 %q，期望空", out)
+		}
+	})
+	t.Run("未知 area 报没有可用的模块约定", func(t *testing.T) {
+		script := "set -eu\narea=frontend\nareas=frontend\n" + setup + "printf '%s\\n' \"$module_agents\"\n"
+		out, err := runSh(t, dir, script)
+		if err == nil {
+			t.Fatalf("未知 area 应失败，实际通过：%s", out)
+		}
+		if !strings.Contains(out, "没有可用的模块约定（area=frontend）") {
+			t.Fatalf("未知 area 的失败输出缺模块约定错误：%s", out)
+		}
+	})
+}
+
 func TestIssueFixRerunGatesIgnoresVanishedPackages(t *testing.T) {
-	body := issueFixScript(t, "-implement-server")
+	body := issueFixScript(t, "-implement")
 	funcs := shFuncBlock(t, body, "pattern_hit") + shFuncBlock(t, body, "verify_applicable") +
 		shFuncBlock(t, body, "gate_list") + shFuncBlock(t, body, "rerun_gates")
 	dir := t.TempDir()
 	writeGoModule(t, dir)
-	script := "set -eu\narea=server\nareas=server\nmodules=.anotify/modules.json\nverify_file=" + filepath.Join(dir, "module-verify.txt") +
-		"\nlog_file=" + filepath.Join(dir, "agent.log") + "\n" + shAssign(t, body, "module_agents") + "\n" + funcs +
+	script := "set -eu\narea=server\nareas=server\nverify_file=" + filepath.Join(dir, "module-verify.txt") +
+		"\nlog_file=" + filepath.Join(dir, "agent.log") + "\n" + moduleAgentsSetup(t, body) + funcs +
 		"\nif rerun_gates; then echo RERUN_OK; else echo \"RERUN_STUCK $stuck_reason\"; fi\ncat \"$verify_file\"\n"
 
 	t.Run("删掉的包降级为 skipped", func(t *testing.T) {

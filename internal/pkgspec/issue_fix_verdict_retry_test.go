@@ -176,6 +176,7 @@ func TestIssueFixVerdictRetryStaticCoverage(t *testing.T) {
 	res := loadExample(t, "../../examples/playbooks/issue-fix")
 	known := map[string]bool{
 		"anotify-triage":         true,
+		"anotify-implement":      true,
 		"anotify-fix":            true,
 		"anotify-review":         true,
 		"anotify-merge":          true,
@@ -185,7 +186,6 @@ func TestIssueFixVerdictRetryStaticCoverage(t *testing.T) {
 		"anotify-release-fix":    true,
 	}
 	seen := map[string]bool{}
-	implementCount := 0
 	check := func(name, body string) {
 		t.Helper()
 		for _, want := range []string{
@@ -227,25 +227,17 @@ func TestIssueFixVerdictRetryStaticCoverage(t *testing.T) {
 	}
 	for _, c := range res.Capabilities {
 		name := c.Metadata.Name
-		if !known[name] && !strings.Contains(name, "-implement-") {
+		if !known[name] {
 			continue
 		}
 		body := c.Spec.Run.Files[c.Spec.Run.Entrypoint]
 		check(name, body)
-		if known[name] {
-			seen[name] = true
-		}
-		if strings.Contains(name, "-implement-") {
-			implementCount++
-		}
+		seen[name] = true
 	}
 	for name := range known {
 		if !seen[name] {
 			t.Fatalf("渲染结果里缺 %s，守卫会空转", name)
 		}
-	}
-	if implementCount < 11 {
-		t.Fatalf("只检查了 %d 个 implement-* 能力，守卫会空转", implementCount)
 	}
 }
 
@@ -337,8 +329,8 @@ func TestIssueFixImplementVerdictMissingNudgesSameSessionOnce(t *testing.T) {
 	extras := retryExtras(f.root, "2", "", "agent-verdict.json")
 	extras["PI_PR_URL"] = "https://github.com/acme/repo/pull/1311"
 	extras["PI_BRANCH_LOG"] = filepath.Join(f.root, "pi.branch")
-	run := f.run("anotify-implement-web", map[string]string{
-		"repo": "acme/repo", "issue": "1311", "round": "1",
+	run := f.run("anotify-implement", map[string]string{
+		"repo": "acme/repo", "issue": "1311", "round": "1", "area": "web",
 		"areas": "web", "touchesShared": "false",
 	}, extras)
 	if run.exit != 0 {
@@ -360,8 +352,8 @@ func TestIssueFixImplementVerdictStillMissingFailsAfterOneNudge(t *testing.T) {
 	f := newIssueFlow(t)
 	writeFlowStub(t, f, "pi", retryCountPiStub)
 	extras := retryExtras(f.root, "0", `{"ok":true}`, "agent-verdict.json")
-	run := f.run("anotify-implement-web", map[string]string{
-		"repo": "acme/repo", "issue": "1311", "round": "1",
+	run := f.run("anotify-implement", map[string]string{
+		"repo": "acme/repo", "issue": "1311", "round": "1", "area": "web",
 		"areas": "web", "touchesShared": "false",
 	}, extras)
 	if run.exit != 1 {

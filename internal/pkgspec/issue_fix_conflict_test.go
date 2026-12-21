@@ -744,8 +744,8 @@ func TestIssueFixImplementStuckCarriesRoundAndContextToRecord(t *testing.T) {
 printf '{"ok":true,"pr":"https://github.com/acme/repo/pull/1245","branch":"pi-subagent/issue-1245-web-part-a-r2","reason":"no commit"}\n' > "$ANOTIFY_ARTIFACT_DIR/agent-verdict.json"
 exit 0
 `)
-	run := f.run("anotify-implement-web", map[string]string{
-		"repo": "acme/repo", "issue": "1245", "round": "2",
+	run := f.run("anotify-implement", map[string]string{
+		"repo": "acme/repo", "issue": "1245", "round": "2", "area": "web",
 		"areas": "web,playbook", "touchesShared": "true", "scope": "part-a",
 	}, nil)
 	if run.exit != 0 {
