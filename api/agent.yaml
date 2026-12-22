@@ -28,7 +28,7 @@
 #
 # 共享资源域组件（`Status` / `Status401` / `NodeUploadError*` …）**只定义在 resource.yaml**，
 # 本文件用相对 `$ref` 引用；本文件的 `components.schemas` 只放**协议帧与动作 DTO**（它们不进
-# 任何 HTTP 资源信封）。安全方案不能跨文件引用，故四套 scheme 在本文件逐字重写。
+# 任何 HTTP 资源信封）。安全方案不能跨文件引用，故七套 scheme 在本文件逐字重写。
 #
 # `required` 的判据：语义上必填（缺则该帧无法被正确解释——以 internal/protocol 的
 # `Validate*` / 中枢握手校验为准）；带 `omitempty` 的字段可省略，省略语义写在各字段描述里。
@@ -108,20 +108,34 @@ components:
       type: apiKey
       in: cookie
       name: anotify_session
-      description: 控制台登录会话 Cookie（7 天 TTL；`HttpOnly`+`SameSite`）
+      description: "控制台登录会话 Cookie（7 天 TTL；`HttpOnly`+`SameSite`；成员含 console:read/console:write，管理员另含 admin）"
     consoleKey:
       type: http
       scheme: bearer
-      description: '控制台 API key（`Authorization: Bearer <key>`；scope 在后端判定）'
+      description: "用户 API key（`Authorization: Bearer ant_...`；事件投递仅 notify:send；与 nodeServiceAccount 是不同凭证）"
     nodeToken:
       type: http
       scheme: bearer
-      description: '节点身份令牌（`Authorization: Bearer <node token>`；库里只存 sha256）'
+      description: "节点身份令牌（`Authorization: Bearer <node token>`；库里只存 sha256）"
     adminSession:
       type: apiKey
       in: cookie
       name: anotify_session
-      description: 登录会话 + 超管权限（两层中间件：先 401 再 403）
+      description: "登录会话 + 超管权限（未登录 401，非超管 403；仅浏览器管理员会话或本地 admin principal）"
+    taskToken:
+      type: http
+      scheme: bearer
+      description: |
+        任务级**决策凭据**（`Authorization: Bearer <decision token>`）：由 lease.grant 随任务
+        下发，一次性、绑定 taskId、短 TTL。它只能为**这一个任务**选一个已声明的结局（#522）。
+    nodeServiceAccount:
+      type: http
+      scheme: bearer
+      description: "Node CLI ServiceAccount 令牌（`Authorization: Bearer <node-sa token>`；仅 console:read/console:write，受显式 namespaces 白名单约束，永不授予 admin；与用户 API key 不同）"
+    localTransport:
+      type: mutualTLS
+      description: "本地 Unix socket 对端身份（SO_PEERCRED 连接层注入，非 HTTP 头、非 TLS 客户端证书；OpenAPI 无 Unix socket 专用类型，借用连接层认证类型 mutualTLS 建模；内置 console:read/console:write/admin，按 local:<uid> 审计）"
+
   pathItems:
     # ======================================================================
     # GET /v1/node/stream —— WS 长连接
