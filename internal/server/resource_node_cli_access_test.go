@@ -46,18 +46,6 @@ func cliAccessRV(t *testing.T, doc map[string]any) string {
 	return rv
 }
 
-func cloneMap(in map[string]any) map[string]any {
-	out := make(map[string]any, len(in))
-	for k, v := range in {
-		if m, ok := v.(map[string]any); ok {
-			out[k] = cloneMap(m)
-			continue
-		}
-		out[k] = v
-	}
-	return out
-}
-
 func TestNodeCLIAccessCredentialFormat(t *testing.T) {
 	token, hash, err := store.NewNodeCLIServiceAccountCredential()
 	if err != nil {
