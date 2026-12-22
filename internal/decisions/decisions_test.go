@@ -161,3 +161,62 @@ func TestDecisionAnchorsRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestDecisionV4D9ContractFreezesAuthzBoundaries(t *testing.T) {
+	if AgentOperability != "V4-D9" {
+		t.Fatalf("AgentOperability = %q, want V4-D9", AgentOperability)
+	}
+	body, err := os.ReadFile(filepath.Join(repoRoot(t), contractFile))
+	if err != nil {
+		t.Fatalf("读不到契约 %s：%v", contractFile, err)
+	}
+	var d7, d9 string
+	for _, line := range strings.Split(string(body), "\n") {
+		if strings.HasPrefix(line, "| "+PushDomainRetired+" |") {
+			d7 = line
+		}
+		if strings.HasPrefix(line, "| "+AgentOperability+" |") {
+			d9 = line
+		}
+	}
+	if d7 == "" {
+		t.Fatalf("%s 缺少 V4-D7 决策行", contractFile)
+	}
+	if d9 == "" {
+		t.Fatalf("%s 缺少 V4-D9 决策行", contractFile)
+	}
+	for _, keep := range []string{"推送域整体退役", "唯一残留 scope 是 `notify:send`"} {
+		if !strings.Contains(d7, keep) {
+			t.Errorf("V4-D7 历史条文被改写，缺 %q", keep)
+		}
+	}
+	for _, want := range []string{
+		"扩展 V4-D7",
+		"notify:send",
+		"console:read",
+		"console:write",
+		"admin",
+		"api_keys",
+		"POST /v1/cli-auth/sessions",
+		"node_service_account",
+		"external",
+		"CredentialProvider",
+		"store.AuthorizeNamespace",
+		"fail closed",
+		"RequireAdmin",
+		"adminSession",
+		"nodeServiceAccount",
+		"localTransport",
+		"auth.AuditActor(ctx)",
+		"local:<uid>",
+		"node:<name>/<account>",
+		"RBAC",
+		"命名空间成员表",
+		"多租户",
+		"第六份 OpenAPI",
+	} {
+		if !strings.Contains(d9, want) {
+			t.Errorf("V4-D9 契约条文缺关键冻结口径 %q", want)
+		}
+	}
+}
