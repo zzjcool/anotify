@@ -117,6 +117,47 @@ paths:
         '500':
           $ref: './resource.yaml#/components/responses/Status500'
 
+  /v1/namespaces/{namespace}/traces/{traceId}/outcome:
+    get:
+      operationId: getTraceOutcome
+      tags: [traces]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
+      summary: 取一条 trace 的运行结论（多根聚合 / 剪枝 / 触发源）
+      description: |
+        从这条 trace 的任务与事件事实派生运行结论（只读、不落库）：与 Web 页面同源同语义。
+        `tasks` 按 `parentTaskId` 归成根任务组；单根时顶层就是该组的结论（并在顶层带
+        `rootTaskId` / `rootTaskCapability` / `rootTaskPhase`），多根时 `kind=multi`、
+        `roots[]` 按根任务首次出现顺序列出各组结论、`summary.parts` 给出各类结论计数。
+
+        `prunedItems` / `prunedReasons` 来自该 trace 的纯剪枝留痕事件（`source=route`，排除失败
+        事实行与 `auto_resumed`）；`source` / `eventType` / `origin` 取首条非剪枝事件的触发源。
+        `summary` 是语言无关的渲染描述（`kind` + 机器码参数），不含本地化 label；数组恒为 `[]`。
+
+        两个信号都空（没有事件、也没有任务）→ 404（与 `GET …/traces/{traceId}` 同一判据）。
+      parameters:
+        - $ref: './resource.yaml#/components/parameters/NamespacePath'
+        - name: traceId
+          in: path
+          required: true
+          description: 事件级 trace 标识（`Event.spec.traceUID`）
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 运行结论读模型
+          content:
+            application/json:
+              schema:
+                $ref: './resource.yaml#/components/schemas/RunOutcome'
+        '400':
+          $ref: './resource.yaml#/components/responses/Status400'
+        '401':
+          $ref: './resource.yaml#/components/responses/AuthError401'
+        '404':
+          $ref: './resource.yaml#/components/responses/Status404'
+        '500':
+          $ref: './resource.yaml#/components/responses/Status500'
+
   /v1/namespaces/{namespace}/events/{eventId}/replay:
     parameters:
       - $ref: './resource.yaml#/components/parameters/NamespacePath'

@@ -126,7 +126,7 @@ const (
 	// bareMountFloor 是 bareMountSpec() 的条目数。
 	bareMountFloor = 27
 	// muxPatternCount 是静态收集到的真实 mux pattern 总数（含裸挂载与兜底），历史见提交信息。
-	muxPatternCount = 152
+	muxPatternCount = 154
 	// bareOpFloor 是裸挂载表登记的 spec operation 总数。
 	bareOpFloor = 34
 	// specSchemaFloor 是五份 spec 的 components.schemas 总数（历史区间见 git log）。
@@ -163,8 +163,8 @@ func TestOpenAPIParitySpecLoadAndRefs(t *testing.T) {
 
 	ops, _ := collectSpecOps(docs)
 	// 快照逐次只增（历次增量见 git log）：#554 的凭据 CRUD 四条 + #555 的立即拉取 + #561 的按快照重装。
-	if len(ops) != 159 {
-		t.Errorf("五份 spec 的 operation 总数 = %d，本门禁冻结的是 159（156 + #1423 placement GET/PUT + #1424 placement sync）", len(ops))
+	if len(ops) != 161 {
+		t.Errorf("五份 spec 的 operation 总数 = %d，本门禁冻结的是 161（159 + #1446 task/trace outcome）", len(ops))
 	}
 	// 至少一条来自 components.pathItems（agent.yaml 四条 + events/ingress 的共享 pathItem）。
 	fromPathItems := 0
@@ -3781,6 +3781,8 @@ func parityPairs() []parityPair {
 		{GoLabel: "taskEmissionsList", File: "resource.yaml", Schema: "TaskEmissions", Sample: taskEmissionsList{}},
 		{GoLabel: "taskEmissionItem", File: "resource.yaml", Schema: "TaskEmissionItem", Sample: taskEmissionItem{}},
 		{GoLabel: "protocol.TaskArtifact", File: "resource.yaml", Schema: "TaskArtifactRef", Sample: protocol.TaskArtifact{}},
+		{GoLabel: "taskOutcomeDoc", File: "resource.yaml", Schema: "RunOutcome", Sample: taskOutcomeDoc{}},
+		{GoLabel: "taskOutcomeRoot", File: "resource.yaml", Schema: "RunOutcomeRoot", Sample: taskOutcomeRoot{}},
 
 		// ---- 事件域（events.yaml）----
 		{GoLabel: "apiEnvelope", File: "events.yaml", Schema: "Event", Sample: apiEnvelope{}},

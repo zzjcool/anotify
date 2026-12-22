@@ -144,6 +144,7 @@ func (a *taskAPI) register(mux *http.ServeMux) {
 	route("GET "+tasksPath+"/{taskId}/logs", a.logs)
 	route("GET "+tasksPath+"/{taskId}/logs/stream", a.logsStream)
 	route("GET "+tasksPath+"/{taskId}/emissions", a.emissions)
+	route("GET "+tasksPath+"/{taskId}/outcome", a.taskOutcome)
 	// 运行产物下载（#332 / A1 §4）：Task 子资源，仍走会话鉴权 + no-store；
 	// 授权与引用判定在 handler 内（store.GetTaskArtifactDownload 只认当前
 	// reported result 的 ResultRef），字节只从 deps.Spool 读，绝不 fallback 宿主文件。
@@ -151,6 +152,7 @@ func (a *taskAPI) register(mux *http.ServeMux) {
 	route("GET "+nsEventsPath, a.events)
 	route("POST "+nsEventsPath+"/{eventId}/replay", a.replayEvent)
 	route("GET "+nsTracePath, a.trace)
+	route("GET "+nsTracePath+"/outcome", a.traceOutcome)
 	route("GET "+consoleEventsPath, a.consoleEvents)
 }
 
@@ -1242,6 +1244,70 @@ func (a *taskAPI) trace(w http.ResponseWriter, r *http.Request) {
 			taskAttemptIndexOf(indexes, t.ID)))
 	}
 	writeJSON(w, http.StatusOK, view)
+}
+
+func (a *taskAPI) taskOutcome(w http.ResponseWriter, r *http.Request) {
+	ns, err := a.d.authorizePathNamespace(r)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	id, err := taskPathID(r)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	task, err := a.d.DB.GetTask(r.Context(), ns, id)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	indexes, xerr := a.taskAttemptIndexes(r.Context(), ns, []*store.Task{task})
+	if xerr != nil {
+		writeAPIError(w, xerr)
+		return
+	}
+	doc := outcomeForTask(task, a.d.namespaceDisplay(r.Context(), ns), taskAttemptIndexOf(indexes, task.ID), taskNowSeconds(a.d))
+	writeJSON(w, http.StatusOK, doc)
+}
+
+func (a *taskAPI) traceOutcome(w http.ResponseWriter, r *http.Request) {
+	ns, err := a.d.authorizePathNamespace(r)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	traceID := strings.TrimSpace(r.PathValue("traceId"))
+	if traceID == "" {
+		writeAPIError(w, errStatus(http.StatusBadRequest, reasonBadRequest, "traceId is required"))
+		return
+	}
+	_, perr := a.d.DB.GetEventByTrace(r.Context(), ns, traceID)
+	if perr != nil && !errors.Is(perr, store.ErrNotFound) {
+		writeAPIError(w, perr)
+		return
+	}
+	tasks, err := a.d.DB.ListTasksByTrace(r.Context(), ns, traceID)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	if errors.Is(perr, store.ErrNotFound) && len(tasks) == 0 {
+		writeAPIError(w, errStatus(http.StatusNotFound, reasonNotFound, "trace not found"))
+		return
+	}
+	rows, err := a.d.DB.ListEvents(r.Context(), ns, traceID, "", pageLimitCap)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	indexes, xerr := a.taskAttemptIndexes(r.Context(), ns, tasks)
+	if xerr != nil {
+		writeAPIError(w, xerr)
+		return
+	}
+	doc := outcomeForTrace(tasks, rows, a.d.namespaceDisplay(r.Context(), ns), traceID, indexes, taskNowSeconds(a.d))
+	writeJSON(w, http.StatusOK, doc)
 }
 
 func (a *taskAPI) traceDeletedCapabilities(ctx context.Context, namespaceID string, tasks []*store.Task) ([]deletedCapabilityDoc, error) {
