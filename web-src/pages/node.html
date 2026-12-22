@@ -691,12 +691,16 @@
     if (code === 400 || status === 400 || reason === 'value_invalid' || reason === 'BadRequest') return t('cli_err_invalid');
     return t('cli_err_unknown');
   }
+  function cliNamespaceChoices(extra) {
+    return [...new Set([...cliNamespaces, ...(cliSaved?.spec?.namespaces || []), ...(extra || [])])].filter(n => n && n !== '*').sort();
+  }
   function cliValidateDraft(draft) {
     if (!draft.enabled) return null;
     if (!draft.scopes.length) return { field: 'scopes', key: 'cli_err_scope_empty' };
     if (draft.scopes.some(scope => !CLI_SCOPES.includes(scope))) return { field: 'scopes', key: 'cli_err_scope' };
     if (!draft.namespaces.length) return { field: 'namespaces', key: 'cli_err_namespace_empty' };
-    if (draft.namespaces.some(ns => !cliNamespaces.includes(ns))) {
+    const known = cliNamespaceChoices();
+    if (draft.namespaces.some(ns => !known.includes(ns))) {
       return { field: 'namespaces', key: draft.namespaces.some(ns => String(ns).includes('*')) ? 'cli_err_namespace_wildcard' : 'cli_err_namespace_unknown' };
     }
     return null;
@@ -733,7 +737,7 @@
   }
   function renderCliNamespaces(selected) {
     const host = $('node-cli-namespaces'), pick = new Set((selected || []).filter(n => n && n !== '*'));
-    const names = [...new Set([...cliNamespaces, ...(cliSaved?.spec?.namespaces || []), ...pick])].filter(Boolean).sort();
+    const names = cliNamespaceChoices(pick);
     host.replaceChildren();
     cliNsBoxes = [];
     for (const value of names) {
@@ -748,7 +752,7 @@
       label.append(box, make('span', null, value));
       host.append(label);
     }
-    $('node-cli-ns-none').hidden = cliNamespaces.length > 0;
+    $('node-cli-ns-none').hidden = names.length > 0;
   }
   function cliApply(spec) {
     const enabled = spec?.enabled === true, scopes = new Set(spec?.scopes || []);
@@ -838,7 +842,7 @@
     cliSetNsError('');
     syncCliControls();
     try {
-      const rv = (cliLatest || cliSaved).metadata?.resourceVersion;
+      const rv = cliSaved.metadata?.resourceVersion;
       const body = {
         apiVersion: 'anotify/v1',
         kind: 'NodeCLIAccess',
@@ -918,7 +922,7 @@
   $('node-cli-reset').onclick = async () => {
     if (cliBusy || !cliSaved) return;
     if (cliDraftDirty() && !(await A.confirmDanger({ body: t('cli_reset_confirm') }))) return;
-    cliAdopt(cliLatest || cliSaved);
+    cliAdopt(cliSaved);
   };
 
   const table = (id, values, source, valueText = v => String(v)) => {

@@ -28,6 +28,7 @@ export async function nodeCliAccess(d) {
 
 	await page.locator('[data-node-cli-enabled]').check();
 	await waitHidden('node-cli-options', false);
+	assert.equal(await page.locator('#node-cli-ns-none').isVisible(), false, 'namespaces exist so the empty state is hidden');
 	const cardText = await page.locator('#node-cli-card').innerText();
 	assert.ok(cardText.includes('console:read') && cardText.includes('console:write'));
 	assert.equal(/\badmin\b/i.test(cardText), false, 'CLI card must not offer admin scope');
@@ -101,6 +102,16 @@ export async function nodeCliAccess(d) {
 	assert.ok(currentText.includes('console:write') && currentText.includes('prod'), currentText);
 	assert.equal(await page.locator('#node-cli-reload').isVisible(), true);
 	assert.equal(await page.locator('#node-cli-save').isDisabled(), false, '409 must release busy and keep retry available');
+	const conflictsBefore = (await d.calls()).filter((c) => c.method === 'PUT' && c.url === CLI && c.httpStatus === 409).length;
+	await page.locator('#node-cli-save').click();
+	await page.waitForFunction(([path, count]) => (window.__f3Calls || []).filter((c) => c.method === 'PUT' && c.url === path && c.httpStatus === 409 && c.settled === true).length >= count, [CLI, conflictsBefore + 1], { timeout: 20000 });
+	const stillConcurrent = await d.response(CLI);
+	assert.deepEqual(stillConcurrent.body.spec.scopes, ['console:write'], 'saving again before reload must not overwrite the concurrent change');
+	assert.deepEqual(stillConcurrent.body.spec.namespaces, ['prod']);
+	assert.equal(await page.locator('[data-node-cli-enabled]').isChecked(), true, 'second 409 keeps the enabled draft');
+	assert.equal(await page.locator('[data-node-cli-scope="console:read"]').isChecked(), true, 'second 409 keeps the draft scope');
+	assert.equal(await page.locator('[data-node-cli-namespaces] input[data-node-cli-ns="default"]').isChecked(), true, 'second 409 keeps the draft namespaces');
+	assert.equal(await page.locator('[data-node-cli-namespaces] input[data-node-cli-ns="prod"]').isChecked(), true);
 	d.check('node cli: 409 keeps draft intact and shows current values with reload action');
 
 	await page.locator('#node-cli-reload').click();
@@ -153,4 +164,22 @@ export async function nodeCliAccess(d) {
 	assert.ok((await page.locator('[data-node-cli-status]').innerText()).includes(dict['nodes.v4.cli_status_issued_no']));
 	assert.equal(await page.locator('#node-cli-rotate').isDisabled(), true);
 	d.check('node cli: persisted disabled state reloads with truthful status');
+
+	await page.locator('[data-node-cli-enabled]').check();
+	await waitHidden('node-cli-options', false);
+	await page.locator('[data-node-cli-scope="console:write"]').uncheck();
+	const putsBeforeReset = (await putCalls()).length;
+	const resetCancel = await dismissDialog(page, () => page.locator('#node-cli-reset').click());
+	assert.ok(resetCancel.includes(dict['nodes.v4.cli_reset_confirm']));
+	assert.equal(await page.locator('[data-node-cli-enabled]').isChecked(), true, 'cancel reset keeps the draft');
+	assert.equal(await page.locator('[data-node-cli-scope="console:write"]').isChecked(), false);
+	const resetDialog = await acceptDialog(page, () => page.locator('#node-cli-reset').click());
+	assert.ok(resetDialog.includes(dict['nodes.v4.cli_reset_confirm']));
+	assert.equal(await page.locator('[data-node-cli-enabled]').isChecked(), false, 'reset restores the server state');
+	assert.equal(await page.locator('[data-node-cli-scope="console:read"]').isChecked(), true);
+	assert.equal(await page.locator('[data-node-cli-scope="console:write"]').isChecked(), true);
+	assert.equal(await page.locator('[data-node-cli-namespaces] input[data-node-cli-ns="prod"]').isChecked(), true);
+	assert.equal(await page.locator('#node-cli-save').isDisabled(), true);
+	assert.equal((await putCalls()).length, putsBeforeReset, 'reset must not send PUT');
+	d.check('node cli: reset requires confirmation and discards the draft without writing');
 }
