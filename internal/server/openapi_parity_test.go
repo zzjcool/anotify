@@ -31,7 +31,7 @@ package server
 // - **每个 component schema 都有归属**（F1）：必须要么在 `parityPairs` 里，
 // 要么被某对 pair 顺着 `$ref` 递归比对到（`schemaReachability` 的真实可达集），要么在
 // `unpairedSchemas` 里（理由 + 源码证人）。Go 侧形状可以直接反射具名类型，也可以从
-// handler 源码里读（`goWire`：`writeJSON` 的 map 字面量 / 函数内的匿名 struct）。实测 293 个 schema @count go test ./internal/server -run TestOpenAPIParityDTOFields -count=1 -v
+// handler 源码里读（`goWire`：`writeJSON` 的 map 字面量 / 函数内的匿名 struct）。实测 296 个 schema @count go test ./internal/server -run TestOpenAPIParityDTOFields -count=1 -v
 // - **宽投影不许静默退出比对**（F3）：`additionalProperties` 的 schema 必须登记在
 // `wideSchemas`（理由 + 证人），未登记 = 红；证人符号消失 = 红。
 // - **注册语句里有真实中间件**（F4）：adminSession / consoleKey / nodeToken 三种方案靠
@@ -3915,7 +3915,7 @@ func parityPairs() []parityPair {
 		{GoLabel: "capabilityAPI.edges", File: "resource.yaml", Schema: "EdgeList",
 			Wire: &goWire{File: "resource_capability.go", Func: "capabilityAPI.edges", Kind: "response", Select: -1}},
 
-		// ---- agent.yaml：37 个协议帧全部对上 internal/protocol（F1 第 4 条）----
+		// ---- agent.yaml：39 个协议帧全部对上 internal/protocol（F1 第 4 条）----
 		{GoLabel: "protocol.Limits", File: "agent.yaml", Schema: "Limits", Sample: protocol.Limits{}},
 		{GoLabel: "protocol.NodeFacts", File: "agent.yaml", Schema: "NodeFacts", Sample: protocol.NodeFacts{}},
 		{GoLabel: "protocol.HelloCommand", File: "agent.yaml", Schema: "HelloCommand", Sample: protocol.HelloCommand{}},
@@ -3940,6 +3940,9 @@ func parityPairs() []parityPair {
 		{GoLabel: "protocol.CancelAckFrame", File: "agent.yaml", Schema: "CancelAckFrame", Sample: protocol.CancelAckFrame{}},
 		{GoLabel: "protocol.TaskEmitFrame", File: "agent.yaml", Schema: "TaskEmitFrame", Sample: protocol.TaskEmitFrame{}},
 		{GoLabel: "protocol.TaskEmitAckFrame", File: "agent.yaml", Schema: "TaskEmitAckFrame", Sample: protocol.TaskEmitAckFrame{}},
+		{GoLabel: "protocol.CLICredentialAccount", File: "agent.yaml", Schema: "CLICredentialAccount", Sample: protocol.CLICredentialAccount{}},
+		{GoLabel: "protocol.CLICredentialFrame", File: "agent.yaml", Schema: "CLICredentialFrame", Sample: protocol.CLICredentialFrame{}},
+		{GoLabel: "protocol.CLICredentialAckFrame", File: "agent.yaml", Schema: "CLICredentialAckFrame", Sample: protocol.CLICredentialAckFrame{}},
 		{GoLabel: "protocol.EmitPruned", File: "agent.yaml", Schema: "EmitPruned", Sample: protocol.EmitPruned{}},
 		{GoLabel: "protocol.EmitResponse", File: "agent.yaml", Schema: "EmitResponse", Sample: protocol.EmitResponse{}},
 		{GoLabel: "protocol.EmitError", File: "agent.yaml", Schema: "EmitError", Sample: protocol.EmitError{}},
