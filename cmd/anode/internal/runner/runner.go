@@ -76,8 +76,10 @@ type Options struct {
 	Results *resultstore.Store
 	// Upload 是产物上行客户端（nil = 不上传；测试可注入 fake）。
 	Upload *upload.Client
-	// EmitEndpoint 是注入任务的 ANOTIFY_EMIT_ENDPOINT。
-	EmitEndpoint string
+	// EmitEndpoint 是注入任务的 ANOTIFY_EMIT_ENDPOINT；CLIURL / CLICredentialFile 是独立 CLI 契约变量（#1444，空 = 不注入）。
+	EmitEndpoint      string
+	CLIURL            string
+	CLICredentialFile string
 	// DecisionBase 是中枢 HTTP 根（ws:// → http://）：决策 URL 由它拼出。
 	DecisionBase string
 	// WorkRoot 是系统创建 attempt 目录的父目录（status.workRoot）。
@@ -1735,7 +1737,9 @@ func (r *Runner) envInput(att *Attempt) execenv.Input {
 		// 导出目录在 results.Begin 之后才创建（A2），prepare 里再补注入。
 		ArtifactDir: att.exportDirPath(),
 		// #522：只有 router 任务拿到凭据；execenv 以「两个都非空」为注入条件。
-		DecisionToken: att.decisionToken,
-		DecisionURL:   decisionURL(r.opts.DecisionBase, att.taskID, att.decisionToken),
+		DecisionToken:     att.decisionToken,
+		DecisionURL:       decisionURL(r.opts.DecisionBase, att.taskID, att.decisionToken),
+		CLIURL:            r.opts.CLIURL,
+		CLICredentialFile: r.opts.CLICredentialFile,
 	}
 }

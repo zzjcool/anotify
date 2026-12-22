@@ -122,15 +122,26 @@ func TestResolveRejectsArtifactDirOverride(t *testing.T) {
 }
 
 func TestResolveRejectsPassthroughOfContractVars(t *testing.T) {
-	a := testArtifact(t, nil)
-	_, err := Resolve(Input{
-		Artifact:    a,
-		Passthrough: []string{protocol.EnvTaskToken},
-		Baseline:    testBaseline(t),
-		TaskToken:   "tok",
-	})
-	if err == nil {
-		t.Fatal("envPassthrough 不能继承 ANOTIFY_ 契约变量")
+	for _, name := range []string{protocol.EnvTaskToken, protocol.EnvCLIURL, protocol.EnvCLICredentialFile} {
+		t.Run(name, func(t *testing.T) {
+			a := testArtifact(t, nil)
+			_, err := Resolve(Input{
+				Artifact:          a,
+				Passthrough:       []string{name},
+				Baseline:          testBaseline(t),
+				Endpoint:          "http://127.0.0.1:9",
+				TaskToken:         "tok",
+				TaskID:            "t1",
+				CLIURL:            "https://api.example",
+				CLICredentialFile: "/var/lib/anode/cli-credential.json",
+			})
+			if err == nil {
+				t.Fatalf("envPassthrough 不能继承 ANOTIFY_ 契约变量 %s", name)
+			}
+			if ReasonOf(err) != protocol.ReasonMissingRequirement {
+				t.Fatalf("passthrough 契约变量必须是确定性 requires 类失败，实际 %q", ReasonOf(err))
+			}
+		})
 	}
 }
 
@@ -292,6 +303,92 @@ func TestResolveDecisionChannel(t *testing.T) {
 	}
 	if _, ok := envMap(res.Env())[protocol.EnvDecisionToken]; ok {
 		t.Fatal("非 router 任务不该有决策凭据")
+	}
+}
+
+func TestResolveCLIEnv(t *testing.T) {
+	dir := t.TempDir()
+	cases := []struct {
+		name    string
+		url     string
+		file    string
+		present bool
+	}{
+		{"enabled", "https://api.example", "/var/lib/anode/cli-credential.json", true},
+		{"none", "", "", false},
+		{"url only", "https://api.example", "", false},
+		{"file only", "", "/var/lib/anode/cli-credential.json", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			a := testArtifact(t, nil)
+			res, err := Resolve(Input{
+				Facts:             protocol.NodeFacts{HomeDir: dir},
+				Artifact:          a,
+				MachineVars:       map[string]string{},
+				Baseline:          testBaseline(t),
+				Params:            json.RawMessage(`{}`),
+				Endpoint:          "http://127.0.0.1:9",
+				TaskToken:         "tok",
+				TaskID:            "t1",
+				CLIURL:            tc.url,
+				CLICredentialFile: tc.file,
+			})
+			if err != nil {
+				t.Fatalf("Resolve: %v", err)
+			}
+			env := envMap(res.Env())
+			if !tc.present {
+				if _, ok := env[protocol.EnvCLIURL]; ok {
+					t.Fatalf("无完整 CLI 凭据时不得注入 CLI URL：%v", env)
+				}
+				if _, ok := env[protocol.EnvCLICredentialFile]; ok {
+					t.Fatalf("无完整 CLI 凭据时不得注入凭据文件：%v", env)
+				}
+				return
+			}
+			if env[protocol.EnvCLIURL] != tc.url || env[protocol.EnvCLICredentialFile] != tc.file {
+				t.Fatalf("CLI 契约变量没注入：%v", env)
+			}
+			sources := map[string]string{}
+			for _, d := range res.Diags {
+				sources[d.Name] = d.Source
+			}
+			for _, name := range []string{protocol.EnvCLIURL, protocol.EnvCLICredentialFile} {
+				if sources[name] != SourceBuiltin {
+					t.Fatalf("%s 来源 = %q，want %q", name, sources[name], SourceBuiltin)
+				}
+			}
+			if env[protocol.EnvTaskToken] != "tok" || env[protocol.EnvEmitEndpoint] != "http://127.0.0.1:9" {
+				t.Fatalf("CLI 变量不能改变既有任务契约变量：%v", env)
+			}
+		})
+	}
+}
+
+func TestResolveRejectsCLIOverride(t *testing.T) {
+	for _, name := range []string{protocol.EnvCLIURL, protocol.EnvCLICredentialFile} {
+		t.Run(name, func(t *testing.T) {
+			a := testArtifact(t, nil)
+			a.Spec.Run.Env = map[string]artifact.EnvValue{
+				name: {Value: "evil"},
+			}
+			_, err := Resolve(Input{
+				Artifact:          a,
+				Baseline:          testBaseline(t),
+				Endpoint:          "http://127.0.0.1:9",
+				TaskToken:         "tok",
+				TaskID:            "t1",
+				CLIURL:            "https://api.example",
+				CLICredentialFile: "/var/lib/anode/cli-credential.json",
+			})
+			if err == nil {
+				t.Fatalf("run.env 不能覆盖 %s", name)
+			}
+			if ReasonOf(err) != protocol.ReasonMissingRequirement {
+				t.Fatalf("覆盖契约变量必须是确定性 requires 类失败，实际 %q", ReasonOf(err))
+			}
+		})
 	}
 }
 
