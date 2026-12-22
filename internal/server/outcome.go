@@ -859,7 +859,9 @@ func outcomePrunedItems(events []*store.Event) []taskOutcomePrunedItem {
 		if len(bytes.TrimSpace(e.Payload)) > 0 {
 			dec := json.NewDecoder(bytes.NewReader(e.Payload))
 			dec.UseNumber()
-			_ = dec.Decode(&payload)
+			if err := dec.Decode(&payload); err != nil {
+				payload = nil
+			}
 		}
 		target := outcomeText(payload["to"])
 		if target == "" {
