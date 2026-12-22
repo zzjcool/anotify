@@ -40,7 +40,7 @@ anotifyctl playbooks render --namespace demo --file ./playbook.yaml --params '{"
 anotifyctl playbooks install --namespace demo --file ./playbook.yaml --params '{"env":"prod"}' --dry-run
 anotifyctl api list --filter tasks
 anotifyctl api describe --operation 'GET /v1/namespaces/{namespace}/tasks'
-anotifyctl api call --operation 'POST /v1/namespaces/{namespace}/sources/{name}/fire' --input ./body.json
+anotifyctl api call --operation 'POST /v1/namespaces/demo/sources/src_main/fire' --input ./body.json
 anotifyctl skill show --json
 anotifyctl version --json
 ```

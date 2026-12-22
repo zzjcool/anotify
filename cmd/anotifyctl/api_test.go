@@ -31,7 +31,7 @@ func TestEmbeddedAPISpecsMatchCanonical(t *testing.T) {
 			t.Fatalf("decode embedded %s: %v", name, err)
 		}
 		if !bytes.Equal(embedded, disk) {
-			t.Fatalf("api_specs_gen.go is stale for %s: regenerate from api/*.yaml", name)
+			t.Fatalf("api_specs_gen.go is stale for %s: run make api-bundles", name)
 		}
 	}
 }
@@ -820,5 +820,356 @@ func TestAPICallUnixSocketAndErrors(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), `"reason":"server_context_required"`) {
 		t.Fatalf("missing server json = %q", out.String())
+	}
+}
+
+func TestAPICallOperationPathValidation(t *testing.T) {
+	type capturedRequest struct {
+		Method   string
+		Path     string
+		RawQuery string
+	}
+	var mu sync.Mutex
+	var requests []capturedRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		requests = append(requests, capturedRequest{Method: r.Method, Path: r.URL.Path, RawQuery: r.URL.RawQuery})
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+	t.Setenv("ANOTIFY_SERVER", srv.URL)
+	t.Setenv("ANOTIFY_LOCAL_SOCKET", "")
+	t.Setenv("ANOTIFY_CLI_URL", "")
+	t.Setenv("ANOTIFY_CLI_CREDENTIAL_FILE", "")
+	t.Setenv("ANOTIFY_NAMESPACE", "demo")
+
+	var out, errOut bytes.Buffer
+	code := run([]string{"api", "call", "--operation", "getMe", "--path", "/v1/namespaces/demo/secrets", "--json"}, &out, &errOut)
+	if code != exitUsage {
+		t.Fatalf("mismatched operation path exit = %d, want %d (stderr=%q)", code, exitUsage, errOut.String())
+	}
+	if !strings.Contains(out.String(), `"reason":"usage"`) {
+		t.Fatalf("mismatched operation path json = %q", out.String())
+	}
+	mu.Lock()
+	if len(requests) != 0 {
+		mu.Unlock()
+		t.Fatalf("mismatched operation path reached server: %+v", requests)
+	}
+	mu.Unlock()
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"api", "call", "--operation", "GET /v1/namespaces/demo/tasks", "--json"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("concrete operation path exit = %d, want %d (stderr=%q)", code, exitOK, errOut.String())
+	}
+	mu.Lock()
+	if len(requests) != 1 || requests[0].Method != "GET" || requests[0].Path != "/v1/namespaces/demo/tasks" || requests[0].RawQuery != "" {
+		mu.Unlock()
+		t.Fatalf("concrete operation path request = %+v", requests)
+	}
+	mu.Unlock()
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"api", "call", "--operation", "POST /v1/namespaces/demo/sources/src_main/fire", "--input", `{"payload":{"k":"v"}}`, "--json"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("concrete fire operation exit = %d, want %d (stderr=%q)", code, exitOK, errOut.String())
+	}
+	mu.Lock()
+	if len(requests) != 2 || requests[1].Method != "POST" || requests[1].Path != "/v1/namespaces/demo/sources/src_main/fire" {
+		mu.Unlock()
+		t.Fatalf("concrete fire operation request = %+v", requests)
+	}
+	mu.Unlock()
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"api", "call", "--operation", "GET /v1/namespaces/{namespace}/tasks", "--json"}, &out, &errOut)
+	if code != exitUsage {
+		t.Fatalf("template operation without path exit = %d, want %d (stderr=%q)", code, exitUsage, errOut.String())
+	}
+	if !strings.Contains(errOut.String(), "OpenAPI parameters") {
+		t.Fatalf("template operation without path stderr = %q", errOut.String())
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"api", "call", "--method", "GET", "--path", "/v1/namespaces/demo/tasks?limit=5", "--json"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("path with query exit = %d, want %d (stderr=%q)", code, exitOK, errOut.String())
+	}
+	mu.Lock()
+	if len(requests) != 3 || requests[2].Path != "/v1/namespaces/demo/tasks" || requests[2].RawQuery != "limit=5" {
+		mu.Unlock()
+		t.Fatalf("path with query request = %+v", requests)
+	}
+	mu.Unlock()
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"api", "call", "--operation", "listTasks", "--path", "/v1/namespaces/demo/tasks?limit=2", "--json"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("operation path with query exit = %d, want %d (stderr=%q)", code, exitOK, errOut.String())
+	}
+	mu.Lock()
+	if len(requests) != 4 || requests[3].RawQuery != "limit=2" {
+		mu.Unlock()
+		t.Fatalf("operation path with query request = %+v", requests)
+	}
+	mu.Unlock()
+
+	for _, flagArgs := range [][]string{{"-n", "demo"}, {"--namespace", "demo"}} {
+		out.Reset()
+		errOut.Reset()
+		args := []string{"api", "call", "--operation", "getMe", "--json"}
+		args = append(args, flagArgs...)
+		code = run(args, &out, &errOut)
+		if code != exitOK {
+			t.Fatalf("namespace flag %v exit = %d, want %d (stderr=%q)", flagArgs, code, exitOK, errOut.String())
+		}
+		mu.Lock()
+		last := requests[len(requests)-1]
+		mu.Unlock()
+		if last.Method != "GET" || last.Path != "/v1/auth/me" || last.RawQuery != "" {
+			t.Fatalf("namespace flag %v injected request = %+v", flagArgs, last)
+		}
+	}
+	mu.Lock()
+	total := len(requests)
+	mu.Unlock()
+	if total != 6 {
+		t.Fatalf("total requests = %d, want 6", total)
+	}
+}
+
+func TestAPICallRejectsTrailingJSON(t *testing.T) {
+	var mu sync.Mutex
+	requests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		requests++
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+	t.Setenv("ANOTIFY_SERVER", srv.URL)
+	t.Setenv("ANOTIFY_LOCAL_SOCKET", "")
+	t.Setenv("ANOTIFY_CLI_URL", "")
+	t.Setenv("ANOTIFY_CLI_CREDENTIAL_FILE", "")
+	trailing := `{"deviceName":"laptop"} {"extra":true}`
+	file := filepath.Join(t.TempDir(), "trailing.json")
+	if err := os.WriteFile(file, []byte(trailing), 0o600); err != nil {
+		t.Fatalf("write trailing input: %v", err)
+	}
+	cases := []struct {
+		name string
+		args []string
+	}{
+		{"inline", []string{"api", "call", "--operation", "createCLIAuthSession", "--input", trailing, "--json"}},
+		{"file", []string{"api", "call", "--operation", "createCLIAuthSession", "--input", "@" + file, "--json"}},
+	}
+	for _, tc := range cases {
+		var out, errOut bytes.Buffer
+		code := run(tc.args, &out, &errOut)
+		if code != exitUsage {
+			t.Fatalf("%s trailing JSON exit = %d, want %d (stderr=%q)", tc.name, code, exitUsage, errOut.String())
+		}
+		if !strings.Contains(out.String(), `"reason":"usage"`) {
+			t.Fatalf("%s trailing JSON json = %q", tc.name, out.String())
+		}
+	}
+	st, err := parseArgs([]string{"api", "call", "--operation", "createCLIAuthSession", "--input", "-", "--json"})
+	if err != nil {
+		t.Fatalf("parse stdin args: %v", err)
+	}
+	var out, errOut bytes.Buffer
+	code := runAPICall(st, strings.NewReader(trailing), &out, &errOut)
+	if code != exitUsage {
+		t.Fatalf("stdin trailing JSON exit = %d, want %d (stderr=%q)", code, exitUsage, errOut.String())
+	}
+	mu.Lock()
+	got := requests
+	mu.Unlock()
+	if got != 0 {
+		t.Fatalf("trailing JSON reached server: %d", got)
+	}
+}
+
+func TestAPICallLocalSocketEnvBarePath(t *testing.T) {
+	dir := t.TempDir()
+	socketPath := filepath.Join(dir, "anotify.sock")
+	ln, err := net.Listen("unix", socketPath)
+	if err != nil {
+		t.Fatalf("listen unix: %v", err)
+	}
+	var mu sync.Mutex
+	var paths []string
+	var auths []string
+	unixSrv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		auths = append(auths, r.Header.Get("Authorization"))
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"local":true}`))
+	})}
+	go func() { _ = unixSrv.Serve(ln) }()
+	t.Cleanup(func() { _ = unixSrv.Close() })
+	t.Setenv("ANOTIFY_SERVER", "")
+	t.Setenv("ANOTIFY_LOCAL_SOCKET", " "+socketPath+" ")
+	t.Setenv("ANOTIFY_CLI_URL", "")
+	t.Setenv("ANOTIFY_CLI_CREDENTIAL_FILE", "")
+	st, err := parseArgs([]string{"api", "call", "--operation", "getMe", "--json"})
+	if err != nil {
+		t.Fatalf("parseArgs: %v", err)
+	}
+	server, _ := resolveRuntimeContext(st)
+	if server != "unix://"+socketPath {
+		t.Fatalf("resolved bare socket env = %q, want %q", server, "unix://"+socketPath)
+	}
+	var out, errOut bytes.Buffer
+	code := runAPICall(st, nil, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("bare socket env exit = %d, want %d (stderr=%q)", code, exitOK, errOut.String())
+	}
+	mu.Lock()
+	if len(paths) != 1 || paths[0] != "/v1/auth/me" || auths[0] != "" {
+		mu.Unlock()
+		t.Fatalf("bare socket env request paths=%v auth=%v", paths, auths)
+	}
+	mu.Unlock()
+	t.Setenv("ANOTIFY_LOCAL_SOCKET", "-")
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"api", "call", "--operation", "getMe", "--json"}, &out, &errOut)
+	if code != exitUsage {
+		t.Fatalf("disabled socket env exit = %d, want %d", code, exitUsage)
+	}
+	if !strings.Contains(out.String(), `"reason":"server_context_required"`) {
+		t.Fatalf("disabled socket env json = %q", out.String())
+	}
+}
+
+func TestAPICallEmptyAnd204Responses(t *testing.T) {
+	var mu sync.Mutex
+	status := http.StatusNoContent
+	body := ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		currentStatus, currentBody := status, body
+		mu.Unlock()
+		if currentBody != "" {
+			w.Header().Set("Content-Type", "application/json")
+		}
+		w.WriteHeader(currentStatus)
+		if currentBody != "" {
+			_, _ = w.Write([]byte(currentBody))
+		}
+	}))
+	defer srv.Close()
+	t.Setenv("ANOTIFY_SERVER", srv.URL)
+	t.Setenv("ANOTIFY_LOCAL_SOCKET", "")
+	t.Setenv("ANOTIFY_CLI_URL", "")
+	t.Setenv("ANOTIFY_CLI_CREDENTIAL_FILE", "")
+
+	var out, errOut bytes.Buffer
+	code := run([]string{"api", "call", "--operation", "getMe", "--json"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("204 exit = %d, want %d (stderr=%q)", code, exitOK, errOut.String())
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &payload); err != nil {
+		t.Fatalf("204 payload decode: %v", err)
+	}
+	if payload["status"] != float64(http.StatusNoContent) {
+		t.Fatalf("204 payload = %v", payload)
+	}
+
+	mu.Lock()
+	status = http.StatusOK
+	mu.Unlock()
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"api", "call", "--operation", "getMe", "--json"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("empty 200 exit = %d, want %d (stderr=%q)", code, exitOK, errOut.String())
+	}
+	payload = nil
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &payload); err != nil {
+		t.Fatalf("empty 200 payload decode: %v", err)
+	}
+	if payload["status"] != float64(http.StatusOK) {
+		t.Fatalf("empty 200 payload = %v", payload)
+	}
+
+	oldLimit := maxAPIResponseBytes
+	maxAPIResponseBytes = 16
+	t.Cleanup(func() { maxAPIResponseBytes = oldLimit })
+	mu.Lock()
+	body = `{"status":"too-long-response-body"}`
+	mu.Unlock()
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"api", "call", "--operation", "getMe", "--json"}, &out, &errOut)
+	if code != exitCommandFailed {
+		t.Fatalf("oversized response exit = %d, want %d", code, exitCommandFailed)
+	}
+	if !strings.Contains(out.String(), `"reason":"response_too_large"`) {
+		t.Fatalf("oversized response json = %q", out.String())
+	}
+}
+
+func TestAPIResolverCycleProtection(t *testing.T) {
+	node := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"next": map[string]any{"$ref": "#/components/schemas/Node"},
+		},
+	}
+	schemas := map[string]any{
+		"Node":   node,
+		"CycleA": map[string]any{"$ref": "#/components/schemas/CycleB"},
+		"CycleB": map[string]any{"$ref": "#/components/schemas/CycleA"},
+	}
+	docs := map[string]map[string]any{
+		"cycle.yaml": {
+			"components": map[string]any{
+				"schemas": schemas,
+			},
+		},
+	}
+	resolver := &apiResolver{docs: docs}
+	resolved, err := resolver.deep("cycle.yaml", node, map[string]bool{}, 0)
+	if err != nil {
+		t.Fatalf("deep cycle resolve: %v", err)
+	}
+	resolvedMap, ok := resolved.(map[string]any)
+	if !ok {
+		t.Fatalf("deep cycle result type = %T", resolved)
+	}
+	props, ok := resolvedMap["properties"].(map[string]any)
+	if !ok {
+		t.Fatalf("deep cycle properties = %v", resolvedMap)
+	}
+	next, ok := props["next"].(map[string]any)
+	if !ok {
+		t.Fatalf("deep cycle next = %v", props["next"])
+	}
+	nextProps, ok := next["properties"].(map[string]any)
+	if !ok {
+		t.Fatalf("deep cycle next properties = %v", next)
+	}
+	marker, ok := nextProps["next"].(map[string]any)
+	if !ok || marker["$ref"] != "#/components/schemas/Node" {
+		t.Fatalf("deep cycle marker = %v", nextProps["next"])
+	}
+	_, _, err = resolver.object("cycle.yaml", schemas["CycleA"], 0)
+	if err == nil || !strings.Contains(err.Error(), "OpenAPI ref cycle") {
+		t.Fatalf("object cycle err = %v", err)
 	}
 }

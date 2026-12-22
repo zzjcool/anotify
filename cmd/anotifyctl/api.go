@@ -23,6 +23,8 @@ import (
 
 var apiSpecFileNames = []string{"resource.yaml", "events.yaml", "agent.yaml", "ingress.yaml", "auth.yaml"}
 
+var maxAPIResponseBytes int64 = 64 << 20
+
 var (
 	apiSpecsOnce sync.Once
 	apiSpecsDocs map[string]map[string]any
@@ -471,6 +473,17 @@ func apiPathWithoutQuery(path string) string {
 		return path[:idx]
 	}
 	return path
+}
+
+func apiQueryConcretePath(query string) string {
+	fields := strings.Fields(strings.TrimSpace(query))
+	if len(fields) == 2 && strings.HasPrefix(fields[1], "/") {
+		return fields[1]
+	}
+	if len(fields) == 1 && strings.HasPrefix(fields[0], "/") {
+		return fields[0]
+	}
+	return ""
 }
 
 func (idx *apiIndex) resolveID(id string) (*apiOperationRef, string, error) {
@@ -1028,14 +1041,8 @@ func readAPIInput(st *cliState, stdin io.Reader) ([]byte, error) {
 	if len(trimmed) == 0 {
 		return nil, errors.New("input is empty")
 	}
-	decoder := json.NewDecoder(bytes.NewReader(trimmed))
-	decoder.UseNumber()
-	var value any
-	if err := decoder.Decode(&value); err != nil {
-		return nil, fmt.Errorf("input is not valid JSON: %w", err)
-	}
-	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
-		return nil, errors.New("input contains trailing JSON")
+	if !json.Valid(trimmed) {
+		return nil, errors.New("input is not valid JSON")
 	}
 	return trimmed, nil
 }
@@ -1156,7 +1163,12 @@ func runAPICall(st *cliState, stdin io.Reader, out, errOut io.Writer) int {
 			return apiFail(st, out, errOut, exitUsage, "usage", fmt.Sprintf("method %s conflicts with operation %s %s", methodFlag, ref.Method, ref.Path))
 		}
 		if pathFlag != "" {
+			if !apiTemplateMatches(ref.Path, apiPathWithoutQuery(pathFlag)) {
+				return apiFail(st, out, errOut, exitUsage, "usage", fmt.Sprintf("path %s does not match operation %s %s", pathFlag, ref.Method, ref.Path))
+			}
 			path = pathFlag
+		} else if concretePath := apiQueryConcretePath(operation); concretePath != "" {
+			path = concretePath
 		} else {
 			path = ref.Path
 		}
@@ -1213,9 +1225,12 @@ func runAPICall(st *cliState, stdin io.Reader, out, errOut io.Writer) int {
 		return apiFail(st, out, errOut, exitUnreachable, "server_unreachable", message)
 	}
 	defer resp.Body.Close()
-	responseBody, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	responseBody, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIResponseBytes+1))
 	if err != nil {
 		return apiFail(st, out, errOut, exitCommandFailed, "response_read_failed", "failed to read server response")
+	}
+	if int64(len(responseBody)) > maxAPIResponseBytes {
+		return apiFail(st, out, errOut, exitCommandFailed, "response_too_large", "server response exceeds size limit")
 	}
 	trimmed := bytes.TrimSpace(responseBody)
 	jsonMode := boolFlag(st, "json")

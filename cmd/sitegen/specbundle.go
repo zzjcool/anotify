@@ -14,6 +14,10 @@ import (
 var specBundleNames = []string{"resource.yaml", "events.yaml", "agent.yaml", "ingress.yaml", "auth.yaml"}
 
 func writeSpecBundle(openapiDir, outPath string) error {
+	return writeNamedSpecBundle(openapiDir, outPath, "server", "runtimeSpecBundle")
+}
+
+func writeNamedSpecBundle(openapiDir, outPath, pkgName, varName string) error {
 	if outPath == "" || openapiDir == "" {
 		return nil
 	}
@@ -33,7 +37,7 @@ func writeSpecBundle(openapiDir, outPath string) error {
 		raw[name] = b
 	}
 	var buf bytes.Buffer
-	buf.WriteString("package server\n\nvar runtimeSpecBundle = map[string]string{\n")
+	buf.WriteString("package " + pkgName + "\n\nvar " + varName + " = map[string]string{\n")
 	for _, name := range specBundleNames {
 		var gz bytes.Buffer
 		zw, err := gzip.NewWriterLevel(&gz, gzip.BestCompression)

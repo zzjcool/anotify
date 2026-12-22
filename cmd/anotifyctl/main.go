@@ -588,7 +588,7 @@ func resolveRuntimeContext(st *cliState) (string, string) {
 		server = os.Getenv("ANOTIFY_SERVER")
 	}
 	if server == "" {
-		server = os.Getenv("ANOTIFY_LOCAL_SOCKET")
+		server = normalizeLocalSocketServer(os.Getenv("ANOTIFY_LOCAL_SOCKET"))
 	}
 	if server == "" {
 		server = os.Getenv("ANOTIFY_CLI_URL")
@@ -598,6 +598,17 @@ func resolveRuntimeContext(st *cliState) (string, string) {
 		credentialFile = os.Getenv("ANOTIFY_CLI_CREDENTIAL_FILE")
 	}
 	return server, credentialFile
+}
+
+func normalizeLocalSocketServer(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed == "-" {
+		return ""
+	}
+	if strings.HasPrefix(trimmed, "/") {
+		return "unix://" + trimmed
+	}
+	return trimmed
 }
 
 func runRuntime(st *cliState, out, errOut io.Writer) int {
