@@ -522,7 +522,7 @@ v4 的能力是**中枢资源**（`POST/PUT /v1/namespaces/{ns}/capabilities`，
 > **何时跑哪一档 e2e，唯一权威口径在 [`AGENTS.md`](AGENTS.md) §7**（全量只在 nightly / `full-ci`；PR 用 `make pr-ready`）。
 
 ```bash
-make e2e              # 全量：构建三个二进制 + 注册表里的全部套件（数量见 E2E_TESTING.md 的 @count 锚点；不含 Go 单测）
+make e2e              # 全量：构建四个二进制 + 注册表里的全部套件（数量见 E2E_TESTING.md 的 @count 锚点；不含 Go 单测）
 make e2e-quick        # 合并前快检（~25s）：真机执行 + 派发 + 部署 + 契约
 make e2e-one S=auth_flow  # 只跑某个套件
 make ci               # PR 快门禁（契约、棘轮、lint、fe、单测、基准冒烟；不含 e2e / integration）

@@ -180,6 +180,18 @@ const COUPLED = [
 		mustNot: [],
 	},
 	{
+		why: "#1449 改 anotifyctl 实现：机器契约、运行时文档/手册与本地 socket 套件都必须重跑（paths 面必须对非页面文件生效）",
+		files: ["cmd/anotifyctl/write.go"],
+		must: ["cli_machine_contract", "runtime_docs", "local_socket_cli"],
+		mustNot: ["api_contract", "passkeys", "node_v4", "frontend", "ui_shift"],
+	},
+	{
+		why: "#1449 改 Node CLI 凭据读取：机器契约套件直接驱动 Node SA 上下文",
+		files: ["cmd/anode/internal/clicredential/clicredential.go"],
+		must: ["cli_machine_contract", "live_agent", "node_v4", "deploy"],
+		mustNot: ["runtime_docs", "local_socket_cli", "api_contract", "frontend", "ui_shift"],
+	},
+	{
 		why: "#1449 Node SA 权限隔离矩阵：改 node_cli_permissions 套件源码只重跑它自己",
 		files: ["scripts/e2e/suites/node_cli_permissions.mjs"],
 		must: ["node_cli_permissions"],
