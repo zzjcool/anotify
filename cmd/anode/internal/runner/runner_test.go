@@ -1301,6 +1301,49 @@ printf '%s|%s' "$ANOTIFY_DECISION_TOKEN" "$ANOTIFY_DECISION_URL" > decision.txt
 	}
 }
 
+func TestCLIEnvInjectedIntoScriptEnv(t *testing.T) {
+	cases := []struct {
+		name string
+		url  string
+		file string
+		want string
+	}{
+		{"enabled", "https://api.example", "/var/lib/anode/cli-credential.json", "https://api.example|/var/lib/anode/cli-credential.json"},
+		{"none", "", "", "__unset__|__unset__"},
+		{"url only", "https://api.example", "", "__unset__|__unset__"},
+		{"file only", "", "/var/lib/anode/cli-credential.json", "__unset__|__unset__"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.r.opts.CLIURL = tc.url
+			h.r.opts.CLICredentialFile = tc.file
+			a, digest := h.artifact(func(a *artifact.Artifact) {
+				a.Spec.Run.Files["run.sh"] = `#!/bin/sh
+printf '%s|%s' "${ANOTIFY_CLI_URL-__unset__}" "${ANOTIFY_CLI_CREDENTIAL_FILE-__unset__}" > cli.txt
+`
+			})
+			h.dispatch("t1", 1, a, digest)
+			h.waitFrame(t, func(any) bool { return hasAccept(h.sender.snapshot(), "t1") }, 2*time.Second)
+			h.grant("t1", 1, "lease-1", "token-1")
+			res := h.waitFrame(t, func(f any) bool {
+				r, ok := f.(*protocol.TaskResultFrame)
+				return ok && r.TaskID == "t1"
+			}, 5*time.Second).(*protocol.TaskResultFrame)
+			if res.Phase != protocol.TaskPhaseSucceeded {
+				t.Fatalf("脚本应成功：%+v", res)
+			}
+			data, err := os.ReadFile(filepath.Join(execenv.SystemWorkDir(h.workRoot, "t1", 1), "cli.txt"))
+			if err != nil {
+				t.Fatalf("读 cli.txt: %v", err)
+			}
+			if string(data) != tc.want {
+				t.Fatalf("注入的 CLI 环境 = %q，want %q", data, tc.want)
+			}
+		})
+	}
+}
+
 // TestUploadFailureKeepsPriorOutcomeInMessage：超时/脚本失败后的上传失败，终态原因仍是契约规定的
 // artifact_upload_failed，但 message 必须先写任务本身的结局（#600：超时被报成哈希不匹配，排障被误导）。
 func TestUploadFailureKeepsPriorOutcomeInMessage(t *testing.T) {
