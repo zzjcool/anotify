@@ -256,9 +256,16 @@ func (h *authHandler) me(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 405, "method not allowed")
 		return
 	}
-	uid := auth.UserIDFromContext(r.Context())
+	uid := requestUserID(r.Context())
 	if uid == "" {
 		writeErr(w, 401, "未登录")
+		return
+	}
+	if p := principalFromContext(r.Context()); p != nil && p.Kind == PrincipalLocal {
+		writeJSON(w, 200, map[string]any{
+			"id": uid, "username": uid, "displayName": uid,
+			"role": store.RoleAdmin, "disabled": false, "createdAt": int64(0),
+		})
 		return
 	}
 	u, err := h.svc.GetUser(uid)
@@ -318,7 +325,7 @@ func sessionCookieID(r *http.Request) string {
 func (h *authHandler) sessions(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		uid := auth.UserIDFromContext(r.Context())
+		uid := requestUserID(r.Context())
 		if uid == "" {
 			writeErr(w, 401, "未登录")
 			return
@@ -366,7 +373,7 @@ func (h *authHandler) sessions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *authHandler) revokeOtherSessions(w http.ResponseWriter, r *http.Request) {
-	uid := auth.UserIDFromContext(r.Context())
+	uid := requestUserID(r.Context())
 	if uid == "" {
 		writeErr(w, 401, "未登录")
 		return
@@ -394,7 +401,7 @@ func (h *authHandler) sessionsItem(w http.ResponseWriter, r *http.Request) { // 
 		writeErr(w, 405, "method not allowed")
 		return
 	}
-	uid := auth.UserIDFromContext(r.Context())
+	uid := requestUserID(r.Context())
 	if uid == "" {
 		writeErr(w, 401, "未登录")
 		return
@@ -501,7 +508,7 @@ func (h *authHandler) listPasskeys(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 405, "method not allowed")
 		return
 	}
-	uid := auth.UserIDFromContext(r.Context())
+	uid := requestUserID(r.Context())
 	if uid == "" {
 		writeErr(w, 401, "未登录")
 		return
@@ -542,7 +549,7 @@ func (h *authHandler) addPasskeyOptions(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, 405, "method not allowed")
 		return
 	}
-	uid := auth.UserIDFromContext(r.Context())
+	uid := requestUserID(r.Context())
 	if uid == "" {
 		writeErr(w, 401, "未登录")
 		return
@@ -562,7 +569,7 @@ func (h *authHandler) addPasskeyFinish(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 405, "method not allowed")
 		return
 	}
-	uid := auth.UserIDFromContext(r.Context())
+	uid := requestUserID(r.Context())
 	if uid == "" {
 		writeErr(w, 401, "未登录")
 		return
@@ -625,7 +632,7 @@ func (h *authHandler) renamePasskey(w http.ResponseWriter, r *http.Request, id s
 		writeErr(w, 405, "method not allowed")
 		return
 	}
-	uid := auth.UserIDFromContext(r.Context())
+	uid := requestUserID(r.Context())
 	if uid == "" {
 		writeErr(w, 401, "未登录")
 		return
@@ -664,7 +671,7 @@ func (h *authHandler) deletePasskey(w http.ResponseWriter, r *http.Request, id s
 		writeErr(w, 405, "method not allowed")
 		return
 	}
-	uid := auth.UserIDFromContext(r.Context())
+	uid := requestUserID(r.Context())
 	if uid == "" {
 		writeErr(w, 401, "未登录")
 		return
@@ -803,7 +810,7 @@ func (h *authHandler) passwordRegister(w http.ResponseWriter, r *http.Request) {
 // 密码管理 GET / POST / DELETE（需登录会话）：路由在 mux.go 里包了 sessMW，未登录到不了这里。
 // 方法分发留在本方法内：三条语义共享同一个资源，拆成三个 handler 只会多两处拷贝。
 func (h *authHandler) password(w http.ResponseWriter, r *http.Request) {
-	uid := auth.UserIDFromContext(r.Context())
+	uid := requestUserID(r.Context())
 	if uid == "" {
 		writeErr(w, 401, "未登录")
 		return
@@ -968,7 +975,7 @@ func (h *authHandler) recoveryRegenerate(w http.ResponseWriter, r *http.Request)
 		writeErr(w, 405, "method not allowed")
 		return
 	}
-	uid := auth.UserIDFromContext(r.Context())
+	uid := requestUserID(r.Context())
 	if uid == "" {
 		writeErr(w, 401, "未登录")
 		return
@@ -1014,7 +1021,7 @@ func (h *authHandler) stepUpOptions(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 405, "method not allowed")
 		return
 	}
-	uid := auth.UserIDFromContext(r.Context())
+	uid := requestUserID(r.Context())
 	if uid == "" {
 		writeErr(w, 401, "未登录")
 		return
@@ -1037,7 +1044,7 @@ func (h *authHandler) stepUpAssertion(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 405, "method not allowed")
 		return
 	}
-	uid := auth.UserIDFromContext(r.Context())
+	uid := requestUserID(r.Context())
 	if uid == "" {
 		writeErr(w, 401, "未登录")
 		return
@@ -1061,7 +1068,7 @@ func (h *authHandler) recoveryStatus(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 405, "method not allowed")
 		return
 	}
-	uid := auth.UserIDFromContext(r.Context())
+	uid := requestUserID(r.Context())
 	if uid == "" {
 		writeErr(w, 401, "未登录")
 		return

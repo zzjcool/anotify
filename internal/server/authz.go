@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/zzjcool/anotify/internal/auth"
@@ -31,20 +32,45 @@ const (
 )
 
 type Principal struct {
-	Kind              PrincipalKind
-	UserID            string
-	NodeID            string
-	ServiceAccountID  string
-	LocalUID          string
-	Scopes            []string
-	AllowedNamespaces []string
-	Credential        string
+	Kind               PrincipalKind
+	UserID             string
+	NodeID             string
+	NodeName           string
+	ServiceAccountID   string
+	ServiceAccountName string
+	LocalUID           string
+	Scopes             []string
+	AllowedNamespaces  []string
+	Credential         string
 }
 
 type principalContextKey struct{}
 
+func normalizePrincipal(p *Principal) *Principal {
+	if p == nil {
+		return nil
+	}
+	cp := *p
+	cp.Scopes = append([]string(nil), p.Scopes...)
+	cp.AllowedNamespaces = append([]string(nil), p.AllowedNamespaces...)
+	if cp.Kind == PrincipalLocal && len(cp.Scopes) == 0 {
+		cp.Scopes = scopesForRole(store.RoleAdmin)
+	}
+	if cp.Credential == "" {
+		switch cp.Kind {
+		case PrincipalLocal:
+			cp.Credential = principalCredentialLocal
+		case PrincipalNodeServiceAccount:
+			cp.Credential = principalCredentialNodeSA
+		case PrincipalExternal:
+			cp.Credential = principalCredentialExternal
+		}
+	}
+	return &cp
+}
+
 func withPrincipal(ctx context.Context, p *Principal) context.Context {
-	return context.WithValue(ctx, principalContextKey{}, p)
+	return context.WithValue(ctx, principalContextKey{}, normalizePrincipal(p))
 }
 
 func principalFromContext(ctx context.Context) *Principal {
@@ -53,6 +79,153 @@ func principalFromContext(ctx context.Context) *Principal {
 	}
 	p, _ := ctx.Value(principalContextKey{}).(*Principal)
 	return p
+}
+
+func serverPrincipalFromAuth(p *auth.Principal) *Principal {
+	if p == nil {
+		return nil
+	}
+	cred := ""
+	switch p.Kind {
+	case auth.PrincipalLocal:
+		cred = principalCredentialLocal
+	case auth.PrincipalNodeServiceAccount:
+		cred = principalCredentialNodeSA
+	case auth.PrincipalExternal:
+		cred = principalCredentialExternal
+	case auth.PrincipalSession:
+		cred = principalCredentialSession
+	}
+	return &Principal{
+		Kind:               PrincipalKind(p.Kind),
+		UserID:             p.UserID,
+		NodeID:             p.NodeID,
+		NodeName:           p.NodeName,
+		ServiceAccountID:   p.ServiceAccountID,
+		ServiceAccountName: p.ServiceAccountName,
+		LocalUID:           strconv.FormatUint(uint64(p.LocalUID), 10),
+		Scopes:             append([]string(nil), p.Scopes...),
+		AllowedNamespaces:  append([]string(nil), p.AllowedNamespaces...),
+		Credential:         cred,
+	}
+}
+
+func authPrincipalFromContext(ctx context.Context) *auth.Principal {
+	if ctx == nil {
+		return nil
+	}
+	p := auth.PrincipalFromContext(ctx)
+	if p == nil {
+		return nil
+	}
+	if p.Kind == auth.PrincipalSession && len(p.Scopes) == 0 {
+		return nil
+	}
+	return p
+}
+
+func ensureAuthIdentity(ctx context.Context, p *Principal) context.Context {
+	np := normalizePrincipal(p)
+	if np == nil {
+		return ctx
+	}
+	switch np.Kind {
+	case PrincipalLocal:
+		if uid, err := strconv.ParseUint(np.LocalUID, 10, 32); err == nil {
+			return auth.WithPrincipal(ctx, &auth.Principal{
+				Kind:     auth.PrincipalLocal,
+				LocalUID: uint32(uid),
+				Scopes:   append([]string(nil), np.Scopes...),
+			})
+		}
+		return auth.WithUserID(ctx, principalActorFrom(np))
+	case PrincipalNodeServiceAccount:
+		return auth.WithPrincipal(ctx, &auth.Principal{
+			Kind:               auth.PrincipalNodeServiceAccount,
+			NodeID:             np.NodeID,
+			NodeName:           np.NodeName,
+			ServiceAccountID:   np.ServiceAccountID,
+			ServiceAccountName: np.ServiceAccountName,
+			Scopes:             append([]string(nil), np.Scopes...),
+			AllowedNamespaces:  append([]string(nil), np.AllowedNamespaces...),
+		})
+	case PrincipalSession:
+		if np.UserID != "" {
+			ctx = auth.WithPrincipal(ctx, &auth.Principal{
+				Kind:   auth.PrincipalSession,
+				UserID: np.UserID,
+				Scopes: append([]string(nil), np.Scopes...),
+			})
+			ctx = auth.WithUserID(ctx, np.UserID)
+		}
+	}
+	return ctx
+}
+
+func principalActorFrom(p *Principal) string {
+	if p == nil {
+		return ""
+	}
+	switch p.Kind {
+	case PrincipalSession:
+		return p.UserID
+	case PrincipalLocal:
+		if p.LocalUID != "" {
+			return "local:" + p.LocalUID
+		}
+		return "local"
+	case PrincipalNodeServiceAccount:
+		node := p.NodeName
+		if node == "" {
+			node = p.NodeID
+		}
+		account := p.ServiceAccountName
+		if account == "" {
+			account = p.ServiceAccountID
+		}
+		if node != "" && account != "" {
+			return "node:" + node + "/" + account
+		}
+		if account != "" {
+			return "node:" + account
+		}
+		if node != "" {
+			return "node:" + node
+		}
+	}
+	return ""
+}
+
+func requestActor(ctx context.Context) string {
+	if p := principalFromContext(ctx); p != nil {
+		if actor := principalActorFrom(p); actor != "" {
+			return actor
+		}
+	}
+	return auth.UserIDFromContext(ctx)
+}
+
+func requestUserID(ctx context.Context) string {
+	if p := principalFromContext(ctx); p != nil {
+		switch p.Kind {
+		case PrincipalSession:
+			if p.UserID != "" {
+				return p.UserID
+			}
+		case PrincipalLocal:
+			if actor := principalActorFrom(p); actor != "" {
+				return actor
+			}
+		case PrincipalNodeServiceAccount:
+			if p.ServiceAccountID != "" {
+				return p.ServiceAccountID
+			}
+			if p.NodeID != "" {
+				return p.NodeID
+			}
+		}
+	}
+	return auth.UserIDFromContext(ctx)
 }
 
 func (p *Principal) hasScope(scope string) bool {
@@ -79,11 +252,11 @@ func scopesForRole(role string) []string {
 	return scopes
 }
 
-func sessionPrincipalForUser(u *store.User) *Principal {
+func sessionPrincipalForUserID(userID string) *Principal {
 	return &Principal{
 		Kind:       PrincipalSession,
-		UserID:     u.ID,
-		Scopes:     scopesForRole(u.Role),
+		UserID:     userID,
+		Scopes:     []string{principalScopeConsoleRead, principalScopeConsoleWrite},
 		Credential: principalCredentialSession,
 	}
 }
@@ -229,23 +402,19 @@ func principalNamespaceAllowed(ctx context.Context, db *store.DB, p *Principal, 
 	return principalAllowsResolvedNamespace(p, ns)
 }
 
-func authorizePrincipalRequest(ctx context.Context, db *store.DB, p *Principal, r *http.Request) error {
+func validatePrincipal(p *Principal) error {
 	if p == nil {
 		return errStatus(http.StatusUnauthorized, reasonUnauthorized, "未登录")
 	}
 	switch p.Kind {
 	case PrincipalLocal, PrincipalSession, PrincipalNodeServiceAccount:
-		if p.Kind == PrincipalLocal && p.Credential == "" {
-			p.Credential = principalCredentialLocal
-		}
-	case PrincipalExternal:
-		return errStatus(http.StatusForbidden, reasonForbidden, auth.ErrForbidden.Error())
+		return nil
 	default:
 		return errStatus(http.StatusForbidden, reasonForbidden, auth.ErrForbidden.Error())
 	}
-	if !p.satisfies(authzRequirementFor(r.Method, r.URL.Path)) {
-		return errStatus(http.StatusForbidden, reasonForbidden, auth.ErrForbidden.Error())
-	}
+}
+
+func enforcePrincipalNamespace(ctx context.Context, db *store.DB, p *Principal, r *http.Request) error {
 	if p.Kind != PrincipalNodeServiceAccount {
 		return nil
 	}
@@ -261,8 +430,37 @@ func authorizePrincipalRequest(ctx context.Context, db *store.DB, p *Principal, 
 	return nil
 }
 
+func authorizePrincipalRequest(ctx context.Context, db *store.DB, p *Principal, r *http.Request) error {
+	p = normalizePrincipal(p)
+	if err := validatePrincipal(p); err != nil {
+		return err
+	}
+	if !p.satisfies(authzRequirementFor(r.Method, r.URL.Path)) {
+		return errStatus(http.StatusForbidden, reasonForbidden, auth.ErrForbidden.Error())
+	}
+	return enforcePrincipalNamespace(ctx, db, p, r)
+}
+
+func authorizePrincipalAtEdge(ctx context.Context, db *store.DB, p *Principal, r *http.Request) error {
+	p = normalizePrincipal(p)
+	if err := validatePrincipal(p); err != nil {
+		return err
+	}
+	req := authzRequirementFor(r.Method, r.URL.Path)
+	if req == authzAdmin {
+		if p.Kind == PrincipalNodeServiceAccount && (r.URL.Path == "/v1/admin" || strings.HasPrefix(r.URL.Path, "/v1/admin/")) {
+			return errStatus(http.StatusForbidden, reasonForbidden, auth.ErrForbidden.Error())
+		}
+		return nil
+	}
+	if !p.satisfies(req) {
+		return errStatus(http.StatusForbidden, reasonForbidden, auth.ErrForbidden.Error())
+	}
+	return enforcePrincipalNamespace(ctx, db, p, r)
+}
+
 func authorizeAdmin(ctx context.Context, db *store.DB) (int, string) {
-	p := principalFromContext(ctx)
+	p := normalizePrincipal(principalFromContext(ctx))
 	if p == nil || p.isSessionCookie() {
 		return auth.RequireAdmin(ctx, db)
 	}
@@ -270,4 +468,24 @@ func authorizeAdmin(ctx context.Context, db *store.DB) (int, string) {
 		return 0, ""
 	}
 	return http.StatusForbidden, "需要管理员权限"
+}
+
+func ensureLocalPrincipalUser(ctx context.Context, db *store.DB, p *Principal) (string, error) {
+	uid := principalActorFrom(p)
+	if db == nil || uid == "" {
+		return uid, nil
+	}
+	if u, err := db.GetUserByID(uid); err == nil && u != nil {
+		return uid, nil
+	}
+	if _, err := db.InsertUser(ctx, uid, uid, uid); err != nil {
+		if u, gerr := db.GetUserByID(uid); gerr == nil && u != nil {
+			return uid, nil
+		}
+		return "", err
+	}
+	if _, err := db.UpdateUserRole(ctx, uid, store.RoleAdmin); err != nil {
+		return "", err
+	}
+	return uid, nil
 }

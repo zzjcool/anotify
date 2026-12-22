@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/zzjcool/anotify/internal/auth"
 	"github.com/zzjcool/anotify/internal/store"
 )
 
@@ -96,7 +95,7 @@ func (a *capabilityAPI) placementPut(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
-	actor := auth.UserIDFromContext(r.Context())
+	actor := requestActor(r.Context())
 	placement, err := a.d.DB.PutCapabilityPlacement(r.Context(), ns, name, store.CapabilityPlacementSpec{
 		Mode:      spec.Mode,
 		MatchTags: spec.MatchTags,

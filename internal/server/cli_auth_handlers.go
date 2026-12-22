@@ -136,7 +136,7 @@ func (h *cliAuthHandler) get(w http.ResponseWriter, r *http.Request, id string) 
 
 // byCode 按短码查会话（需登录，双维限速：uid + IP）。
 func (h *cliAuthHandler) byCode(w http.ResponseWriter, r *http.Request) {
-	uid := auth.UserIDFromContext(r.Context())
+	uid := requestUserID(r.Context())
 	if rateLimited(w, h.rl.byCode, uid) || rateLimited(w, h.rl.byCodeIP, h.rl.clientIP(r)) {
 		return
 	}
@@ -155,7 +155,7 @@ func (h *cliAuthHandler) byCode(w http.ResponseWriter, r *http.Request) {
 
 // approve 批准（需登录）。
 func (h *cliAuthHandler) approve(w http.ResponseWriter, r *http.Request, id string) {
-	uid := auth.UserIDFromContext(r.Context())
+	uid := requestUserID(r.Context())
 	var req approveReq
 	if err := readJSON(r, &req); err != nil {
 		writeReadJSONErr(w, err, "请求体解析失败")
@@ -187,7 +187,7 @@ func (h *cliAuthHandler) approve(w http.ResponseWriter, r *http.Request, id stri
 
 // deny 拒绝（需登录，按 uid 限速）：cli-auth 会话是匿名创建的，没有属主可校验（#625）。
 func (h *cliAuthHandler) deny(w http.ResponseWriter, r *http.Request, id string) {
-	uid := auth.UserIDFromContext(r.Context())
+	uid := requestUserID(r.Context())
 	if rateLimited(w, h.rl.denyByUser, uid) {
 		return
 	}

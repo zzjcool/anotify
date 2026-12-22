@@ -46,7 +46,7 @@ func crossOriginGuard(next http.Handler, trustProxy bool) http.Handler {
 			"origin", r.Header.Get("Origin"),
 			"ip", clientIP(r, trustProxy),
 		)
-		writeErr(w, http.StatusForbidden, "跨站请求被拒绝")
+		writeAuthFailure(w, http.StatusForbidden, "跨站请求被拒绝")
 	}))
 	return cp.Handler(next)
 }
@@ -60,6 +60,10 @@ func secureOrigin(origin string) bool {
 	return strings.HasPrefix(strings.ToLower(origin), "https://")
 }
 
+func writeAuthFailure(w http.ResponseWriter, code int, message string) {
+	writeErr(w, code, message)
+}
+
 func writeAuthzFailure(w http.ResponseWriter, err error) {
 	code := http.StatusForbidden
 	message := "权限不足"
@@ -68,7 +72,7 @@ func writeAuthzFailure(w http.ResponseWriter, err error) {
 		code = ae.Code
 		message = ae.Message
 	}
-	writeErr(w, code, message)
+	writeAuthFailure(w, code, message)
 }
 
 type CredentialProvider interface {
@@ -89,45 +93,17 @@ func newCredentialChain(db *store.DB, sessions func(http.Handler) http.Handler, 
 func (c *credentialChain) Require(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if p := principalFromContext(r.Context()); p != nil {
-			if err := authorizePrincipalRequest(r.Context(), c.db, p, r); err != nil {
+			if err := authorizePrincipalAtEdge(r.Context(), c.db, p, r); err != nil {
 				writeAuthzFailure(w, err)
 				return
 			}
-			next.ServeHTTP(w, r)
+			ctx := ensureAuthIdentity(r.Context(), p)
+			next.ServeHTTP(w, r.WithContext(withPrincipal(ctx, p)))
 			return
 		}
-		if _, err := r.Cookie(auth.SessionCookieName); err == nil {
-			if c.sessions == nil {
-				writeErr(w, http.StatusUnauthorized, "未登录")
-				return
-			}
-			c.sessions(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				uid := auth.UserIDFromContext(r.Context())
-				if uid == "" || c.db == nil {
-					writeErr(w, http.StatusUnauthorized, "未登录")
-					return
-				}
-				u, err := c.db.GetUserByID(uid)
-				if err != nil || u == nil || u.Disabled {
-					writeErr(w, http.StatusUnauthorized, "未登录")
-					return
-				}
-				p := sessionPrincipalForUser(u)
-				if err := authorizePrincipalRequest(r.Context(), c.db, p, r); err != nil {
-					writeAuthzFailure(w, err)
-					return
-				}
-				next.ServeHTTP(w, r.WithContext(withPrincipal(r.Context(), p)))
-			})).ServeHTTP(w, r)
-			return
-		}
-		if tok := authn.BearerToken(r.Header.Get("Authorization")); tok != "" {
-			p, ok := c.bearerPrincipal(r, tok)
-			if !ok {
-				writeErr(w, http.StatusUnauthorized, auth.ErrUnauthorized.Error())
-				return
-			}
-			if err := authorizePrincipalRequest(r.Context(), c.db, p, r); err != nil {
+		if ap := authPrincipalFromContext(r.Context()); ap != nil {
+			p := serverPrincipalFromAuth(ap)
+			if err := authorizePrincipalAtEdge(r.Context(), c.db, p, r); err != nil {
 				writeAuthzFailure(w, err)
 				return
 			}
@@ -138,7 +114,50 @@ func (c *credentialChain) Require(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r.WithContext(ctx))
 			return
 		}
-		writeErr(w, http.StatusUnauthorized, "未登录")
+		if _, err := r.Cookie(auth.SessionCookieName); err == nil {
+			if c.sessions == nil {
+				writeAuthFailure(w, http.StatusUnauthorized, "未登录")
+				return
+			}
+			c.sessions(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if ap := authPrincipalFromContext(r.Context()); ap != nil && ap.Kind == auth.PrincipalSession && ap.UserID != "" {
+					p := serverPrincipalFromAuth(ap)
+					if err := authorizePrincipalAtEdge(r.Context(), c.db, p, r); err != nil {
+						writeAuthzFailure(w, err)
+						return
+					}
+					next.ServeHTTP(w, r.WithContext(withPrincipal(r.Context(), p)))
+					return
+				}
+				uid := auth.UserIDFromContext(r.Context())
+				if uid == "" {
+					writeAuthFailure(w, http.StatusUnauthorized, "未登录")
+					return
+				}
+				p := sessionPrincipalForUserID(uid)
+				if err := authorizePrincipalAtEdge(r.Context(), c.db, p, r); err != nil {
+					writeAuthzFailure(w, err)
+					return
+				}
+				next.ServeHTTP(w, r.WithContext(withPrincipal(r.Context(), p)))
+			})).ServeHTTP(w, r)
+			return
+		}
+		if tok := authn.BearerToken(r.Header.Get("Authorization")); tok != "" {
+			p, ok := c.bearerPrincipal(r, tok)
+			if !ok {
+				writeAuthFailure(w, http.StatusUnauthorized, auth.ErrUnauthorized.Error())
+				return
+			}
+			if err := authorizePrincipalAtEdge(r.Context(), c.db, p, r); err != nil {
+				writeAuthzFailure(w, err)
+				return
+			}
+			ctx := ensureAuthIdentity(r.Context(), p)
+			next.ServeHTTP(w, r.WithContext(withPrincipal(ctx, p)))
+			return
+		}
+		writeAuthFailure(w, http.StatusUnauthorized, "未登录")
 	})
 }
 
@@ -162,14 +181,7 @@ func (c *credentialChain) bearerPrincipal(r *http.Request, tok string) (*Princip
 		if err != nil || p == nil {
 			continue
 		}
-		if p.Credential == "" {
-			if p.Kind == PrincipalNodeServiceAccount {
-				p.Credential = principalCredentialNodeSA
-			} else if p.Kind == PrincipalExternal {
-				p.Credential = principalCredentialExternal
-			}
-		}
-		return p, true
+		return normalizePrincipal(p), true
 	}
 	return nil, false
 }
@@ -177,11 +189,11 @@ func (c *credentialChain) bearerPrincipal(r *http.Request, tok string) (*Princip
 func (c *credentialChain) AdminMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if principalFromContext(r.Context()) == nil {
-			writeErr(w, http.StatusUnauthorized, "未登录")
+			writeAuthFailure(w, http.StatusUnauthorized, "未登录")
 			return
 		}
 		if code, msg := authorizeAdmin(r.Context(), c.db); code != 0 {
-			writeErr(w, code, msg)
+			writeAuthFailure(w, code, msg)
 			return
 		}
 		next.ServeHTTP(w, r)

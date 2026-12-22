@@ -185,7 +185,7 @@ func (h *adminHandler) getUser(w http.ResponseWriter, r *http.Request, id string
 
 // PATCH /v1/admin/users/{id} —— 改用户角色或禁用状态（body: {role?, disabled?}）。
 func (h *adminHandler) patchUser(w http.ResponseWriter, r *http.Request, id string) {
-	uid := auth.UserIDFromContext(r.Context())
+	uid := requestActor(r.Context())
 	var req struct {
 		Role     *string `json:"role"`
 		Disabled *bool   `json:"disabled"`
@@ -211,7 +211,7 @@ func (h *adminHandler) patchUser(w http.ResponseWriter, r *http.Request, id stri
 
 // changeRole PATCH /v1/admin/users/{id}/role —— 改角色（body: {role}）。
 func (h *adminHandler) changeRole(w http.ResponseWriter, r *http.Request, id string) {
-	uid := auth.UserIDFromContext(r.Context())
+	uid := requestActor(r.Context())
 	var req struct {
 		Role string `json:"role"`
 	}
@@ -308,7 +308,7 @@ func (h *adminHandler) applyRoleChange(r *http.Request, id, role string, actorID
 
 // setDisabled POST /v1/admin/users/{id}/disable|enable —— 禁用/启用用户。
 func (h *adminHandler) setDisabled(w http.ResponseWriter, r *http.Request, id string, disabled bool) {
-	uid := auth.UserIDFromContext(r.Context())
+	uid := requestActor(r.Context())
 	if err := h.applyDisabledChange(r, id, disabled, uid); err != nil {
 		writeAdminErr(w, err)
 		return

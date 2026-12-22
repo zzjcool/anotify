@@ -92,7 +92,7 @@ func (h *passkeyEnrollHandler) create(w http.ResponseWriter, r *http.Request) {
 		writeReadJSONErr(w, err, "请求体解析失败")
 		return
 	}
-	uid := auth.UserIDFromContext(r.Context())
+	uid := requestUserID(r.Context())
 	created, err := h.mgr.CreateSession(uid, req.DeviceName)
 	if err != nil {
 		if errors.Is(err, auth.ErrInvalidParam) {
@@ -115,7 +115,7 @@ func (h *passkeyEnrollHandler) create(w http.ResponseWriter, r *http.Request) {
 	slog.Info("enroll session created",
 		"event", "enroll.session.created",
 		"session_id", created.SessionID,
-		"user_id", auth.UserIDFromContext(r.Context()),
+		"user_id", requestActor(r.Context()),
 	)
 }
 
@@ -190,7 +190,7 @@ func (h *passkeyEnrollHandler) knock(w http.ResponseWriter, r *http.Request, id 
 
 // watch 旧设备轮询（需登录 Cookie，属主校验）。
 func (h *passkeyEnrollHandler) watch(w http.ResponseWriter, r *http.Request, id string) {
-	uid := auth.UserIDFromContext(r.Context())
+	uid := requestUserID(r.Context())
 	// 属主校验先于惰性过期迁移：非发起者一律 404，且不会替别人的会话推进状态机。
 	s, err := h.mgr.GetByIDAsOwner(id, uid)
 	if err != nil {
@@ -258,7 +258,7 @@ func (h *passkeyEnrollHandler) poll(w http.ResponseWriter, r *http.Request, id s
 // approve 旧设备批准（requested→approved）。批准 = 用会话给账号加登录凭据，
 // 所以和补建 Passkey 一样要先过复核（#598⑤ review）。
 func (h *passkeyEnrollHandler) approve(w http.ResponseWriter, r *http.Request, id string) {
-	uid := auth.UserIDFromContext(r.Context())
+	uid := requestUserID(r.Context())
 	if err := h.mgr.Approvable(id, uid); err != nil {
 		h.writeEnrollErr(w, r, id, err)
 		return
@@ -298,7 +298,7 @@ func (h *passkeyEnrollHandler) approve(w http.ResponseWriter, r *http.Request, i
 }
 
 func (h *passkeyEnrollHandler) deny(w http.ResponseWriter, r *http.Request, id string) {
-	uid := auth.UserIDFromContext(r.Context())
+	uid := requestUserID(r.Context())
 	err := h.mgr.Deny(id, uid)
 	if err != nil {
 		h.writeEnrollErr(w, r, id, err)
@@ -370,7 +370,7 @@ func (h *passkeyEnrollHandler) complete(w http.ResponseWriter, r *http.Request, 
 
 // cancel 旧设备取消会话（需登录 Cookie，属主校验）。
 func (h *passkeyEnrollHandler) cancel(w http.ResponseWriter, r *http.Request, id string) {
-	uid := auth.UserIDFromContext(r.Context())
+	uid := requestUserID(r.Context())
 	s, err := h.mgr.GetByIDAsOwner(id, uid)
 	if err != nil {
 		writeErr(w, 404, "授权会话不存在或已过期")

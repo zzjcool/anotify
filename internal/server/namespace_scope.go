@@ -169,7 +169,7 @@ func (d *serverDeps) scopeFor(ctx context.Context, raw string) (*store.Namespace
 		}
 		return ns, nil
 	}
-	userID := auth.UserIDFromContext(ctx)
+	userID := requestUserID(ctx)
 	if userID == "" {
 		return nil, store.ErrAuthRequired
 	}
@@ -282,28 +282,15 @@ func (d *serverDeps) namespaceDisplay(ctx context.Context, id string) string {
 func requireUser(ctx context.Context) (string, error) {
 	if p := principalFromContext(ctx); p != nil {
 		switch p.Kind {
-		case PrincipalSession:
-			if p.UserID != "" {
-				return p.UserID, nil
+		case PrincipalSession, PrincipalLocal, PrincipalNodeServiceAccount:
+			if uid := requestUserID(ctx); uid != "" {
+				return uid, nil
 			}
-		case PrincipalLocal:
-			if p.LocalUID != "" {
-				return p.LocalUID, nil
-			}
-			return "local", nil
-		case PrincipalNodeServiceAccount:
-			if p.ServiceAccountID != "" {
-				return p.ServiceAccountID, nil
-			}
-			if p.NodeID != "" {
-				return p.NodeID, nil
-			}
-			return "node", nil
 		default:
 			return "", errStatus(http.StatusForbidden, reasonForbidden, auth.ErrForbidden.Error())
 		}
 	}
-	userID := auth.UserIDFromContext(ctx)
+	userID := requestUserID(ctx)
 	if userID == "" {
 		return "", store.ErrAuthRequired
 	}

@@ -13,7 +13,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zzjcool/anotify/internal/auth"
 	"github.com/zzjcool/anotify/internal/logging"
 )
 
@@ -114,7 +113,7 @@ func accessLog(next http.Handler, trustProxy bool) http.Handler {
 		if query != "" {
 			args = append(args, "query", query)
 		}
-		if uid := auth.UserIDFromContext(r.Context()); uid != "" {
+		if uid := requestActor(r.Context()); uid != "" {
 			args = append(args, "user_id", uid)
 		}
 

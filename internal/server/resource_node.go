@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/zzjcool/anotify/internal/auth"
 	"github.com/zzjcool/anotify/internal/protocol"
 	"github.com/zzjcool/anotify/internal/store"
 	"github.com/zzjcool/anotify/internal/timefmt"
@@ -730,7 +729,7 @@ func (a *nodeAPI) putOneConfig(ctx context.Context, upd nodeConfigBatchUpdate) (
 // nodeDrainActor 把 drain 的会话用户解析成排空审计里的用户名快照；解析不到为空，
 // 不回落 user id：契约声明的是用户名，一个 id 不是用户名（#868 review r1）。
 func (a *nodeAPI) nodeDrainActor(ctx context.Context) string {
-	uid := strings.TrimSpace(auth.UserIDFromContext(ctx))
+	uid := strings.TrimSpace(requestUserID(ctx))
 	if uid == "" {
 		return ""
 	}
@@ -754,7 +753,7 @@ func (a *nodeAPI) drain(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
-	actorID := auth.UserIDFromContext(r.Context())
+	actorID := requestActor(r.Context())
 	changed, err := a.d.DB.SetNodeDraining(r.Context(), n.ID, true, a.nodeDrainActor(r.Context()))
 	if err != nil {
 		writeAPIError(w, err)
@@ -803,7 +802,7 @@ func (a *nodeAPI) undrain(w http.ResponseWriter, r *http.Request) {
 	syncPlacementAfterWrite(a.d, r.Context(), "", "", "node_undrain")
 	a.d.logger().Info("node undrained",
 		"event", "api.nodes.undrain", "node", n.Name, "node_id", n.ID,
-		"actor", auth.UserIDFromContext(r.Context()))
+		"actor", requestActor(r.Context()))
 	if n, err = a.nodeByName(r.Context(), name); err != nil {
 		writeAPIError(w, err)
 		return
