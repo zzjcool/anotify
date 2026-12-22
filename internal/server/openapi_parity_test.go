@@ -31,7 +31,7 @@ package server
 // - **每个 component schema 都有归属**（F1）：必须要么在 `parityPairs` 里，
 // 要么被某对 pair 顺着 `$ref` 递归比对到（`schemaReachability` 的真实可达集），要么在
 // `unpairedSchemas` 里（理由 + 源码证人）。Go 侧形状可以直接反射具名类型，也可以从
-// handler 源码里读（`goWire`：`writeJSON` 的 map 字面量 / 函数内的匿名 struct）。实测 309 个 schema @count go test ./internal/server -run TestOpenAPIParityDTOFields -count=1 -v
+// handler 源码里读（`goWire`：`writeJSON` 的 map 字面量 / 函数内的匿名 struct）。实测 311 个 schema @count go test ./internal/server -run TestOpenAPIParityDTOFields -count=1 -v
 // - **宽投影不许静默退出比对**（F3）：`additionalProperties` 的 schema 必须登记在
 // `wideSchemas`（理由 + 证人），未登记 = 红；证人符号消失 = 红。
 // - **注册语句里有真实中间件**（F4）：adminSession / consoleKey / nodeToken 三种方案靠
@@ -122,15 +122,15 @@ const maxRefDepth = 8
 // 删一个 schema，都必须同时改这里的数字，并在 PR 里写清为什么。
 const (
 	// parityPairsFloor 是 parityPairs() 的对数（历史区间见 git log）。
-	parityPairsFloor = 225
+	parityPairsFloor = 258
 	// bareMountFloor 是 bareMountSpec() 的条目数。
-	bareMountFloor = 27
+	bareMountFloor = 37
 	// muxPatternCount 是静态收集到的真实 mux pattern 总数（含裸挂载与兜底），历史见提交信息。
-	muxPatternCount = 157
+	muxPatternCount = 163
 	// bareOpFloor 是裸挂载表登记的 spec operation 总数。
-	bareOpFloor = 34
+	bareOpFloor = 40
 	// specSchemaFloor 是五份 spec 的 components.schemas 总数（历史区间见 git log）。
-	specSchemaFloor = 265
+	specSchemaFloor = 311
 )
 
 // ---------- 测试入口 ----------
@@ -163,8 +163,8 @@ func TestOpenAPIParitySpecLoadAndRefs(t *testing.T) {
 
 	ops, _ := collectSpecOps(docs)
 	// 快照逐次只增（历次增量见 git log）：#554 的凭据 CRUD 四条 + #555 的立即拉取 + #561 的按快照重装。
-	if len(ops) != 164 {
-		t.Errorf("五份 spec 的 operation 总数 = %d，本门禁冻结的是 164（159 + #1443 Node CLI access GET/PUT/rotate + #1446 task/trace outcome）", len(ops))
+	if len(ops) != 165 {
+		t.Errorf("五份 spec 的 operation 总数 = %d，本门禁冻结的是 165（164 + #1447 /v1/meta）", len(ops))
 	}
 	// 至少一条来自 components.pathItems（agent.yaml 四条 + events/ingress 的共享 pathItem）。
 	fromPathItems := 0
@@ -2428,6 +2428,13 @@ func bareMountSpec() []bareMountEntry {
 			Reason:  "未注册 API 路径的兜底：404 Status（/v1 不能落到静态兜底回 HTML）",
 		},
 		{
+			Pattern:     "/v1/meta",
+			HandlerFile: "runtime_docs.go",
+			Ops: []bareOp{
+				{"GET", "/v1/meta", `r.Method != http.MethodGet && r.Method != http.MethodHead`, "", `func (h *runtimeDocsHandler) metaAPI`},
+			},
+		},
+		{
 			Pattern:     "/v1/auth/",
 			HandlerFile: "auth_handlers.go",
 			Ops: []bareOp{
@@ -2615,6 +2622,26 @@ func bareMountSpec() []bareMountEntry {
 		{Pattern: "/debug/pprof/profile", Reason: "显式排除（g3c §5.5 / #624）：pprof 独立监听，不在业务 mux 上"},
 		{Pattern: "/debug/pprof/symbol", Reason: "显式排除（g3c §5.5 / #624）：pprof 独立监听，不在业务 mux 上"},
 		{Pattern: "/debug/pprof/trace", Reason: "显式排除（g3c §5.5 / #624）：pprof 独立监听，不在业务 mux 上"},
+		{
+			Pattern: "/llms.txt",
+			Reason:  "运行时文档入口（#1447）：匿名只读的 agent 索引，不在五份 API spec 内；静态入口缓存分级 + 600/min/IP 限流",
+		},
+		{
+			Pattern: "/openapi.yaml",
+			Reason:  "运行时 OpenAPI 合并文档（#1447）：由五份 canonical spec 生成，不是第六份真源；静态入口缓存分级 + 600/min/IP 限流",
+		},
+		{
+			Pattern: "/openapi/",
+			Reason:  "运行时 OpenAPI 索引与五份原文分发（#1447）：不是新 API 契约，按文件字节返回 canonical spec；静态入口缓存分级 + 600/min/IP 限流",
+		},
+		{
+			Pattern: "/meta.json",
+			Reason:  "运行时元信息镜像（#1447）：/v1/meta 的静态缓存版本，不在五份 API spec 内；静态入口缓存分级 + 600/min/IP 限流",
+		},
+		{
+			Pattern: "/agent-skill.md",
+			Reason:  "运行时 agent skill 指南（#1447）：动态内容随二进制版本与 API revision 变化，不在五份 API spec 内；静态入口缓存分级 + 600/min/IP 限流",
+		},
 		{
 			Pattern: "/",
 			Reason:  "显式排除（g3c §5.5）：静态资源兜底（SPA/内嵌资产），不是 API；它接住一切未注册路径，所以不参与前缀覆盖判定",
@@ -3894,6 +3921,8 @@ func parityPairs() []parityPair {
 			Wire: &goWire{File: "passkey_enroll_handlers.go", Func: "passkeyEnrollHandler.complete", Kind: "response", Select: -1}},
 		{GoLabel: "passkeyEnrollHandler.cancel", File: "auth.yaml", Schema: "PasskeyEnrollStatusResult",
 			Wire: &goWire{File: "passkey_enroll_handlers.go", Func: "passkeyEnrollHandler.cancel", Kind: "response", Select: -1}},
+		{GoLabel: "runtimeMetaDoc", File: "auth.yaml", Schema: "ServerMeta", Sample: runtimeMetaDoc{}},
+		{GoLabel: "runtimeMetaDocs", File: "auth.yaml", Schema: "ServerMetaDocs", Sample: runtimeMetaDocs{}},
 
 		// ---- ingress.yaml：投递体 / 内联预览（读 resource_source.go 的产品类型）----
 		{GoLabel: "source.HookBody", File: "ingress.yaml", Schema: "HookBody", Sample: source.HookBody{}},

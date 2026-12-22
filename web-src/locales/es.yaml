@@ -1055,6 +1055,7 @@ docs:
       passkey-enroll: Registro de passkeys
       cli-auth: Autorización CLI
       admin: Administración
+      meta: Metadatos
       resource: "Recursos"
       agent: "Protocolo del nodo"
       ingress: "Entrada"

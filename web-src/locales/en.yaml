@@ -1055,6 +1055,7 @@ docs:
       passkey-enroll: Passkey enrollment
       cli-auth: CLI auth
       admin: Admin
+      meta: Meta
       resource: "Resources"
       agent: "Node protocol"
       ingress: "Ingress"

@@ -1055,6 +1055,7 @@ docs:
       passkey-enroll: パスキー登録
       cli-auth: CLI 認証
       admin: 管理
+      meta: メタ情報
       resource: "リソース"
       agent: "ノードプロトコル"
       ingress: "イベント入力"

@@ -465,7 +465,7 @@ func isCompressibleContentType(ct string) bool {
 	// 去掉 "; charset=utf-8" 之类的参数再比对。
 	ct = contentTypeBase(ct)
 	switch ct {
-	case "application/json", "application/javascript", "image/svg+xml":
+	case "application/json", "application/javascript", "application/yaml", "image/svg+xml":
 		return true
 	}
 	return strings.HasPrefix(ct, "text/")

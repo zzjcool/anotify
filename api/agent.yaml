@@ -215,6 +215,9 @@ components:
           - 单帧写上限 10s（`writeTimeout`）；写失败即下线该会话（读循环随后退出）。
           - 升级成功后的 `welcome` 之后，中枢还会重放「已明确请求但未完成」的部署（`pending` 行），
             这不是通用 reconciler。
+        x-anotify-validation-notes:
+          - code: hello_first_frame
+            rule: "The first frame after upgrade must be hello and arrive within 10s; token and node name are validated there, not in HTTP headers."
         security:
           - nodeToken: []
         responses:
@@ -435,6 +438,11 @@ components:
 
           上传成功后节点才发 `task.result`；失败且仍有授权 → 任务终态原因 `artifact_upload_failed`
           （已成功的托管 manifest 保留在结果里，不是可自动重试的 infra 事实）。
+        x-anotify-validation-notes:
+          - code: sha256_path_matches_body
+            rule: "The sha256 path segment must match the actual raw body bytes and the logical path header must stay a safe relative path."
+          - code: size_limits
+            rule: "Single artifact is capped at 16 MiB, per-attempt total at 64 MiB, and each attempt at 32 artifacts; violations return 413 without retryable side effects."
         security:
           - nodeToken: []
         parameters:
@@ -511,6 +519,12 @@ components:
               application/json:
                 schema:
                   $ref: '#/components/schemas/ArtifactUploadResponse'
+                example:
+                  taskId: tsk_01
+                  attempt: 1
+                  path: reports/result.txt
+                  sha256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+                  size: 128
           "200":
             description: |
               幂等重传：同 `task+attempt+path+hash` 早先已登记（**不是**错误，也不产生第二份字节；
@@ -519,6 +533,12 @@ components:
               application/json:
                 schema:
                   $ref: '#/components/schemas/ArtifactUploadResponse'
+                example:
+                  taskId: tsk_01
+                  attempt: 1
+                  path: reports/result.txt
+                  sha256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+                  size: 128
           "400":
             $ref: './resource.yaml#/components/responses/NodeUploadError400'
           "401":

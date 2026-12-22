@@ -1,11 +1,11 @@
 openapi: 3.1.0
 info:
   title: Anotify Auth API
-  version: "4.0.0"
+  version: v4-g3c
   description: |
     Anotify v4 身份域（exact-five 之一；清单类文档已删，本文件的 operation 集合即权威）。
-    覆盖 53 个 operation：Passkey / 密码 / 恢复码三套登录模型、会话、API Key、
-    CLI 设备授权（`curl | sh` 登录）、Passkey 设备补建、管理后台，以及唯一不在
+    覆盖 59 个 operation：Passkey / 密码 / 恢复码三套登录模型、会话、API Key、
+    CLI 设备授权（`curl | sh` 登录）、Passkey 设备补建、管理后台、运行时元信息，以及唯一不在
     `/v1` 下的 `/agent-login.sh`。
 
     鉴权方案：`session`（Cookie `anotify_session`）/ `consoleKey`（`Authorization: Bearer ant_...`）/
@@ -25,7 +25,7 @@ info:
     defined for this list"}`（本域错误体形状，与 `resource.yaml` 的 `Status.unknown_field`
     同一判据、同一份实现，#600）。
     405 只在「由 handler 自己分派方法」的路径上声明（`/v1/auth/*`、`/v1/keys`、
-    `/v1/admin/*`）；其中 `/v1/admin`、`/v1/admin/stats`、`/v1/admin/users`、`/v1/admin/events`、
+    `/v1/admin/*`、`/v1/meta`）；其中 `/v1/admin`、`/v1/admin/stats`、`/v1/admin/users`、`/v1/admin/events`、
     `/v1/admin/sessions` 的 405 由 handler 自己的方法守卫发出（`Allow: GET, HEAD`，HEAD 真的放行，
     不是只写进 `Allow`）。`/v1/` 前缀的**兜底**不套本域的 `AuthError`：未注册路径回
     `Status` 404、路径存在但方法未注册回 `Status` 405 + `Allow`（`resource.yaml` 的
@@ -44,6 +44,8 @@ tags:
     description: Passkey 设备补建（旧设备批准 → 新设备建凭证）
   - name: admin
     description: 管理后台（需会话 + 超管）
+  - name: meta
+    description: 服务版本与运行时文档入口（匿名只读）
 
 paths:
   # ======================================================================================
@@ -167,6 +169,9 @@ paths:
 
         限速：IP 维 10/min；带 `username` 时另加 username 维 10/min（小写），
         两维都放行才继续，超限 `429` + `Retry-After`。
+      x-anotify-validation-notes:
+        - code: uniform_login_failure
+          rule: "All credential failures return the same 401 shape; callers must not infer whether a username exists or is disabled."
       operationId: login
       security: []
       parameters:
@@ -330,6 +335,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RegistrationStatus" }
+              example:
+                registration: closed
         "429": { $ref: "./resource.yaml#/components/responses/AuthError429" }
         "500": { $ref: "./resource.yaml#/components/responses/AuthError500" }
         "405": { $ref: "./resource.yaml#/components/responses/AuthError405" }
@@ -355,6 +362,13 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/User" }
+              example:
+                id: usr_01
+                username: alice
+                displayName: Alice
+                role: admin
+                disabled: false
+                createdAt: 1737000000
         "401": { $ref: "./resource.yaml#/components/responses/AuthError401" }
         "404": { $ref: "./resource.yaml#/components/responses/AuthError404" }
         "405": { $ref: "./resource.yaml#/components/responses/AuthError405" }
@@ -840,6 +854,9 @@ paths:
         content:
           application/json:
             schema: { $ref: "#/components/schemas/APIKeyCreateRequest" }
+            example:
+              name: ci
+              scopes: [notify:send]
       responses:
         "200":
           description: 新建成功（`key` 为明文，仅此一次）
@@ -1551,6 +1568,9 @@ paths:
         `Allow: GET, HEAD`，不会再回 200。
       operationId: getAdminIndex
       security: [{adminSession: []}, {localTransport: []}]
+      x-anotify-validation-notes:
+        - code: admin_boundary
+          rule: "Admin endpoints require an admin principal; non-admin callers get 403 and must not be retried with broader credentials."
       responses:
         "200":
           description: 子端点清单
@@ -1842,6 +1862,46 @@ paths:
         "404": { $ref: "./resource.yaml#/components/responses/AuthError404" }
         "500": { $ref: "./resource.yaml#/components/responses/AuthError500" }
 
+  /v1/meta:
+    get:
+      tags: [meta]
+      summary: 服务版本、API revision 与运行时文档入口（匿名只读）
+      description: |
+        返回服务端构建版本与五份 OpenAPI 真源派生出的 API revision/digest，以及
+        `/llms.txt`、`/openapi.yaml`、`/agent-skill.md` 等运行时文档入口。
+        该端点不暴露任何凭据或环境配置，受与运行时文档相同的按 IP 限流保护。
+      operationId: getServerMeta
+      security: []
+      x-anotify-validation-notes:
+        - code: version_source
+          rule: "version comes from the build-time injected internal/version package; apiRevision and apiDigest are derived from the embedded canonical OpenAPI specs."
+      responses:
+        "200":
+          description: 运行时元信息
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServerMeta" }
+              example:
+                service: anotify
+                version: dev
+                commit: ""
+                builtAt: ""
+                apiRevision: v4-g3c
+                apiDigest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+                operationCount: 165
+                specFiles: [resource.yaml, events.yaml, agent.yaml, ingress.yaml, auth.yaml]
+                docs:
+                  llms: /llms.txt
+                  openapi: /openapi.yaml
+                  openapiIndex: /openapi/
+                  openapiFiles: [/openapi/resource.yaml, /openapi/events.yaml, /openapi/agent.yaml, /openapi/ingress.yaml, /openapi/auth.yaml]
+                  skillGuide: /agent-skill.md
+                  docsHtml: /docs.html
+                  agentLoginScript: /agent-login.sh
+        "405": { $ref: "./resource.yaml#/components/responses/AuthError405" }
+        "429": { $ref: "./resource.yaml#/components/responses/AuthError429" }
+        "503": { $ref: "./resource.yaml#/components/responses/AuthError503" }
+
 components:
   # 安全方案必须在本文件定义（不能跨文件引用）。五份 spec 里的同名声明的定义逐字一致；
   # 本文件与其余四份一样定义全部七套（含 nodeToken/nodeServiceAccount/localTransport）。
@@ -1888,6 +1948,40 @@ components:
       required: [ok]
       properties:
         ok: { type: boolean }
+
+    ServerMetaDocs:
+      type: object
+      additionalProperties: false
+      required: [llms, openapi, openapiIndex, openapiFiles, skillGuide, docsHtml, agentLoginScript]
+      properties:
+        llms: { type: string }
+        openapi: { type: string }
+        openapiIndex: { type: string }
+        openapiFiles:
+          type: array
+          items: { type: string }
+        skillGuide: { type: string }
+        docsHtml: { type: string }
+        agentLoginScript: { type: string }
+
+    ServerMeta:
+      type: object
+      additionalProperties: false
+      required: [service, version, commit, builtAt, apiRevision, apiDigest, operationCount, specFiles, docs]
+      properties:
+        service:
+          type: string
+          enum: [anotify]
+        version: { type: string }
+        commit: { type: string }
+        builtAt: { type: string }
+        apiRevision: { type: string }
+        apiDigest: { type: string }
+        operationCount: { type: integer }
+        specFiles:
+          type: array
+          items: { type: string }
+        docs: { $ref: "#/components/schemas/ServerMetaDocs" }
 
     UsernameRequest:
       type: object

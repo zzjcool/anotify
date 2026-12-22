@@ -1056,6 +1056,7 @@ docs:
       passkey-enroll: Passkey 注册
       cli-auth: CLI 授权
       admin: 管理后台
+      meta: 元信息
       resource: "资源"
       agent: "节点协议"
       ingress: "事件入口"
