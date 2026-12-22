@@ -1126,7 +1126,7 @@ docs:
     scope: '这里的 Agent 指调用 CLI 操作 Anotify 的编码 Agent；下面三个概念要分清：'
     concepts:
       manage: '<b class="doc-em">用 Agent 管理 Anotify（本节）</b>：<code class="doc-code">anotifyctl</code> 经本机 Unix socket 或 Node CLI ServiceAccount 读写控制面。'
-      node: '<b class="doc-em">节点协议（<code class="doc-code">api/agent.yaml</code>）</b>：<code class="doc-code">anode</code> 与中枢之间的连接协议，负责接单、上报和凭据下发，不是管理入口。'
+      node: '<b class="doc-em">节点协议（<code class="doc-code">api/agent.yaml</code>）</b>：<code class="doc-code">anode</code> 与中枢之间的连接协议，负责接单、上报和凭据分发，不是管理入口。'
       dev: '<b class="doc-em">开发 Agent 约定</b>：修改这个仓库时给开发 Agent 的必读索引，与运行中的 Anotify 管理无关。'
     credentials:
       title: 先确认凭证与上下文
