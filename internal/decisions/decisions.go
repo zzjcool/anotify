@@ -10,6 +10,8 @@ const (
 	BoundedRetention        = "V4-D6"
 	PushDomainRetired       = "V4-D7"
 	ControlledAutoPlacement = "V4-D8"
+	// @decision V4-D9
+	AgentOperability = "V4-D9"
 )
 
 // Implementations 把决策号映射到执行它的文件（相对仓库根）；刻意没有代码落点的决策登记在 NoCodeLanding 并写明理由，两侧与 CONTRACT §0 的双向对账、以及目标文件里的 `@decision <id>` 反向外键都在 decisions_test.go 里判红。
@@ -21,6 +23,7 @@ var Implementations = map[string]string{
 	RuntimeEnvAndCreds:      "cmd/anode/internal/execenv/execenv.go",
 	BoundedRetention:        "internal/server/capability_gc.go",
 	ControlledAutoPlacement: "internal/server/resource_capability.go",
+	AgentOperability:        "internal/decisions/decisions.go",
 }
 
 var NoCodeLanding = map[string]string{
