@@ -30,6 +30,7 @@ var baselineTables = []string{
 	"namespace_secret_audit",
 	"namespace_secrets",
 	"namespaces",
+	"node_cli_service_accounts",
 	"node_configs",
 	"node_instances",
 	"nodes",
@@ -166,6 +167,13 @@ func TestSchemaBaselineCapabilityColumns(t *testing.T) {
 			"id", "user_id", "token_hash", "device_name", "ip", "user_agent", "created_at", "expires_at", "last_seen",
 		},
 		"edges": {"namespace_id", "from_is_source", "from_ref", "to_ref", "created_at"},
+		"node_cli_service_accounts": {
+			"id", "node_id", "name", "enabled", "scopes", "namespaces",
+			"credential_hash", "credential_version", "credential_issued_at",
+			"credential_rotated_at", "credential_acked_version",
+			"previous_credential_hash", "previous_credential_expires_at",
+			"last_used_at", "resource_version", "created_at", "updated_at", "updated_by",
+		},
 		"node_configs": {
 			"node_id", "namespaces", "vars", "limits", "local_vars", "local_limits",
 			"revision", "resource_version", "applied_revision", "applied_hash",
@@ -343,6 +351,8 @@ func TestSchemaBaselineIndexes(t *testing.T) {
 		{name: "idx_tasks_concurrency_key", table: "tasks", cols: []string{"namespace_id", "concurrency_key"}, predicate: "concurrency_key <> ''"},                                                                   // 迁移块 21：#807 同业务键串行
 		{name: "idx_tasks_rerun_of", table: "tasks", cols: []string{"namespace_id", "rerun_of"}, predicate: "rerun_of <> ''"},                                                                                        // 迁移块 28：#880 trace 页沿 rerun 链找旧 trace，不扫整表
 		{name: "idx_task_joins_open", table: "task_joins", cols: []string{"created_at", "parent_task_id"}, predicate: "settled_at is null"},
+		{name: "idx_node_cli_sa_credential_hash", table: "node_cli_service_accounts", cols: []string{"credential_hash"}, predicate: "credential_hash <> ''"},
+		{name: "idx_node_cli_sa_previous_credential_hash", table: "node_cli_service_accounts", cols: []string{"previous_credential_hash"}, predicate: "previous_credential_hash <> ''"},
 	}
 	for _, want := range indexes {
 		t.Run(want.name, func(t *testing.T) {
@@ -397,6 +407,7 @@ func TestSchemaBaselineUniqueConstraints(t *testing.T) {
 		{"task_artifact_manifests", []string{"task_id", "attempt", "path"}},
 		{"playbook_install_pinned", []string{"install_id", "ref_kind", "name"}},
 		{"capability_placements", []string{"namespace_id", "name"}},
+		{"node_cli_service_accounts", []string{"node_id", "name"}},
 	} {
 		if !hasUniqueIndex(t, db, tc.table, tc.cols) {
 			t.Errorf("%s 缺唯一索引 %v", tc.table, tc.cols)
@@ -650,15 +661,15 @@ func TestSchemaBaselineLayoutMarkerIsSeparateFromLedger(t *testing.T) {
 	if got := rawUserVersion(t, path); got != 4 {
 		t.Fatalf("新库 PRAGMA user_version = %d, want 4（v4 布局格式标记）", got)
 	}
-	if v, err := db.SchemaVersion(); err != nil || v != 40 {
-		t.Fatalf("SchemaVersion = %d, %v; want 40（记账 = 块数，不是布局标记）", v, err)
+	if v, err := db.SchemaVersion(); err != nil || v != 41 {
+		t.Fatalf("SchemaVersion = %d, %v; want 41（记账 = 块数，不是布局标记）", v, err)
 	}
 	var n int
 	if err := db.QueryRow(`SELECT count(*) FROM schema_version`).Scan(&n); err != nil {
 		t.Fatalf("count schema_version: %v", err)
 	}
-	if n != 40 {
-		t.Fatalf("schema_version 行数 = %d, want 40（每块一行账：baseline、release、卸载标记、包版本历史、router 结局表、轮询状态、依赖索引、安装时快照、凭据审计、手动拉取审计、复原审计、保留期表达式索引、能力引用列索引、产物对象回收索引、产物上传按 task 索引、派发过期拒绝计数、节点授权回填、任务重跑关系、终态后置动作标记、补偿尝试计数与终态锚点、源业务并发键、会话凭据哈希、轮询租约、扇入屏障、attempt 时间类型、在途预算回填、cli_auth 授权请求方上下文、重跑边索引、节点排空意图拆列、尾段日志快照、节点进程管理器列、凭据授权集合、凭据审计动作（授权集合变更）、零因子自举标记、事件保留期索引（#953）、任务相位/等待原因值域触发器（#940）、会话过期索引（#955）、扇入范围列（#1241）、会话来源列（#1271）、能力放置规则（#1423））", n)
+	if n != 41 {
+		t.Fatalf("schema_version 行数 = %d, want 41（每块一行账：baseline、release、卸载标记、包版本历史、router 结局表、轮询状态、依赖索引、安装时快照、凭据审计、手动拉取审计、复原审计、保留期表达式索引、能力引用列索引、产物对象回收索引、产物上传按 task 索引、派发过期拒绝计数、节点授权回填、任务重跑关系、终态后置动作标记、补偿尝试计数与终态锚点、源业务并发键、会话凭据哈希、轮询租约、扇入屏障、attempt 时间类型、在途预算回填、cli_auth 授权请求方上下文、重跑边索引、节点排空意图拆列、尾段日志快照、节点进程管理器列、凭据授权集合、凭据审计动作（授权集合变更）、零因子自举标记、事件保留期索引（#953）、任务相位/等待原因值域触发器（#940）、会话过期索引（#955）、扇入范围列（#1241）、会话来源列（#1271）、能力放置规则（#1423）、Node CLI ServiceAccount（#1443））", n)
 	}
 }
 

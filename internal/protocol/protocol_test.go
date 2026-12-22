@@ -40,6 +40,8 @@ func TestFrameNamesAreWireValues(t *testing.T) {
 		"capability.deployed": FrameCapabilityDeployed,
 		"task.emit":           FrameTaskEmit,
 		"task.emit.ack":       FrameTaskEmitAck,
+		"cli.credential":      FrameCLICredential,
+		"cli.credential.ack":  FrameCLICredentialAck,
 	}
 	for wire, got := range want {
 		if got != wire {
@@ -296,6 +298,20 @@ func frameFixtures() []frameFixture {
 			},
 			wantKeys: []string{"attempt", "httpStatus", "requestId", "response", "taskId", "type"},
 		},
+		{
+			name: "cli.credential",
+			frame: &CLICredentialFrame{
+				Type: FrameCLICredential, State: CLICredentialStateActive, Version: 3,
+				Credential: "ansa_secret", APIBaseURL: "https://hub.example",
+				Account: CLICredentialAccount{ID: "sa_1", Name: "default", NodeID: "node_1", NodeName: "node-a"},
+			},
+			wantKeys: []string{"account", "apiBaseUrl", "credential", "state", "type", "version"},
+		},
+		{
+			name:     "cli.credential.ack",
+			frame:    &CLICredentialAckFrame{Type: FrameCLICredentialAck, Version: 3, State: CLICredentialStateActive, Accepted: true},
+			wantKeys: []string{"accepted", "state", "type", "version"},
+		},
 	}
 }
 
@@ -353,7 +369,7 @@ func TestFrameRoundTripAndKeys(t *testing.T) {
 }
 
 // TestLegacyFramesKeepLenientDecode 只有 task.emit / task.emit.ack 是父批准的
-// 严格字段帧；其余 **22 帧保持既有宽松语义**——一条老/新帧多一个键不该整帧被拒
+// 严格字段帧；其余 **24 帧保持既有宽松语义**——一条老/新帧多一个键不该整帧被拒
 // （不断连）。这条和两条 emit 的严格测试成对，防止解 E1 时顺手改全包语义。
 func TestLegacyFramesKeepLenientDecode(t *testing.T) {
 	t.Parallel()
@@ -375,7 +391,7 @@ func TestLegacyFramesKeepLenientDecode(t *testing.T) {
 		checked++
 	}
 	if want := len(UpstreamFrames()) + len(DownstreamFrames()) - 2; checked != want {
-		t.Fatalf("宽松帧覆盖 = %d，期望全部 %d 帧（24 帧 - 2 严格帧）", checked, want)
+		t.Fatalf("宽松帧覆盖 = %d，期望全部 %d 帧（26 帧 - 2 严格帧）", checked, want)
 	}
 }
 

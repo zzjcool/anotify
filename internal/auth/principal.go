@@ -26,6 +26,7 @@ type Principal struct {
 	ServiceAccountID   string
 	ServiceAccountName string
 	LocalUID           uint32
+	LocalGID           uint32
 	Scopes             []string
 	AllowedNamespaces  []string
 }
