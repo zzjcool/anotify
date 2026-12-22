@@ -231,7 +231,7 @@ export const SUITE_SURFACES = {
 		],
 	},
 
-	// ---- Chrome 类（15）----
+	// ---- Chrome 类（18）----
 	// pages 的来源：f3-cases.mjs 里每个注册 case 各自 goto 的页面。
 	// pages: ALL 的来源：矩阵/批次遍历 PAGES（f3-i18n-cases / f3-ui-helper）。
 	frontend: {
@@ -296,6 +296,11 @@ export const SUITE_SURFACES = {
 		why: "#616 Key 页「新建 Key」的重复提交：双击「生成」只许 1 个 POST /v1/keys、进行中 disabled、失败恢复可点、完成时按服务端重拉列表；#969 复制失败的可见反馈（按钮文案 + 1px 全选节点）与关弹层后一次性明文不入 DOM",
 		pages: ["keys"],
 		paths: ["web-src/locales/zh-CN.yaml"],
+	},
+	outcome_parity: {
+		why: "CLI outcome 与 Web trace/task 同源渲染一致性：真 server + 真 anotifyctl + 真 Chrome 对比全 kind 的 kind/证据/attention/链接/产物与四语言文案",
+		pages: ["task", "trace", "capability", "source-detail"],
+		paths: ["internal/server/outcome.go", "internal/server/resource_task.go", "cmd/anotifyctl/read.go"],
 	},
 	events_paging: {
 		why: "events 游标分页 + 资源分层",

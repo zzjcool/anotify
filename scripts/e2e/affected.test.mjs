@@ -180,6 +180,12 @@ const COUPLED = [
 		mustNot: [],
 	},
 	{
+		why: "#1449 改 trace/task 页或 outcome 读命令：outcome_parity 必须重跑（同源渲染对比不能漏）",
+		files: ["web-src/pages/task.html", "web-src/pages/trace.html", "cmd/anotifyctl/read.go"],
+		must: ["outcome_parity", "frontend"],
+		mustNot: ["passkeys", "routing"],
+	},
+	{
 		why: "#1449 改 anotifyctl 实现：机器契约、运行时文档/手册与本地 socket 套件都必须重跑（paths 面必须对非页面文件生效）",
 		files: ["cmd/anotifyctl/write.go"],
 		must: ["cli_machine_contract", "runtime_docs", "local_socket_cli"],
