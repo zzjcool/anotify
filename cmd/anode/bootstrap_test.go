@@ -1753,26 +1753,37 @@ func TestInstallScriptHubDownloadKeepsTokenOutOfArgv(t *testing.T) {
 
 func TestInstallScriptCLIInstallFailureRestoresService(t *testing.T) {
 	t.Run("root 直跑", func(t *testing.T) {
-		runCLIInstallFailureContract(t, newScriptFixture(t))
+		f := newScriptFixture(t)
+		prepareCLIInstallFailure(t, f)
+		code, out, errOut := f.run(append(f.baseArgs(), "--token", fixtureToken)...)
+		if code != 2 || !strings.Contains(errOut, "anotifyctl 安装失败") {
+			t.Fatalf("anotifyctl 安装失败应退 2 并点名：%d\n%s\n%s", code, out, errOut)
+		}
+		runCLIInstallFailureContract(t, f)
 	})
 	t.Run("提权分支（非 root + sudo）", func(t *testing.T) {
 		f := newScriptFixture(t)
 		f.forcePrivileged = true
+		prepareCLIInstallFailure(t, f)
+		code, out, errOut := f.run(append(f.baseArgs(), "--token", fixtureToken)...)
+		if code != 2 || !strings.Contains(errOut, "anotifyctl 安装失败") {
+			t.Fatalf("anotifyctl 安装失败应退 2 并点名：%d\n%s\n%s", code, out, errOut)
+		}
 		runCLIInstallFailureContract(t, f)
 	})
 }
 
-func runCLIInstallFailureContract(t *testing.T, f *scriptFixture) {
+func prepareCLIInstallFailure(t *testing.T, f *scriptFixture) {
 	t.Helper()
 	if code, out, errOut := f.run(append(f.baseArgs(), "--token", fixtureToken)...); code != 0 {
 		t.Fatalf("首次安装失败 %d\n%s\n%s", code, out, errOut)
 	}
 	f.cliMVFail = true
 	f.resetLog()
-	code, out, errOut := f.run(append(f.baseArgs(), "--token", fixtureToken)...)
-	if code != 2 || !strings.Contains(errOut, "anotifyctl 安装失败") {
-		t.Fatalf("anotifyctl 安装失败应退 2 并点名：%d\n%s\n%s", code, out, errOut)
-	}
+}
+
+func runCLIInstallFailureContract(t *testing.T, f *scriptFixture) {
+	t.Helper()
 	lines := f.calls()
 	stopAt, stopLine := findLine(lines, func(l string) bool { return isDirectSystemctl(l) && hasArg(l, "stop") })
 	startAt, startLine := findLine(lines, func(l string) bool { return isDirectSystemctl(l) && hasArg(l, "start") })
