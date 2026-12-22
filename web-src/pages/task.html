@@ -330,6 +330,7 @@
     const node = id => document.getElementById(id);
     const content = node("msg-content");
     let task = null;
+    let outcome = null;
     let emissionCursor = "";
     let emissions = new Map();
     let emissionBusy = false;
@@ -378,66 +379,264 @@
       flashLogs();
       loadLogs(attempt > 0 ? attempt : 0);
     }
-    const HANDOFF_OUTCOMES = {
-      merge_escalate: () => t("task.v4.outcome.merge_escalate", "评审已通过，合并受阻"),
-      escalate: () => t("task.v4.outcome.escalate", "评审未通过，已升级交回人"),
-      stuck: () => t("task.v4.outcome.stuck", "执行体未能完成"),
-      interrupted: () => t("task.v4.outcome.interrupted", "流程被中断"),
-    };
-    function taskParams() {
-      const params = task && task.params;
-      return params && typeof params === "object" && !Array.isArray(params) ? params : {};
+    const OUTCOME_KINDS = new Set(["success", "needs_human", "failed", "pruned", "running", "pending", "stopped", "unknown", "multi"]);
+    function outcomeText(value) {
+      if (value == null) return "";
+      if (typeof value === "string") return value.trim();
+      if (typeof value === "number" || typeof value === "boolean") return String(value);
+      return "";
     }
-    function handoffOutcome() {
-      const params = taskParams();
-      const raw = params.outcome == null ? "" : String(params.outcome).trim();
-      const key = raw.toLowerCase();
-      if (!Object.hasOwn(HANDOFF_OUTCOMES, key)) return null;
-      return { raw, key, label: HANDOFF_OUTCOMES[key]() };
+    function outcomeKind(raw) {
+      const kind = outcomeText(raw && raw.kind);
+      return OUTCOME_KINDS.has(kind) ? kind : "unknown";
     }
-    function collectUrls(value, out, seen, depth) {
-      if (depth > 4 || value == null) return;
-      if (typeof value === "string") {
-        const matches = value.match(/https?:\/\/[^\s"'`<>]+/gi) || [];
-        for (const match of matches) {
-          const url = match.replace(/[.,;:!?)\]}'"。，；：！？】）]+$/g, "");
-          if (!/^https?:\/\//i.test(url) || seen.has(url)) continue;
-          seen.add(url);
-          out.push(url);
-        }
-        return;
-      }
-      if (Array.isArray(value)) {
-        for (const item of value) collectUrls(item, out, seen, depth + 1);
-        return;
-      }
-      if (typeof value === "object") {
-        for (const item of Object.values(value)) collectUrls(item, out, seen, depth + 1);
-      }
+    function outcomeRaw(raw) {
+      return outcomeText(raw && (raw.rawOutcome != null ? raw.rawOutcome : raw.outcomeValue != null ? raw.outcomeValue : raw.value));
     }
-    function evidenceUrls() {
-      const params = taskParams();
-      const urls = [];
+    function outcomeReason(raw) {
+      return outcomeText(raw && (raw.reasonCode != null ? raw.reasonCode : raw.reason));
+    }
+    function outcomeLinks(raw) {
+      const out = [];
       const seen = new Set();
-      collectUrls(params, urls, seen, 0);
-      if (task.result) collectUrls({ summary: task.result.summary, error: task.result.error }, urls, seen, 0);
-      const repo = params.repo == null ? "" : String(params.repo).trim();
-      if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) {
-        for (const [kind, value] of [["pull", params.pr], ["issues", params.issue]]) {
-          if (value == null) continue;
-          const match = /^#?(\d+)$/.exec(String(value).trim());
-          if (!match) continue;
-          const url = "https://github.com/" + repo + "/" + kind + "/" + match[1];
-          if (seen.has(url)) continue;
-          seen.add(url);
-          urls.push(url);
+      for (const item of Array.isArray(raw && raw.links) ? raw.links : []) {
+        let url = "";
+        let kind = "";
+        if (typeof item === "string") url = item.trim();
+        else if (item && typeof item === "object") {
+          url = outcomeText(item.url || item.href);
+          kind = outcomeText(item.kind);
+        }
+        if (!url || seen.has(url)) continue;
+        seen.add(url);
+        if (!kind) kind = /\/pull\/\d+/.test(url) ? "pr" : /\/issues\/\d+/.test(url) ? "issue" : "link";
+        if (kind === "pull") kind = "pr";
+        if (kind !== "pr" && kind !== "issue" && kind !== "link") kind = "link";
+        out.push({ url, kind });
+      }
+      return out;
+    }
+    function outcomeValueText(raw) {
+      const value = outcomeRaw(raw).toLowerCase();
+      if (!value) return "";
+      return t("outcome.value." + value, "");
+    }
+    function outcomeArtifactCount(raw) {
+      if (!raw || typeof raw !== "object") return 0;
+      if (Number.isFinite(Number(raw.artifactsCount))) return Number(raw.artifactsCount);
+      if (Array.isArray(raw.artifacts)) return raw.artifacts.length;
+      const summary = raw.summary && typeof raw.summary === "object" ? raw.summary : {};
+      if (Number.isFinite(Number(summary.artifacts))) return Number(summary.artifacts);
+      return 0;
+    }
+    function outcomePrunedReason(raw) {
+      for (const item of Array.isArray(raw && raw.prunedItems) ? raw.prunedItems : []) {
+        const code = outcomeText(item && (item.code || item.reason));
+        if (code) return code;
+      }
+      const reasons = raw && Array.isArray(raw.prunedReasons) ? raw.prunedReasons.map(outcomeText).filter(Boolean) : [];
+      return reasons[0] || "";
+    }
+    function outcomeMultiParts(raw) {
+      const summary = raw && raw.summary && typeof raw.summary === "object" ? raw.summary : {};
+      const parts = Array.isArray(summary.parts) ? summary.parts : [];
+      let entries = [];
+      if (parts.length) {
+        entries = parts.map(part => ({
+          kind: outcomeKind({ kind: part && part.kind }),
+          count: Number(part && part.count) || 0,
+        }));
+      } else {
+        const counts = new Map();
+        for (const root of Array.isArray(raw && raw.roots) ? raw.roots : []) {
+          const kind = outcomeKind(root);
+          counts.set(kind, (counts.get(kind) || 0) + 1);
+        }
+        entries = [...counts.entries()].map(([kind, count]) => ({ kind, count }));
+      }
+      return entries.map(entry =>
+        t("outcome.multi_part", { kind: t("outcome.kind." + entry.kind, entry.kind), n: String(entry.count) }, "{kind} ×{n}")
+      ).join(" · ");
+    }
+    function outcomeReasonLabel(code) {
+      const raw = outcomeText(code);
+      return raw ? A.codeLabel("taskReason", raw) || raw : "";
+    }
+    function outcomeWaitingLabel(code) {
+      const raw = outcomeText(code);
+      return raw ? A.codeLabel("waitingReason", raw) || raw : "";
+    }
+    function outcomePhaseLabel(code) {
+      const raw = outcomeText(code);
+      return raw ? A.codeLabel("phase", raw) || raw : "";
+    }
+    function outcomePruneLabel(code) {
+      const raw = outcomeText(code);
+      return raw ? pruneReason(raw) || raw : "";
+    }
+    function outcomeFailedText(valueText, reasonLabel) {
+      const reason = reasonLabel
+        ? t("outcome.summary.failed", { reason: reasonLabel }, "执行失败：{reason}")
+        : t("outcome.summary.failed_no_reason", "执行失败");
+      return valueText ? valueText + " · " + reason : reason;
+    }
+    function outcomeSummaryValue(code, vars, raw) {
+      const c = outcomeText(code);
+      if (!c) return "";
+      const kind = outcomeKind(raw);
+      const v = vars && typeof vars === "object" && !Array.isArray(vars) ? vars : {};
+      const explicitValue = outcomeText(v.value || v.rawOutcome || v.outcomeValue);
+      const valueText = explicitValue ? outcomeValueText({ rawOutcome: explicitValue }) : outcomeValueText(raw);
+      const reasonCode = outcomeText((raw && (raw.reasonCode != null ? raw.reasonCode : raw.reason)) || v.reasonCode || "");
+      const reasonLabel = outcomeReasonLabel(reasonCode);
+      if (c === "failed" || c === "failed_no_reason") {
+        const value = valueText || outcomeValueText({ rawOutcome: v.value });
+        if (c === "failed") return outcomeFailedText(value, reasonLabel);
+        return value ? value + " · " + t("outcome.summary.failed_no_reason", "执行失败") : t("outcome.summary.failed_no_reason", "执行失败");
+      }
+      if (c === "needs_human" || c === "value") {
+        return valueText || t("outcome.summary.needs_human", "已交回人处理");
+      }
+      if (c === "success") {
+        if (valueText) return valueText;
+        const count = outcomeArtifactCount(raw);
+        return count > 0
+          ? t("outcome.summary.success_artifacts", { n: String(count) }, "已成功完成，生成 {n} 个产物")
+          : t("outcome.summary.success", "已成功完成");
+      }
+      if (c === "success_artifacts") {
+        const n = outcomeText(v.n) || String(outcomeArtifactCount(raw));
+        return t("outcome.summary.success_artifacts", { n }, "已成功完成，生成 {n} 个产物");
+      }
+      if (c === "running" || c === "running_plain") {
+        if (c === "running_plain") return t("outcome.summary.running_plain", "正在执行");
+        const a = v.a != null ? v.a : v.attempt != null ? v.attempt : raw && raw.attempt;
+        const m = v.m != null ? v.m : v.maxAttempts != null ? v.maxAttempts : raw && raw.maxAttempts;
+        if (a == null || m == null) return t("outcome.summary.running_plain", "正在执行");
+        return t("outcome.summary.running", { a: String(a), m: String(m) }, "正在执行（第 {a}/{m} 次尝试）");
+      }
+      if (c === "pending" || c === "pending_plain") {
+        if (c === "pending_plain") return t("outcome.summary.pending_plain", "等待执行");
+        const reason = outcomeWaitingLabel(outcomeText(v.reason) || outcomeText(raw && raw.waitingReason));
+        if (!reason) return t("outcome.summary.pending_plain", "等待执行");
+        return t("outcome.summary.pending", { reason }, "等待中：{reason}");
+      }
+      if (c === "stopped") {
+        const phase = outcomePhaseLabel(outcomeText(v.phase) || outcomeText(raw && raw.phase));
+        return t("outcome.summary.stopped", { phase }, "已终止：{phase}");
+      }
+      if (c === "pruned" || c === "pruned_no_reason") {
+        if (c === "pruned_no_reason") return t("outcome.summary.pruned_no_reason", "已剪枝");
+        const reason = outcomePruneLabel(outcomeText(v.reason) || outcomePrunedReason(raw));
+        if (!reason) return t("outcome.summary.pruned_no_reason", "已剪枝");
+        return t("outcome.summary.pruned", { reason }, "已剪枝：{reason}");
+      }
+      if (c === "multi") {
+        const roots = Array.isArray(raw && raw.roots) ? raw.roots : [];
+        const n = outcomeText(v.n) || (v.rootCount != null ? v.rootCount : raw && raw.rootCount != null ? raw.rootCount : roots.length);
+        const parts = outcomeText(v.parts) || outcomeMultiParts(raw);
+        return t("outcome.summary.multi", { n: String(n != null ? n : roots.length || 0), parts }, "共 {n} 个根任务：{parts}");
+      }
+      if (c === "unknown") {
+        if (kind !== "unknown") return "";
+        return t("outcome.summary.unknown", "无法从现有事实判断这次运行的结局");
+      }
+      const generic = Object.assign({}, v);
+      if (generic.reason && kind === "pending") generic.reason = outcomeWaitingLabel(generic.reason);
+      if (generic.phase && kind === "stopped") generic.phase = outcomePhaseLabel(generic.phase);
+      if (!generic.reason && raw && raw.waitingReason) generic.reason = outcomeWaitingLabel(raw.waitingReason);
+      if (!generic.a && raw && raw.attempt != null) generic.a = raw.attempt;
+      if (!generic.m && raw && raw.maxAttempts != null) generic.m = raw.maxAttempts;
+      if (!generic.phase && raw && raw.phase) generic.phase = outcomePhaseLabel(raw.phase);
+      if (!generic.n && kind === "success") generic.n = outcomeArtifactCount(raw);
+      return t("outcome.summary." + c, generic, "");
+    }
+    function outcomeSummaryFallback(kind, raw) {
+      const summary = raw && raw.summary && typeof raw.summary === "object" ? raw.summary : {};
+      if (kind === "pending") {
+        const reason = outcomeWaitingLabel((raw && raw.waitingReason) || summary.reason);
+        return reason
+          ? t("outcome.summary.pending", { reason }, "等待中：{reason}")
+          : t("outcome.summary.pending_plain", "等待执行");
+      }
+      if (kind === "running") {
+        const a = raw && raw.attempt != null ? raw.attempt : summary.attempt;
+        const m = raw && raw.maxAttempts != null ? raw.maxAttempts : summary.maxAttempts;
+        return a != null && m != null
+          ? t("outcome.summary.running", { a: String(a), m: String(m) }, "正在执行（第 {a}/{m} 次尝试）")
+          : t("outcome.summary.running_plain", "正在执行");
+      }
+      if (kind === "stopped") {
+        const phase = outcomePhaseLabel((raw && raw.phase) || summary.phase);
+        return t("outcome.summary.stopped", { phase }, "已终止：{phase}");
+      }
+      if (kind === "needs_human") return outcomeValueText(raw) || t("outcome.summary.needs_human", "已交回人处理");
+      if (kind === "failed") return outcomeFailedText(outcomeValueText(raw), outcomeReasonLabel(outcomeReason(raw)));
+      if (kind === "success") {
+        const value = outcomeValueText(raw);
+        if (value) return value;
+        const count = outcomeArtifactCount(raw);
+        return count > 0
+          ? t("outcome.summary.success_artifacts", { n: String(count) }, "已成功完成，生成 {n} 个产物")
+          : t("outcome.summary.success", "已成功完成");
+      }
+      if (kind === "pruned") {
+        const reason = outcomePruneLabel(outcomePrunedReason(raw) || outcomeReason(raw));
+        return reason
+          ? t("outcome.summary.pruned", { reason }, "已剪枝：{reason}")
+          : t("outcome.summary.pruned_no_reason", "已剪枝");
+      }
+      if (kind === "multi") {
+        const roots = Array.isArray(raw && raw.roots) ? raw.roots : [];
+        const n = raw && raw.rootCount != null ? raw.rootCount : summary.rootCount != null ? summary.rootCount : roots.length;
+        const parts = outcomeMultiParts(raw);
+        return t("outcome.summary.multi", { n: String(n != null ? n : roots.length), parts }, "共 {n} 个根任务：{parts}");
+      }
+      return t("outcome.summary.unknown", "无法从现有事实判断这次运行的结局");
+    }
+    function outcomeSummaryText(raw) {
+      const summary = raw && raw.summary;
+      const kind = outcomeKind(raw);
+      if (summary && typeof summary === "object" && !Array.isArray(summary)) {
+        let code = outcomeText(summary.code || summary.kind || summary.key);
+        if (code.startsWith("outcome.summary.")) code = code.slice("outcome.summary.".length);
+        const vars = summary.vars && typeof summary.vars === "object" ? summary.vars : summary.params && typeof summary.params === "object" ? summary.params : summary;
+        if (code) {
+          const text = outcomeSummaryValue(code, vars, raw);
+          if (text) return text;
+        }
+        const explicit = outcomeText(summary.text || summary.raw);
+        if (explicit) return explicit;
+      } else if (typeof summary === "string") {
+        let code = outcomeText(summary);
+        if (code.startsWith("outcome.summary.")) code = code.slice("outcome.summary.".length);
+        if (code) {
+          const text = outcomeSummaryValue(code, {}, raw);
+          if (text) return text;
+          return summary;
         }
       }
-      return urls;
+      return outcomeSummaryFallback(kind, raw);
     }
-    function evidenceLink(url) {
-      const pr = /\/pull\/(\d+)/.exec(url);
-      const issue = /\/issues\/(\d+)/.exec(url);
+    function handoffLabel(raw) {
+      const value = outcomeRaw(raw);
+      if (value) {
+        const key = value.toLowerCase();
+        const legacy = t("task.v4.outcome." + key, "");
+        if (legacy) return legacy;
+        const label = t("outcome.value." + key, "");
+        if (label) return label;
+      }
+      return outcomeSummaryText(raw) || t("outcome.kind.needs_human", "需要人接手");
+    }
+    function embeddedOutcome(resource) {
+      const item = resource && resource.status && resource.status.outcome;
+      return item && typeof item === "object" && !Array.isArray(item) && typeof item.kind === "string" ? item : null;
+    }
+    function evidenceLink(link) {
+      const url = link.url;
+      const pr = link.kind === "pr" ? /\/pull\/(\d+)/.exec(url) : null;
+      const issue = link.kind === "issue" ? /\/issues\/(\d+)/.exec(url) : null;
       const label = pr
         ? t("task.v4.evidence_pr", "打开 PR") + (pr[1] ? " #" + pr[1] : "")
         : issue
@@ -448,7 +647,7 @@
         href: url,
         target: "_blank",
         rel: "noopener noreferrer",
-        "data-evidence": pr ? "pr" : issue ? "issue" : "link",
+        "data-evidence": link.kind,
         text: label,
       });
     }
@@ -461,19 +660,21 @@
       return box;
     }
     function failureConclusion() {
-      const handoff = handoffOutcome();
+      const raw = outcome && typeof outcome === "object" ? outcome : null;
+      const kind = raw ? outcomeKind(raw) : "";
+      const handoff = kind === "needs_human";
       const error = task.result && task.result.error;
-      const rawReason = error && typeof error.reason === "string" ? error.reason : "";
+      const rawReason = outcomeReason(raw) || (error && typeof error.reason === "string" ? error.reason : "");
       const reason = rawReason ? A.codeLabel("taskReason", rawReason) : "";
       const box = el("div", {
         class: "task-conclusion " + (handoff ? "is-handoff is-warn" : "is-error"),
         id: "task-conclusion",
         role: handoff ? "status" : "alert",
       });
-      if (handoff) box.setAttribute("data-outcome", handoff.raw);
+      if (handoff) box.setAttribute("data-outcome", outcomeRaw(raw) || kind);
       const body = el("div", { class: "task-conclusion-body" });
       const title = handoff
-        ? t("task.v4.conclusion_handoff_reason", { reason: handoff.label }, "需要人接手：{reason}")
+        ? t("task.v4.conclusion_handoff_reason", { reason: handoffLabel(raw) }, "需要人接手：{reason}")
         : reason && reason !== rawReason
           ? t("task.v4.conclusion_failed_reason", { reason: reason }, "任务失败：{reason}")
           : t("task.v4.conclusion_failed", "任务失败");
@@ -481,15 +682,14 @@
       if (handoff) {
         body.append(el("p", { class: "task-conclusion-evidence", text: t("task.v4.conclusion_handoff_hint", "流程主动交回人处理，不是脚本崩溃；请查看证据后决定下一步。") }));
       }
-      const rawFindings = taskParams().findings;
-      const findings = typeof rawFindings === "string" ? rawFindings.trim() : "";
+      const findings = raw ? outcomeText(raw.findings) : "";
       if (findings) body.append(findingsNode(findings));
       box.append(body);
       const actions = el("div", { class: "task-conclusion-actions" });
       const viewLogs = el("button", { type: "button", class: "btn btn-primary btn-sm", id: "task-view-logs", text: t("task.v4.attempt_logs") });
       viewLogs.addEventListener("click", () => jumpToLogs(failedAttemptNumber()));
       actions.append(viewLogs);
-      for (const url of evidenceUrls()) actions.append(evidenceLink(url));
+      for (const link of outcomeLinks(raw)) actions.append(evidenceLink(link));
       if (task.traceUID) {
         actions.append(el("a", {
           class: "btn btn-ghost btn-sm",
@@ -1047,7 +1247,7 @@
         cancelBadge.setAttribute("title", t("task.v4.cancelling_hint"));
         badges.push(cancelBadge);
       }
-      const conclusion = task.phase === "failed"
+      const conclusion = task.phase === "failed" || (outcome && outcomeKind(outcome) === "needs_human")
         ? failureConclusion()
         : task.phase === "pending"
           ? pendingDiagnosis()
@@ -1457,13 +1657,21 @@
     async function refreshFacts() {
       const current = revision;
       try {
-        const resource = await api(nsPath("tasks", name));
+        const taskURL = nsPath("tasks", name);
+        const outcomeRequest = api(taskURL + "/outcome").then(
+          payload => payload && typeof payload === "object" && !Array.isArray(payload) && typeof payload.kind === "string" ? payload : null,
+          () => null,
+        );
+        const resource = await api(taskURL);
+        const outcomePayload = await outcomeRequest;
         if (current !== revision || resource.kind !== "Task") return;
         const next = model.task(resource);
+        const nextOutcome = outcomePayload || embeddedOutcome(resource) || null;
         factsFailures = 0;
         paintFactsStale();
-        if (factsKey(next) === factsKey(task)) return;
+        if (factsKey(next) + JSON.stringify(nextOutcome) === factsKey(task) + JSON.stringify(outcome)) return;
         task = next;
+        outcome = nextOutcome;
         repaintFacts();
       } catch (e) {
         factsFailures += 1;
@@ -1735,15 +1943,24 @@
       content.setAttribute("aria-busy", "true");
       node("msg-error").replaceChildren();
       const current = ++revision;
+      outcome = null;
       factsFailures = 0;
       paintFactsStale();
       try {
         await ready();
         if (!name) throw Object.assign(new Error(t("task.v4.missing", "URL 缺少任务 id。")), { msgMissingId: true });
-        const resource = await api(nsPath("tasks", name));
+        const taskURL = nsPath("tasks", name);
+        const outcomeRequest = api(taskURL + "/outcome").then(
+          payload => payload && typeof payload === "object" && !Array.isArray(payload) && typeof payload.kind === "string" ? payload : null,
+          () => null,
+        );
+        const resource = await api(taskURL);
         if (current !== revision) return;
         if (resource.kind !== "Task" || resource.metadata?.name !== name) throw new Error("malformed Task");
+        const outcomePayload = await outcomeRequest;
+        if (current !== revision) return;
         task = model.task(resource);
+        outcome = outcomePayload || embeddedOutcome(resource);
         emissionCursor = "";
         emissions = new Map();
         emissionBusy = false;

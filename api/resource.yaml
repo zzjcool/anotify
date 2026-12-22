@@ -6009,6 +6009,9 @@ components:
         envDiagnostics:
           type: array
           items: {$ref: '#/components/schemas/TaskEnvDiagnostic'}
+        outcome:
+          $ref: '#/components/schemas/RunOutcome'
+          description: "该任务的运行结论投影（与 `GET …/tasks/{taskId}/outcome` 同形）"
     Task:
       type: object
       description: "任务文档。Task 不可 POST/DELETE，spec 不可变，没有 resourceVersion。"

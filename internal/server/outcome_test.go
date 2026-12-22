@@ -951,3 +951,30 @@ func TestTaskResourceOutcomeDeletedCapability(t *testing.T) {
 		t.Fatalf("single root rootTaskId = %q", got)
 	}
 }
+
+func TestOutcomeStatusProjection(t *testing.T) {
+	task := outcomeTaskBase("tsk_proj", store.TaskFailed)
+	task.Params = json.RawMessage(`{"outcome":"merge_escalate","findings":"need human"}`)
+	task.Summary = "failed"
+	env := taskEnvelope(task, "default", nil, 1, 2000)
+	status := env.Status.(taskStatusDoc)
+	if status.Outcome == nil || status.Outcome.Kind != "needs_human" || status.Outcome.Findings != "need human" {
+		t.Fatalf("task status.outcome = %+v", status.Outcome)
+	}
+	doc := outcomeForTask(task, "default", 1, 2000)
+	ev := eventEnvelope(&store.Event{
+		ID: "evt_proj", NamespaceID: "ns_test", TraceID: "trace_test",
+		Source: "github", Type: "push", Reason: "Ingested", CreatedAt: 1900,
+	}, "default", store.TraceSummary{Tasks: 1, Failed: 1}, false, &doc)
+	evStatus := ev.Status.(eventStatusDoc)
+	if evStatus.Outcome == nil || evStatus.Outcome.Kind != "needs_human" {
+		t.Fatalf("event status.outcome = %+v", evStatus.Outcome)
+	}
+	plain := eventEnvelope(&store.Event{
+		ID: "evt_plain", NamespaceID: "ns_test", Source: "github", Type: "push",
+		Reason: "Ingested", CreatedAt: 1900,
+	}, "default", store.TraceSummary{}, false, nil)
+	if plain.Status.(eventStatusDoc).Outcome != nil {
+		t.Fatalf("trace-less event should omit status.outcome")
+	}
+}

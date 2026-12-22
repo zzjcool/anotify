@@ -248,7 +248,7 @@ func (a *taskAPI) list(w http.ResponseWriter, r *http.Request) {
 	items := make([]apiEnvelope, 0, len(rows))
 	for _, t := range rows {
 		items = append(items, taskEnvelope(t, a.d.namespaceDisplay(r.Context(), ns), nil,
-			taskAttemptIndexOf(indexes, t.ID)))
+			taskAttemptIndexOf(indexes, t.ID), taskNowSeconds(a.d)))
 	}
 	writeList(w, http.StatusOK, "TaskList", meta, items)
 }
@@ -282,7 +282,7 @@ func (a *taskAPI) get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeEnvelope(w, http.StatusOK, taskEnvelope(task, a.d.namespaceDisplay(r.Context(), ns), attempts,
-		taskAttemptIndexOf(indexes, task.ID)))
+		taskAttemptIndexOf(indexes, task.ID), taskNowSeconds(a.d)))
 }
 
 // ---------- POST …/tasks/{taskId}/cancel · /abandon ----------
@@ -381,7 +381,7 @@ func (a *taskAPI) requestStop(w http.ResponseWriter, r *http.Request, intent sto
 		}
 	}
 	writeEnvelope(w, http.StatusOK, taskEnvelope(updated, a.d.namespaceDisplay(r.Context(), ns), nil,
-		a.attemptIndexAfterWrite(r.Context(), ns, updated)))
+		a.attemptIndexAfterWrite(r.Context(), ns, updated), taskNowSeconds(a.d)))
 }
 
 type taskRerunRequest struct {
@@ -458,7 +458,7 @@ func (a *taskAPI) rerun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeEnvelope(w, http.StatusOK, taskEnvelope(created, a.d.namespaceDisplay(r.Context(), ns), nil,
-		a.attemptIndexAfterWrite(r.Context(), ns, created)))
+		a.attemptIndexAfterWrite(r.Context(), ns, created), taskNowSeconds(a.d)))
 }
 
 func (a *taskAPI) rerunTargetVersion(ctx context.Context, ns, name string, version int) (*store.CapabilityVersion, error) {
@@ -1146,7 +1146,7 @@ func (a *taskAPI) events(w http.ResponseWriter, r *http.Request) {
 		// metadata.namespace 是**对象自身**的命名空间（§3.2）：逐条解析，不拿路径/查询的
 		// ns 去覆盖它（`*` 汇总时那是唯一能归属每条事件的信息）。
 		items = append(items, eventEnvelope(e, a.d.namespaceDisplay(r.Context(), e.NamespaceID),
-			sums[e.TraceID], eventWantsRepresentativePrune(ef.Filter)))
+			sums[e.TraceID], eventWantsRepresentativePrune(ef.Filter), nil))
 	}
 	writeList(w, http.StatusOK, "EventList", listMeta{}, items)
 }
@@ -1226,22 +1226,28 @@ func (a *taskAPI) trace(w http.ResponseWriter, r *http.Request) {
 			summary.RouteEvents = append(summary.RouteEvents, e)
 		}
 	}
+	indexes, xerr := a.taskAttemptIndexes(r.Context(), ns, tasks)
+	if xerr != nil {
+		writeAPIError(w, xerr)
+		return
+	}
+	now := taskNowSeconds(a.d)
+	traceOutcome := outcomeForTrace(tasks, rows, a.d.namespaceDisplay(r.Context(), ns), traceID, indexes, now)
 	for _, e := range rows {
-		env := eventEnvelope(e, a.d.namespaceDisplay(r.Context(), e.NamespaceID), summary, false)
+		var outcome *taskOutcomeDoc
+		if strings.TrimSpace(e.TraceID) != "" {
+			outcome = &traceOutcome
+		}
+		env := eventEnvelope(e, a.d.namespaceDisplay(r.Context(), e.NamespaceID), summary, false, outcome)
 		view.Events = append(view.Events, env)
 		// pruned[] 只收**纯剪枝**：失败事实行与 auto_resumed（真的建了任务）都不算。
 		if eventIsPruneFact(e) {
 			view.Pruned = append(view.Pruned, env)
 		}
 	}
-	indexes, xerr := a.taskAttemptIndexes(r.Context(), ns, tasks)
-	if xerr != nil {
-		writeAPIError(w, xerr)
-		return
-	}
 	for _, t := range tasks {
 		view.Tasks = append(view.Tasks, taskEnvelope(t, a.d.namespaceDisplay(r.Context(), ns), nil,
-			taskAttemptIndexOf(indexes, t.ID)))
+			taskAttemptIndexOf(indexes, t.ID), now))
 	}
 	writeJSON(w, http.StatusOK, view)
 }
@@ -1442,7 +1448,7 @@ func (a *taskAPI) consoleEvents(w http.ResponseWriter, r *http.Request) {
 		}
 		items = append(items, eventEnvelope(e, display,
 			sums[eventTraceKey{namespaceID: e.NamespaceID, traceID: e.TraceID}],
-			eventWantsRepresentativePrune(ef.Filter)))
+			eventWantsRepresentativePrune(ef.Filter), nil))
 	}
 	writeList(w, http.StatusOK, "EventList", meta, items)
 }
@@ -1545,6 +1551,7 @@ type taskStatusDoc struct {
 	NamespaceVarsRevision string              `json:"namespaceVarsRevision"`
 	Result                taskResultDoc       `json:"result"`
 	EnvDiagnostics        []taskEnvDiagnostic `json:"envDiagnostics,omitempty"`
+	Outcome               *taskOutcomeDoc     `json:"outcome,omitempty"`
 }
 
 type taskAttemptDoc struct {
@@ -1611,7 +1618,7 @@ func taskAttemptIndexOf(indexes map[string]int, id string) int {
 }
 
 // taskEnvelope 组装 Task 信封（attempts 为 nil = 本次没加载 → 省略 status.attempts；给了就是 []）。
-func taskEnvelope(t *store.Task, nsDisplay string, attempts []*store.TaskAttempt, attemptIndex int) apiEnvelope {
+func taskEnvelope(t *store.Task, nsDisplay string, attempts []*store.TaskAttempt, attemptIndex int, now int64) apiEnvelope {
 	if t == nil {
 		return newEnvelope("Task", objectMeta{}, nil, nil)
 	}
@@ -1630,6 +1637,8 @@ func taskEnvelope(t *store.Task, nsDisplay string, attempts []*store.TaskAttempt
 		docs := taskAttemptsOf(attempts)
 		status.Attempts = &docs
 	}
+	outcome := outcomeForTask(t, nsDisplay, attemptIndex, now)
+	status.Outcome = &outcome
 	return newEnvelope("Task", meta, taskSpecOf(t), status)
 }
 
@@ -1811,10 +1820,11 @@ type eventObjectRef struct {
 
 // eventStatusDoc 是 Event.status：行级剪枝事实 + trace 级派发结果（#638）。
 type eventStatusDoc struct {
-	Dispatched  int           `json:"dispatched"`
-	FailedCount int           `json:"failedCount"`
-	Pruned      *pruneFactDoc `json:"pruned"`
-	PrunedCount int           `json:"prunedCount"`
+	Dispatched  int             `json:"dispatched"`
+	FailedCount int             `json:"failedCount"`
+	Pruned      *pruneFactDoc   `json:"pruned"`
+	PrunedCount int             `json:"prunedCount"`
+	Outcome     *taskOutcomeDoc `json:"outcome,omitempty"`
 }
 
 // pruneFactDoc 是剪枝观察的形状（reason 来自封闭集合 + 人话 detail）。
@@ -1824,7 +1834,7 @@ type pruneFactDoc struct {
 }
 
 // eventEnvelope 组装 Event 信封（sum = 该 trace 的派发聚合，零值 = 只看本行）。
-func eventEnvelope(e *store.Event, nsDisplay string, sum store.TraceSummary, representative bool) apiEnvelope {
+func eventEnvelope(e *store.Event, nsDisplay string, sum store.TraceSummary, representative bool, outcome *taskOutcomeDoc) apiEnvelope {
 	if e == nil {
 		return newEnvelope("Event", objectMeta{}, nil, nil)
 	}
@@ -1860,11 +1870,11 @@ func eventEnvelope(e *store.Event, nsDisplay string, sum store.TraceSummary, rep
 		DeliveryID:          e.DeliveryID,
 		ReplayedFromEventID: replayedFrom,
 		Payload:             payload,
-	}, eventStatusOf(e, sum, representative))
+	}, eventStatusOf(e, sum, representative, outcome))
 }
 
-func eventStatusOf(e *store.Event, sum store.TraceSummary, representative bool) eventStatusDoc {
-	st := eventStatusDoc{Dispatched: sum.Tasks, FailedCount: sum.Failed}
+func eventStatusOf(e *store.Event, sum store.TraceSummary, representative bool, outcome *taskOutcomeDoc) eventStatusDoc {
+	st := eventStatusDoc{Dispatched: sum.Tasks, FailedCount: sum.Failed, Outcome: outcome}
 	for _, row := range sum.RouteEvents {
 		if fact := eventPruneFactOf(row); fact != nil {
 			st.PrunedCount++

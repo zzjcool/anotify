@@ -2355,7 +2355,17 @@
 		};
 	}
 
+	function taskOutcomeFor(row) {
+		const table = state.taskOutcomes && typeof state.taskOutcomes === "object" ? state.taskOutcomes : null;
+		if (!table) return null;
+		const key = row.ns + "/" + row.name;
+		return Object.hasOwn(table, key) ? clone(table[key]) : null;
+	}
+
 	function taskResource(row) {
+		const status = taskStatus(row);
+		const outcome = taskOutcomeFor(row);
+		if (outcome) status.outcome = outcome;
 		return {
 			apiVersion: API_VERSION,
 			kind: "Task",
@@ -2380,11 +2390,35 @@
 				},
 				params: clone(row.params || {}),
 			},
-			status: taskStatus(row),
+			status,
 		};
 	}
 
+	function eventOutcomeFor(ev) {
+		const table = state.eventOutcomes && typeof state.eventOutcomes === "object" ? state.eventOutcomes : null;
+		if (!table) return null;
+		const key = ev.ns + "/" + ev.name;
+		return Object.hasOwn(table, key) ? clone(table[key]) : null;
+	}
+
 	function eventResource(ev, opts) {
+		const status = (() => {
+			const traceTasks = state.tasks.filter((t) => t.traceUID === ev.traceUID && t.ns === ev.ns);
+			const tasks = traceTasks.length;
+			const failedCount = traceTasks.filter((t) => t.phase === "failed").length;
+			const facts = state.prunes.filter((p) => p.traceUID === ev.traceUID && p.ns === ev.ns);
+			const own = facts.find((p) => p.event === ev.name) || facts[0];
+			const show = facts.length > 0 && (!(opts && opts.ownPruneOnly) || ev.reason === "Pruned");
+			return {
+				dispatched: tasks,
+				failedCount: failedCount,
+				pruned: show ? { reason: own.reason, detail: own.detail } : null,
+				prunedCount: facts.length,
+				deliveredAt: ev.deliveredAt || null,
+			};
+		})();
+		const outcome = eventOutcomeFor(ev);
+		if (outcome) status.outcome = outcome;
 		return {
 			apiVersion: API_VERSION,
 			kind: "Event",
@@ -2408,21 +2442,7 @@
 				payload: clone(ev.payload || {}),
 				signature: ev.signature ? clone(ev.signature) : null,
 			},
-			status: (() => {
-				const traceTasks = state.tasks.filter((t) => t.traceUID === ev.traceUID && t.ns === ev.ns);
-				const tasks = traceTasks.length;
-				const failedCount = traceTasks.filter((t) => t.phase === "failed").length;
-				const facts = state.prunes.filter((p) => p.traceUID === ev.traceUID && p.ns === ev.ns);
-				const own = facts.find((p) => p.event === ev.name) || facts[0];
-				const show = facts.length > 0 && (!(opts && opts.ownPruneOnly) || ev.reason === "Pruned");
-				return {
-					dispatched: tasks,
-					failedCount: failedCount,
-					pruned: show ? { reason: own.reason, detail: own.detail } : null,
-					prunedCount: facts.length,
-					deliveredAt: ev.deliveredAt || null,
-				};
-			})(),
+			status,
 		};
 	}
 
@@ -5744,6 +5764,42 @@
 		return json(taskResource(row));
 	});
 
+	on("GET", /^\/v1\/namespaces\/([^/]+)\/tasks\/([^/]+)\/outcome$/, (ctx) => {
+		const ns = decodeURIComponent(ctx.m[1]);
+		const miss = nsMissing(ns);
+		if (miss) return miss;
+		const row = findTask(ns, decodeURIComponent(ctx.m[2]));
+		if (!row) return notFound("任务 ");
+		const table = state.taskOutcomes && typeof state.taskOutcomes === "object" ? state.taskOutcomes : null;
+		const key = ns + "/" + row.name;
+		if (table && Object.hasOwn(table, key)) return json(clone(table[key]));
+		return json({
+			kind: "unknown",
+			summary: { code: "unknown" },
+			taskId: row.name,
+			namespace: ns,
+			traceUID: row.traceUID || "",
+			phase: String(row.phase || ""),
+			rawOutcome: "",
+			reasonCode: "",
+			findings: "",
+			error: "",
+			resultSummary: row.result && row.result.summary ? String(row.result.summary) : "",
+			links: [],
+			artifacts: [],
+			attention: [],
+			roots: [],
+			rootCount: 1,
+			counts: { total: 1, succeeded: 0, failed: 0, running: 0, pending: 0, stopped: 0 },
+			eventsCount: 0,
+			prunedCount: 0,
+			prunedItems: [],
+			prunedReasons: [],
+			needsHuman: false,
+			unknown: true,
+		});
+	});
+
 	on("GET", /^\/v1\/namespaces\/([^/]+)\/tasks\/([^/]+)\/logs$/, (ctx) => {
 		const ns = decodeURIComponent(ctx.m[1]);
 		const miss = nsMissing(ns);
@@ -6123,6 +6179,44 @@
 		const doc = traceDoc(decodeURIComponent(ctx.m[2]), ns);
 		if (!doc) return notFound("trace ");
 		return json(doc);
+	});
+
+	on("GET", /^\/v1\/namespaces\/([^/]+)\/traces\/([^/]+)\/outcome$/, (ctx) => {
+		const ns = decodeURIComponent(ctx.m[1]);
+		const miss = nsMissing(ns);
+		if (miss) return miss;
+		const uid = decodeURIComponent(ctx.m[2]);
+		const doc = traceDoc(uid, ns);
+		if (!doc) return notFound("trace ");
+		const table = state.traceOutcomes && typeof state.traceOutcomes === "object" ? state.traceOutcomes : null;
+		const key = ns + "/" + uid;
+		if (table && Object.hasOwn(table, key)) return json(clone(table[key]));
+		return json({
+			kind: "unknown",
+			summary: { code: "unknown" },
+			traceUID: uid,
+			namespace: ns,
+			taskId: "",
+			primaryTaskId: "",
+			rawOutcome: "",
+			reasonCode: "",
+			phase: "",
+			findings: "",
+			error: "",
+			resultSummary: "",
+			links: [],
+			artifacts: [],
+			attention: [],
+			roots: [],
+			rootCount: doc.tasks.length,
+			counts: { total: doc.tasks.length, succeeded: 0, failed: 0, running: 0, pending: 0, stopped: 0 },
+			eventsCount: doc.events.length,
+			prunedCount: doc.pruned.length,
+			prunedItems: [],
+			prunedReasons: [],
+			needsHuman: false,
+			unknown: true,
+		});
 	});
 
 	// ===== edges / deployments（只读投影）=====

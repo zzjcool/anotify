@@ -829,6 +829,9 @@ components:
             `task_failed`；`router_failed` 沿用 #522 的剪枝口径）。`auto_resumed` 不算：它
             是自动续跑的派发事实（真的建了任务），不是剪枝。
             `pruned` 只给其中首条；要逐条诊断走 `GET …/traces/{traceId}` 的 `pruned[]`。
+        outcome:
+          $ref: './resource.yaml#/components/schemas/RunOutcome'
+          description: "该事件所在 trace 的运行结论投影（与 `GET …/traces/{traceId}/outcome` 同形；trace 视图给出，无 traceUID 的事件省略）"
       additionalProperties: false
     EventPruneFact:
       type: object
