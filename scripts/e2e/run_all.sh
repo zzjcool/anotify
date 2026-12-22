@@ -103,7 +103,7 @@ if ! node scripts/dist-stamp.mjs --check 9>&-; then
 fi
 
 # 2. 构建四个真实产物（没有 mock）：anotify（cmd/server，带 embeddist）/ devseed（播种身份/Key）
-#    / anode（v4 节点）/ anotifyctl（CLI）。v4 已退役 cmd/agent 与旧协议（#331/#332/#333）：节点侧只有 cmd/anode，
+#    / anode（v4 节点）/ anotifyctl（操作 CLI）。v4 已退役 cmd/agent 与旧协议（#331/#332/#333）：节点侧只有 cmd/anode，
 #    帧契约唯一来源是 internal/protocol，旧 AGENT_BIN 随之改名 ANODE_BIN。
 #    构建命令行只有一份（#936）：命令在 Makefile 的 e2e-bins，本文件只给版本串 e2e-<sha>（-dirty 会让「已最新」用例时红时绿）；fd 9 必须在这里关掉，否则 make 的子进程会把锁带到 e2e 之后。
 echo "▶ 构建二进制…"
