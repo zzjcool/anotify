@@ -147,6 +147,7 @@
 		emissions: [],
 		prunes: [],
 		taskLogs: [],
+		traceOutcomes: {},
 		keys: [],
 		// passkey 设备注册会话（保留域；F2c 的 passkey-enroll 页消费）
 		passkeyEnroll: [],
@@ -1461,6 +1462,151 @@
 		];
 	})();
 
+	(function initTraceOutcomes() {
+		state.traceOutcomes = {
+			"default/trace_mock_t1": {
+				kind: "failed",
+				tone: "error",
+				summary: {
+					kind: "failed",
+					value: "",
+					reason: "max_attempts_exceeded",
+					phase: "",
+					artifacts: 0,
+					attempt: 3,
+					maxAttempts: 3,
+					rootCount: 1,
+					parts: [],
+				},
+				reasonCode: "max_attempts_exceeded",
+				rawOutcome: "",
+				phase: "failed",
+				taskId: "tsk_mock_4",
+				primaryTaskId: "tsk_mock_4",
+				namespace: "default",
+				capability: "run-tests",
+				traceUID: "trace_mock_t1",
+				attempt: 3,
+				maxAttempts: 3,
+				durationMs: 142000,
+				findings: "",
+				error: "script_failed ×3",
+				resultSummary: "3 次尝试都失败",
+				links: [],
+				artifacts: [
+					{
+						path: "artifacts/report.md",
+						sha256: "fca851ec8492b3d9385bbc0b0c0ebc7583f456ae247b3a572a1c102dd16f2199",
+						taskId: "tsk_mock_2",
+						namespace: "default",
+					},
+					{
+						path: "artifacts/tests.txt",
+						sha256: "c8fb72b784c34532bd3addcc67a6a78c0d6d47280ee3e9d23b70f40aa72635a6",
+						taskId: "tsk_mock_4",
+						namespace: "default",
+					},
+				],
+				attention: [
+					{
+						taskId: "tsk_mock_4",
+						namespace: "default",
+						capability: "run-tests",
+						phase: "failed",
+						kind: "failed",
+						reasonCode: "max_attempts_exceeded",
+						rawOutcome: "",
+					},
+				],
+				roots: [],
+				rootCount: 1,
+				counts: { total: 7, succeeded: 3, failed: 1, running: 1, pending: 2, stopped: 0 },
+				eventsCount: 3,
+				prunedCount: 1,
+				prunedItems: [
+					{
+						code: "param_schema",
+						detail: "run-tests@3 params.suite: 期望 unit|integration|e2e",
+						target: "run-tests",
+					},
+				],
+				prunedReasons: ["param_schema"],
+				source: "deploy-hook",
+				eventType: "deploy.succeeded",
+				origin: "source",
+				waitingReason: "",
+				needsHuman: false,
+				unknown: false,
+			},
+			"prod/trace_mock_t3": {
+				kind: "needs_human",
+				tone: "warn",
+				summary: {
+					kind: "value",
+					value: "merge_escalate",
+					reason: "",
+					phase: "",
+					artifacts: 0,
+					attempt: 1,
+					maxAttempts: 2,
+					rootCount: 1,
+					parts: [],
+				},
+				reasonCode: "script_failed",
+				rawOutcome: "merge_escalate",
+				phase: "failed",
+				taskId: "tsk_mock_21",
+				primaryTaskId: "tsk_mock_21",
+				namespace: "prod",
+				capability: "report.send",
+				traceUID: "trace_mock_t3",
+				attempt: 1,
+				maxAttempts: 2,
+				durationMs: 50000,
+				findings:
+					"review 已通过，合并门禁红、轮数耗尽，需要人接手；详见 https://github.com/acme/api/pull/77，需人接手",
+				error: "脚本退出码 1",
+				resultSummary: "脚本执行失败",
+				links: [
+					{ url: "https://github.com/acme/api/pull/77", kind: "pr" },
+					{ url: "https://github.com/acme/api/issues/1392", kind: "issue" },
+				],
+				artifacts: [
+					{
+						path: "artifacts/nightly-report.txt",
+						sha256: "989ce3c522ebc7bc74cb4c6c446cb68ab306ec45fa150e859dd4d36aee656a10",
+						taskId: "tsk_mock_20",
+						namespace: "prod",
+					},
+				],
+				attention: [
+					{
+						taskId: "tsk_mock_21",
+						namespace: "prod",
+						capability: "report.send",
+						phase: "failed",
+						kind: "needs_human",
+						reasonCode: "script_failed",
+						rawOutcome: "merge_escalate",
+					},
+				],
+				roots: [],
+				rootCount: 1,
+				counts: { total: 2, succeeded: 1, failed: 1, running: 0, pending: 0, stopped: 0 },
+				eventsCount: 1,
+				prunedCount: 0,
+				prunedItems: [],
+				prunedReasons: [],
+				source: "nightly",
+				eventType: "nightly",
+				origin: "source",
+				waitingReason: "",
+				needsHuman: true,
+				unknown: false,
+			},
+		};
+	})();
+
 	// ---------- 种子：API Keys / 设备（保留域，形状不动）----------
 	//
 	// 每条记录都必须带 `enabled: boolean`：真后端 keyPublic **总是**回这个字段，
@@ -2302,6 +2448,83 @@
 			deletedCapabilities: [],
 			relatedTraces: relatedTracesOf(uid, ns),
 		};
+	}
+
+	function defaultTraceOutcome(uid, ns, doc) {
+		const counts = { total: doc.tasks.length, succeeded: 0, failed: 0, running: 0, pending: 0, stopped: 0 };
+		for (const task of doc.tasks || []) {
+			const phase = task && task.status ? task.status.phase : "";
+			if (phase === "cancelled" || phase === "abandoned") counts.stopped += 1;
+			else if (Object.hasOwn(counts, phase) && phase !== "total") counts[phase] += 1;
+		}
+		const prunedItems = (doc.pruned || [])
+			.map((p) => ({
+				code: p && p.reason ? String(p.reason) : "",
+				detail: p && p.detail ? String(p.detail) : "",
+				target: p && p.to ? String(p.to) : "",
+			}))
+			.filter((p) => p.code || p.detail);
+		const sourceEvent = (doc.events || []).find(
+			(e) =>
+				e &&
+				e.spec &&
+				e.spec.involvedObject &&
+				e.spec.involvedObject.kind === "Source" &&
+				e.spec.involvedObject.name !== "route",
+		);
+		return {
+			kind: "unknown",
+			tone: "neutral",
+			summary: {
+				kind: "unknown",
+				value: "",
+				reason: "",
+				phase: "",
+				artifacts: 0,
+				attempt: null,
+				maxAttempts: null,
+				rootCount: 0,
+				parts: [],
+			},
+			reasonCode: "",
+			rawOutcome: "",
+			phase: "",
+			taskId: "",
+			primaryTaskId: "",
+			namespace: ns,
+			capability: "",
+			traceUID: uid,
+			attempt: null,
+			maxAttempts: null,
+			durationMs: null,
+			findings: "",
+			error: "",
+			resultSummary: "",
+			links: [],
+			artifacts: [],
+			attention: [],
+			roots: [],
+			rootCount: 0,
+			counts,
+			eventsCount: (doc.events || []).length,
+			prunedCount: (doc.pruned || []).length,
+			prunedItems,
+			prunedReasons: prunedItems.map((p) => p.code).filter(Boolean),
+			source: sourceEvent && sourceEvent.spec.involvedObject ? sourceEvent.spec.involvedObject.name : "",
+			eventType: sourceEvent && sourceEvent.spec ? sourceEvent.spec.eventType || "" : "",
+			origin: sourceEvent && sourceEvent.spec ? sourceEvent.spec.origin || "" : "",
+			waitingReason: "",
+			needsHuman: false,
+			unknown: true,
+		};
+	}
+
+	function traceOutcome(uid, ns, doc) {
+		const key = ns + "/" + uid;
+		if (state.traceOutcomes && Object.hasOwn(state.traceOutcomes, key)) {
+			return state.traceOutcomes[key];
+		}
+		return defaultTraceOutcome(uid, ns, doc);
 	}
 
 	// 重跑链上的序号（1-based）：沿 rerunOf 上溯，父行不在库里就停（与 store.RerunAttemptIndexes 同口径）。
@@ -5883,6 +6106,16 @@
 	});
 
 	// ===== Trace（只读虚拟 kind：`{events,tasks,pruned}`）=====
+	on("GET", /^\/v1\/namespaces\/([^/]+)\/traces\/([^/]+)\/outcome$/, (ctx) => {
+		const ns = decodeURIComponent(ctx.m[1]);
+		const miss = nsMissing(ns);
+		if (miss) return miss;
+		const uid = decodeURIComponent(ctx.m[2]);
+		const doc = traceDoc(uid, ns);
+		if (!doc) return notFound("trace ");
+		return json(clone(traceOutcome(uid, ns, doc)));
+	});
+
 	on("GET", /^\/v1\/namespaces\/([^/]+)\/traces\/([^/]+)$/, (ctx) => {
 		const ns = decodeURIComponent(ctx.m[1]);
 		const miss = nsMissing(ns);

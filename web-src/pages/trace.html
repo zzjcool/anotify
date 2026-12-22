@@ -1264,7 +1264,7 @@
       }
       return box;
     }
-    function render(doc, graphs, baseGraph) {
+    function render(doc, graphs, baseGraph, outcomePayload) {
       captureOpenDetails();
       taskRowRefs.clear();
       const carry = graphs.captureView(document.getElementById("trace-graph"));
@@ -1288,10 +1288,7 @@
             return rel.card;
           })()
         : null;
-      const outcome = A.runOutcome(
-        { events: doc.events, tasks: doc.tasks, pruned: doc.pruned },
-        { traceUID: uid, namespace: readScope().namespace },
-      );
+      const outcome = A.runOutcomeView(outcomePayload);
       // #375：剪枝/失败原因上移到事件事实之前（它回答的是「哪一步没走 / 为什么」），
       // 事件原始的 JSON 事实放后面并默认收起。
       content.append(outcomeCard(outcome, doc), flow, ...(relatedCard ? [relatedCard] : []), tasks.card, pruned.card, events.card);
@@ -1435,11 +1432,16 @@
           /* 缺参不是「载入失败」：它没有可重试的东西，给的是「怎么进这一页」的说明 + 返回事件流。 */
           throw Object.assign(new Error(t("trace.no_id", NO_ID)), { traceMissingId: true });
         }
-        const doc = await api(nsPath("traces", uid));
+        const traceURL = nsPath("traces", uid);
+        const [doc, outcomePayload] = await Promise.all([
+          api(traceURL),
+          api(traceURL + "/outcome"),
+        ]);
         if (!Array.isArray(doc.events) || !Array.isArray(doc.tasks) || !Array.isArray(doc.pruned)) throw new Error("malformed Trace");
+        if (!outcomePayload || typeof outcomePayload !== "object" || Array.isArray(outcomePayload)) throw new Error("malformed RunOutcome");
         // 图库是 defer 加载的：走 partials.js 的统一门闩（重试用同一入口，已 resolved）。
         const graphs = await A.graphLib(t("trace.nolib"));
-        render(doc, graphs, await loadBaseGraph(doc));
+        render(doc, graphs, await loadBaseGraph(doc), outcomePayload);
         scheduleAutoRefresh();
       } catch (error) {
         if (graph?.destroy) graph.destroy();

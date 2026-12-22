@@ -202,6 +202,7 @@ type seededTask struct {
 	capName    string
 	version    int
 	digest     string
+	params     string
 	phase      string
 	attempt    int
 	parent     string
@@ -244,6 +245,9 @@ func (e *taskResEnv) insertTask(in seededTask) string {
 	if in.phase == "" {
 		in.phase = store.TaskPending
 	}
+	if in.params == "" {
+		in.params = `{"file":"a.go"}`
+	}
 	if in.artifacts == "" {
 		in.artifacts = "[]"
 	}
@@ -266,7 +270,7 @@ func (e *taskResEnv) insertTask(in seededTask) string {
 		    waiting_reason, next_attempt_at, summary, artifacts, error, created_at, started_at, finished_at,
 		    namespace_vars_revision, result_json)
 		 VALUES (?,?,?,?,?,?,?,?,?,?,?,NULL,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		id, in.ns, in.trace, parent, capID, in.capName, in.version, in.digest, `{"file":"a.go"}`,
+		id, in.ns, in.trace, parent, capID, in.capName, in.version, in.digest, in.params,
 		in.phase, in.attempt, in.nodeName, in.configRev, 3, in.leaseAt,
 		in.waiting, in.nextAt, in.summary, in.artifacts, in.errText, in.createdAt, in.startedAt, in.finished,
 		in.nsVarsRev, in.result); err != nil {

@@ -21,8 +21,12 @@ export async function observability(d, mode) {
 
  const assertSingleTraceRead = async (label) => {
    const reads=(await calls()).filter(c=>c.url.includes('/traces/'));
-   assert.ok(reads.length>=1&&reads.length<=2, label+'：trace 读次数必须是 1..2（首次 + 至多一次 5s 自动刷新；钉死 1 次会在跨过刷新周期的慢机器上偶发红），实际 '+reads.length);
-   assert.equal(new Set(reads.map(c=>c.url)).size, 1, label+'：重复读必须是同一条 trace，实际 '+JSON.stringify(reads.map(c=>c.url)));
+   const traceReads=reads.filter(c=>!/\/outcome(?:\?|$)/.test(c.url));
+   const outcomeReads=reads.filter(c=>/\/outcome(?:\?|$)/.test(c.url));
+   assert.ok(traceReads.length>=1&&traceReads.length<=2, label+'：trace 读次数必须是 1..2（首次 + 至多一次 5s 自动刷新；钉死 1 次会在跨过刷新周期的慢机器上偶发红），实际 '+traceReads.length);
+   assert.equal(new Set(traceReads.map(c=>c.url)).size, 1, label+'：重复读必须是同一条 trace，实际 '+JSON.stringify(traceReads.map(c=>c.url)));
+   assert.equal(outcomeReads.length, traceReads.length, label+'：每次 trace 读同时取服务端 outcome，实际 trace='+traceReads.length+' outcome='+outcomeReads.length);
+   assert.equal(new Set(outcomeReads.map(c=>c.url)).size, 1, label+'：outcome 读必须属于同一条 trace，实际 '+JSON.stringify(outcomeReads.map(c=>c.url)));
  };
  /* 事件面板的「查询已落下」锚点 —— 用真实条件而不是时长。
   * 病根（#493）：events 页的查询是**事件驱动**的（change/submit/refresh 各一轮），每轮先
