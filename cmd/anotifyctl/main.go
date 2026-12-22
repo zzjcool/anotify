@@ -639,7 +639,10 @@ func checkRuntimeCompatibility(cctx *clientContext) *cliError {
 		}
 	}
 	if err := compareServerMeta(meta); err != nil {
-		raw, _ := json.Marshal(incompatibleDetails(meta))
+		raw, merr := json.Marshal(incompatibleDetails(meta))
+		if merr != nil {
+			return newCLIError(exitCommandFailed, "server_incompatible", "%v", err)
+		}
 		return &cliError{Exit: exitCommandFailed, Reason: "server_incompatible", Message: err.Error(), Details: raw}
 	}
 	return nil
