@@ -75,7 +75,7 @@ export const FULL_SURFACES = [
 
 /** 逐套件映射面。`why` 写的是「为什么是这些面」，不是复述页面名。 */
 export const SUITE_SURFACES = {
-	// ---- HTTP 类（18）----
+	// ---- HTTP 类（19）----
 	api_contract: {
 		why: "v4 资源面 API 契约矩阵（状态码/信封/CAS/camelCase/空列表）+ 静态产物缓存头",
 		// index 页：本套件断言 `/index.html` 的 Cache-Control（静态产物形状的一部分）。
@@ -211,6 +211,23 @@ export const SUITE_SURFACES = {
 			"internal/server/runtime_specs_gen.go",
 			"internal/version/**",
 			"cmd/anotifyctl/**",
+		],
+	},
+
+	node_cli_permissions: {
+		why: "#1449 Node CLI ServiceAccount 权限隔离矩阵（V4-D9）：显式 namespaces 白名单、越权 403 与无副作用、只读 console:read 与本地管理员对照",
+		paths: [
+			"internal/auth/nodesa.go",
+			"internal/auth/nodesa_cache.go",
+			"internal/auth/principal.go",
+			"internal/server/authz.go",
+			"internal/server/node_cli_access.go",
+			"internal/server/resource_node.go",
+			"internal/server/resource_namespace.go",
+			"internal/server/resource_credential.go",
+			"internal/server/namespace_scope.go",
+			"internal/server/security.go",
+			"internal/store/node_cli_service_accounts.go",
 		],
 	},
 

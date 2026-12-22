@@ -192,6 +192,12 @@ const COUPLED = [
 		mustNot: ["runtime_docs", "local_socket_cli", "api_contract", "frontend", "ui_shift"],
 	},
 	{
+		why: "#1449 Node SA 权限隔离矩阵：改 node_cli_permissions 套件源码只重跑它自己",
+		files: ["scripts/e2e/suites/node_cli_permissions.mjs"],
+		must: ["node_cli_permissions"],
+		mustNot: ["frontend", "passkeys", "node_v4", "security"],
+	},
+	{
 		// api/** 在 FULL_SURFACES 里：OpenAPI 是「HTTP 形状的正本」，无法局部判定，
 		// 所以这里断言的是「全量」而不是某个子集 —— 保守面必须显式写在测试里。
 		why: "改 OpenAPI 真源 ⇒ 全量（fail-closed，而不是挑几个套件）",
@@ -331,6 +337,24 @@ test("元测试：删掉表里一条 → 对应断言必须红", () => {
 	assert.ok(
 		!after.selected.includes("passkeys"),
 		"删掉 passkeys 行以后仍然选中了它 —— 说明「选中」不来自映射表，断言就是假的",
+	);
+});
+
+test("元测试：#1449 删掉 node_cli_permissions 行 → 套件源码改动不再选中它", () => {
+	const files = ["scripts/e2e/suites/node_cli_permissions.mjs"];
+	const before = pickE2E(files);
+	assert.ok(before.selected.includes("node_cli_permissions"), "前置：正常情况下应该选中 node_cli_permissions");
+
+	const narrowed = {
+		...TABLE,
+		SUITE_SURFACES: Object.fromEntries(
+			Object.entries(SUITE_SURFACES).filter(([k]) => k !== "node_cli_permissions"),
+		),
+	};
+	const after = pickE2E(files, narrowed);
+	assert.ok(
+		!after.selected.includes("node_cli_permissions"),
+		"删掉 node_cli_permissions 行以后仍然选中了它 —— 说明「选中」不来自映射表，断言就是假的",
 	);
 });
 
