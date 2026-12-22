@@ -293,6 +293,7 @@ func TestOpenAPIParitySecurity(t *testing.T) {
 	patterns, patternProblems := collectMuxPatterns(serverPkgDir)
 	fatalIfProblems(t, "静态收集 mux pattern", patternProblems)
 	fatalIfProblems(t, "security 注册语句", securityRegistrationProblems(patterns, ops))
+	fatalIfProblems(t, "security 方案定义与授权矩阵", securitySchemeProblems(docs, ops))
 }
 
 // TestOpenAPIParityDTOFields 守 spec ↔ Go 结构体的**双向**字段集：Go 有而 schema 无 = 红，
@@ -423,6 +424,62 @@ func TestOpenAPIParityMutations(t *testing.T) {
 		ops, _ := collectSpecOps(docs)
 		problems := securityProblems(ops, observed, securityProbeExceptions)
 		requireProblem(t, "login 例外过期", problems, "security 例外表已过期")
+	})
+
+	t.Run("security 方案：session operation 缺 localTransport → 必须红", func(t *testing.T) {
+		docs := mustReloadDocs(t)
+		setSecurity(t, docs, "resource.yaml", "/v1/namespaces/{namespace}/capabilities", "get", []any{map[string]any{"session": []any{}}, map[string]any{"nodeServiceAccount": []any{}}})
+		ops, _ := collectSpecOps(docs)
+		requireProblem(t, "session 缺 localTransport", securitySchemeProblems(docs, ops), "仍只声明 session")
+	})
+
+	t.Run("security 方案：Node SA 被加到禁止的 node 写操作 → 必须红", func(t *testing.T) {
+		docs := mustReloadDocs(t)
+		setSecurity(t, docs, "resource.yaml", "/v1/nodes/{name}/drain", "post", []any{map[string]any{"session": []any{}}, map[string]any{"localTransport": []any{}}, map[string]any{"nodeServiceAccount": []any{}}})
+		ops, _ := collectSpecOps(docs)
+		requireProblem(t, "Node SA 禁止操作", securitySchemeProblems(docs, ops), "授权矩阵禁止")
+	})
+
+	t.Run("security 方案：Node SA 被从允许的命名空间操作删掉 → 必须红", func(t *testing.T) {
+		docs := mustReloadDocs(t)
+		setSecurity(t, docs, "resource.yaml", "/v1/namespaces/{namespace}/capabilities", "get", []any{map[string]any{"session": []any{}}, map[string]any{"localTransport": []any{}}})
+		ops, _ := collectSpecOps(docs)
+		requireProblem(t, "Node SA 缺声明", securitySchemeProblems(docs, ops), "应声明 nodeServiceAccount")
+	})
+
+	t.Run("security 方案：新方案语义跨文件分叉 → 必须红", func(t *testing.T) {
+		docs := mustReloadDocs(t)
+		def := mustSecurityScheme(t, docs, "events.yaml", "nodeServiceAccount")
+		def["scheme"] = "basic"
+		ops, _ := collectSpecOps(docs)
+		requireProblem(t, "Node SA 语义分叉", securitySchemeProblems(docs, ops), "securitySchemes.nodeServiceAccount")
+	})
+
+	t.Run("security 方案：五份 spec 缺 localTransport 定义 → 必须红", func(t *testing.T) {
+		for _, file := range []string{"auth.yaml", "agent.yaml"} {
+			docs := mustReloadDocs(t)
+			schemes, ok := nestedMap(docs[file], "components", "securitySchemes")
+			if !ok {
+				t.Fatalf("变异失败：%s 没有 securitySchemes", file)
+			}
+			delete(schemes, "localTransport")
+			ops, _ := collectSpecOps(docs)
+			requireProblem(t, "缺 localTransport 定义", securitySchemeProblems(docs, ops), "securitySchemes.localTransport")
+		}
+	})
+
+	t.Run("security 方案：adminSession 同时声明 nodeServiceAccount → 必须红", func(t *testing.T) {
+		docs := mustReloadDocs(t)
+		setSecurity(t, docs, "auth.yaml", "/v1/admin/stats", "get", []any{map[string]any{"adminSession": []any{}}, map[string]any{"localTransport": []any{}}, map[string]any{"nodeServiceAccount": []any{}}})
+		ops, _ := collectSpecOps(docs)
+		requireProblem(t, "adminSession 与 nodeServiceAccount 互斥", securitySchemeProblems(docs, ops), "同时声明 adminSession 与 nodeServiceAccount")
+	})
+
+	t.Run("security 方案：localTransport 没有 console 方案 → 必须红", func(t *testing.T) {
+		docs := mustReloadDocs(t)
+		setSecurity(t, docs, "resource.yaml", "/v1/capability-templates", "get", []any{map[string]any{"localTransport": []any{}}})
+		ops, _ := collectSpecOps(docs)
+		requireProblem(t, "localTransport 非 console operation", securitySchemeProblems(docs, ops), "声明 localTransport 却不是 console operation")
 	})
 
 	t.Run("从 schema 删一个字段（Go 有、schema 无）→ DTO 必须红（只命中该方向）", func(t *testing.T) {
@@ -847,6 +904,23 @@ func readHeader(r *http.Request) string { return r.Header.Get(proto.SigHeader) }
 		}
 		problems := securityRegistrationProblems(mutated, baseOps)
 		requireProblem(t, "admin 中间件掉层", problems, "没有 adminMW")
+	})
+
+	t.Run("F4: 命名空间路由去掉会话中间件 → 新 console principal 注册语句必须红", func(t *testing.T) {
+		mutated := make([]routePattern, 0, len(patterns))
+		hits := 0
+		for _, p := range patterns {
+			if p.Raw == "GET /v1/namespaces/{ns}/capabilities" {
+				p.Reg = `mux.Handle("GET /v1/namespaces/{ns}/capabilities", noStore(a.list))`
+				hits++
+			}
+			mutated = append(mutated, p)
+		}
+		if hits == 0 {
+			t.Fatalf("变异失败：静态 pattern 里没有 GET /v1/namespaces/{ns}/capabilities")
+		}
+		problems := securityRegistrationProblems(mutated, baseOps)
+		requireProblem(t, "新 console principal 注册语句丢中间件", problems, "声明 localTransport")
 	})
 
 	t.Run("F4: nodeToken 路由换成会话 handler → 注册语句必须红", func(t *testing.T) {
@@ -2920,6 +2994,147 @@ var securitySchemeWitness = map[string][]string{
 	"taskToken":    {"internal/protocol/emit.go:BearerToken"},
 }
 
+var canonicalSecuritySchemes = map[string]map[string]any{
+	"session":            {"type": "apiKey", "in": "cookie", "name": "anotify_session"},
+	"consoleKey":         {"type": "http", "scheme": "bearer"},
+	"nodeToken":          {"type": "http", "scheme": "bearer"},
+	"taskToken":          {"type": "http", "scheme": "bearer"},
+	"adminSession":       {"type": "apiKey", "in": "cookie", "name": "anotify_session"},
+	"nodeServiceAccount": {"type": "http", "scheme": "bearer"},
+	"localTransport":     {"type": "mutualTLS"},
+}
+
+var securitySchemeSemanticKeys = []string{"type", "in", "name", "scheme", "bearerFormat"}
+
+func securitySchemeProblems(docs specDocs, ops []specOp) []string {
+	var problems []string
+	for _, file := range specFileNames {
+		doc, ok := docs[file]
+		if !ok {
+			continue
+		}
+		schemes, ok := nestedMap(doc, "components", "securitySchemes")
+		if !ok {
+			problems = append(problems, fmt.Sprintf("%s 缺少 components.securitySchemes", file))
+			continue
+		}
+		for _, name := range sortedKeys(canonicalSecuritySchemes) {
+			raw, ok := schemes[name]
+			if !ok {
+				problems = append(problems, fmt.Sprintf("%s 缺少 securitySchemes.%s", file, name))
+				continue
+			}
+			def, ok := raw.(map[string]any)
+			if !ok {
+				problems = append(problems, fmt.Sprintf("%s 的 securitySchemes.%s 不是对象", file, name))
+				continue
+			}
+			expected := canonicalSecuritySchemes[name]
+			for _, key := range securitySchemeSemanticKeys {
+				want, required := expected[key]
+				got, present := def[key]
+				if required && (!present || got != want) {
+					problems = append(problems, fmt.Sprintf("%s 的 securitySchemes.%s 语义字段 %s 期望 %v，实际 %v", file, name, key, want, got))
+					continue
+				}
+				if !required && present {
+					problems = append(problems, fmt.Sprintf("%s 的 securitySchemes.%s 出现未约定的语义字段 %s", file, name, key))
+				}
+			}
+		}
+		for _, name := range sortedKeys(schemes) {
+			if _, ok := canonicalSecuritySchemes[name]; !ok {
+				problems = append(problems, fmt.Sprintf("%s 的 securitySchemes.%s 不在方案闭集", file, name))
+			}
+		}
+	}
+	for _, op := range ops {
+		if op.Anonymous() {
+			continue
+		}
+		declared := map[string]bool{}
+		for _, scheme := range op.Security {
+			declared[scheme] = true
+			if _, ok := canonicalSecuritySchemes[scheme]; !ok {
+				problems = append(problems, fmt.Sprintf("security 方案：%s %s 使用了方案闭集外的 %q", op.Method, op.Path, scheme))
+			}
+			schemes, _ := nestedMap(docs[op.File], "components", "securitySchemes")
+			if _, ok := schemes[scheme]; !ok {
+				problems = append(problems, fmt.Sprintf("security 方案：%s %s 使用 %q，但 %s 未定义它", op.Method, op.Path, scheme, op.File))
+			}
+		}
+		console := declared["session"] || declared["adminSession"]
+		if declared["session"] && !declared["localTransport"] {
+			problems = append(problems, fmt.Sprintf("security 方案：%s %s 仍只声明 session（缺 localTransport）", op.Method, op.Path))
+		}
+		if declared["adminSession"] && !declared["localTransport"] {
+			problems = append(problems, fmt.Sprintf("security 方案：%s %s 声明 adminSession 但缺 localTransport", op.Method, op.Path))
+		}
+		if declared["localTransport"] && !console {
+			problems = append(problems, fmt.Sprintf("security 方案：%s %s 声明 localTransport 却不是 console operation", op.Method, op.Path))
+		}
+		if declared["adminSession"] && declared["nodeServiceAccount"] {
+			problems = append(problems, fmt.Sprintf("security 方案：%s %s 同时声明 adminSession 与 nodeServiceAccount", op.Method, op.Path))
+		}
+		allowed := nodeServiceAccountAllowed(op)
+		switch {
+		case declared["nodeServiceAccount"] && !allowed:
+			problems = append(problems, fmt.Sprintf("security 方案：%s %s 声明 nodeServiceAccount，但 Node SA 授权矩阵禁止该 operation", op.Method, op.Path))
+		case allowed && !declared["nodeServiceAccount"]:
+			problems = append(problems, fmt.Sprintf("security 方案：%s %s 应声明 nodeServiceAccount（Node SA 授权矩阵允许）", op.Method, op.Path))
+		}
+		if declared["nodeServiceAccount"] && !declared["session"] {
+			problems = append(problems, fmt.Sprintf("security 方案：%s %s 声明 nodeServiceAccount 但没有 session", op.Method, op.Path))
+		}
+	}
+	return problems
+}
+
+func nodeServiceAccountAllowed(op specOp) bool {
+	if op.Anonymous() || !slices.Contains(op.Security, "session") {
+		return false
+	}
+	segs := strings.Split(strings.Trim(op.Path, "/"), "/")
+	if len(segs) < 2 || segs[0] != "v1" {
+		return false
+	}
+	switch segs[1] {
+	case "admin", "auth", "keys", "cli-auth", "passkey-enroll", "system":
+		return false
+	}
+	isRead := op.Method == http.MethodGet || op.Method == http.MethodHead
+	if isRead {
+		if segs[1] == "nodes" {
+			return true
+		}
+		if len(segs) == 2 {
+			switch segs[1] {
+			case "stats", "orphans", "capability-templates":
+				return true
+			}
+			return false
+		}
+		if segs[1] == "namespaces" {
+			return len(segs) >= 3 && segs[2] != "" && segs[2] != "*"
+		}
+		return false
+	}
+	if len(segs) >= 4 && segs[1] == "namespaces" {
+		ns := segs[2]
+		if ns == "" || ns == "*" {
+			return false
+		}
+		if segs[3] == "secrets" {
+			return false
+		}
+		if len(segs) == 4 && (segs[3] == "config" || segs[3] == "yaml") {
+			return false
+		}
+		return true
+	}
+	return false
+}
+
 // securityRegistrationProblems 对账「spec 的 security 方案」与「注册语句里出现的鉴权标识」。
 //
 // 为什么匿名探针不够（F4）：adminSession 掉成 session、consoleKey 换成会话、nodeToken 换成
@@ -3053,6 +3268,12 @@ func securityRegistrationProblems(patterns []routePattern, ops []specOp) []strin
 						op.Method, op.Path, spec.AuthFile, err))
 				}
 				problems = append(problems, witnessProblems("nodeToken 的 "+op.Key(), spec.Witness)...)
+			case "localTransport", "nodeServiceAccount":
+				if !strings.Contains(reg.Reg, "sessMW") && !strings.Contains(reg.Reg, ".session(") && !strings.Contains(reg.Reg, "adminMW") {
+					problems = append(problems, fmt.Sprintf(
+						"security 注册语句：%s %s 声明 %s，但注册语句里没有会话/admin 中间件（sessMW / .session( / adminMW）：%s（%s）",
+						op.Method, op.Path, scheme, firstLine(reg.Reg), reg.Pos))
+				}
 			default:
 				problems = append(problems, fmt.Sprintf(
 					"security 注册语句：%s %s 用了未知方案 %q（securitySchemeWitness 里没有对应证人）",
@@ -6056,6 +6277,23 @@ func setSecurity(t *testing.T, docs specDocs, file, path, method string, sec []a
 		t.Fatalf("变异失败：%s 里没有 %s %s", file, method, path)
 	}
 	op["security"] = sec
+}
+
+func mustSecurityScheme(t *testing.T, docs specDocs, file, name string) map[string]any {
+	t.Helper()
+	schemes, ok := nestedMap(docs[file], "components", "securitySchemes")
+	if !ok {
+		t.Fatalf("变异失败：%s 没有 components.securitySchemes", file)
+	}
+	raw, ok := schemes[name]
+	if !ok {
+		t.Fatalf("变异失败：%s 没有 securitySchemes.%s", file, name)
+	}
+	def, ok := raw.(map[string]any)
+	if !ok {
+		t.Fatalf("变异失败：%s 的 securitySchemes.%s 不是对象", file, name)
+	}
+	return def
 }
 
 func schemaForMutation(t *testing.T, docs specDocs, file, name string) map[string]any {

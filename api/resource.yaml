@@ -59,7 +59,7 @@ paths:
     get:
       operationId: listCapabilities
       tags: [capabilities]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "列出命名空间内的能力（同名多版本各一行，name 升序、版本降序）"
       description: |
         `metadata.continue` 是不透明游标（keyset，排序键 `(name, version)`，与响应顺序一致），
@@ -87,7 +87,7 @@ paths:
     post:
       operationId: createCapability
       tags: [capabilities]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "创建能力版本（省略 version 时按内容折叠复用已有行）"
       description: |
         命名空间不存在 → 404 `NotFound`（与 `GET` 同一套作用域收口）。
@@ -125,7 +125,7 @@ paths:
     post:
       operationId: createCapabilityFromYAML
       tags: [capabilities]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "从一份 Capability YAML 文档创建（与 JSON 创建同一套语义）"
       description: |
         请求体是**一份 YAML 文档**，装在 JSON 的 `yaml` 字段里（与只读端点
@@ -179,7 +179,7 @@ paths:
     get:
       operationId: getCapability
       tags: [capabilities]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "读取单个能力（恒为最新版本；按版本读请用 /versions/{version}）"
       parameters:
         - name: includeBody
@@ -199,7 +199,7 @@ paths:
     patch:
       operationId: patchCapability
       tags: [capabilities]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "原地更新 `next` / `join` / `displayName`（正文与 version 不可变）"
       description: |
         `next`、`join` 与 `displayName` 是不进 digest 的路由/展示事实，所以可以**原地**
@@ -227,7 +227,7 @@ paths:
     delete:
       operationId: deleteCapability
       tags: [capabilities]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "删除能力版本（CAS 走 query，无请求体）"
       description: |
         逻辑删除该名字的**全部可见版本**，不级联改引用方（`next` / 源 `targets` 悬空由派生状态报出来）。
@@ -253,7 +253,7 @@ paths:
     get:
       operationId: getCapabilityYAML
       tags: [capabilities]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "读取能力的 YAML 全文（最高版本，**含**脚本正文）"
       description: |
         `yaml` 是这份能力的**存储定义的规范化重建**，**不是**用户当初贴的原始字节：
@@ -284,7 +284,7 @@ paths:
     get:
       operationId: listCapabilityVersions
       tags: [capabilities]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "列出某能力名的全部版本（版本降序）"
       parameters:
         - name: includeBody
@@ -314,7 +314,7 @@ paths:
     get:
       operationId: getCapabilityVersion
       tags: [capabilities]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "读取指定版本"
       parameters:
         - name: includeBody
@@ -339,7 +339,7 @@ paths:
     post:
       operationId: deployCapability
       tags: [capabilities]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "人工部署到指定节点（写「某节点持有某 digest」事实并推 capability.deploy）"
       description: |
         部署是**人工**动作（默认 placement mode=`manual`；`auto` 模式由受控放置同步器按
@@ -377,7 +377,7 @@ paths:
     get:
       operationId: getCapabilityPlacement
       tags: [capabilities]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "读取能力放置规则与派生匹配结果"
       description: |
         `spec` 是保存的规则（无行 = `mode: manual`, `matchTags: []`，此时不带
@@ -397,7 +397,7 @@ paths:
     put:
       operationId: putCapabilityPlacement
       tags: [capabilities]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "保存能力放置规则（创建不需要 CAS；更新必须带 metadata.resourceVersion）"
       description: |
         规则按能力名保存、跨版本有效，不改能力行（digest / 版本 / resourceVersion 都不动）。
@@ -430,7 +430,7 @@ paths:
     post:
       operationId: syncCapabilityPlacement
       tags: [capabilities]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "立即同步自动放置并显式重试 failed 部署"
       description: |
         空 body（`{}` / `null` 等同空）。仅 `mode=auto` 可用：立即按当前 live 版本与匹配规则
@@ -457,7 +457,7 @@ paths:
     post:
       operationId: enableCapability
       tags: [capabilities]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "启用能力（幂等；无请求体）"
       description: |
         开关是**派生投影**之外的一个事实：`capability_switches` 里按 `(namespace, name)` 存一行，
@@ -488,7 +488,7 @@ paths:
     post:
       operationId: disableCapability
       tags: [capabilities]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "停用能力（幂等；拒绝新触发，进行中的任务不受影响）"
       description: |
         停用拦的是**自动**触发：源事件路由到它、上游 emit 指向它，都不建任务，留在剪枝事实
@@ -521,7 +521,7 @@ paths:
     post:
       operationId: testCapability
       tags: [capabilities]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "手动跑一次该能力（建真任务；事件带 origin=test 标记）"
       description: |
         试跑是一次**真实的运行**：建真任务、走真派发、真出结果。它不是 dry-run（源的 dry-run
@@ -564,7 +564,7 @@ paths:
     get:
       operationId: listCapabilityAudit
       tags: [capabilities]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "该能力的最近操作（enable / disable / test，最新在前）"
       description: |
         非信封（与 `GET …/edges` 同类）：这是一份派生观察，不是可寻址资源。
@@ -604,7 +604,7 @@ paths:
     get:
       operationId: listSourceAudit
       tags: [sources]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "该源的最近操作（立即拉取，最新在前）"
       description: |
         非信封（与 `GET …/edges`、能力审计同类）：这是一份派生观察，不是可寻址资源。
@@ -655,7 +655,7 @@ paths:
     get:
       operationId: listNamespaceSecretAudit
       tags: [sources]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "该凭据的最近操作（created / rotated / allowed_hosts_changed / deleted，最新在前）"
       description: |
         非信封：派生观察，不是可寻址资源。
@@ -705,7 +705,7 @@ paths:
     get:
       operationId: listEdges
       tags: [capabilities]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "只读的派发边投影（能力 spec.next + 源 spec.targets）"
       description: |
         Edge 不是可写资源：它由 `Capability.spec.next` 与 `Source.spec.targets` 派生。
@@ -728,7 +728,7 @@ paths:
     get:
       operationId: listCapabilityTemplates
       tags: [capabilities]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "控制台「新建能力」的内置模板（cluster 级公共数据）"
       description: |
         模板是代码生成器的输入，不是执行器类型：v4 只有脚本一种执行形式。
@@ -748,7 +748,7 @@ paths:
     get:
       operationId: listNamespaceSecrets
       tags: [sources]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "列出命名空间凭据（值永不回显）"
       description: |
         非信封文档 `{items: [...]}`，按 `name` 升序；空列表是 `[]` 不是 `null`。
@@ -777,7 +777,7 @@ paths:
     get:
       operationId: getNamespaceSecret
       tags: [sources]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "读取单条凭据（同样不含值）"
       responses:
         '200':
@@ -792,7 +792,7 @@ paths:
     put:
       operationId: putNamespaceSecret
       tags: [sources]
-      security: [{adminSession: []}]
+      security: [{adminSession: []}, {localTransport: []}]
       summary: "新建或轮换凭据 + 声明 allowedHosts（只给 admin）"
       description: |
         **只给 admin**（#620）：非 admin → 403 `credential_write_requires_admin`。凭据的
@@ -826,7 +826,7 @@ paths:
     delete:
       operationId: deleteNamespaceSecret
       tags: [sources]
-      security: [{adminSession: []}]
+      security: [{adminSession: []}, {localTransport: []}]
       summary: "删除凭据（只给 admin；被源引用 → 409 secret_in_use）"
       description: |
         **只给 admin**（#620）：非 admin → 403 `credential_delete_requires_admin`。
@@ -853,7 +853,7 @@ paths:
     get:
       operationId: listSources
       tags: [sources]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "列出命名空间内的源"
       description: |
         `metadata.continue` 是不透明游标（keyset，排序 `createdAt` 降序 + `id` 破平局），
@@ -874,7 +874,7 @@ paths:
     post:
       operationId: createSource
       tags: [sources]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "创建源"
       requestBody:
         required: true
@@ -900,7 +900,7 @@ paths:
     post:
       operationId: createSourceFromYAML
       tags: [sources]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "从一份 Source YAML 文档创建（与 JSON 创建同一套语义）"
       description: |
         请求体是**一份 Source YAML 文档**，装在 JSON 的 `yaml` 字段里（与
@@ -949,7 +949,7 @@ paths:
     get:
       operationId: getSource
       tags: [sources]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "读取单个源（`config.token`/`config.secret` 永不回显）"
       responses:
         '200':
@@ -963,7 +963,7 @@ paths:
     patch:
       operationId: patchSource
       tags: [sources]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "merge-patch 更新源（省略 config.token = 保留旧值）"
       requestBody:
         required: true
@@ -985,7 +985,7 @@ paths:
     delete:
       operationId: deleteSource
       tags: [sources]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "删除源（CAS 走 query）"
       parameters:
         - $ref: '#/components/parameters/ResourceVersionQuery'
@@ -1009,7 +1009,7 @@ paths:
     get:
       operationId: getSourceYAML
       tags: [sources]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "读取源的 YAML 全文（读投影重建，永不回显 token/secret）"
       description: |
         `yaml` 是这条源的**存储定义的规范化重建**，**不是**用户当初贴的原始字节。
@@ -1038,7 +1038,7 @@ paths:
     get:
       operationId: listPlaybooks
       tags: [playbooks]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "列出命名空间内的包（默认摘要，不含包体全文）"
       description: |
         `metadata.continue` 是不透明游标（keyset，排序 `createdAt` 升序 + `id` 破平局），
@@ -1064,7 +1064,7 @@ paths:
     post:
       operationId: createPlaybook
       tags: [playbooks]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "创建包（整份包体；同 slug 已存在 → 409 slug_taken）"
       requestBody:
         required: true
@@ -1094,7 +1094,7 @@ paths:
     get:
       operationId: getPlaybook
       tags: [playbooks]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "读取包（默认摘要）"
       parameters:
         - name: includeBody
@@ -1113,7 +1113,7 @@ paths:
     put:
       operationId: replacePlaybook
       tags: [playbooks]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "整体替换包体（必须带 metadata.resourceVersion）"
       description: |
         PUT 是整体替换（不是 merge-patch）：`spec.files` 与 `spec.source` 二选一，
@@ -1138,7 +1138,7 @@ paths:
     delete:
       operationId: deletePlaybook
       tags: [playbooks]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "删除包清单（不级联卸载；响应说明留下了什么）"
       parameters:
         - $ref: '#/components/parameters/ResourceVersionQuery'
@@ -1164,7 +1164,7 @@ paths:
     post:
       operationId: renderPlaybook
       tags: [playbooks]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "只读渲染（不写库、不产生回执）"
       requestBody:
         required: false
@@ -1192,7 +1192,7 @@ paths:
     post:
       operationId: installPlaybook
       tags: [playbooks]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "幂等安装（单事务；`dryRun` 时 0 持久写）"
       description: |
         安装冲突（库里已有行不许改）→ **400** `playbook_conflict`（不是 409），
@@ -1234,7 +1234,7 @@ paths:
     get:
       operationId: listPlaybookVersions
       tags: [playbooks]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "包版本历史（读模型：不回包体原文）"
       description: |
         每次 PUT 把包体换掉时旧的那一份留在历史里，于是 `install` 可以按 `version`
@@ -1263,7 +1263,7 @@ paths:
     get:
       operationId: listPlaybookInstalls
       tags: [playbooks]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "实例清单（按 valuesDigest 折叠的读模型）"
       description: |
         按 `(release, valuesDigest)` 折叠的实例清单：默认只列**生效中**的实例（已卸载的回执不进清单）。
@@ -1303,7 +1303,7 @@ paths:
     get:
       operationId: getPlaybookInstall
       tags: [playbooks]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "读取单条安装回执"
       responses:
         '200':
@@ -1330,7 +1330,7 @@ paths:
     delete:
       operationId: uninstallPlaybookRelease
       tags: [playbooks]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "卸载一个实例：删掉它装出来的能力与源，保留回执与他人的行"
       description: |
         归属键是 **release**（不是某一次 install）：只删 `installed_from` 属于该 release 回执的未删行
@@ -1376,7 +1376,7 @@ paths:
     get:
       operationId: getPlaybookRelease
       tags: [playbooks]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "读一个实例的详情（对象 / 依赖 / 参数分组，一次拿全）"
       description: |
         一份实例的只读视图：身份（`release` / `valuesDigest` / `installedAt` / `lastInstallId`）、
@@ -1435,7 +1435,7 @@ paths:
     post:
       operationId: restorePlaybookRelease
       tags: [playbooks]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "按安装时快照重装（照 pinned 版本复原已卸载的实例）"
       description: |
         照**安装时快照**（回执 `created.pinned` / `skipped.pinned`，#551）把一个已卸载的实例装回去。
@@ -1505,7 +1505,7 @@ paths:
     get:
       operationId: exportPlaybookReleaseYAML
       tags: [playbooks]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "导出一个实例装出的对象（多文档 YAML）"
       description: |
         响应体**是 YAML 正文本身，不是 JSON**（`Content-Type: application/yaml; charset=utf-8`）：
@@ -1572,7 +1572,7 @@ paths:
     get:
       operationId: listNamespaces
       tags: [namespaces]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}]
       summary: "列出当前用户可见的命名空间（带计数派生面）"
       responses:
         '200':
@@ -1586,7 +1586,7 @@ paths:
     post:
       operationId: createNamespace
       tags: [namespaces]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}]
       summary: "创建命名空间（spec 恒 `{}`，不接受任何 spec 字段）"
       requestBody:
         required: true
@@ -1614,7 +1614,7 @@ paths:
     get:
       operationId: getNamespace
       tags: [namespaces]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "读取命名空间（含 counts/stats 派生面）"
       responses:
         '200':
@@ -1628,7 +1628,7 @@ paths:
     patch:
       operationId: patchNamespace
       tags: [namespaces]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}]
       summary: "更新显示名（name 不可变；CAS 走 body）"
       requestBody:
         required: true
@@ -1649,7 +1649,7 @@ paths:
     delete:
       operationId: deleteNamespace
       tags: [namespaces]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}]
       summary: "删除命名空间（CAS 走 query；有依赖 → 409）"
       parameters:
         - $ref: '#/components/parameters/ResourceVersionQuery'
@@ -1676,7 +1676,7 @@ paths:
     get:
       operationId: getNamespaceConfig
       tags: [namespaces]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "读取命名空间变量与生效版本"
       responses:
         '200':
@@ -1690,7 +1690,7 @@ paths:
     put:
       operationId: putNamespaceConfig
       tags: [namespaces]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}]
       summary: "整体替换命名空间变量（CAS 走 body）"
       requestBody:
         required: true
@@ -1718,7 +1718,7 @@ paths:
     get:
       operationId: getNamespaceStats
       tags: [namespaces]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "命名空间计数与相位分布（派生，不落库）"
       responses:
         '200':
@@ -1739,7 +1739,7 @@ paths:
     get:
       operationId: getNamespaceYAML
       tags: [namespaces]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "读取命名空间文档的规范化 YAML（可直接贴回）"
       description: |
         `yaml` 是 `Namespace` 文档（`apiVersion` / `kind` / `metadata` / `spec`）的规范化重建，
@@ -1763,7 +1763,7 @@ paths:
     put:
       operationId: putNamespaceYAML
       tags: [namespaces]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}]
       summary: "用一份 Namespace YAML 文档整体替换命名空间默认 vars（CAS）"
       description: |
         命名空间 vars 的**唯一编辑面**（issue #476 阶段 2）：页面上的 vars 表格保存走这里。
@@ -1801,7 +1801,7 @@ paths:
     get:
       operationId: getSystemConfig
       tags: [namespaces]
-      security: [{adminSession: []}]
+      security: [{adminSession: []}, {localTransport: []}]
       summary: "读取系统保留期配置（管理员）"
       responses:
         '200':
@@ -1815,7 +1815,7 @@ paths:
     put:
       operationId: putSystemConfig
       tags: [namespaces]
-      security: [{adminSession: []}]
+      security: [{adminSession: []}, {localTransport: []}]
       summary: "写入保留期（三个字段都必填；0 = 永久保留）"
       description: |
         `metadata.resourceVersion` 这一项用的是**纯十进制整数**（不是 `rv1:<uid>:<rev>`），
@@ -1841,7 +1841,7 @@ paths:
     get:
       operationId: getSystemYAML
       tags: [namespaces]
-      security: [{adminSession: []}]
+      security: [{adminSession: []}, {localTransport: []}]
       summary: "读取系统配置（保留期）的规范化 YAML（只读，管理员）"
       description: |
         `yaml` 是 `SystemConfig` 文档（`apiVersion` / `kind` / `metadata.resourceVersion` /
@@ -1865,7 +1865,7 @@ paths:
     get:
       operationId: listNodes
       tags: [nodes]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "列出全部节点（cluster 对象，无 namespace 参数）"
       description: |
         `metadata.continue` 是不透明游标（keyset，排序 `(name, id)`）。末页不带 `continue`。
@@ -1884,7 +1884,7 @@ paths:
     post:
       operationId: createNode
       tags: [nodes]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}]
       summary: "登记节点"
       description: |
         登记时**不**返回令牌明文（`POST …/tokens` 才是唯一一次）；响应里没有任何
@@ -1911,7 +1911,7 @@ paths:
     post:
       operationId: batchNodeConfig
       tags: [nodes]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}]
       summary: "批量改节点配置（逐台 CAS，逐台给结论）"
       description: |
         `updates[].namespaces`/`vars`/`limits` 省略 = 该项不动（不是清空）。
@@ -1937,7 +1937,7 @@ paths:
     get:
       operationId: getNode
       tags: [nodes]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "读取节点（`?namespace=` 时多一个顶层 `context` 与有效值）"
       parameters:
         - name: namespace
@@ -1960,7 +1960,7 @@ paths:
     patch:
       operationId: patchNode
       tags: [nodes]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}]
       summary: "merge-patch 更新节点期望（namespaces/vars/limits/tags）"
       description: |
         `spec.tags` 与创建同一套写入校验（见 NodeSpec.tags）；非法 → 400 `value_invalid`
@@ -1985,7 +1985,7 @@ paths:
     delete:
       operationId: deleteNode
       tags: [nodes]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}]
       summary: "删除节点登记（CAS 走 query）"
       parameters:
         - $ref: '#/components/parameters/ResourceVersionQuery'
@@ -2004,7 +2004,7 @@ paths:
     post:
       operationId: issueNodeToken
       tags: [nodes]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}]
       summary: "签发节点令牌（明文只在这里出现一次；再签发 = 轮换）"
       description: |
         没有 GET / list / DELETE：库里只有 sha256，读端点不可能回显明文。
@@ -2026,7 +2026,7 @@ paths:
     get:
       operationId: getNodeConfig
       tags: [nodes]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "读取节点默认值子资源（与 Node.spec 同一份底层事实、同一个 rv）"
       responses:
         '200':
@@ -2040,7 +2040,7 @@ paths:
     put:
       operationId: putNodeConfig
       tags: [nodes]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}]
       summary: "整体替换节点默认值（CAS 走 body；revision 三兄弟只读）"
       requestBody:
         required: true
@@ -2065,7 +2065,7 @@ paths:
     get:
       operationId: getNodeYAML
       tags: [nodes]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "读取节点配置的规范化 YAML（可整份贴回）"
       description: |
         `yaml` 是 Node 文档（`apiVersion` / `kind` / `metadata` / `spec`）的规范化重建，
@@ -2088,7 +2088,7 @@ paths:
     put:
       operationId: putNodeYAML
       tags: [nodes]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}]
       summary: "用一份 Node YAML 文档整体应用配置（与 PATCH 同一条 store 路径）"
       description: |
         文档先由严格 YAML 解析器处理（语法 / 未知字段 / 类型 / `metadata.name` 必填，
@@ -2131,7 +2131,7 @@ paths:
     post:
       operationId: drainNode
       tags: [nodes]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}]
       summary: "排空节点（不再派新任务；已在跑的不动）"
       description: |
         置 `status.draining=true`（落库事实，见 `nodes.draining`）。排空是**渐进退役**：已在跑的
@@ -2157,7 +2157,7 @@ paths:
     post:
       operationId: undrainNode
       tags: [nodes]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}]
       summary: "解除排空（立即恢复接单，不用重启/断连）"
       description: |
         只清 `status.draining`（#868），**不动连接态**：离线节点也能解除，重连的 hello 会自己
@@ -2189,7 +2189,7 @@ paths:
     post:
       operationId: reclaimNodeSlot
       tags: [nodes]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}]
       summary: "手工强释一格槽位（机器已离线/进程已手动清理时用）"
       description: |
         管理员显式断言「这台机器或这个进程已经没了」时，把某一格槽位与它上面未回收的 attempt
@@ -2224,7 +2224,7 @@ paths:
     post:
       operationId: upgradeNode
       tags: [nodes]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}]
       summary: "让节点升级到中枢自带的目标版本"
       responses:
         '200':
@@ -2247,7 +2247,7 @@ paths:
     get:
       operationId: listTasks
       tags: [tasks]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "列出命名空间内的任务（最新在前，keyset 游标分页 + 时间窗）"
       description: |
         查询参数是**封闭集合**（`limit`/`status`/`traceId`/`nodeId`/`capability`/`range`/`since`/
@@ -2344,7 +2344,7 @@ paths:
     get:
       operationId: getTask
       tags: [tasks]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "读取单个任务（Task 无 CAS、无 resourceVersion）"
       responses:
         '200':
@@ -2364,7 +2364,7 @@ paths:
     post:
       operationId: cancelTask
       tags: [tasks]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "请求取消（写 cancel_requested 事实；不 pretending 立刻终止）"
       requestBody:
         required: false
@@ -2427,7 +2427,7 @@ paths:
     post:
       operationId: abandonTask
       tags: [tasks]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "放弃任务（终态 abandoned_by_user）"
       requestBody:
         required: false
@@ -2453,7 +2453,7 @@ paths:
     post:
       operationId: rerunTask
       tags: [tasks]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "用相同输入（可用 params 浅覆盖几个字段）新建一条任务（原任务不变）"
       description: |
         以原任务钉住的 `capability` + `params` 建一条**新**任务（新 taskId，
@@ -2512,7 +2512,7 @@ paths:
     get:
       operationId: getTaskLogs
       tags: [tasks]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "向节点要一次日志（有界等待，非流式）"
       description: |
         错误语义是**闭集**：`404` 任务不存在；`410 no_local_archive` 节点上没有该
@@ -2577,7 +2577,7 @@ paths:
     get:
       operationId: streamTaskLogs
       tags: [tasks]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "实时跟随某次执行的日志（Server-Sent Events）"
       description: |
         一跳 5~45 分钟的任务不该逼用户反复点刷新，所以这条端点把日志**按到达顺序**
@@ -2648,7 +2648,7 @@ paths:
     get:
       operationId: listTaskEmissions
       tags: [tasks]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "列出该任务的 emit 事实（游标分页，最新在前）"
       description: |
         `metadata.continue` 是不透明游标，绑定 `(namespace, taskId)`；拿别的查询的
@@ -2679,7 +2679,7 @@ paths:
     get:
       operationId: downloadTaskArtifact
       tags: [tasks]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "下载用户任务运行产物（原始字节，不套信封）"
       description: |
         授权 = 命名空间 + 该 Task **当前** reported result manifest 的实际引用（G3-D4）：
@@ -2717,7 +2717,7 @@ paths:
     get:
       operationId: listDeployments
       tags: [deployments]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "只读部署投影（某节点持有某 digest + 节点回报状态）"
       description: |
         写/删随 v3 部署入口一起退役（api-conventions §9）：部署事实只由
@@ -2750,11 +2750,11 @@ components:
       type: apiKey
       in: cookie
       name: anotify_session
-      description: "控制台登录会话 Cookie（7 天 TTL；`HttpOnly`+`SameSite`）"
+      description: "控制台登录会话 Cookie（7 天 TTL；`HttpOnly`+`SameSite`；成员含 console:read/console:write，管理员另含 admin）"
     consoleKey:
       type: http
       scheme: bearer
-      description: "控制台 API key（`Authorization: Bearer <key>`；scope 在后端判定）"
+      description: "用户 API key（`Authorization: Bearer ant_...`；事件投递仅 notify:send；与 nodeServiceAccount 是不同凭证）"
     nodeToken:
       type: http
       scheme: bearer
@@ -2763,13 +2763,20 @@ components:
       type: apiKey
       in: cookie
       name: anotify_session
-      description: "登录会话 + 超管权限（未登录 401，非超管 403；`/v1/admin/*` 走两层中间件，资源域的 admin-only operation 照同一判据在 handler 里再判一次）"
+      description: "登录会话 + 超管权限（未登录 401，非超管 403；仅浏览器管理员会话或本地 admin principal）"
     taskToken:
       type: http
       scheme: bearer
       description: |
         任务级**决策凭据**（`Authorization: Bearer <decision token>`）：由 lease.grant 随任务
         下发，一次性、绑定 taskId、短 TTL。它只能为**这一个任务**选一个已声明的结局（#522）。
+    nodeServiceAccount:
+      type: http
+      scheme: bearer
+      description: "Node CLI ServiceAccount 令牌（`Authorization: Bearer <node-sa token>`；仅 console:read/console:write，受显式 namespaces 白名单约束，永不授予 admin；与用户 API key 不同）"
+    localTransport:
+      type: mutualTLS
+      description: "本地 Unix socket 对端身份（SO_PEERCRED 连接层注入，非 HTTP 头、非 TLS 客户端证书；OpenAPI 无 Unix socket 专用类型，借用连接层认证类型 mutualTLS 建模；内置 console:read/console:write/admin，按 local:<uid> 审计）"
 
   parameters:
     NamespacePath:

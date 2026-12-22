@@ -16,7 +16,7 @@
 #      的 `components.pathItems.NamespaceEvents` 里：本文件只写 POST（归属键是 method+path）。
 #   2. 共享组件只在 `resource.yaml` 定义，这里用相对 `$ref` 引用
 #      （`SourceReceipt` / `SourcePreview` / `PruneFact` / `SourceTarget` / `Status` 族）。
-#      securitySchemes 不可跨文件：本文件用到 `consoleKey` 与 `session`，都自己定义且逐字一致。
+#      securitySchemes 不可跨文件：五份文件各自定义同一套 scheme，且语义逐字一致。
 #   3. 每个 operation 显式声明 `security`（hook 是匿名 → `security: []`），每个 4xx/5xx
 #      都 `$ref` 具名错误组件，名字与状态码对齐。本文件用到两套**非 Status** 错误族：
 #        - `AuthError429`：`POST /v1/hooks/{token}` 的双维度限流（IP 维 + token 维）；
@@ -173,7 +173,7 @@ paths:
     post:
       operationId: fireSource
       tags: [source-actions]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: 手动触发一次源（返回与 /events、/hooks 同一份接收回执）
       description: |
         省略 `payload` → 用该源的 `spec.config.payload` 打底、本次输入一层覆盖
@@ -218,7 +218,7 @@ paths:
     post:
       operationId: previewInlineSource
       tags: [source-actions]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: 用请求体里的**草稿**源试运行（0 持久写入，返回预览文档）
       description: |
         为什么这是主路径：用户改完参数、还没保存时最想试。只支持已保存的源，就等于
@@ -267,7 +267,7 @@ paths:
     post:
       operationId: previewSource
       tags: [source-actions]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: 用**已保存**的源试运行（0 持久写入，返回预览文档）
       description: |
         拿库里的源行试运行：`spec.config.payload` 打底、本次输入一层覆盖，然后走与真实
@@ -307,7 +307,7 @@ paths:
     post:
       operationId: pollSourceNow
       tags: [source-actions]
-      security: [{session: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: 立即拉取一次（kind=poll）→ 本轮计数回执
       description: |
         建完 `kind: poll` 的源**立刻**验一次配置：不必等排期的 cron 边界，也不必只看
@@ -357,17 +357,38 @@ paths:
 
 components:
   securitySchemes:
-    # 逐字与 resource.yaml / events.yaml / auth.yaml 一致：`description` 也是定义的一部分
-    # （门禁比对整个对象），少一个键就会被判“同一方案两种语义”。
     session:
       type: apiKey
       in: cookie
       name: anotify_session
-      description: 控制台登录会话 Cookie（7 天 TTL；`HttpOnly`+`SameSite`）
+      description: "控制台登录会话 Cookie（7 天 TTL；`HttpOnly`+`SameSite`；成员含 console:read/console:write，管理员另含 admin）"
     consoleKey:
       type: http
       scheme: bearer
-      description: '控制台 API key（`Authorization: Bearer <key>`；scope 在后端判定）'
+      description: "用户 API key（`Authorization: Bearer ant_...`；事件投递仅 notify:send；与 nodeServiceAccount 是不同凭证）"
+    nodeToken:
+      type: http
+      scheme: bearer
+      description: "节点身份令牌（`Authorization: Bearer <node token>`；库里只存 sha256）"
+    adminSession:
+      type: apiKey
+      in: cookie
+      name: anotify_session
+      description: "登录会话 + 超管权限（未登录 401，非超管 403；仅浏览器管理员会话或本地 admin principal）"
+    taskToken:
+      type: http
+      scheme: bearer
+      description: |
+        任务级**决策凭据**（`Authorization: Bearer <decision token>`）：由 lease.grant 随任务
+        下发，一次性、绑定 taskId、短 TTL。它只能为**这一个任务**选一个已声明的结局（#522）。
+    nodeServiceAccount:
+      type: http
+      scheme: bearer
+      description: "Node CLI ServiceAccount 令牌（`Authorization: Bearer <node-sa token>`；仅 console:read/console:write，受显式 namespaces 白名单约束，永不授予 admin；与用户 API key 不同）"
+    localTransport:
+      type: mutualTLS
+      description: "本地 Unix socket 对端身份（SO_PEERCRED 连接层注入，非 HTTP 头、非 TLS 客户端证书；OpenAPI 无 Unix socket 专用类型，借用连接层认证类型 mutualTLS 建模；内置 console:read/console:write/admin，按 local:<uid> 审计）"
+
   parameters:
     SourceNamePath:
       name: name
