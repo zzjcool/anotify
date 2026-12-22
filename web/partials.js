@@ -591,7 +591,22 @@
 		}
 		if (code === "multi") {
 			if (v.n == null) v.n = String(ctx.roots.length || ctx.rootCount || 0);
-			if (!v.parts) v.parts = outcomeMultiParts(ctx.roots);
+			if (Array.isArray(v.parts)) {
+				v.parts = v.parts
+					.map((part) => {
+						const rawKind = isObj(part) ? outcomeViewText(part.kind) : "";
+						const partKind = OUTCOME_KINDS.has(rawKind) ? rawKind : "unknown";
+						const count = isObj(part) ? outcomeViewNumber(part.count) : null;
+						return t(
+							"outcome.multi_part",
+							{ kind: outcomeKindLabel(partKind), n: String(count == null ? 0 : count) },
+							"{kind} ×{n}",
+						);
+					})
+					.join(" · ");
+			} else if (!v.parts) {
+				v.parts = outcomeMultiParts(ctx.roots);
+			}
 		}
 		const text = t("outcome.summary." + code, v, "");
 		return text || "";

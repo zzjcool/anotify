@@ -26551,6 +26551,53 @@ test("#1446 runOutcomeView localizes raw server summary vars codes", () => {
 	assert.ok(failedCode.summary.includes(zh["code.task_reason.script_failed"]));
 	const failedCtx = view(outcomeSeed({ kind: "failed", summary: { code: "failed" }, reasonCode: "script_failed" }));
 	assert.ok(failedCtx.summary.includes(zh["code.task_reason.script_failed"]));
+	const failedCanonical = view(
+		outcomeSeed({
+			kind: "failed",
+			rawOutcome: "failure",
+			summary: {
+				kind: "failed",
+				value: "failure",
+				reason: "script_failed",
+				phase: "",
+				artifacts: 0,
+				attempt: 3,
+				maxAttempts: 3,
+				rootCount: 1,
+				parts: [],
+			},
+		}),
+	);
+	assert.ok(failedCanonical.summary.includes(zh["outcome.value.failure"]));
+	assert.ok(failedCanonical.summary.includes(zh["code.task_reason.script_failed"]));
+	const multiCanonical = view(
+		outcomeSeed({
+			kind: "multi",
+			rootCount: 3,
+			summary: {
+				kind: "multi",
+				value: "",
+				reason: "",
+				phase: "",
+				artifacts: 0,
+				attempt: null,
+				maxAttempts: null,
+				rootCount: 3,
+				parts: [
+					{ kind: "failed", count: 1 },
+					{ kind: "success", count: 2 },
+				],
+			},
+		}),
+	);
+	const expectedParts = [
+		zh["outcome.multi_part"].replace("{kind}", zh["outcome.kind.failed"]).replace("{n}", "1"),
+		zh["outcome.multi_part"].replace("{kind}", zh["outcome.kind.success"]).replace("{n}", "2"),
+	].join(" · ");
+	assert.equal(
+		multiCanonical.summary,
+		zh["outcome.summary.multi"].replace("{n}", "3").replace("{parts}", expectedParts),
+	);
 });
 
 test("#1392 runOutcomeView normalizes server evidence, attention, multi roots and counts", () => {

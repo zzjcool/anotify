@@ -122,20 +122,18 @@ paths:
       operationId: getTraceOutcome
       tags: [traces]
       security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
-      summary: 取一条 trace 的服务端运行结局投影
+      summary: 取一条 trace 的运行结论（多根聚合 / 剪枝 / 触发源）
       description: |
-        把同一条 trace 的事件 / 任务 / 剪枝事实投影为封闭集合的 `kind` 结论与证据（
-        `success` / `needs_human` / `failed` / `pruned` / `running` / `pending` / `stopped` /
-        `unknown` / `multi`）。前端只做展示格式化，不再从 Task.params.outcome、result.error、
-        trace 事件与剪枝数组自行推导结局。
+        从这条 trace 的任务与事件事实派生运行结论（只读、不落库）：与 Web 页面同源同语义。
+        `tasks` 按 `parentTaskId` 归成根任务组；单根时顶层就是该组的结论（并在顶层带
+        `rootTaskId` / `rootTaskCapability` / `rootTaskPhase`），多根时 `kind=multi`、
+        `roots[]` 按根任务首次出现顺序列出各组结论、`summary.parts` 给出各类结论计数。
 
-        `summary` 是本地化键 `outcome.summary.<code>` + 占位变量 `vars`（原始机器码由客户端翻译）；
-        顶层仍保留原始码与证据字段供事实展示。聚合优先级：`needs_human` → `failed` →
-        `running` → `pending` → `unknown` → `stopped` → 首个任务；无任务时按纯剪枝回 `pruned`，
-        否则 `unknown`；多个根任务时回 `multi` 并在 `roots[]` 给出每个根的结论。
+        `prunedItems` / `prunedReasons` 来自该 trace 的纯剪枝留痕事件（`source=route`，排除失败
+        事实行与 `auto_resumed`）；`source` / `eventType` / `origin` 取首条非剪枝事件的触发源。
+        `summary` 是语言无关的渲染描述（`kind` + 机器码参数），不含本地化 label；数组恒为 `[]`。
 
-        所有数组恒存在且恒为 `[]`；`attempt` / `maxAttempts` / `durationMs` 无事实时为 `null`。
-        trace 不存在（既无事件也无任务）→ 404，与 `GET …/traces/{traceId}` 同一判据。
+        两个信号都空（没有事件、也没有任务）→ 404（与 `GET …/traces/{traceId}` 同一判据）。
       parameters:
         - $ref: './resource.yaml#/components/parameters/NamespacePath'
         - name: traceId
@@ -146,11 +144,11 @@ paths:
             type: string
       responses:
         '200':
-          description: 服务端运行结局投影
+          description: 运行结论读模型
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/RunOutcome'
+                $ref: './resource.yaml#/components/schemas/RunOutcome'
         '400':
           $ref: './resource.yaml#/components/responses/Status400'
         '401':
@@ -932,225 +930,6 @@ components:
             沿 `spec.rerunOf` 与这条 trace 相连的**其它** trace id（升序去重，不含自己）。
             新数据（#880 起重跑继承原 trace）这里恒 `[]`；更早的库每次重跑都新开 trace，
             一条 issue 的历史散在 N 条里——顺着这个数组能把老记录一次看全（历史行不迁移）。
-      additionalProperties: false
-    RunOutcomeSummary:
-      type: object
-      description: |
-        结局摘要的本地化模板：`code` 对应客户端字典 `outcome.summary.<code>`，`vars` 是模板占位值。
-        占位值里若出现原始机器码（如 `pending` 的 `reason=retry_backoff`、`stopped` 的 `phase=cancelled`、
-        `failed` 的 `reasonCode=script_failed`），客户端按对应码表翻译；翻译不到时回落原码。
-      required: [code]
-      properties:
-        code:
-          type: string
-          description: 摘要模板键后缀（`success` / `failed` / `pending` / `running` / `stopped` / `pruned` / `multi` / …）
-        vars:
-          type: object
-          additionalProperties: {type: string}
-          description: 模板占位变量（全部字符串化，省略 = 无需占位）
-      additionalProperties: false
-    RunOutcomeLink:
-      type: object
-      description: 从任务参数 / findings / 结果 / 错误文本与 `repo`/`pr`/`issue` 收集并去重后的证据链接。
-      required: [url, kind]
-      properties:
-        url: {type: string}
-        kind:
-          type: string
-          enum: [pr, issue, link]
-      additionalProperties: false
-    RunOutcomeArtifact:
-      type: object
-      description: 汇总进结局的任务产物引用（下载地址由客户端按 namespace/taskId/sha256 拼出）。
-      required: [path, sha256, taskId, namespace]
-      properties:
-        path: {type: string}
-        sha256: {type: string}
-        taskId: {type: string}
-        namespace: {type: string}
-      additionalProperties: false
-    RunOutcomeAttention:
-      type: object
-      description: 需要关注的任务（按 `needs_human` → `failed` → `unknown` 顺序、组内保持事实顺序）。
-      required: [taskId, namespace, capability, phase, kind, reasonCode, rawOutcome]
-      properties:
-        taskId: {type: string}
-        namespace: {type: string}
-        capability: {type: string}
-        phase: {type: string}
-        kind:
-          type: string
-          enum: [success, needs_human, failed, pruned, running, pending, stopped, unknown, multi]
-        reasonCode: {type: string}
-        rawOutcome: {type: string}
-      additionalProperties: false
-    RunOutcomeCounts:
-      type: object
-      description: 该结局覆盖的任务按相位计数（`total` 含全部相位）。
-      required: [total, succeeded, failed, running, pending, stopped]
-      properties:
-        total: {type: integer}
-        succeeded: {type: integer}
-        failed: {type: integer}
-        running: {type: integer}
-        pending: {type: integer}
-        stopped: {type: integer}
-      additionalProperties: false
-    RunOutcomePrunedItem:
-      type: object
-      description: 一条纯剪枝观察（失败事实行与 auto_resumed 不算剪枝）。
-      required: [code, detail, target]
-      properties:
-        code: {type: string}
-        detail: {type: string}
-        target: {type: string}
-      additionalProperties: false
-    RunOutcomeRoot:
-      allOf:
-        - $ref: '#/components/schemas/RunOutcome'
-        - type: object
-          required: [rootTaskId, rootTaskCapability, rootTaskPhase]
-          properties:
-            rootTaskId: {type: string}
-            rootTaskCapability: {type: string}
-            rootTaskPhase: {type: string}
-    RunOutcome:
-      type: object
-      description: |
-        一条 trace 的服务端运行结局投影。字段值来自真实事件 / 任务 / 剪枝事实，没有事实时给空串 /
-        `[]` / `null`（不猜、不补默认结论）。`summary.code` 与顶层 `kind` 的判定规则见 operation 描述。
-      required:
-        - kind
-        - summary
-        - reasonCode
-        - rawOutcome
-        - phase
-        - taskId
-        - primaryTaskId
-        - namespace
-        - capability
-        - traceUID
-        - attempt
-        - maxAttempts
-        - durationMs
-        - findings
-        - error
-        - resultSummary
-        - links
-        - artifacts
-        - attention
-        - roots
-        - rootCount
-        - counts
-        - eventsCount
-        - prunedCount
-        - prunedItems
-        - prunedReasons
-        - source
-        - eventType
-        - origin
-        - waitingReason
-        - needsHuman
-        - unknown
-      properties:
-        kind:
-          type: string
-          enum: [success, needs_human, failed, pruned, running, pending, stopped, unknown, multi]
-        summary:
-          $ref: '#/components/schemas/RunOutcomeSummary'
-        reasonCode:
-          type: string
-          description: 主任务的失败/结束原因码（封闭集合，空 = 无原因事实）
-        rawOutcome:
-          type: string
-          description: 主任务 `spec.params.outcome` 的原始值（空 = 未声明）
-        phase:
-          type: string
-          description: 主任务相位（小写；空 = 无主任务）
-        taskId:
-          type: string
-          description: 主任务 id（空 = 无主任务）
-        primaryTaskId:
-          type: string
-          description: 行动入口指向的任务 id（打开日志 / 重跑 / 打开任务）
-        namespace:
-          type: string
-          description: 命名空间 slug
-        capability:
-          type: string
-          description: 主任务能力名
-        traceUID:
-          type: string
-          description: 路径里的 trace 标识
-        attempt:
-          type: [integer, 'null']
-          description: 主任务已授予尝试数（无事实 = null）
-        maxAttempts:
-          type: [integer, 'null']
-          description: 主任务尝试上限（无事实 = null）
-        durationMs:
-          type: [integer, 'null']
-          description: 覆盖任务的起止耗时毫秒（有在跑/等待任务时算到服务端当前时刻；无时间事实 = null）
-        findings:
-          type: string
-        error:
-          type: string
-        resultSummary:
-          type: string
-        links:
-          type: array
-          items:
-            $ref: '#/components/schemas/RunOutcomeLink'
-        artifacts:
-          type: array
-          items:
-            $ref: '#/components/schemas/RunOutcomeArtifact'
-        attention:
-          type: array
-          items:
-            $ref: '#/components/schemas/RunOutcomeAttention'
-        roots:
-          type: array
-          description: 多根任务（`kind=multi`）时每个根的完整结论；单根 / 无任务恒 `[]`
-          items:
-            $ref: '#/components/schemas/RunOutcomeRoot'
-        rootCount:
-          type: integer
-          description: 根任务组数（无任务 = 0；单根 = 1；多根 = 根组数）
-        counts:
-          $ref: '#/components/schemas/RunOutcomeCounts'
-        eventsCount:
-          type: integer
-          description: 该 trace 的事件条数（含剪枝留痕）
-        prunedCount:
-          type: integer
-          description: 纯剪枝条数
-        prunedItems:
-          type: array
-          items:
-            $ref: '#/components/schemas/RunOutcomePrunedItem'
-        prunedReasons:
-          type: array
-          description: 纯剪枝原因码序列（按观察行顺序，去空）
-          items: {type: string}
-        source:
-          type: string
-          description: 触发来源名（首个非 route 事件的 `involvedObject.name`）
-        eventType:
-          type: string
-          description: 触发事件类型（首个非 route 事件的 `eventType`）
-        origin:
-          type: string
-          description: 触发事件来源类别（`source` / `test`；无触发事件 = 空串）
-        waitingReason:
-          type: string
-          description: 主任务等待原因（仅 pending 有值；空 = 无）
-        needsHuman:
-          type: boolean
-          description: 结论或多根中存在 `needs_human`
-        unknown:
-          type: boolean
-          description: 结论或多根中存在 `unknown`
       additionalProperties: false
     DeletedCapability:
       type: object

@@ -31,7 +31,7 @@ package server
 // - **每个 component schema 都有归属**（F1）：必须要么在 `parityPairs` 里，
 // 要么被某对 pair 顺着 `$ref` 递归比对到（`schemaReachability` 的真实可达集），要么在
 // `unpairedSchemas` 里（理由 + 源码证人）。Go 侧形状可以直接反射具名类型，也可以从
-// handler 源码里读（`goWire`：`writeJSON` 的 map 字面量 / 函数内的匿名 struct）。实测 296 个 schema @count go test ./internal/server -run TestOpenAPIParityDTOFields -count=1 -v
+// handler 源码里读（`goWire`：`writeJSON` 的 map 字面量 / 函数内的匿名 struct）。实测 305 个 schema @count go test ./internal/server -run TestOpenAPIParityDTOFields -count=1 -v
 // - **宽投影不许静默退出比对**（F3）：`additionalProperties` 的 schema 必须登记在
 // `wideSchemas`（理由 + 证人），未登记 = 红；证人符号消失 = 红。
 // - **注册语句里有真实中间件**（F4）：adminSession / consoleKey / nodeToken 三种方案靠
@@ -122,15 +122,15 @@ const maxRefDepth = 8
 // 删一个 schema，都必须同时改这里的数字，并在 PR 里写清为什么。
 const (
 	// parityPairsFloor 是 parityPairs() 的对数（历史区间见 git log）。
-	parityPairsFloor = 226
+	parityPairsFloor = 225
 	// bareMountFloor 是 bareMountSpec() 的条目数。
 	bareMountFloor = 27
 	// muxPatternCount 是静态收集到的真实 mux pattern 总数（含裸挂载与兜底），历史见提交信息。
-	muxPatternCount = 153
+	muxPatternCount = 154
 	// bareOpFloor 是裸挂载表登记的 spec operation 总数。
 	bareOpFloor = 34
 	// specSchemaFloor 是五份 spec 的 components.schemas 总数（历史区间见 git log）。
-	specSchemaFloor = 273
+	specSchemaFloor = 265
 )
 
 // ---------- 测试入口 ----------
@@ -163,8 +163,8 @@ func TestOpenAPIParitySpecLoadAndRefs(t *testing.T) {
 
 	ops, _ := collectSpecOps(docs)
 	// 快照逐次只增（历次增量见 git log）：#554 的凭据 CRUD 四条 + #555 的立即拉取 + #561 的按快照重装。
-	if len(ops) != 160 {
-		t.Errorf("五份 spec 的 operation 总数 = %d，本门禁冻结的是 160（159 + #1446 trace outcome）", len(ops))
+	if len(ops) != 161 {
+		t.Errorf("五份 spec 的 operation 总数 = %d，本门禁冻结的是 161（159 + #1446 task/trace outcome）", len(ops))
 	}
 	// 至少一条来自 components.pathItems（agent.yaml 四条 + events/ingress 的共享 pathItem）。
 	fromPathItems := 0
@@ -3781,6 +3781,8 @@ func parityPairs() []parityPair {
 		{GoLabel: "taskEmissionsList", File: "resource.yaml", Schema: "TaskEmissions", Sample: taskEmissionsList{}},
 		{GoLabel: "taskEmissionItem", File: "resource.yaml", Schema: "TaskEmissionItem", Sample: taskEmissionItem{}},
 		{GoLabel: "protocol.TaskArtifact", File: "resource.yaml", Schema: "TaskArtifactRef", Sample: protocol.TaskArtifact{}},
+		{GoLabel: "taskOutcomeDoc", File: "resource.yaml", Schema: "RunOutcome", Sample: taskOutcomeDoc{}},
+		{GoLabel: "taskOutcomeRoot", File: "resource.yaml", Schema: "RunOutcomeRoot", Sample: taskOutcomeRoot{}},
 
 		// ---- 事件域（events.yaml）----
 		{GoLabel: "apiEnvelope", File: "events.yaml", Schema: "Event", Sample: apiEnvelope{}},
@@ -3890,7 +3892,6 @@ func parityPairs() []parityPair {
 
 		// ---- events.yaml 的保留读模型 ----
 		{GoLabel: "taskTraceView", File: "events.yaml", Schema: "TraceView", Sample: taskTraceView{}},
-		{GoLabel: "traceOutcomeDoc", File: "events.yaml", Schema: "RunOutcome", Sample: traceOutcomeDoc{}},
 		{GoLabel: "deletedCapabilityDoc", File: "events.yaml", Schema: "DeletedCapability", Sample: deletedCapabilityDoc{}},
 		{GoLabel: "retainedReadAPI.orphans", File: "events.yaml", Schema: "Orphans",
 			Wire: &goWire{File: "retained_reads.go", Func: "retainedReadAPI.orphans", Kind: "response", Select: -1}},

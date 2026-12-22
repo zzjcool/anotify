@@ -105,8 +105,7 @@ const (
 	// nsEventsPath 是命名空间内的事件流（资源列表，非投递入口）。
 	nsEventsPath = "/v1/namespaces/{ns}/events"
 	// nsTracePath 是一条 trace 的全景读模型（只读、不能 list）。
-	nsTracePath        = "/v1/namespaces/{ns}/traces/{traceId}"
-	nsTraceOutcomePath = "/v1/namespaces/{ns}/traces/{traceId}/outcome"
+	nsTracePath = "/v1/namespaces/{ns}/traces/{traceId}"
 	// consoleEventsPath 是控制台事件流（cluster 级读模型，`?namespace=` 唯一来源）。
 	consoleEventsPath = "/v1/console/events"
 
@@ -145,6 +144,7 @@ func (a *taskAPI) register(mux *http.ServeMux) {
 	route("GET "+tasksPath+"/{taskId}/logs", a.logs)
 	route("GET "+tasksPath+"/{taskId}/logs/stream", a.logsStream)
 	route("GET "+tasksPath+"/{taskId}/emissions", a.emissions)
+	route("GET "+tasksPath+"/{taskId}/outcome", a.taskOutcome)
 	// 运行产物下载（#332 / A1 §4）：Task 子资源，仍走会话鉴权 + no-store；
 	// 授权与引用判定在 handler 内（store.GetTaskArtifactDownload 只认当前
 	// reported result 的 ResultRef），字节只从 deps.Spool 读，绝不 fallback 宿主文件。
@@ -152,7 +152,7 @@ func (a *taskAPI) register(mux *http.ServeMux) {
 	route("GET "+nsEventsPath, a.events)
 	route("POST "+nsEventsPath+"/{eventId}/replay", a.replayEvent)
 	route("GET "+nsTracePath, a.trace)
-	route("GET "+nsTraceOutcomePath, a.traceOutcome)
+	route("GET "+nsTracePath+"/outcome", a.traceOutcome)
 	route("GET "+consoleEventsPath, a.consoleEvents)
 }
 
@@ -1246,6 +1246,31 @@ func (a *taskAPI) trace(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, view)
 }
 
+func (a *taskAPI) taskOutcome(w http.ResponseWriter, r *http.Request) {
+	ns, err := a.d.authorizePathNamespace(r)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	id, err := taskPathID(r)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	task, err := a.d.DB.GetTask(r.Context(), ns, id)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	indexes, xerr := a.taskAttemptIndexes(r.Context(), ns, []*store.Task{task})
+	if xerr != nil {
+		writeAPIError(w, xerr)
+		return
+	}
+	doc := outcomeForTask(task, a.d.namespaceDisplay(r.Context(), ns), taskAttemptIndexOf(indexes, task.ID), taskNowSeconds(a.d))
+	writeJSON(w, http.StatusOK, doc)
+}
+
 func (a *taskAPI) traceOutcome(w http.ResponseWriter, r *http.Request) {
 	ns, err := a.d.authorizePathNamespace(r)
 	if err != nil {
@@ -1281,14 +1306,7 @@ func (a *taskAPI) traceOutcome(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, xerr)
 		return
 	}
-	doc := buildTraceOutcome(traceOutcomeInput{
-		Namespace:      a.d.namespaceDisplay(r.Context(), ns),
-		TraceID:        traceID,
-		Tasks:          tasks,
-		Events:         rows,
-		AttemptIndexes: indexes,
-		NowMs:          a.d.now(),
-	})
+	doc := outcomeForTrace(tasks, rows, a.d.namespaceDisplay(r.Context(), ns), traceID, indexes, taskNowSeconds(a.d))
 	writeJSON(w, http.StatusOK, doc)
 }
 
