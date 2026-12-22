@@ -44,7 +44,7 @@ anotifyctl artifacts --namespace demo --task tsk_0123456789abcdef --output json
 - `status` 汇总需关注摘要：失败、卡住、等待任务按闭集 `waitingReason` 归类并给下一步提示。
 - `tasks`：`ls` / `get` 读任务；`rerun` / `cancel` / `abandon` 是写动作（见下）。
 - `trace` / `outcome` 读 trace 与服务端同源运行结论；`logs` 封装同步/SSE/snapshot 语义，`--follow` 对应 SSE，`--after-sequence` 续传。
-- `events`：`ls` 列事件；`replay` 重放事件（见写动作与预览）。
+- `events`：`ls` 列事件；`replay` 重放事件（见写动作与预览）。`ls --type` 在服务端单页窗口内过滤，`--limit` 在该窗口内截断。
 - `artifacts` 列任务产物元数据；下载遵循服务端产物授权与 TTL。
 
 ### 2.2 写与动作
@@ -96,12 +96,12 @@ anotifyctl capabilities test --namespace demo --capability cap_analyze --params 
 ```bash
 anotifyctl api list --filter tasks
 anotifyctl api describe --operation 'GET /v1/namespaces/{namespace}/tasks'
-anotifyctl api call --operation 'POST /v1/namespaces/{namespace}/sources/{name}/fire' --input ./body.json
+anotifyctl api call --operation 'POST /v1/namespaces/demo/sources/src_main/fire' --input ./body.json
 anotifyctl api call --method GET --path /v1/auth/me --json
 ```
 
 - `api list` / `api describe` 的数据源是服务端/内嵌的 `api/` 五份 OpenAPI 真源，不维护第二套；`describe` 输出 input/output schema、请求/响应示例与 schema 表达不了的 validation notes。
-- `api call` 接受 JSON 或 `@file`/`-`；不默认注入 namespace（需显式目标），但按凭证与服务端规则鉴权。
+- `api call` 的 `--operation` 可用 operationId 或 `METHOD /concrete/path`；模板里的 `{param}` 必须用 `--path` 换成具体值才发请求。输入接受 JSON 或 `@file`/`-`；不默认注入 namespace（需显式目标），但按凭证与服务端规则鉴权。
 - 文档发现路径：`api describe`、服务端 `/llms.txt`、OpenAPI（`/openapi.yaml` 或 `/openapi/`），与 HTML 文档保持链接可达。
 
 ### 2.5 Skill

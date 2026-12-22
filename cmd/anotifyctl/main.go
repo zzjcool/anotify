@@ -156,7 +156,7 @@ func commands() []commandSpec {
 		}},
 		{Name: "events", Summary: "List and replay events", Children: []commandSpec{
 			{Name: "ls", Summary: "List events", Flags: []flagSpec{
-				{Long: "type", Value: "string", Usage: "filter by event type"},
+				{Long: "type", Value: "string", Usage: "filter by event type (scans the latest 500 events)"},
 				{Long: "limit", Value: "int", Usage: "maximum rows"},
 			}},
 			{Name: "replay", Summary: "Replay one event", Flags: []flagSpec{
@@ -618,16 +618,46 @@ func runSkillSetup(st *cliState, out, errOut io.Writer) int {
 	return exitOK
 }
 
+func runUnimplemented(st *cliState, out, errOut io.Writer) int {
+	cctx, cerr := resolveClientContext(st)
+	if cerr != nil {
+		return emitError(out, errOut, st, cerr)
+	}
+	if cerr := checkRuntimeCompatibility(cctx); cerr != nil {
+		return emitError(out, errOut, st, cerr)
+	}
+	return emitError(out, errOut, st, newCLIError(exitCommandFailed, "not_implemented", "anotifyctl %s is not available in this build", strings.Join(st.pathNames, " ")))
+}
+
+func checkRuntimeCompatibility(cctx *clientContext) *cliError {
+	meta, err := fetchServerMeta(cctx.Server)
+	if err != nil {
+		switch {
+		case errors.Is(err, errInvalidServerURL):
+			return contextError("usage", "%v", err)
+		case errors.Is(err, errServerUnreachable):
+			return newCLIError(exitUnreachable, "server_unreachable", "%v", err)
+		default:
+			return newCLIError(exitCommandFailed, "server_incompatible", "%v", err)
+		}
+	}
+	if err := compareServerMeta(meta); err != nil {
+		raw, merr := json.Marshal(incompatibleDetails(meta))
+		if merr != nil {
+			return newCLIError(exitCommandFailed, "server_incompatible", "%v", err)
+		}
+		return &cliError{Exit: exitCommandFailed, Reason: "server_incompatible", Message: err.Error(), Details: raw}
+	}
+	return nil
+}
+
 func resolveRuntimeContext(st *cliState) (string, string) {
 	server := st.flags["server"]
 	if server == "" {
 		server = os.Getenv("ANOTIFY_SERVER")
 	}
 	if server == "" {
-		server = os.Getenv("ANOTIFY_LOCAL_SOCKET")
-		if strings.HasPrefix(server, "/") {
-			server = "unix://" + server
-		}
+		server = normalizeLocalSocketServer(os.Getenv("ANOTIFY_LOCAL_SOCKET"))
 	}
 	if server == "" {
 		server = os.Getenv("ANOTIFY_CLI_URL")
@@ -637,6 +667,17 @@ func resolveRuntimeContext(st *cliState) (string, string) {
 		credentialFile = os.Getenv("ANOTIFY_CLI_CREDENTIAL_FILE")
 	}
 	return server, credentialFile
+}
+
+func normalizeLocalSocketServer(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed == "-" {
+		return ""
+	}
+	if strings.HasPrefix(trimmed, "/") {
+		return "unix://" + trimmed
+	}
+	return trimmed
 }
 
 var (
@@ -806,38 +847,6 @@ func runVersionCheck(st *cliState, out, errOut io.Writer) int {
 	return exitOK
 }
 
-func runRuntime(st *cliState, out, errOut io.Writer) int {
-	server, credentialFile := resolveRuntimeContext(st)
-	if server == "" {
-		if credentialFile != "" {
-			fmt.Fprintln(errOut, "anotifyctl: server context is required (--server, ANOTIFY_SERVER, ANOTIFY_LOCAL_SOCKET or ANOTIFY_CLI_URL); credential file does not supply a server URL")
-		} else {
-			fmt.Fprintln(errOut, "anotifyctl: server context is required (--server, ANOTIFY_SERVER, ANOTIFY_LOCAL_SOCKET or ANOTIFY_CLI_URL)")
-		}
-		return exitUsage
-	}
-	asJSON := boolFlag(st, "json")
-	meta, err := fetchServerMeta(server)
-	if err != nil {
-		if errors.Is(err, errInvalidServerURL) {
-			return emitCommandError(out, errOut, asJSON, "anotifyctl", exitUsage, "usage", err.Error(), nil)
-		}
-		if !errors.Is(err, errServerUnreachable) {
-			return emitCommandError(out, errOut, asJSON, "anotifyctl", exitCommandFailed, "server_incompatible", err.Error(), nil)
-		}
-	} else if compatErr := compareServerMeta(meta); compatErr != nil {
-		return emitCommandError(out, errOut, asJSON, "anotifyctl", exitCommandFailed, "server_incompatible", compatErr.Error(), incompatibleDetails(meta))
-	}
-	if asJSON {
-		raw, err := json.Marshal(map[string]string{"reason": "server_unreachable", "message": "runtime client unavailable"})
-		if err == nil {
-			fmt.Fprintln(out, string(raw))
-		}
-	}
-	fmt.Fprintf(errOut, "anotifyctl %s: runtime client is unavailable\n", strings.Join(st.pathNames, " "))
-	return exitUnreachable
-}
-
 func run(args []string, out, errOut io.Writer) int {
 	st, err := parseArgs(args)
 	if err != nil {
@@ -866,12 +875,40 @@ func run(args []string, out, errOut io.Writer) int {
 			return runVersionCheck(st, out, errOut)
 		}
 		return printVersion(out, errOut, boolFlag(st, "json"))
+	case "api list":
+		return runAPIList(st, out, errOut)
+	case "api describe":
+		return runAPIDescribe(st, out, errOut)
+	case "api call":
+		return runAPICall(st, os.Stdin, out, errOut)
 	case "skill show":
 		return runSkillShow(out, errOut, boolFlag(st, "json"))
 	case "skill setup":
 		return runSkillSetup(st, out, errOut)
 	case "skill status":
 		return runSkillStatus(st, out, errOut)
+	case "whoami":
+		return runWhoami(st, out, errOut)
+	case "context":
+		return runContext(st, out, errOut)
+	case "get":
+		return runGet(st, out, errOut)
+	case "status":
+		return runStatus(st, out, errOut)
+	case "tasks ls":
+		return runTasksLS(st, out, errOut)
+	case "tasks get":
+		return runTasksGet(st, out, errOut)
+	case "trace":
+		return runTrace(st, out, errOut)
+	case "outcome":
+		return runOutcome(st, out, errOut)
+	case "logs":
+		return runLogs(st, out, errOut)
+	case "events ls":
+		return runEventsLS(st, out, errOut)
+	case "artifacts":
+		return runArtifacts(st, out, errOut)
 	default:
 		if handled, code := runWriteCommand(st, out, errOut); handled {
 			return code
@@ -879,7 +916,7 @@ func run(args []string, out, errOut io.Writer) int {
 		if handled, code := runWaitCommand(st, out, errOut); handled {
 			return code
 		}
-		return runRuntime(st, out, errOut)
+		return runUnimplemented(st, out, errOut)
 	}
 }
 

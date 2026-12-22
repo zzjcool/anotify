@@ -105,38 +105,6 @@ func (c *controlClient) close() {
 	}
 }
 
-func readCLICredential(path string) (string, error) {
-	info, err := os.Stat(path)
-	if err != nil {
-		return "", fmt.Errorf("credential file unavailable: %w", err)
-	}
-	if !info.Mode().IsRegular() {
-		return "", errors.New("credential file is not a regular file")
-	}
-	if info.Mode().Perm()&0o077 != 0 {
-		return "", fmt.Errorf("credential file permissions %04o are too open", info.Mode().Perm())
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return "", fmt.Errorf("read credential file: %w", err)
-	}
-	var doc map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return "", errors.New("credential file is not valid JSON")
-	}
-	var token string
-	if field, ok := doc[credentialFileLabel]; ok {
-		if err := json.Unmarshal(field, &token); err != nil {
-			return "", errors.New("credential file credential field is invalid")
-		}
-	}
-	token = strings.TrimSpace(token)
-	if token == "" {
-		return "", errors.New("credential file has no credential")
-	}
-	return token, nil
-}
-
 func (c *controlClient) do(ctx context.Context, method, path string, query url.Values, body []byte) (int, []byte, error) {
 	full := c.baseURL + path
 	if len(query) > 0 {

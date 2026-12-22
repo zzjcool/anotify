@@ -1494,12 +1494,12 @@ func TestCredentialRotationWithinSingleCommand(t *testing.T) {
 
 	t.Run("wait poll", func(t *testing.T) {
 		dir := t.TempDir()
-		credPath := writeTestFile(t, dir, "cli-credential.json", `{"credential":"tok-one"}`, 0o600)
+		credPath := writeTestFile(t, dir, "cli-credential.json", `{"version":1,"credential":"tok-one"}`, 0o600)
 		polls := 0
 		ts := newWriteTestServer(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
 			polls++
 			if polls == 1 {
-				if err := os.WriteFile(credPath, []byte(`{"credential":"tok-two"}`), 0o600); err != nil {
+				if err := os.WriteFile(credPath, []byte(`{"version":1,"credential":"tok-two"}`), 0o600); err != nil {
 					t.Fatalf("rotate credential: %v", err)
 				}
 				respondJSON(w, http.StatusOK, `{"metadata":{"name":"tsk_1"},"status":{"phase":"pending","waitingReason":"waiting_for_slot"}}`)
@@ -1519,11 +1519,11 @@ func TestCredentialRotationWithinSingleCommand(t *testing.T) {
 
 	t.Run("placement get put", func(t *testing.T) {
 		dir := t.TempDir()
-		credPath := writeTestFile(t, dir, "cli-credential.json", `{"credential":"tok-one"}`, 0o600)
+		credPath := writeTestFile(t, dir, "cli-credential.json", `{"version":1,"credential":"tok-one"}`, 0o600)
 		ts := newWriteTestServer(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
 			switch r.Method {
 			case http.MethodGet:
-				if err := os.WriteFile(credPath, []byte(`{"credential":"tok-two"}`), 0o600); err != nil {
+				if err := os.WriteFile(credPath, []byte(`{"version":1,"credential":"tok-two"}`), 0o600); err != nil {
 					t.Fatalf("rotate credential: %v", err)
 				}
 				respondJSON(w, http.StatusOK, `{"apiVersion":"anotify/v1","kind":"CapabilityPlacement","metadata":{"name":"cap","resourceVersion":"rv-1"},"spec":{"mode":"manual","matchTags":[]},"status":{"matchedNodes":[],"excludedNodes":[]}}`)
@@ -1598,7 +1598,7 @@ func TestEnvContextRawSocketAndNodeCLI(t *testing.T) {
 	t.Run("node cli env drives write and wait", func(t *testing.T) {
 		cleanWriteEnv(t)
 		dir := t.TempDir()
-		credPath := writeTestFile(t, dir, "cli-credential.json", `{"credential":"tok-env"}`, 0o600)
+		credPath := writeTestFile(t, dir, "cli-credential.json", `{"version":1,"credential":"tok-env"}`, 0o600)
 		ts := newWriteTestServer(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
 			if strings.Contains(r.URL.Path, "/tasks/") {
 				respondJSON(w, http.StatusOK, `{"metadata":{"name":"tsk_1"},"status":{"phase":"succeeded","waitingReason":null}}`)
