@@ -89,6 +89,14 @@ type EmitAckHandler interface {
 	HandleEmitAck(frame *protocol.TaskEmitAckFrame)
 }
 
+type CLICredentialHandler interface {
+	HandleCLICredential(frame *protocol.CLICredentialFrame) *protocol.CLICredentialAckFrame
+}
+
+type AuthRejectedHandler interface {
+	HandleAuthRejected()
+}
+
 // SessionHandler 在每次连接建立（hello 已发）后收到通知：重发未确认的事实。
 type SessionHandler interface {
 	SessionUp()
@@ -232,6 +240,9 @@ func (c *Client) Run(ctx context.Context) error {
 			return ctx.Err()
 		}
 		if errors.Is(err, ErrAuthRejected) {
+			if h, ok := c.Handler.(AuthRejectedHandler); ok {
+				h.HandleAuthRejected()
+			}
 			return err
 		}
 		delay := c.Backoff.Next()
@@ -364,6 +375,12 @@ func (c *Client) runSession(ctx context.Context) error {
 		}
 		if _, ok := frame.(*protocol.WelcomeFrame); ok {
 			welcomed = true
+		}
+		if !welcomed {
+			if _, ok := frame.(*protocol.CLICredentialFrame); ok {
+				c.logf("hub: welcome 之前的 cli.credential 帧已忽略")
+				continue
+			}
 		}
 		c.noteInbound(frame)
 		c.dispatch(ctx, conn, frame)
@@ -554,6 +571,18 @@ func (c *Client) dispatch(ctx context.Context, conn *websocket.Conn, frame any) 
 	case *protocol.TaskEmitAckFrame:
 		if h, ok := c.Handler.(EmitAckHandler); ok {
 			h.HandleEmitAck(f)
+		}
+	case *protocol.CLICredentialFrame:
+		if h, ok := c.Handler.(CLICredentialHandler); ok {
+			ack := h.HandleCLICredential(f)
+			if ack == nil {
+				return
+			}
+			if err := c.Send(ack); err != nil {
+				c.logf("hub: 发送 cli.credential.ack 失败: %v", err)
+			}
+		} else {
+			c.logf("hub: 未接线 cli.credential 帧（忽略）")
 		}
 	case *protocol.UpgradeFrame:
 		if h, ok := c.Handler.(OpsHandler); ok {

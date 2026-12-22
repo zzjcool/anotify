@@ -24,6 +24,7 @@ import (
 	"github.com/zzjcool/anotify/cmd/anode/internal/applied"
 	"github.com/zzjcool/anotify/cmd/anode/internal/atomicfile"
 	"github.com/zzjcool/anotify/cmd/anode/internal/capability"
+	"github.com/zzjcool/anotify/cmd/anode/internal/clicredential"
 	"github.com/zzjcool/anotify/cmd/anode/internal/clock"
 	"github.com/zzjcool/anotify/cmd/anode/internal/config"
 	"github.com/zzjcool/anotify/cmd/anode/internal/emitgw"
@@ -99,6 +100,16 @@ func Assemble(opts Options) (*App, error) {
 	baseline := hostenv.Capture(opts.Config.EnvPassthrough)
 	workRoot := dirs.work
 	appliedStore := applied.NewStore(opts.DataDir)
+	cliCredentialPath := opts.Config.CLICredentialFile
+	if cliCredentialPath == "" {
+		cliCredentialPath = filepath.Join(opts.DataDir, clicredential.DefaultFileName)
+	}
+	cliCredential := clicredential.Open(cliCredentialPath, logf)
+	cliURL, cliCredentialFile := "", ""
+	if baseURL, ok := cliCredential.ActiveAPIBaseURL(); ok {
+		cliURL = baseURL
+		cliCredentialFile = cliCredential.Path()
+	}
 	cache := capability.NewCache(dirs.capabilities)
 	n, err := node.New(node.Options{
 		Config:       opts.Config,
@@ -135,22 +146,24 @@ func Assemble(opts Options) (*App, error) {
 	}
 
 	r, err := runner.New(runner.Options{
-		NodeName:        n.Name(),
-		LocalVars:       cloneVars(opts.Config.Vars),
-		Passthrough:     append([]string(nil), opts.Config.EnvPassthrough...),
-		Baseline:        baseline,
-		Facts:           node.RuntimeFacts(workRoot, ""),
-		Applied:         n.MachineState,
-		AllowsNamespace: n.AllowsNamespace,
-		LoadArtifact:    n.LoadArtifact,
-		Results:         results,
-		Upload:          uploadClient,
-		EmitEndpoint:    listener.Endpoint(),
-		DecisionBase:    decisionBase,
-		WorkRoot:        workRoot,
-		Clock:           opts.Clock,
-		Logf:            logf,
-		IdleTimeout:     time.Duration(opts.Config.IdleTimeoutSec) * time.Second,
+		NodeName:          n.Name(),
+		LocalVars:         cloneVars(opts.Config.Vars),
+		Passthrough:       append([]string(nil), opts.Config.EnvPassthrough...),
+		Baseline:          baseline,
+		Facts:             node.RuntimeFacts(workRoot, ""),
+		Applied:           n.MachineState,
+		AllowsNamespace:   n.AllowsNamespace,
+		LoadArtifact:      n.LoadArtifact,
+		Results:           results,
+		Upload:            uploadClient,
+		EmitEndpoint:      listener.Endpoint(),
+		CLIURL:            cliURL,
+		CLICredentialFile: cliCredentialFile,
+		DecisionBase:      decisionBase,
+		WorkRoot:          workRoot,
+		Clock:             opts.Clock,
+		Logf:              logf,
+		IdleTimeout:       time.Duration(opts.Config.IdleTimeoutSec) * time.Second,
 	})
 	if err != nil {
 		return nil, errors.Join(err, listener.Close())
@@ -174,7 +187,7 @@ func Assemble(opts Options) (*App, error) {
 		Logf:    logf,
 		Clock:   opts.Clock,
 	}
-	handler := &aggregate{node: n, runner: r, gateway: gw, ops: opsAgent}
+	handler := &aggregate{node: n, runner: r, gateway: gw, ops: opsAgent, cliCredential: cliCredential}
 	client, err := hub.New(opts.Config.Server, opts.Config.Token, handler)
 	if err != nil {
 		return nil, errors.Join(err, listener.Close())
@@ -365,10 +378,11 @@ func (a *App) sweepAtomicResidue() {
 
 // aggregate 把 hub 的四类入口分发给 node / runner / emit 网关 / ops。
 type aggregate struct {
-	node    *node.Node
-	runner  *runner.Runner
-	gateway *emitgw.Gateway
-	ops     *ops.Agent
+	node          *node.Node
+	runner        *runner.Runner
+	gateway       *emitgw.Gateway
+	ops           *ops.Agent
+	cliCredential *clicredential.Manager
 }
 
 func (h *aggregate) Hello() protocol.HelloFrame { return h.node.Hello() }
@@ -397,6 +411,26 @@ func (h *aggregate) HandleLogsRequest(ctx context.Context, f *protocol.LogsReque
 
 func (h *aggregate) HandleUpgrade(ctx context.Context, f *protocol.UpgradeFrame, send func(any) error) {
 	h.ops.HandleUpgrade(ctx, f, send)
+}
+
+func (h *aggregate) HandleCLICredential(f *protocol.CLICredentialFrame) *protocol.CLICredentialAckFrame {
+	ack := h.cliCredential.Handle(f)
+	h.syncCLICredential()
+	return ack
+}
+
+func (h *aggregate) HandleAuthRejected() {
+	h.cliCredential.HandleAuthRejected()
+	h.syncCLICredential()
+}
+
+func (h *aggregate) syncCLICredential() {
+	r := h.runner
+	if baseURL, ok := h.cliCredential.ActiveAPIBaseURL(); ok {
+		r.SetCLICredential(baseURL, h.cliCredential.Path())
+		return
+	}
+	r.SetCLICredential("", "")
 }
 
 type dirs struct {

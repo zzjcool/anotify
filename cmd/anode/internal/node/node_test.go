@@ -105,6 +105,9 @@ func TestColdStartHelloHasNoAppliedAndEmptyInstances(t *testing.T) {
 	if !protocol.HasProtocolFeature(hello.ProtocolFeatures, protocol.FeatureResumePreCheck) {
 		t.Fatalf("hello 没有声明 %q：%v", protocol.FeatureResumePreCheck, hello.ProtocolFeatures)
 	}
+	if !protocol.HasProtocolFeature(hello.ProtocolFeatures, protocol.FeatureCLICredential) {
+		t.Fatalf("hello 没有声明 %q：%v", protocol.FeatureCLICredential, hello.ProtocolFeatures)
+	}
 	if hello.Facts.Hostname != "host-a" || hello.Facts.CPU != 4 {
 		t.Fatalf("Facts = %+v", hello.Facts)
 	}

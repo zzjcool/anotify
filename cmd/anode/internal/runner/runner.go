@@ -165,8 +165,9 @@ type reservation struct {
 
 // Runner 是执行运行器（并发安全；帧处理不阻塞 WS 读循环）。
 type Runner struct {
-	opts Options
-	clk  clock.Clock
+	opts  Options
+	clk   clock.Clock
+	cliMu sync.RWMutex
 
 	mu             sync.Mutex
 	sender         Sender
@@ -257,6 +258,13 @@ func New(opts Options) (*Runner, error) {
 		pending:      map[string]*pendingResult{},
 		pendingCxl:   map[string]*protocol.CancelAckFrame{},
 	}, nil
+}
+
+func (r *Runner) SetCLICredential(url, file string) {
+	r.cliMu.Lock()
+	r.opts.CLIURL = url
+	r.opts.CLICredentialFile = file
+	r.cliMu.Unlock()
 }
 
 // SetSender 绑定上行发送器（装配顺序：先 New，再建 hub.Client，再绑定）。
@@ -1721,6 +1729,9 @@ func decisionURL(base, taskID, token string) string {
 // envInput 组装 attempt 的环境求值输入（快照：启动时取一次）。
 func (r *Runner) envInput(att *Attempt) execenv.Input {
 	_, vars, _, _ := r.opts.Applied()
+	r.cliMu.RLock()
+	cliURL, cliCredentialFile := r.opts.CLIURL, r.opts.CLICredentialFile
+	r.cliMu.RUnlock()
 	return execenv.Input{
 		Artifact:      att.art,
 		LocalVars:     r.opts.LocalVars,
@@ -1739,7 +1750,7 @@ func (r *Runner) envInput(att *Attempt) execenv.Input {
 		// #522：只有 router 任务拿到凭据；execenv 以「两个都非空」为注入条件。
 		DecisionToken:     att.decisionToken,
 		DecisionURL:       decisionURL(r.opts.DecisionBase, att.taskID, att.decisionToken),
-		CLIURL:            r.opts.CLIURL,
-		CLICredentialFile: r.opts.CLICredentialFile,
+		CLIURL:            cliURL,
+		CLICredentialFile: cliCredentialFile,
 	}
 }
