@@ -203,6 +203,8 @@ func commands() []commandSpec {
 			}},
 			{Name: "reclaim", Summary: "Reclaim a node slot", Flags: []flagSpec{
 				{Long: "node", Value: "string", Usage: "node name"},
+				{Long: "slot", Value: "int", Usage: "node slot index"},
+				{Long: "reason", Value: "string", Usage: "reclaim reason for audit"},
 			}},
 		}},
 		{Name: "wait", Summary: "Wait for tasks or traces", Children: []commandSpec{
@@ -355,7 +357,7 @@ func parseArgs(args []string) (*cliState, error) {
 			}
 			if fs.Value != "" {
 				if !hasVal {
-					if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+					if i+1 >= len(args) || (strings.HasPrefix(args[i+1], "-") && args[i+1] != "-") {
 						return nil, fmt.Errorf("flag %s requires a value", name)
 					}
 					i++
@@ -652,6 +654,12 @@ func run(args []string, out, errOut io.Writer) int {
 	case "skill status":
 		return runSkillStatus(st, out, errOut)
 	default:
+		if handled, code := runWriteCommand(st, out, errOut); handled {
+			return code
+		}
+		if handled, code := runWaitCommand(st, out, errOut); handled {
+			return code
+		}
 		return runRuntime(st, out, errOut)
 	}
 }
