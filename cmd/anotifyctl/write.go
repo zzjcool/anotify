@@ -477,9 +477,12 @@ type capabilityWritePlan struct {
 	RequestedRV         string
 }
 
-func marshalRaw(value any) json.RawMessage {
-	raw, _ := json.Marshal(value)
-	return raw
+func marshalRaw(value any) (json.RawMessage, error) {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return nil, fmt.Errorf("marshal capability document: %w", err)
+	}
+	return raw, nil
 }
 
 func buildCapabilityWritePlan(body []byte, name, rv string) (*capabilityWritePlan, error) {
@@ -493,16 +496,24 @@ func buildCapabilityWritePlan(body []byte, name, rv string) (*capabilityWritePla
 			return nil, fmt.Errorf("parse capability metadata: %w", err)
 		}
 	}
-	patchMeta := map[string]json.RawMessage{
-		"name":            marshalRaw(name),
-		"resourceVersion": marshalRaw(rv),
+	nameRaw, err := marshalRaw(name)
+	if err != nil {
+		return nil, err
 	}
-	createMetaBase := map[string]json.RawMessage{"name": marshalRaw(name)}
+	rvRaw, err := marshalRaw(rv)
+	if err != nil {
+		return nil, err
+	}
+	patchMeta := map[string]json.RawMessage{
+		"name":            nameRaw,
+		"resourceVersion": rvRaw,
+	}
+	createMetaBase := map[string]json.RawMessage{"name": nameRaw}
 	if value, ok := meta["displayName"]; ok {
 		patchMeta["displayName"] = value
 		createMetaBase["displayName"] = value
 	}
-	createMetaWithVersion := map[string]json.RawMessage{"name": marshalRaw(name)}
+	createMetaWithVersion := map[string]json.RawMessage{"name": nameRaw}
 	for key, value := range createMetaBase {
 		createMetaWithVersion[key] = value
 	}
@@ -538,11 +549,19 @@ func buildCapabilityWritePlan(body []byte, name, rv string) (*capabilityWritePla
 	if value, ok := top["kind"]; ok {
 		kind = value
 	}
+	patchMetaRaw, err := marshalRaw(patchMeta)
+	if err != nil {
+		return nil, err
+	}
+	patchSpecRaw, err := marshalRaw(patchSpec)
+	if err != nil {
+		return nil, err
+	}
 	patchBody, err := json.Marshal(map[string]json.RawMessage{
 		"apiVersion": apiVersion,
 		"kind":       kind,
-		"metadata":   marshalRaw(patchMeta),
-		"spec":       marshalRaw(patchSpec),
+		"metadata":   patchMetaRaw,
+		"spec":       patchSpecRaw,
 	})
 	if err != nil {
 		return nil, err
@@ -551,19 +570,27 @@ func buildCapabilityWritePlan(body []byte, name, rv string) (*capabilityWritePla
 	if value, ok := top["spec"]; ok {
 		specRaw = value
 	}
+	createMetaRaw, err := marshalRaw(createMetaBase)
+	if err != nil {
+		return nil, err
+	}
 	createBodyNoVersion, err := json.Marshal(map[string]json.RawMessage{
 		"apiVersion": apiVersion,
 		"kind":       kind,
-		"metadata":   marshalRaw(createMetaBase),
+		"metadata":   createMetaRaw,
 		"spec":       specRaw,
 	})
+	if err != nil {
+		return nil, err
+	}
+	createMetaVerRaw, err := marshalRaw(createMetaWithVersion)
 	if err != nil {
 		return nil, err
 	}
 	createBody, err := json.Marshal(map[string]json.RawMessage{
 		"apiVersion": apiVersion,
 		"kind":       kind,
-		"metadata":   marshalRaw(createMetaWithVersion),
+		"metadata":   createMetaVerRaw,
 		"spec":       specRaw,
 	})
 	if err != nil {
