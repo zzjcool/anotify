@@ -26,8 +26,25 @@ import (
 func intPtr(v int) *int    { return &v }
 func boolPtr(v bool) *bool { return &v }
 
+type syncLogBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncLogBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncLogBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 type env struct {
-	logs      bytes.Buffer
+	logs      syncLogBuffer
 	db        *store.DB
 	dbPath    string
 	ns        *store.Namespace
