@@ -115,6 +115,9 @@ func runWhoami(st *cliState, out, errOut io.Writer) int {
 	if cerr != nil {
 		return emitError(out, errOut, st, cerr)
 	}
+	if cerr := checkRuntimeCompatibility(cctx); cerr != nil {
+		return emitError(out, errOut, st, cerr)
+	}
 	client := newAPIClient(cctx)
 	ctx := context.Background()
 	info := whoamiInfo{
@@ -365,6 +368,9 @@ func runGet(st *cliState, out, errOut io.Writer) int {
 			return emitError(out, errOut, st, cerr)
 		}
 	}
+	if cerr := checkRuntimeCompatibility(cctx); cerr != nil {
+		return emitError(out, errOut, st, cerr)
+	}
 	client := newAPIClient(cctx)
 	ctx := context.Background()
 	if name == "" {
@@ -597,6 +603,9 @@ func runStatus(st *cliState, out, errOut io.Writer) int {
 	if cerr != nil {
 		return emitError(out, errOut, st, cerr)
 	}
+	if cerr := checkRuntimeCompatibility(cctx); cerr != nil {
+		return emitError(out, errOut, st, cerr)
+	}
 	client := newAPIClient(cctx)
 	raw, cerr := client.doJSON(context.Background(), http.MethodGet, resourcePath("v1", "namespaces", ns, "tasks"), url.Values{"limit": {"200"}})
 	if cerr != nil {
@@ -692,6 +701,9 @@ func runTasksLS(st *cliState, out, errOut io.Writer) int {
 	if cerr != nil {
 		return emitError(out, errOut, st, cerr)
 	}
+	if cerr := checkRuntimeCompatibility(cctx); cerr != nil {
+		return emitError(out, errOut, st, cerr)
+	}
 	client := newAPIClient(cctx)
 	raw, cerr := client.doJSON(context.Background(), http.MethodGet, resourcePath("v1", "namespaces", ns, "tasks"), query)
 	if cerr != nil {
@@ -729,6 +741,9 @@ func runTasksGet(st *cliState, out, errOut io.Writer) int {
 	if cerr != nil {
 		return emitError(out, errOut, st, cerr)
 	}
+	if cerr := checkRuntimeCompatibility(cctx); cerr != nil {
+		return emitError(out, errOut, st, cerr)
+	}
 	client := newAPIClient(cctx)
 	raw, cerr := client.doJSON(context.Background(), http.MethodGet, resourcePath("v1", "namespaces", ns, "tasks", taskID), nil)
 	if cerr != nil {
@@ -758,6 +773,9 @@ func runTrace(st *cliState, out, errOut io.Writer) int {
 	}
 	ns, cerr := requireNamespace(cctx)
 	if cerr != nil {
+		return emitError(out, errOut, st, cerr)
+	}
+	if cerr := checkRuntimeCompatibility(cctx); cerr != nil {
 		return emitError(out, errOut, st, cerr)
 	}
 	client := newAPIClient(cctx)
@@ -795,6 +813,9 @@ func runOutcome(st *cliState, out, errOut io.Writer) int {
 	}
 	ns, cerr := requireNamespace(cctx)
 	if cerr != nil {
+		return emitError(out, errOut, st, cerr)
+	}
+	if cerr := checkRuntimeCompatibility(cctx); cerr != nil {
 		return emitError(out, errOut, st, cerr)
 	}
 	client := newAPIClient(cctx)
@@ -837,6 +858,9 @@ func runArtifacts(st *cliState, out, errOut io.Writer) int {
 	}
 	ns, cerr := requireNamespace(cctx)
 	if cerr != nil {
+		return emitError(out, errOut, st, cerr)
+	}
+	if cerr := checkRuntimeCompatibility(cctx); cerr != nil {
 		return emitError(out, errOut, st, cerr)
 	}
 	client := newAPIClient(cctx)
@@ -969,6 +993,9 @@ func runEventsLS(st *cliState, out, errOut io.Writer) int {
 	}
 	ns, cerr := requireNamespace(cctx)
 	if cerr != nil {
+		return emitError(out, errOut, st, cerr)
+	}
+	if cerr := checkRuntimeCompatibility(cctx); cerr != nil {
 		return emitError(out, errOut, st, cerr)
 	}
 	client := newAPIClient(cctx)
@@ -1160,6 +1187,9 @@ func runLogs(st *cliState, out, errOut io.Writer) int {
 	}
 	ns, cerr := requireNamespace(cctx)
 	if cerr != nil {
+		return emitError(out, errOut, st, cerr)
+	}
+	if cerr := checkRuntimeCompatibility(cctx); cerr != nil {
 		return emitError(out, errOut, st, cerr)
 	}
 	client := newAPIClient(cctx)

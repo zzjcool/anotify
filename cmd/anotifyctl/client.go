@@ -279,7 +279,7 @@ func resolveClientContext(st *cliState) (*clientContext, *cliError) {
 	if strings.HasPrefix(rawServer, "unix://") {
 		sock := strings.TrimPrefix(rawServer, "unix://")
 		if sock == "" || !filepath.IsAbs(sock) {
-			return nil, contextError("invalid_context", "unix server must be unix:///absolute/path")
+			return nil, contextError("usage", "unix server must be unix:///absolute/path")
 		}
 		if _, ok := st.flags["credential-file"]; ok {
 			return nil, contextError("invalid_context", "--credential-file cannot be combined with a unix socket server")
@@ -292,7 +292,7 @@ func resolveClientContext(st *cliState) (*clientContext, *cliError) {
 	}
 	origin, err := normalizeHTTPOrigin(rawServer)
 	if err != nil {
-		return nil, contextError("invalid_context", "unsupported server %q: expected unix:///path or http(s)://host", rawServer)
+		return nil, contextError("usage", "unsupported server %q: expected unix:///path or http(s)://host", rawServer)
 	}
 	ctx.Server = origin
 	if strings.HasPrefix(origin, "https://") {

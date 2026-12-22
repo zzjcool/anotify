@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -42,6 +43,9 @@ func TestVersionOutput(t *testing.T) {
 	if info.ExitCodes != nil {
 		t.Fatalf("--version must not include exitCodes: %+v", info.ExitCodes)
 	}
+	if info.APIRevision != expectedAPIRevision {
+		t.Fatalf("--version apiRevision = %q, want %q", info.APIRevision, expectedAPIRevision)
+	}
 
 	out.Reset()
 	errOut.Reset()
@@ -64,6 +68,9 @@ func TestVersionOutput(t *testing.T) {
 		if full.ExitCodes[k] != v {
 			t.Fatalf("exitCodes[%q] = %q, want %q", k, full.ExitCodes[k], v)
 		}
+	}
+	if full.APIRevision != expectedAPIRevision {
+		t.Fatalf("version --json apiRevision = %q, want %q", full.APIRevision, expectedAPIRevision)
 	}
 }
 
@@ -465,6 +472,11 @@ func clearAnotifyEnv(t *testing.T) {
 	t.Setenv("ANOTIFY_EMIT_ENDPOINT", "")
 }
 
+func writeCompatibleMeta(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write([]byte(`{"service":"anotify","version":"dev","commit":"unknown","apiRevision":"` + expectedAPIRevision + `"}`))
+}
+
 func startUnixAPI(t *testing.T, handler http.Handler) string {
 	sock := filepath.Join(t.TempDir(), "anotify.sock")
 	ln, err := net.Listen("unix", sock)
@@ -583,6 +595,9 @@ func TestLocalSocketWhoamiAndContext(t *testing.T) {
 	var authHeaders []string
 	var cookieHeaders []string
 	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/meta", func(w http.ResponseWriter, r *http.Request) {
+		writeCompatibleMeta(w)
+	})
 	record := func(r *http.Request) {
 		mu.Lock()
 		requested = append(requested, r.URL.Path)
@@ -687,6 +702,10 @@ func TestNodeSAWhoamiAndCredentialRotation(t *testing.T) {
 	var mu sync.Mutex
 	var auths []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/meta" {
+			writeCompatibleMeta(w)
+			return
+		}
 		mu.Lock()
 		auths = append(auths, r.Header.Get("Authorization"))
 		mu.Unlock()
@@ -777,6 +796,10 @@ func TestNodeSACredentialFailClosed(t *testing.T) {
 	clearAnotifyEnv(t)
 	dir := t.TempDir()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/meta" {
+			writeCompatibleMeta(w)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"apiVersion":"anotify/v1","kind":"NodeCLIAccess","metadata":{"name":"node-a"},"spec":{"enabled":true,"scopes":["console:read"],"namespaces":[]},"status":{"credentialIssued":true,"credentialVersion":1}}`))
 	}))
@@ -927,6 +950,10 @@ func TestNeverUsesNotifySendKeyOrTaskToken(t *testing.T) {
 	var authHeader string
 	var sawPath string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/meta" {
+			writeCompatibleMeta(w)
+			return
+		}
 		mu.Lock()
 		authHeader = r.Header.Get("Authorization")
 		sawPath = r.URL.Path
@@ -963,6 +990,10 @@ func TestNamespaceContextFailClosed(t *testing.T) {
 	var mu sync.Mutex
 	var requested []string
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/meta" {
+			writeCompatibleMeta(w)
+			return
+		}
 		mu.Lock()
 		requested = append(requested, r.URL.Path)
 		mu.Unlock()
@@ -1113,6 +1144,10 @@ func TestReadCommandsHappyPath(t *testing.T) {
 	var requested []string
 	var lastQuery string
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/meta" {
+			writeCompatibleMeta(w)
+			return
+		}
 		mu.Lock()
 		requested = append(requested, r.URL.Path)
 		lastQuery = r.URL.RawQuery
@@ -1522,6 +1557,10 @@ func TestReadCommandsHappyPath(t *testing.T) {
 func TestErrorPassthroughAndExitCodes(t *testing.T) {
 	clearAnotifyEnv(t)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/meta" {
+			writeCompatibleMeta(w)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/v1/namespaces/demo/tasks/tsk_missing":
@@ -1686,6 +1725,10 @@ func TestErrorPassthroughAndExitCodes(t *testing.T) {
 func TestLogsStreamErrors(t *testing.T) {
 	clearAnotifyEnv(t)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/meta" {
+			writeCompatibleMeta(w)
+			return
+		}
 		switch r.URL.Path {
 		case "/v1/namespaces/demo/tasks/tsk_err/logs/stream":
 			w.Header().Set("Content-Type", "text/event-stream")
@@ -1785,6 +1828,10 @@ func TestEventsTypeFilterWindowAndLimit(t *testing.T) {
 		`{"metadata":{"name":"evt_4","creationTimestamp":"2026-01-01T00:00:03Z"},"spec":{"eventType":"task.failed","traceUID":"trc_3","origin":"source"}}` +
 		`]}`
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/meta" {
+			writeCompatibleMeta(w)
+			return
+		}
 		mu.Lock()
 		lastQuery = r.URL.RawQuery
 		mu.Unlock()
@@ -1844,6 +1891,10 @@ func TestGetYAMLProjections(t *testing.T) {
 	var mu sync.Mutex
 	var requested []string
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/meta" {
+			writeCompatibleMeta(w)
+			return
+		}
 		mu.Lock()
 		requested = append(requested, r.URL.Path)
 		mu.Unlock()
@@ -1895,6 +1946,10 @@ func TestGetYAMLProjections(t *testing.T) {
 func TestStatusTruncated(t *testing.T) {
 	clearAnotifyEnv(t)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/meta" {
+			writeCompatibleMeta(w)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path != "/v1/namespaces/demo/tasks" {
 			w.WriteHeader(404)
@@ -1929,6 +1984,10 @@ func TestStatusTruncated(t *testing.T) {
 func TestNumericFidelityJSONAndYAML(t *testing.T) {
 	clearAnotifyEnv(t)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/meta" {
+			writeCompatibleMeta(w)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path != "/v1/namespaces/demo/tasks/tsk_num" {
 			w.WriteHeader(404)
@@ -2042,6 +2101,8 @@ func TestLogsFollowInterruptAndSyncGone(t *testing.T) {
 	var once sync.Once
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/v1/meta":
+			writeCompatibleMeta(w)
 		case "/v1/namespaces/demo/tasks/tsk_wait/logs/stream":
 			w.Header().Set("Content-Type", "text/event-stream")
 			_, _ = w.Write([]byte("event: logs\ndata: {\"taskId\":\"tsk_wait\",\"attempt\":1,\"lines\":[{\"sequence\":1,\"stream\":\"stdout\",\"text\":\"waiting\",\"at\":\"2026-01-01T00:00:00Z\"}],\"truncated\":false}\n\n"))
@@ -2104,5 +2165,417 @@ func TestLogsFollowInterruptAndSyncGone(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatalf("follow did not exit after SIGINT")
+	}
+}
+
+func metaPayload(service, ver, rev string) serverMeta {
+	return serverMeta{Service: service, Version: ver, Commit: "srvcommit", BuiltAt: "2026-01-01T00:00:00Z", APIRevision: rev}
+}
+
+func TestVersionCheckCompatible(t *testing.T) {
+	oldVersion, oldCommit := version, commit
+	version, commit = "1.2.3+srvcommit", "srvcommit"
+	t.Cleanup(func() { version, commit = oldVersion, oldCommit })
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/meta" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(metaPayload("anotify", "1.2.3+srvcommit", expectedAPIRevision))
+	}))
+	defer srv.Close()
+
+	secretFile := filepath.Join(t.TempDir(), "credential")
+	if err := os.WriteFile(secretFile, []byte("super-secret-token"), 0o600); err != nil {
+		t.Fatalf("write credential fixture: %v", err)
+	}
+	t.Setenv("ANOTIFY_CLI_CREDENTIAL_FILE", secretFile)
+
+	var out, errOut bytes.Buffer
+	code := run([]string{"version", "--check", "--server", srv.URL, "--json"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("version --check exit = %d, want %d (stderr=%q)", code, exitOK, errOut.String())
+	}
+	if errOut.Len() != 0 {
+		t.Fatalf("version --check stderr = %q, want empty", errOut.String())
+	}
+	if strings.Contains(out.String(), "super-secret-token") {
+		t.Fatalf("version --check leaked credential: %q", out.String())
+	}
+	if strings.Count(strings.TrimSpace(out.String()), "\n") != 0 {
+		t.Fatalf("version --check --json must be one line: %q", out.String())
+	}
+	var info versionCheckInfo
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &info); err != nil {
+		t.Fatalf("version --check JSON decode: %v", err)
+	}
+	if info.Version != version || info.Commit != commit || info.APIRevision != expectedAPIRevision {
+		t.Fatalf("cli fields = %+v", info)
+	}
+	if info.Server == nil || !info.Server.Compatible || info.Server.Service != "anotify" || info.Server.APIRevision != expectedAPIRevision || info.Server.Version != "1.2.3+srvcommit" {
+		t.Fatalf("server check = %+v", info.Server)
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"version", "--check", "--server", srv.URL}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("human version --check exit = %d, want %d (stderr=%q)", code, exitOK, errOut.String())
+	}
+	if !strings.Contains(out.String(), "compatible: true") || !strings.Contains(out.String(), expectedAPIRevision) {
+		t.Fatalf("human version --check output = %q", out.String())
+	}
+}
+
+func TestVersionCheckIncompatible(t *testing.T) {
+	oldVersion, oldCommit := version, commit
+	version, commit = "1.2.3+abc", "abc"
+	t.Cleanup(func() { version, commit = oldVersion, oldCommit })
+
+	details := func(service, serverVersion, serverCommit, apiRevision string) map[string]string {
+		return map[string]string{
+			"cliVersion":        "1.2.3+abc",
+			"cliCommit":         "abc",
+			"cliApiRevision":    expectedAPIRevision,
+			"serverService":     service,
+			"serverVersion":     serverVersion,
+			"serverCommit":      serverCommit,
+			"serverApiRevision": apiRevision,
+		}
+	}
+	cases := []struct {
+		name        string
+		status      int
+		body        string
+		wantDetails map[string]string
+	}{
+		{name: "api revision", status: http.StatusOK, body: `{"service":"anotify","version":"1.2.3+abc","commit":"abc","apiRevision":"v3-old"}`, wantDetails: details("anotify", "1.2.3+abc", "abc", "v3-old")},
+		{name: "service", status: http.StatusOK, body: `{"service":"other","version":"1.2.3+abc","commit":"abc","apiRevision":"` + expectedAPIRevision + `"}`, wantDetails: details("other", "1.2.3+abc", "abc", expectedAPIRevision)},
+		{name: "major", status: http.StatusOK, body: `{"service":"anotify","version":"2.0.0+abc","commit":"abc","apiRevision":"` + expectedAPIRevision + `"}`, wantDetails: details("anotify", "2.0.0+abc", "abc", expectedAPIRevision)},
+		{name: "missing revision", status: http.StatusOK, body: `{"service":"anotify","version":"1.2.3+abc","commit":"abc"}`, wantDetails: details("anotify", "1.2.3+abc", "abc", "")},
+		{name: "invalid json", status: http.StatusOK, body: `not-json`},
+		{name: "meta missing", status: http.StatusNotFound, body: `{"reason":"NotFound"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+			var out, errOut bytes.Buffer
+			code := run([]string{"version", "--check", "--server", srv.URL, "--json"}, &out, &errOut)
+			if code != exitCommandFailed {
+				t.Fatalf("exit = %d, want %d (stderr=%q)", code, exitCommandFailed, errOut.String())
+			}
+			var payload struct {
+				Reason  string            `json:"reason"`
+				Message string            `json:"message"`
+				Details map[string]string `json:"details,omitempty"`
+			}
+			if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &payload); err != nil {
+				t.Fatalf("error JSON decode: %v (%q)", err, out.String())
+			}
+			if payload.Reason != "server_incompatible" {
+				t.Fatalf("reason = %q, want server_incompatible", payload.Reason)
+			}
+			if payload.Message == "" || !strings.Contains(errOut.String(), payload.Message) {
+				t.Fatalf("error message = %q stderr = %q", payload.Message, errOut.String())
+			}
+			if len(tc.wantDetails) == 0 {
+				if payload.Details != nil {
+					t.Fatalf("details = %v, want absent", payload.Details)
+				}
+				return
+			}
+			if len(payload.Details) != len(tc.wantDetails) {
+				t.Fatalf("details = %v, want %v", payload.Details, tc.wantDetails)
+			}
+			for key, want := range tc.wantDetails {
+				got, ok := payload.Details[key]
+				if !ok || got != want {
+					t.Fatalf("details[%q] = %q (present=%v), want %q", key, got, ok, want)
+				}
+			}
+		})
+	}
+}
+
+func TestVersionCheckContextAndUnreachable(t *testing.T) {
+	t.Setenv("ANOTIFY_SERVER", "")
+	t.Setenv("ANOTIFY_LOCAL_SOCKET", "")
+	t.Setenv("ANOTIFY_CLI_URL", "")
+	var out, errOut bytes.Buffer
+	code := run([]string{"version", "--check", "--json"}, &out, &errOut)
+	if code != exitUsage {
+		t.Fatalf("missing context exit = %d, want %d", code, exitUsage)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &payload); err != nil {
+		t.Fatalf("missing context JSON decode: %v", err)
+	}
+	if payload["reason"] != "usage" {
+		t.Fatalf("missing context reason = %v", payload["reason"])
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"version", "--check", "--server", "unix:///tmp/anotifyctl-missing.sock", "--json"}, &out, &errOut)
+	if code != exitUnreachable {
+		t.Fatalf("unreachable exit = %d, want %d", code, exitUnreachable)
+	}
+	payload = nil
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &payload); err != nil {
+		t.Fatalf("unreachable JSON decode: %v", err)
+	}
+	if payload["reason"] != "server_unreachable" {
+		t.Fatalf("unreachable reason = %v", payload["reason"])
+	}
+}
+
+func TestVersionCheckUnixSocket(t *testing.T) {
+	oldVersion, oldCommit := version, commit
+	version, commit = "1.2.3+abc", "abc"
+	t.Cleanup(func() { version, commit = oldVersion, oldCommit })
+
+	socket := filepath.Join(t.TempDir(), "anotify.sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatalf("listen unix: %v", err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/meta" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(metaPayload("anotify", "1.2.3+abc", expectedAPIRevision))
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	var out, errOut bytes.Buffer
+	code := run([]string{"version", "--check", "--server", "unix://" + socket, "--json"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("unix version --check exit = %d, want %d (stderr=%q)", code, exitOK, errOut.String())
+	}
+	var info versionCheckInfo
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &info); err != nil {
+		t.Fatalf("unix version --check decode: %v", err)
+	}
+	if info.Server == nil || !info.Server.Compatible {
+		t.Fatalf("unix version --check server = %+v", info.Server)
+	}
+}
+
+func TestRuntimeCheckRejectsIncompatibleServer(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(metaPayload("anotify", "1.2.3+abc", "v3-old"))
+	}))
+	defer srv.Close()
+	credPath := filepath.Join(t.TempDir(), "cli-credential.json")
+	writeCredentialFile(t, credPath, srv.URL, "cred-x")
+	var out, errOut bytes.Buffer
+	code := run([]string{"whoami", "--server", srv.URL, "--credential-file", credPath, "--json"}, &out, &errOut)
+	if code != exitCommandFailed {
+		t.Fatalf("whoami incompatible exit = %d, want %d (stderr=%q)", code, exitCommandFailed, errOut.String())
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &payload); err != nil {
+		t.Fatalf("whoami incompatible JSON decode: %v", err)
+	}
+	if payload["reason"] != "server_incompatible" {
+		t.Fatalf("whoami incompatible reason = %v", payload["reason"])
+	}
+}
+
+func TestVersionCheckLocalSocketEnv(t *testing.T) {
+	oldVersion, oldCommit := version, commit
+	version, commit = "1.2.3+abc", "abc"
+	t.Cleanup(func() { version, commit = oldVersion, oldCommit })
+
+	socket := filepath.Join(t.TempDir(), "anotify.sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatalf("listen unix: %v", err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/meta" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(metaPayload("anotify", "1.2.3+abc", expectedAPIRevision))
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	t.Setenv("ANOTIFY_SERVER", "")
+	t.Setenv("ANOTIFY_CLI_URL", "")
+	t.Setenv("ANOTIFY_LOCAL_SOCKET", socket)
+
+	st, err := parseArgs([]string{"version", "--check"})
+	if err != nil {
+		t.Fatalf("parseArgs: %v", err)
+	}
+	server, _ := resolveRuntimeContext(st)
+	if server != "unix://"+socket {
+		t.Fatalf("bare local socket context = %q, want %q", server, "unix://"+socket)
+	}
+
+	var out, errOut bytes.Buffer
+	code := run([]string{"version", "--check", "--json"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("env local socket version --check exit = %d, want %d (stderr=%q)", code, exitOK, errOut.String())
+	}
+	var info versionCheckInfo
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &info); err != nil {
+		t.Fatalf("env local socket version --check decode: %v", err)
+	}
+	if info.Server == nil || !info.Server.Compatible {
+		t.Fatalf("env local socket version --check server = %+v", info.Server)
+	}
+
+	missing := filepath.Join(t.TempDir(), "missing.sock")
+	t.Setenv("ANOTIFY_LOCAL_SOCKET", missing)
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"version", "--check", "--json"}, &out, &errOut)
+	if code != exitUnreachable {
+		t.Fatalf("missing bare local socket exit = %d, want %d (stderr=%q)", code, exitUnreachable, errOut.String())
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &payload); err != nil {
+		t.Fatalf("missing bare local socket JSON decode: %v", err)
+	}
+	if payload["reason"] != "server_unreachable" {
+		t.Fatalf("missing bare local socket reason = %v", payload["reason"])
+	}
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"whoami", "--json"}, &out, &errOut)
+	if code != exitUnreachable {
+		t.Fatalf("missing bare local socket runtime exit = %d, want %d (stderr=%q)", code, exitUnreachable, errOut.String())
+	}
+	payload = nil
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &payload); err != nil {
+		t.Fatalf("missing bare local socket runtime JSON decode: %v", err)
+	}
+	if payload["reason"] != "server_unreachable" {
+		t.Fatalf("missing bare local socket runtime reason = %v", payload["reason"])
+	}
+}
+
+func TestVersionCheckRetryableMetaStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+	}{
+		{name: "rate limited", status: http.StatusTooManyRequests},
+		{name: "service unavailable", status: http.StatusServiceUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.status == http.StatusTooManyRequests {
+					w.Header().Set("Retry-After", "7")
+				}
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(`{"reason":"transient"}`))
+			}))
+			defer srv.Close()
+			credPath := filepath.Join(t.TempDir(), "cli-credential.json")
+			writeCredentialFile(t, credPath, srv.URL, "cred-x")
+
+			var out, errOut bytes.Buffer
+			code := run([]string{"version", "--check", "--server", srv.URL, "--json"}, &out, &errOut)
+			if code != exitUnreachable {
+				t.Fatalf("version --check HTTP %d exit = %d, want %d (stderr=%q)", tc.status, code, exitUnreachable, errOut.String())
+			}
+			var payload map[string]any
+			if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &payload); err != nil {
+				t.Fatalf("version --check HTTP %d JSON decode: %v", tc.status, err)
+			}
+			if payload["reason"] != "server_unreachable" {
+				t.Fatalf("version --check HTTP %d reason = %v", tc.status, payload["reason"])
+			}
+			if msg, _ := payload["message"].(string); !strings.Contains(msg, fmt.Sprintf("HTTP %d", tc.status)) {
+				t.Fatalf("version --check HTTP %d message = %q", tc.status, msg)
+			}
+
+			out.Reset()
+			errOut.Reset()
+			code = run([]string{"whoami", "--server", srv.URL, "--credential-file", credPath, "--json"}, &out, &errOut)
+			if code != exitUnreachable {
+				t.Fatalf("whoami HTTP %d exit = %d, want %d (stderr=%q)", tc.status, code, exitUnreachable, errOut.String())
+			}
+			payload = nil
+			if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &payload); err != nil {
+				t.Fatalf("whoami HTTP %d JSON decode: %v", tc.status, err)
+			}
+			if payload["reason"] != "server_unreachable" {
+				t.Fatalf("whoami HTTP %d reason = %v", tc.status, payload["reason"])
+			}
+		})
+	}
+}
+
+func TestRuntimeCheckAcceptsCompatibleServer(t *testing.T) {
+	oldVersion, oldCommit := version, commit
+	version, commit = "1.2.3+abc", "abc"
+	t.Cleanup(func() { version, commit = oldVersion, oldCommit })
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/meta":
+			_ = json.NewEncoder(w).Encode(metaPayload("anotify", "1.2.3+abc", expectedAPIRevision))
+		case "/v1/nodes/node-a/cli-access":
+			_, _ = w.Write([]byte(`{"apiVersion":"anotify/v1","kind":"NodeCLIAccess","metadata":{"name":"node-a"},"spec":{"enabled":true,"scopes":["console:read"],"namespaces":["demo"]},"status":{"credentialIssued":true,"credentialVersion":1}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	credPath := filepath.Join(t.TempDir(), "cli-credential.json")
+	writeCredentialFile(t, credPath, srv.URL, "cred-ok")
+
+	var out, errOut bytes.Buffer
+	code := run([]string{"whoami", "--server", srv.URL, "--credential-file", credPath, "--json"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("whoami compatible exit = %d, want %d (stderr=%q)", code, exitOK, errOut.String())
+	}
+	var info whoamiInfo
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &info); err != nil {
+		t.Fatalf("whoami compatible JSON decode: %v", err)
+	}
+	if info.PrincipalKind != principalKindNodeSA || info.Node != "node-a" {
+		t.Fatalf("whoami compatible info = %+v", info)
+	}
+	if strings.Contains(errOut.String(), "server_incompatible") {
+		t.Fatalf("whoami compatible stderr = %q", errOut.String())
+	}
+}
+
+func TestInvalidServerURLNotIncompatible(t *testing.T) {
+	t.Setenv("ANOTIFY_SERVER", "")
+	t.Setenv("ANOTIFY_LOCAL_SOCKET", "")
+	t.Setenv("ANOTIFY_CLI_URL", "")
+	for _, server := range []string{"ftp://example.invalid", "unix://relative/socket"} {
+		for _, argv := range [][]string{
+			{"version", "--check", "--server", server, "--json"},
+			{"whoami", "--server", server, "--json"},
+		} {
+			var out, errOut bytes.Buffer
+			code := run(argv, &out, &errOut)
+			if code != exitUsage {
+				t.Fatalf("%v exit = %d, want %d (stderr=%q)", argv, code, exitUsage, errOut.String())
+			}
+			var payload map[string]any
+			if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &payload); err != nil {
+				t.Fatalf("%v JSON decode: %v", argv, err)
+			}
+			if payload["reason"] != "usage" {
+				t.Fatalf("%v reason = %v", argv, payload["reason"])
+			}
+		}
 	}
 }

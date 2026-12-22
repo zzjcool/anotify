@@ -1,12 +1,12 @@
 name: release
 
-# 发版：把 **节点二进制 anode** 挂到 GitHub Release 上，供 `scripts/install-anode.sh` 下载。
+# 发版：把 **节点二进制 anode 与操作 CLI anotifyctl** 挂到 GitHub Release 上，供 `scripts/install-anode.sh` 下载。
 #
-# 为什么只发节点（#334，v4）：
+# 为什么只发节点与 anotifyctl（#334，v4）：
 #   · 中枢（server）用户要么用 GHCR 镜像，要么自己 `go build`，没有"一条命令装上"
 #     的需求；而节点是要贴到别人机器上的，必须有个能下的二进制。
-#   · 资产名必须**完全**是 `anode_<os>_<arch>` —— install-anode.sh 默认拼
-#     `releases/download/<version>/anode_linux_<arch>`，带别的后缀就 404。
+#   · 资产名必须**完全**是 `anode_<os>_<arch>` 与 `anotifyctl_<os>_<arch>` —— install-anode.sh 默认拼
+#     `releases/download/<version>/anode_linux_<arch>` 与 `anotifyctl_linux_<arch>`，带别的后缀就 404。
 #     v4 只发 linux（install-anode.sh 明确要求 Linux；macOS 用户自己 go build）。
 #   · 校验和文件固定 `<asset>.sha256`（sha256sum 的两空格格式）。
 #
@@ -28,7 +28,7 @@ concurrency:
 
 jobs:
   build-anode:
-    name: anode ${{ matrix.os }}/${{ matrix.arch }}
+    name: binaries ${{ matrix.os }}/${{ matrix.arch }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -53,11 +53,14 @@ jobs:
         run: |
           set -euo pipefail
           out="anode_${{ matrix.os }}_${{ matrix.arch }}"
+          ctl="anotifyctl_${{ matrix.os }}_${{ matrix.arch }}"
           # 版本注入只有 scripts/build-version.sh 一份（#960）：main.version =
           # <release>+<commit>，与中枢 internal/version.String() 同一个串。
           version="$(./scripts/build-version.sh --field version)"
           ldflags="$(./scripts/build-version.sh --ldflags anode)"
           go build -trimpath -ldflags="-s -w ${ldflags}" -o "$out" ./cmd/anode
+          ctl_ldflags="$(./scripts/build-version.sh --ldflags anotifyctl)"
+          go build -trimpath -ldflags="-s -w ${ctl_ldflags}" -o "$ctl" ./cmd/anotifyctl
 
           # 冒烟：--version 必须是单行 JSON 且带版本字段（install-anode.sh 靠它核对）；
           # -h 必须能列出三个子命令。只对本机架构跑：交叉编译出来的二进制跑不了。
@@ -65,12 +68,17 @@ jobs:
             ./"$out" --version
             ./"$out" --version | grep -F '"version":"'"$version" >/dev/null
             ./"$out" -h | head -1
+            ./"$ctl" --version
+            ./"$ctl" --version | grep -F '"version":"'"$version" >/dev/null
+            ./"$ctl" version --json
+            ./"$ctl" version --json | grep -F '"apiRevision":"' >/dev/null
           fi
 
           # 校验和：install 脚本会下这个文件做完整性校验。
           sha256sum "$out" > "$out.sha256"
-          cat "$out.sha256"
-          ls -lh "$out"
+          sha256sum "$ctl" > "$ctl.sha256"
+          cat "$out.sha256" "$ctl.sha256"
+          ls -lh "$out" "$ctl"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -78,6 +86,8 @@ jobs:
           path: |
             anode_${{ matrix.os }}_${{ matrix.arch }}
             anode_${{ matrix.os }}_${{ matrix.arch }}.sha256
+            anotifyctl_${{ matrix.os }}_${{ matrix.arch }}
+            anotifyctl_${{ matrix.os }}_${{ matrix.arch }}.sha256
           if-no-files-found: error
           retention-days: 7
 
@@ -98,7 +108,7 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          expect="anode_linux_amd64 anode_linux_arm64"
+          expect="anode_linux_amd64 anode_linux_arm64 anotifyctl_linux_amd64 anotifyctl_linux_arm64"
           for a in $expect; do
             [ -f "$a" ] || { echo "缺少资产：$a"; exit 1; }
             [ -f "$a.sha256" ] || { echo "缺少校验和：$a.sha256"; exit 1; }
@@ -125,5 +135,4 @@ jobs:
             `install-anode.sh` 只做下载 + sha256 + `--version` 校验，落盘/服务单元由
             `anode install` 负责（不做 sudo、不自动注册节点）。
 
-            资产说明：`anode_<os>_<arch>`（静态二进制）+ `.sha256` 校验和（与 install-anode.sh 拼的 URL 一致）。中枢（server）
-            走容器镜像 `ghcr.io/zzjcool/anotify`，不在这里发。
+            资产说明：`anode_<os>_<arch>` 与 `anotifyctl_<os>_<arch>`（静态二进制，同版本）+ `.sha256` 校验和（与 install-anode.sh 拼的 URL 一致）。`install-anode.sh --version` 会同步安装同版本 `anotifyctl`。中枢（server）走容器镜像 `ghcr.io/zzjcool/anotify`（内含 `anotifyctl`），不在这里发。

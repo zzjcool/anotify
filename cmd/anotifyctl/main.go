@@ -2,15 +2,19 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -25,6 +29,8 @@ const (
 	skillShellMarker    = "<!-- anotifyctl-skill-shell -->"
 	skillShellBody      = "---\nname: %s\ndescription: Anotify operations via anotifyctl\n---\n" + skillShellMarker + "\nRun `anotifyctl skill show` to load the version-matched guide before acting.\nDo not cache the guide across binary upgrades.\n"
 	guideHeaderTemplate = "# anotifyctl Agent Skill Guide\n\n- binary: anotifyctl\n- version: %s\n- commit: %s\n\n"
+	expectedAPIRevision = "v4-g3c"
+	serverCheckTimeout  = 5 * time.Second
 )
 
 var (
@@ -47,9 +53,34 @@ type commandSpec struct {
 }
 
 type versionInfo struct {
-	Version   string            `json:"version"`
-	Commit    string            `json:"commit"`
-	ExitCodes map[string]string `json:"exitCodes,omitempty"`
+	Version     string            `json:"version"`
+	Commit      string            `json:"commit"`
+	APIRevision string            `json:"apiRevision"`
+	ExitCodes   map[string]string `json:"exitCodes,omitempty"`
+}
+
+type serverMeta struct {
+	Service     string `json:"service"`
+	Version     string `json:"version"`
+	Commit      string `json:"commit"`
+	BuiltAt     string `json:"builtAt"`
+	APIRevision string `json:"apiRevision"`
+}
+
+type serverCompatibility struct {
+	Service     string `json:"service"`
+	Version     string `json:"version"`
+	Commit      string `json:"commit"`
+	APIRevision string `json:"apiRevision"`
+	Compatible  bool   `json:"compatible"`
+}
+
+type versionCheckInfo struct {
+	Version     string               `json:"version"`
+	Commit      string               `json:"commit"`
+	APIRevision string               `json:"apiRevision"`
+	ExitCodes   map[string]string    `json:"exitCodes,omitempty"`
+	Server      *serverCompatibility `json:"server,omitempty"`
 }
 
 type skillShowInfo struct {
@@ -240,7 +271,9 @@ func commands() []commandSpec {
 				{Long: "agent", Value: "string", Usage: "agent skill directory name"},
 			}},
 		}},
-		{Name: "version", Summary: "Print version and machine contract"},
+		{Name: "version", Summary: "Print version and machine contract", Flags: []flagSpec{
+			{Long: "check", Usage: "check server version and API compatibility"},
+		}},
 	}
 }
 
@@ -410,7 +443,7 @@ func exitCodeNames() map[string]string {
 }
 
 func printVersion(out, errOut io.Writer, withExitCodes bool) int {
-	info := versionInfo{Version: version, Commit: commit}
+	info := versionInfo{Version: version, Commit: commit, APIRevision: expectedAPIRevision}
 	if withExitCodes {
 		info.ExitCodes = exitCodeNames()
 	}
@@ -583,10 +616,221 @@ func runSkillSetup(st *cliState, out, errOut io.Writer) int {
 }
 
 func runUnimplemented(st *cliState, out, errOut io.Writer) int {
-	if _, cerr := resolveClientContext(st); cerr != nil {
+	cctx, cerr := resolveClientContext(st)
+	if cerr != nil {
+		return emitError(out, errOut, st, cerr)
+	}
+	if cerr := checkRuntimeCompatibility(cctx); cerr != nil {
 		return emitError(out, errOut, st, cerr)
 	}
 	return emitError(out, errOut, st, newCLIError(exitCommandFailed, "not_implemented", "anotifyctl %s is not available in this build", strings.Join(st.pathNames, " ")))
+}
+
+func checkRuntimeCompatibility(cctx *clientContext) *cliError {
+	meta, err := fetchServerMeta(cctx.Server)
+	if err != nil {
+		switch {
+		case errors.Is(err, errInvalidServerURL):
+			return contextError("usage", "%v", err)
+		case errors.Is(err, errServerUnreachable):
+			return newCLIError(exitUnreachable, "server_unreachable", "%v", err)
+		default:
+			return newCLIError(exitCommandFailed, "server_incompatible", "%v", err)
+		}
+	}
+	if err := compareServerMeta(meta); err != nil {
+		raw, _ := json.Marshal(incompatibleDetails(meta))
+		return &cliError{Exit: exitCommandFailed, Reason: "server_incompatible", Message: err.Error(), Details: raw}
+	}
+	return nil
+}
+
+func resolveRuntimeContext(st *cliState) (string, string) {
+	server := st.flags["server"]
+	if server == "" {
+		server = os.Getenv("ANOTIFY_SERVER")
+	}
+	if server == "" {
+		server = os.Getenv("ANOTIFY_LOCAL_SOCKET")
+		if strings.HasPrefix(server, "/") {
+			server = "unix://" + server
+		}
+	}
+	if server == "" {
+		server = os.Getenv("ANOTIFY_CLI_URL")
+	}
+	credentialFile := st.flags["credential-file"]
+	if credentialFile == "" {
+		credentialFile = os.Getenv("ANOTIFY_CLI_CREDENTIAL_FILE")
+	}
+	return server, credentialFile
+}
+
+var (
+	errServerUnreachable = errors.New("server unreachable")
+	errInvalidServerURL  = errors.New("invalid server URL")
+)
+
+func metaEndpoint(server string) (string, *http.Transport, error) {
+	if strings.HasPrefix(server, "unix://") {
+		socket := strings.TrimPrefix(server, "unix://")
+		if !strings.HasPrefix(socket, "/") {
+			return "", nil, fmt.Errorf("%w: invalid unix socket address %q", errInvalidServerURL, server)
+		}
+		tr := &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				var d net.Dialer
+				return d.DialContext(ctx, "unix", socket)
+			},
+		}
+		return "http://anotify/v1/meta", tr, nil
+	}
+	trimmed := strings.TrimRight(server, "/")
+	if !strings.HasPrefix(trimmed, "http://") && !strings.HasPrefix(trimmed, "https://") {
+		return "", nil, fmt.Errorf("%w: unsupported server URL %q", errInvalidServerURL, server)
+	}
+	return trimmed + "/v1/meta", nil, nil
+}
+
+func fetchServerMeta(server string) (serverMeta, error) {
+	var meta serverMeta
+	endpoint, transport, err := metaEndpoint(server)
+	if err != nil {
+		return meta, err
+	}
+	client := &http.Client{Timeout: serverCheckTimeout}
+	if transport != nil {
+		defer transport.CloseIdleConnections()
+		client.Transport = transport
+	}
+	req, err := http.NewRequest(http.MethodGet, endpoint, nil)
+	if err != nil {
+		return meta, fmt.Errorf("%w: %q: %v", errInvalidServerURL, server, err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return meta, fmt.Errorf("%w: %v", errServerUnreachable, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return meta, fmt.Errorf("server /v1/meta returned HTTP %d", resp.StatusCode)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return meta, fmt.Errorf("%w: server /v1/meta returned HTTP %d", errServerUnreachable, resp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return meta, fmt.Errorf("server /v1/meta read failed: %w", err)
+	}
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		return meta, fmt.Errorf("server /v1/meta returned invalid JSON: %w", err)
+	}
+	return meta, nil
+}
+
+func parseReleaseMajor(v string) (int, bool) {
+	s := strings.TrimPrefix(strings.TrimSpace(v), "v")
+	dot := strings.IndexByte(s, '.')
+	if dot <= 0 {
+		return 0, false
+	}
+	n, err := strconv.Atoi(s[:dot])
+	if err != nil {
+		return 0, false
+	}
+	return n, true
+}
+
+func compareServerMeta(meta serverMeta) error {
+	if strings.TrimSpace(meta.Service) != "anotify" {
+		return fmt.Errorf("server service %q is not anotify", meta.Service)
+	}
+	if strings.TrimSpace(meta.Version) == "" {
+		return fmt.Errorf("server /v1/meta did not report version")
+	}
+	if strings.TrimSpace(meta.APIRevision) == "" {
+		return fmt.Errorf("server /v1/meta did not report apiRevision")
+	}
+	if meta.APIRevision != expectedAPIRevision {
+		return fmt.Errorf("server API revision %s is incompatible with anotifyctl API revision %s", meta.APIRevision, expectedAPIRevision)
+	}
+	cliMajor, cliOK := parseReleaseMajor(version)
+	serverMajor, serverOK := parseReleaseMajor(meta.Version)
+	if cliOK && serverOK && cliMajor != serverMajor {
+		return fmt.Errorf("server version %s is incompatible with anotifyctl version %s (major mismatch)", meta.Version, version)
+	}
+	return nil
+}
+
+func incompatibleDetails(meta serverMeta) map[string]any {
+	return map[string]any{
+		"cliVersion":        version,
+		"cliCommit":         commit,
+		"cliApiRevision":    expectedAPIRevision,
+		"serverService":     meta.Service,
+		"serverVersion":     meta.Version,
+		"serverCommit":      meta.Commit,
+		"serverApiRevision": meta.APIRevision,
+	}
+}
+
+func emitCommandError(out, errOut io.Writer, asJSON bool, prefix string, code int, reason, message string, details map[string]any) int {
+	if asJSON {
+		payload := map[string]any{"reason": reason, "message": message}
+		if details != nil {
+			payload["details"] = details
+		}
+		if raw, err := json.Marshal(payload); err == nil {
+			fmt.Fprintln(out, string(raw))
+		}
+	}
+	fmt.Fprintf(errOut, "%s: %s\n", prefix, message)
+	return code
+}
+
+func runVersionCheck(st *cliState, out, errOut io.Writer) int {
+	asJSON := boolFlag(st, "json")
+	server, _ := resolveRuntimeContext(st)
+	if server == "" {
+		return emitCommandError(out, errOut, asJSON, "anotifyctl version --check", exitUsage, "usage", "server context is required (--server, ANOTIFY_SERVER, ANOTIFY_LOCAL_SOCKET or ANOTIFY_CLI_URL)", nil)
+	}
+	meta, err := fetchServerMeta(server)
+	if err != nil {
+		switch {
+		case errors.Is(err, errServerUnreachable):
+			return emitCommandError(out, errOut, asJSON, "anotifyctl version --check", exitUnreachable, "server_unreachable", err.Error(), nil)
+		case errors.Is(err, errInvalidServerURL):
+			return emitCommandError(out, errOut, asJSON, "anotifyctl version --check", exitUsage, "usage", err.Error(), nil)
+		default:
+			return emitCommandError(out, errOut, asJSON, "anotifyctl version --check", exitCommandFailed, "server_incompatible", err.Error(), nil)
+		}
+	}
+	if err := compareServerMeta(meta); err != nil {
+		return emitCommandError(out, errOut, asJSON, "anotifyctl version --check", exitCommandFailed, "server_incompatible", err.Error(), incompatibleDetails(meta))
+	}
+	info := versionCheckInfo{
+		Version:     version,
+		Commit:      commit,
+		APIRevision: expectedAPIRevision,
+		Server: &serverCompatibility{
+			Service:     meta.Service,
+			Version:     meta.Version,
+			Commit:      meta.Commit,
+			APIRevision: meta.APIRevision,
+			Compatible:  true,
+		},
+	}
+	if asJSON {
+		raw, err := json.Marshal(info)
+		if err != nil {
+			fmt.Fprintf(errOut, "anotifyctl version --check: %v\n", err)
+			return exitUsage
+		}
+		fmt.Fprintln(out, string(raw))
+		return exitOK
+	}
+	fmt.Fprintf(out, "version: %s\ncommit: %s\napiRevision: %s\nserver: %s %s (%s)\ncompatible: true\n", version, commit, expectedAPIRevision, meta.Service, meta.Version, meta.Commit)
+	return exitOK
 }
 
 func run(args []string, out, errOut io.Writer) int {
@@ -613,6 +857,9 @@ func run(args []string, out, errOut io.Writer) int {
 	key := strings.Join(st.pathNames, " ")
 	switch key {
 	case "version":
+		if boolFlag(st, "check") {
+			return runVersionCheck(st, out, errOut)
+		}
 		return printVersion(out, errOut, boolFlag(st, "json"))
 	case "skill show":
 		return runSkillShow(out, errOut, boolFlag(st, "json"))
