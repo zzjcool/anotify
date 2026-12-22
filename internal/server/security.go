@@ -92,6 +92,20 @@ func newCredentialChain(db *store.DB, sessions func(http.Handler) http.Handler, 
 
 func (c *credentialChain) Require(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if peer, present, err := auth.LocalPeerFromContext(r.Context()); present {
+			if err != nil {
+				writeAuthFailure(w, http.StatusUnauthorized, "未登录")
+				return
+			}
+			p := localPrincipalFromPeer(peer)
+			if err := authorizePrincipalAtEdge(r.Context(), c.db, p, r); err != nil {
+				writeAuthzFailure(w, err)
+				return
+			}
+			ctx := ensureAuthIdentity(r.Context(), p)
+			next.ServeHTTP(w, r.WithContext(withPrincipal(ctx, p)))
+			return
+		}
 		if p := principalFromContext(r.Context()); p != nil {
 			if err := authorizePrincipalAtEdge(r.Context(), c.db, p, r); err != nil {
 				writeAuthzFailure(w, err)

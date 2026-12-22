@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zzjcool/anotify/internal/auth"
 	"github.com/zzjcool/anotify/internal/logging"
 )
 
@@ -109,6 +110,9 @@ func accessLog(next http.Handler, trustProxy bool) http.Handler {
 			"status", sw.status,
 			"latency_ms", latencyMs,
 			"ip", clientIP(r, trustProxy),
+		}
+		if peer, present, err := auth.LocalPeerFromContext(r.Context()); present && err == nil {
+			args = append(args, "local_uid", peer.UID, "local_gid", peer.GID)
 		}
 		if query != "" {
 			args = append(args, "query", query)
