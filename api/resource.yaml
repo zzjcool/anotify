@@ -2430,6 +2430,36 @@ paths:
         '404': {$ref: '#/components/responses/Status404'}
         '500': {$ref: '#/components/responses/Status500'}
 
+  /v1/namespaces/{namespace}/tasks/{taskId}/outcome:
+    parameters:
+      - $ref: '#/components/parameters/NamespacePath'
+      - $ref: '#/components/parameters/TaskIDPath'
+    get:
+      operationId: getTaskOutcome
+      tags: [tasks]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
+      summary: "读取一个任务的运行结论（只读派生读模型）"
+      description: |
+        从任务事实派生的运行结论（与 Web 页面的运行结论同源、不落库）：`kind` 是闭集
+        （`success` / `needs_human` / `failed` / `pruned` / `running` / `pending` / `stopped` /
+        `multi` / `unknown`），同一份结构里带证据（`findings` / `error` / `resultSummary`）、
+        `links`（PR / issue / 普通链接）、`artifacts`、`attention`、`counts`、耗时与尝试次数。
+        `summary` 是语言无关的渲染描述（`kind` + 机器码参数），本地化文案由前端按它渲染；
+        数组恒为 `[]`，**不返回**本地化 label。
+
+        不是资源：没有 `apiVersion` / `kind` / `metadata`，也不能 apply。
+        任务不存在（或不在该命名空间）→ 404 `NotFound`。
+      responses:
+        '200':
+          description: "运行结论读模型"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RunOutcome'}
+        '400': {$ref: '#/components/responses/Status400'}
+        '401': {$ref: '#/components/responses/AuthError401'}
+        '404': {$ref: '#/components/responses/Status404'}
+        '500': {$ref: '#/components/responses/Status500'}
+
   /v1/namespaces/{namespace}/tasks/{taskId}/cancel:
     parameters:
       - $ref: '#/components/parameters/NamespacePath'
@@ -6030,6 +6060,193 @@ components:
             `spec.params` 校验：不合契约 → 400（`details.causes[].field` 指到字段）。
             省略 / `null` / `{}` = 不覆盖任何字段（行为与不带 body 一致）。
       additionalProperties: false
+    RunOutcomeSummaryPart:
+      type: object
+      description: "多根聚合摘要里的一类结论计数（按根任务首次出现顺序）"
+      required: [kind, count]
+      properties:
+        kind: {type: string}
+        count: {type: integer}
+      additionalProperties: false
+    RunOutcomeSummary:
+      type: object
+      description: |
+        语言无关的运行结论摘要描述：`kind` 是封闭的模板语义（前端据此选 `outcome.summary.*`
+        模板并以 `outcome.value.<value>` / 机器码 humanize 填充参数）。没有本地化文案字段。
+      required: [kind, value, reason, phase, artifacts, attempt, maxAttempts, rootCount, parts]
+      properties:
+        kind:
+          type: string
+          enum: [value, needs_human, success, success_artifacts, failed, failed_no_reason, pruned, pruned_no_reason, running, running_plain, pending, pending_plain, stopped, unknown, multi]
+          description: |
+            摘要模板语义：`value` = 纯结局值文本（`value`）；`needs_human` = 无值时的兜底；
+            `success` / `success_artifacts`（`artifacts`）；`failed`（`reason`，可带 `value` 前缀）/
+            `failed_no_reason`；`pruned`（`reason`）|`pruned_no_reason`；`running`（`attempt` + `maxAttempts`）|
+            `running_plain`；`pending`（`reason`）|`pending_plain`；`stopped`（`phase`）；`unknown`；
+            `multi`（`rootCount` + `parts`）。
+        value:
+          type: string
+          description: "结局值机器码（`params.outcome`）：`summary.kind` 为 `value` 或 `failed` 前缀时出现，否则为空串"
+        reason:
+          type: string
+          description: "机器码：失败原因（`error.reason`）/ 等待原因（`waitingReason`）/ 剪枝原因（`prunedItems[0].code`），不适用时为空串"
+        phase:
+          type: string
+          description: "`stopped` 的相位码（`cancelled` / `abandoned`），不适用时为空串"
+        artifacts:
+          type: integer
+          description: "`success_artifacts` 的产物数"
+        attempt:
+          type: [integer, 'null']
+        maxAttempts:
+          type: [integer, 'null']
+        rootCount:
+          type: integer
+          description: "`multi` 的根任务组数"
+        parts:
+          type: array
+          items: {$ref: '#/components/schemas/RunOutcomeSummaryPart'}
+      additionalProperties: false
+    RunOutcomeLink:
+      type: object
+      description: "证据里提取的链接（PR / issue / 普通 URL）"
+      required: [url, kind, number]
+      properties:
+        url: {type: string}
+        kind:
+          type: string
+          enum: [pr, issue, link]
+        number:
+          type: string
+          description: "`pr` / `issue` 的编号（十进制字符串，供前端按 `PR #{n}` / `Issue #{n}` 渲染）；`link` 为空串"
+      additionalProperties: false
+    RunOutcomeArtifact:
+      type: object
+      description: "运行产物（按任务命名空间与 sha256 组下载地址）"
+      required: [path, sha256, taskId, namespace, href]
+      properties:
+        path: {type: string}
+        sha256: {type: string}
+        taskId: {type: string}
+        namespace: {type: string}
+        href:
+          type: string
+          description: "产物下载路径（缺 namespace / taskId / sha256 时为空串）"
+      additionalProperties: false
+    RunOutcomePrunedItem:
+      type: object
+      description: "剪枝留痕（事件行 source=route 且不是失败事实 / auto_resumed）"
+      required: [code, detail, target]
+      properties:
+        code: {type: string}
+        detail: {type: string}
+        target: {type: string}
+      additionalProperties: false
+    RunOutcomeCounts:
+      type: object
+      description: "按任务相位计的条数（与 `kind` 无关：相位 succeeded 但 outcome 判失败时 succeeded 仍计 1）"
+      required: [total, succeeded, failed, running, pending, stopped]
+      properties:
+        total: {type: integer}
+        succeeded: {type: integer}
+        failed: {type: integer}
+        running: {type: integer}
+        pending: {type: integer}
+        stopped: {type: integer}
+      additionalProperties: false
+    RunOutcomeAttention:
+      type: object
+      description: "需要关注的任务（needs_human / failed / unknown，按该优先级排序）"
+      required: [taskId, namespace, capability, phase, kind, tone, summary, reasonCode, rawOutcome]
+      properties:
+        taskId: {type: string}
+        namespace: {type: string}
+        capability: {type: string}
+        phase: {type: string}
+        kind: {type: string}
+        tone:
+          type: string
+          enum: [success, error, warn, info, neutral]
+        summary: {$ref: '#/components/schemas/RunOutcomeSummary'}
+        reasonCode: {type: string}
+        rawOutcome: {type: string}
+      additionalProperties: false
+    RunOutcomeRoot:
+      type: object
+      description: |
+        一个根任务组的结论（多根聚合时 `RunOutcome.roots[]` 的元素；单根 trace 时顶层也带
+        `rootTaskId` / `rootTaskCapability` / `rootTaskPhase`）。同一份字段集也是 `RunOutcome` 的基座。
+      required: [kind, tone, summary, detail, findings, error, resultSummary, rawOutcome, reasonCode, links, artifacts, artifactsCount, prunedCount, prunedReasons, prunedItems, taskId, namespace, capability, phase, traceUID, attempt, maxAttempts, durationMs, counts, eventsCount, source, eventType, origin, attention, rootCount, needsHuman, unknown, primaryTaskId, isTaskOutcome, rootTaskId, rootTaskCapability, rootTaskPhase]
+      properties:
+        kind:
+          type: string
+          enum: [success, needs_human, failed, pruned, running, pending, stopped, multi, unknown]
+        tone:
+          type: string
+          enum: [success, error, warn, info, neutral]
+        summary: {$ref: '#/components/schemas/RunOutcomeSummary'}
+        detail: {type: string}
+        findings: {type: string}
+        error: {type: string}
+        resultSummary: {type: string}
+        rawOutcome: {type: string}
+        reasonCode: {type: string}
+        links:
+          type: array
+          items: {$ref: '#/components/schemas/RunOutcomeLink'}
+        artifacts:
+          type: array
+          items: {$ref: '#/components/schemas/RunOutcomeArtifact'}
+        artifactsCount: {type: integer}
+        prunedCount: {type: integer}
+        prunedReasons:
+          type: array
+          items: {type: string}
+        prunedItems:
+          type: array
+          items: {$ref: '#/components/schemas/RunOutcomePrunedItem'}
+        taskId: {type: string}
+        namespace: {type: string}
+        capability: {type: string}
+        phase: {type: string}
+        traceUID: {type: string}
+        attempt:
+          type: [integer, 'null']
+        maxAttempts:
+          type: [integer, 'null']
+        durationMs:
+          type: [integer, 'null']
+        counts: {$ref: '#/components/schemas/RunOutcomeCounts'}
+        eventsCount: {type: integer}
+        source: {type: string}
+        eventType: {type: string}
+        origin: {type: string}
+        attention:
+          type: array
+          items: {$ref: '#/components/schemas/RunOutcomeAttention'}
+        rootCount: {type: integer}
+        needsHuman: {type: boolean}
+        unknown: {type: boolean}
+        primaryTaskId: {type: string}
+        isTaskOutcome: {type: boolean}
+        rootTaskId: {type: string}
+        rootTaskCapability: {type: string}
+        rootTaskPhase: {type: string}
+      additionalProperties: false
+    RunOutcome:
+      allOf:
+        - $ref: '#/components/schemas/RunOutcomeRoot'
+        - type: object
+          description: |
+            运行结论读模型（`GET …/tasks/{taskId}/outcome` 与 `GET …/traces/{traceId}/outcome`
+            共用）。不是资源：没有 apiVersion/kind/metadata；数组恒为 `[]`；
+            `summary` 是语言无关的渲染描述，不含本地化文案。
+          required: [kind, tone, summary, detail, findings, error, resultSummary, rawOutcome, reasonCode, links, artifacts, artifactsCount, prunedCount, prunedReasons, prunedItems, taskId, namespace, capability, phase, traceUID, attempt, maxAttempts, durationMs, counts, eventsCount, source, eventType, origin, attention, rootCount, needsHuman, unknown, primaryTaskId, isTaskOutcome, rootTaskId, rootTaskCapability, rootTaskPhase, roots]
+          properties:
+            roots:
+              type: array
+              description: "多根聚合的根任务结论（按根任务首次出现顺序，组内根任务排最前）；单根 / 任务级结论恒为 `[]`"
+              items: {$ref: '#/components/schemas/RunOutcomeRoot'}
     TaskLogLine:
       type: object
       required: [sequence, stream, text, at]
