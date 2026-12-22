@@ -806,6 +806,12 @@
           <a class="doc-chip" href="#agent" data-toc="#agent"
             >{{t "docs.toc.agent"}}</a
           >
+          <a
+            class="doc-chip"
+            href="#agent-manage"
+            data-toc="#agent-manage"
+            >{{t "docs.toc.agent_manage"}}</a
+          >
           <a class="doc-chip" href="#api" data-toc="#api"
             >{{t "docs.toc.api"}}</a
           >
@@ -869,10 +875,11 @@ Vars:  local (anode.yaml) &gt; node default &gt; namespace default</pre>
           <div class="doc-note">{{tHTML "docs.object_model.vars"}}</div>
         </section>
 
-        <!-- ===== Connect Agent ===== -->
+        <!-- ===== Report events from an Agent ===== -->
         <section id="agent" class="doc-anchor doc-sec reveal visible">
           <h2 class="doc-h2">{{t "docs.agent.title"}}</h2>
           <p class="doc-lede">{{tHTML "docs.agent.intro"}}</p>
+          <div class="doc-note">{{tHTML "docs.agent.manage_link"}}</div>
 
           <div class="doc-grid-2">
             <div class="card doc-step">
@@ -964,6 +971,65 @@ Vars:  local (anode.yaml) &gt; node default &gt; namespace default</pre>
               </div>
             </div>
           </details>
+        </section>
+
+        <section id="agent-manage" class="doc-anchor doc-sec reveal visible">
+          <h2 class="doc-h2">{{t "docs.agent_manage.title"}}</h2>
+          <p class="doc-lede">{{tHTML "docs.agent_manage.intro"}}</p>
+
+          <div class="doc-note">{{t "docs.agent_manage.scope"}}</div>
+          <ul class="doc-list">
+            <li>{{tHTML "docs.agent_manage.concepts.manage"}}</li>
+            <li>{{tHTML "docs.agent_manage.concepts.node"}}</li>
+            <li>{{tHTML "docs.agent_manage.concepts.dev"}} <a class="doc-link" href="https://github.com/zzjcool/anotify/blob/main/docs/agent-context.md">agent-context.md</a></li>
+          </ul>
+
+          <div class="doc-grid-2">
+            <div class="card doc-step">
+              <div class="doc-step-head">
+                <span class="doc-step-num">1</span>
+                <b class="doc-step-title">{{t "docs.agent_manage.credentials.title"}}</b>
+              </div>
+              <p class="doc-step-desc">{{tHTML "docs.agent_manage.credentials.desc"}}</p>
+              <p class="doc-step-desc">{{tHTML "docs.agent_manage.credentials.whoami"}}</p>
+            </div>
+            <div class="card doc-step">
+              <div class="doc-step-head">
+                <span class="doc-step-num">2</span>
+                <b class="doc-step-title">{{t "docs.agent_manage.skill.title"}}</b>
+              </div>
+              <p class="doc-step-desc">{{tHTML "docs.agent_manage.skill.desc"}}</p>
+            </div>
+          </div>
+
+          <div class="code-block mt-4">
+            <div class="code-head">
+              <span>{{t "docs.agent_manage.commands.title"}}</span
+              ><button class="copy-btn" onclick="copyBlock(this)">
+                {{t "docs.copy"}}
+              </button>
+            </div>
+            <pre class="code-body">anotifyctl whoami
+anotifyctl context --json
+anotifyctl status --json
+anotifyctl skill status
+anotifyctl skill show
+anotifyctl skill setup --dry-run
+anotifyctl skill setup
+anotifyctl api list
+anotifyctl api describe --operation ingestEvent</pre>
+          </div>
+
+          <div class="doc-note">{{tHTML "docs.agent_manage.safety.title"}}</div>
+          <ul class="doc-list">
+            <li>{{tHTML "docs.agent_manage.safety.untrusted"}}</li>
+            <li>{{tHTML "docs.agent_manage.safety.secret"}}</li>
+            <li>{{tHTML "docs.agent_manage.safety.write"}}</li>
+            <li>{{tHTML "docs.agent_manage.safety.timeout"}}</li>
+            <li>{{tHTML "docs.agent_manage.safety.forbidden"}}</li>
+          </ul>
+
+          <div class="doc-note">{{tHTML "docs.agent_manage.discover.desc"}}</div>
         </section>
 
         <!-- ===== API overview ===== -->
@@ -1329,6 +1395,12 @@ spec:
           >
           <a class="toc-link" href="#agent" data-toc="#agent"
             >{{t "docs.toc.agent"}}</a
+          >
+          <a
+            class="toc-link"
+            href="#agent-manage"
+            data-toc="#agent-manage"
+            >{{t "docs.toc.agent_manage"}}</a
           >
           <a class="toc-link" href="#api" data-toc="#api"
             >{{t "docs.toc.api"}}</a

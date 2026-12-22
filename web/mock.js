@@ -140,6 +140,7 @@
 		tasks: [],
 		events: [],
 		nodes: [],
+		cliAccounts: {},
 		// 部署事实：{ns, capability, version, digest, node, updatedAt}
 		deployments: [],
 		placements: [],
@@ -3604,6 +3605,77 @@
 	// ===== Node/config (W4/W5/A3): one fact and CAS per node =====
 	const configObject = v => !!v && typeof v === "object" && !Array.isArray(v);
 	const findNode = name => state.nodes.find(n => n.name === name);
+	function nodeCliAccount(row) {
+		if (!state.cliAccounts[row.name]) {
+			state.cliAccounts[row.name] = {
+				id: "nsa_mock_" + row.name,
+				rv: 1,
+				enabled: false,
+				scopes: [],
+				namespaces: [],
+				credentialIssued: false,
+				credentialVersion: 0,
+				credentialHash: "",
+				rotatedAt: "",
+				lastUsedAt: "",
+			};
+		}
+		return state.cliAccounts[row.name];
+	}
+	function nodeCliAccountRV(acct) {
+		return acct.id + ":" + acct.rv;
+	}
+	function nodeCliAccessResource(row, acct) {
+		const status = { credentialIssued: acct.credentialIssued, credentialVersion: acct.credentialVersion };
+		if (acct.rotatedAt) status.rotatedAt = acct.rotatedAt;
+		if (acct.lastUsedAt) status.lastUsedAt = acct.lastUsedAt;
+		return {
+			apiVersion: API_VERSION,
+			kind: "NodeCLIAccess",
+			metadata: { name: row.name, uid: acct.id, resourceVersion: nodeCliAccountRV(acct) },
+			spec: { enabled: acct.enabled, scopes: clone(acct.scopes), namespaces: clone(acct.namespaces) },
+			status,
+		};
+	}
+	function nodeCliValueInvalid(field, message) {
+		return statusErr(400, "value_invalid", message, { causes: [{ reason: "value_invalid", field, message }] });
+	}
+	function nodeCliValidateWrite(row, acct, body) {
+		if (!configObject(body)) return badRequest("BadRequest", "request body must be an object");
+		const invalid = validateWriteBody(body, "NodeCLIAccess", null);
+		if (invalid) return invalid;
+		if (body.apiVersion !== API_VERSION) return badRequest("value_invalid", "apiVersion must be " + API_VERSION);
+		if (body.kind !== "NodeCLIAccess") return badRequest("kind_mismatch", "kind must be NodeCLIAccess");
+		if (!configObject(body.metadata) || body.metadata.name !== row.name) return badRequest("name_invalid", "metadata.name must match the node");
+		if (Object.keys(body.metadata).some(k => !["name", "resourceVersion"].includes(k))) return badRequest("unknown_field", "metadata only accepts name and resourceVersion");
+		const rv = body.metadata.resourceVersion;
+		if (rv == null || rv === "") return badRequest("resource_version_required", "metadata.resourceVersion is required");
+		if (String(rv) !== nodeCliAccountRV(acct)) return conflict("resourceVersion is stale", { rv: nodeCliAccountRV(acct) });
+		if (!configObject(body.spec)) return nodeCliValueInvalid("spec", "spec must be an object");
+		if (Object.keys(body.spec).some(k => !["enabled", "scopes", "namespaces"].includes(k))) return badRequest("unknown_field", "spec contains an unknown field");
+		for (const key of ["enabled", "scopes", "namespaces"]) {
+			if (!(key in body.spec) || body.spec[key] == null) return nodeCliValueInvalid("spec." + key, key + " is required");
+		}
+		if (typeof body.spec.enabled !== "boolean") return nodeCliValueInvalid("spec.enabled", "enabled must be a boolean");
+		if (!Array.isArray(body.spec.scopes)) return nodeCliValueInvalid("spec.scopes", "scopes must be an array");
+		const scopes = [];
+		for (let i = 0; i < body.spec.scopes.length; i++) {
+			const scope = body.spec.scopes[i];
+			if (scope !== "console:read" && scope !== "console:write") return nodeCliValueInvalid("spec.scopes[" + i + "]", "scope must be console:read or console:write");
+			if (!scopes.includes(scope)) scopes.push(scope);
+		}
+		if (body.spec.enabled && scopes.length === 0) return nodeCliValueInvalid("spec.scopes", "enabled cli access requires at least one scope");
+		if (!Array.isArray(body.spec.namespaces)) return nodeCliValueInvalid("spec.namespaces", "namespaces must be an array");
+		const namespaces = [];
+		for (let i = 0; i < body.spec.namespaces.length; i++) {
+			const raw = body.spec.namespaces[i];
+			const name = typeof raw === "string" ? raw.trim() : "";
+			if (!name || name.includes("*")) return nodeCliValueInvalid("spec.namespaces[" + i + "]", "namespace must be an explicit existing name");
+			if (!nsRow(name)) return nodeCliValueInvalid("spec.namespaces[" + i + "]", "namespace does not exist");
+			if (!namespaces.includes(name)) namespaces.push(name);
+		}
+		return { enabled: body.spec.enabled, scopes, namespaces };
+	}
 	function configFields(body, allowed) {
 		if (!configObject(body)) return badRequest("BadRequest", "Expected configuration object");
 		if (Object.keys(body).some(k => !allowed.includes(k))) return badRequest("unknown_field", "Only writable configuration fields are accepted");
@@ -3677,6 +3749,42 @@
 		row.identityToken = "ant_node_mock_" + row.name + "_" + nextRV();
 		// 轮换令牌只换哈希：SetNodeTokenHash（internal/store/node.go:602）不碰 last_seen_at。
 		return json({ apiVersion: API_VERSION, kind: "NodeToken", node: { name: row.name }, token: row.identityToken });
+	});
+	on("GET", /^\/v1\/nodes\/([^/]+)\/cli-access$/, ctx => {
+		const row = findNode(decodeURIComponent(ctx.m[1])); if (!row) return notFound("Node ");
+		return json(nodeCliAccessResource(row, nodeCliAccount(row)));
+	});
+	on("PUT", /^\/v1\/nodes\/([^/]+)\/cli-access$/, ctx => {
+		const row = findNode(decodeURIComponent(ctx.m[1])); if (!row) return notFound("Node ");
+		const acct = nodeCliAccount(row);
+		const parsed = nodeCliValidateWrite(row, acct, ctx.body);
+		if (parsed && typeof parsed.status === "number") return parsed;
+		acct.enabled = parsed.enabled;
+		acct.scopes = parsed.scopes;
+		acct.namespaces = parsed.namespaces;
+		if (!parsed.enabled) {
+			acct.credentialIssued = false;
+			acct.credentialHash = "";
+		} else if (!acct.credentialHash) {
+			acct.credentialVersion += 1;
+			acct.credentialHash = "mock-sa-" + row.name + "-" + acct.credentialVersion;
+			acct.rotatedAt = isoNow();
+			acct.credentialIssued = true;
+		}
+		acct.rv += 1;
+		return json(nodeCliAccessResource(row, acct));
+	});
+	on("POST", /^\/v1\/nodes\/([^/]+)\/cli-access\/rotate$/, ctx => {
+		const row = findNode(decodeURIComponent(ctx.m[1])); if (!row) return notFound("Node ");
+		if (ctx.body != null && (!configObject(ctx.body) || Object.keys(ctx.body).length)) return badRequest("unknown_field", "rotate takes no writable field");
+		const acct = nodeCliAccount(row);
+		if (!acct.enabled || !acct.credentialHash) return statusErr(409, "cli_access_disabled", "cli access is disabled");
+		acct.credentialVersion += 1;
+		acct.credentialHash = "mock-sa-" + row.name + "-" + acct.credentialVersion;
+		acct.rotatedAt = isoNow();
+		acct.credentialIssued = true;
+		acct.rv += 1;
+		return json(nodeCliAccessResource(row, acct));
 	});
 	on("GET", /^\/v1\/nodes\/([^/]+)\/config$/, ctx => {
 		const row = findNode(decodeURIComponent(ctx.m[1])); return row ? json(nodeConfig(row)) : notFound("Node ");
