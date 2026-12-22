@@ -90,7 +90,7 @@ func (m *CliAuthManager) CreateSession(deviceName string, scopes []string) (*Cre
 	if deviceName == "" || len(deviceName) > deviceNameMaxBytes {
 		return nil, fmt.Errorf("%w: deviceName 必须非空且不超过 %d 字节", ErrInvalidParam, deviceNameMaxBytes)
 	}
-	if err := validateScopes(scopes); err != nil {
+	if err := ValidateIssuanceScopes(CredentialCLIAuthSession, scopes); err != nil {
 		return nil, fmt.Errorf("%w: %s", ErrInvalidParam, err.Error())
 	}
 
@@ -195,14 +195,14 @@ func (m *CliAuthManager) Approve(id, userID string, grantedScopes []string) erro
 	if len(grantedScopes) == 0 {
 		return fmt.Errorf("%w: grantedScopes 不能为空", ErrInvalidParam)
 	}
+	if err := ValidateIssuanceScopes(CredentialCLIAuthSession, grantedScopes); err != nil {
+		return fmt.Errorf("%w: %s", ErrInvalidParam, err.Error())
+	}
 	requestedSet := make(map[string]bool, len(s.ScopesRequested))
 	for _, sc := range s.ScopesRequested {
 		requestedSet[sc] = true
 	}
 	for _, sc := range grantedScopes {
-		if !validScope(sc) {
-			return fmt.Errorf("%w: 未知 scope %q", ErrInvalidParam, sc)
-		}
 		if !requestedSet[sc] {
 			return fmt.Errorf("%w: scope %q 未在申请范围内", ErrInvalidParam, sc)
 		}
@@ -292,6 +292,9 @@ func (m *CliAuthManager) Poll(id, secret string) (*PollResult, error) {
 
 // consumeAndMintKey 在事务内完成 approved→consumed + 建 Key。
 func (m *CliAuthManager) consumeAndMintKey(s *store.CliAuthSession) (*PollResult, error) {
+	if err := ValidateIssuanceScopes(CredentialAPIKey, s.ScopesGranted); err != nil {
+		return nil, fmt.Errorf("%w: %s", ErrInvalidParam, err.Error())
+	}
 	raw := make([]byte, keyRandomLen)
 	if _, err := rand.Read(raw); err != nil {
 		return nil, errors.New("auth: 随机数生成失败")
