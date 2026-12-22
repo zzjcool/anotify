@@ -1079,7 +1079,7 @@ docs:
     note: Devuelve 200 en cuanto el evento se guarda. Un fallo de despacho también devuelve 200 — los eventos no se pierden por un error posterior; puedes reenviarlos luego.
     curl:
       title: ejemplo curl
-      prereq: 'La fuente <code class="doc-code">agent</code> del ejemplo debe existir primero (paso 5 de Conectar Agent); si no, el comando copiado devuelve 404 source not found.'
+      prereq: 'La fuente <code class="doc-code">agent</code> del ejemplo debe existir primero (paso 5 de Haz que un Agent reporte eventos); si no, el comando copiado devuelve 404 source not found.'
   node:
     intro: 'Los nodos ejecutan código. Se conectan al hub, declaran qué capacidades pueden ejecutar y aceptan los frames assign.'
     connect:
@@ -1133,7 +1133,7 @@ docs:
       whoami: 'Ejecuta primero <code class="doc-code">anotifyctl whoami</code> y <code class="doc-code">anotifyctl context</code> para confirmar servidor, origen de la credencial, identidad y scopes; pasa <code class="doc-code">--server</code> y <code class="doc-code">-n/--namespace</code> de forma explícita, no adivines el espacio de nombres, el servidor ni el objetivo, y detente a preguntar si hay ambigüedad.'
     skill:
       title: Instala la guía skill dinámica
-      desc: '<code class="doc-code">anotifyctl skill show</code> imprime la guía de comportamiento acorde a la versión actual del binario y del servidor, así que al actualizar la CLI queda al día sin reinstalar; <code class="doc-code">skill setup</code> instala solo un envoltorio fino y se puede repetir sin cambiar el resultado, no escribe hooks ni modifica la configuración del Agent (también funciona con Agents sin hooks como Pi u OpenCode); <code class="doc-code">skill status</code> muestra el estado de instalación; un skill existente con el mismo nombre que no instaló esta herramienta se reporta como conflicto en lugar de sobrescribirse.'
+      desc: '<code class="doc-code">anotifyctl skill show</code> imprime la guía de comportamiento incluida en la versión actual del binario, así que al actualizar la CLI queda al día sin reinstalar; <code class="doc-code">skill setup</code> instala solo un envoltorio fino y se puede repetir sin cambiar el resultado, no escribe hooks ni modifica la configuración del Agent (también funciona con Agents sin hooks como Pi u OpenCode); <code class="doc-code">skill status</code> muestra el estado de instalación; un skill existente con el mismo nombre que no instaló esta herramienta se reporta como conflicto en lugar de sobrescribirse.'
     commands:
       title: Comandos frecuentes
     safety:
@@ -1142,7 +1142,7 @@ docs:
       secret: 'No imprimas ni difundas credenciales ni registros sensibles; <code class="doc-code">whoami</code> y <code class="doc-code">context</code> tampoco muestran token ni secret.'
       write: 'Previsualiza las escrituras con <code class="doc-code">--dry-run</code> y confirma después con un <code class="doc-code">--yes</code> explícito; en modo no interactivo nunca se pide confirmación, y las escrituras fallidas o agotadas por tiempo <b class="doc-em">no se reintentan automáticamente</b>.'
       timeout: 'Un timeout no es un fallo: el timeout de <code class="doc-code">--wait</code> tiene su propio código de salida e imprime los ID, fases y motivos de espera que aún no son terminales; consulta con <code class="doc-code">outcome</code> o <code class="doc-code">tasks</code> antes de decidir, y no reenvíes la escritura.'
-      forbidden: 'El servidor rechaza directamente las acciones fuera de límites (por ejemplo, que un Node CLI ServiceAccount haga operaciones de administrador o escriba la configuración del nodo o del sistema); ante un 403 lee reason y scopes del error, cambia a una credencial con permiso o pide a un administrador, sin buscar rodeos.'
+      forbidden: 'El servidor rechaza directamente las acciones fuera de límites (por ejemplo, que un Node CLI ServiceAccount haga operaciones de administrador o escriba la configuración del nodo o del sistema); ante un 403 lee reason y message del error, y usa <code class="doc-code">anotifyctl whoami</code> y <code class="doc-code">anotifyctl context</code> para comprobar los scopes y los espacios de nombres permitidos de la credencial actual; luego cambia a una credencial con permiso o pide a un administrador, sin buscar rodeos.'
     discover:
       desc: 'Usa <code class="doc-code">anotifyctl api list</code> y <code class="doc-code">anotifyctl api describe</code> para consultar operaciones, parámetros y ejemplos; el servidor también ofrece el índice de entrada <code class="doc-code">/llms.txt</code> y un OpenAPI de solo lectura, así que un Agent puede descubrir comandos y restricciones sin adivinar.'
   api:

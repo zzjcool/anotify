@@ -1079,7 +1079,7 @@ docs:
     note: イベントを保存した時点で 200 を返します。派発に失敗しても 200 です — 下流の失敗でイベントが失われることはなく、後から再送できます。
     curl:
       title: curl の例
-      prereq: '例のソース <code class="doc-code">agent</code> を先に作成してください（「Agent 連携」の手順 5）。無いまま実行すると 404 source not found になります。'
+      prereq: '例のソース <code class="doc-code">agent</code> を先に作成してください（「Agent にイベントを上報させる」の手順 5）。無いまま実行すると 404 source not found になります。'
   node:
     intro: 'ノードはコードを実行する側です。ハブに接続し、実行できる能力を宣言して assign フレームを受け取ります。'
     connect:
@@ -1133,7 +1133,7 @@ docs:
       whoami: 'まず <code class="doc-code">anotifyctl whoami</code> と <code class="doc-code">anotifyctl context</code> を実行し、サーバー・証明書の出所・身元・権限を確認します。<code class="doc-code">--server</code> と <code class="doc-code">-n/--namespace</code> は明示的に渡し、名前空間・サーバー・対象を推測せず、曖昧なときは止まって確認してください。'
     skill:
       title: 動的な Skill ガイドを入れる
-      desc: '<code class="doc-code">anotifyctl skill show</code> は現在のバイナリとサーバーのバージョンに合う行動ガイドを出力するため、CLI を更新すれば再インストールなしで最新になります。<code class="doc-code">skill setup</code> は薄いシェルだけを入れ、繰り返し実行しても結果が変わらず、hook を書かず Agent の設定も変更しません（Pi / OpenCode のように hook のない Agent でも使えます）。<code class="doc-code">skill status</code> はインストール状態を表示し、同名でこのツールが入れたものでない skill は上書きせず競合として報告します。'
+      desc: '<code class="doc-code">anotifyctl skill show</code> は現在のバイナリバージョンに同梱された行動ガイドを出力するため、CLI を更新すれば再インストールなしで最新になります。<code class="doc-code">skill setup</code> は薄いシェルだけを入れ、繰り返し実行しても結果が変わらず、hook を書かず Agent の設定も変更しません（Pi / OpenCode のように hook のない Agent でも使えます）。<code class="doc-code">skill status</code> はインストール状態を表示し、同名でこのツールが入れたものでない skill は上書きせず競合として報告します。'
     commands:
       title: よく使うコマンド
     safety:
@@ -1142,7 +1142,7 @@ docs:
       secret: '証明書と機密ログを出力・拡散しないこと。<code class="doc-code">whoami</code> と <code class="doc-code">context</code> も token や secret を表示しません。'
       write: '書き込み操作はまず <code class="doc-code">--dry-run</code> でプレビューし、明示的に <code class="doc-code">--yes</code> で確認します。非対話環境ではプロンプトを出さず、失敗やタイムアウトした書き込みを<b class="doc-em">自動で再試行しません</b>。'
       timeout: 'タイムアウトは失敗ではありません：<code class="doc-code">--wait</code> のタイムアウトは専用の終了コードを持ち、まだ終端でない ID・フェーズ・待機理由を出力します。<code class="doc-code">outcome</code> や <code class="doc-code">tasks</code> で確認してから判断し、書き込みを再送しないでください。'
-      forbidden: '範囲外の操作（Node CLI ServiceAccount による管理者操作、ノード自身やシステム設定の書き込みなど）はサーバーが直接拒否します。403 のときはエラーの reason と scopes を読み、権限のある証明書に切り替えるか管理者に依頼し、迂回しないでください。'
+      forbidden: '範囲外の操作（Node CLI ServiceAccount による管理者操作、ノード自身やシステム設定の書き込みなど）はサーバーが直接拒否します。403 のときはエラーの reason と message を確認し、<code class="doc-code">anotifyctl whoami</code> と <code class="doc-code">anotifyctl context</code> で現在の証明書の scopes と許可された名前空間を確認したうえで、権限のある証明書に切り替えるか管理者に依頼し、迂回しないでください。'
     discover:
       desc: '<code class="doc-code">anotifyctl api list</code> と <code class="doc-code">anotifyctl api describe</code> で操作・パラメータ・例を確認できます。サーバーは <code class="doc-code">/llms.txt</code> の入口索引と読み取り専用の OpenAPI も提供するため、Agent は推測せずにコマンドと制約を発見できます。'
   api:

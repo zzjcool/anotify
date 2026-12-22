@@ -1079,7 +1079,7 @@ docs:
     note: A 200 is returned as soon as the event is stored. Dispatch failures still return 200 — events are never lost because a downstream step failed; you can replay later.
     curl:
       title: curl example
-      prereq: 'The <code class="doc-code">agent</code> source in the example must exist first (step 5 of Connect Agent); otherwise the copied command returns 404 source not found.'
+      prereq: 'The <code class="doc-code">agent</code> source in the example must exist first (step 5 of Report events from an Agent); otherwise the copied command returns 404 source not found.'
   node:
     intro: 'Nodes run code. A node connects to the hub, declares which capabilities it can run, then takes assign frames.'
     connect:
@@ -1133,7 +1133,7 @@ docs:
       whoami: 'Run <code class="doc-code">anotifyctl whoami</code> and <code class="doc-code">anotifyctl context</code> first to confirm server, credential source, identity and scopes; pass <code class="doc-code">--server</code> and <code class="doc-code">-n/--namespace</code> explicitly, never guess the namespace, server or target, and stop to ask when anything is ambiguous.'
     skill:
       title: Install the dynamic skill guide
-      desc: '<code class="doc-code">anotifyctl skill show</code> prints the behavior guide matching the current binary and server version, so upgrading the CLI updates it without reinstalling; <code class="doc-code">skill setup</code> installs only a thin shell and is safe to run repeatedly, writes no hooks and does not change Agent settings (agents such as Pi and OpenCode without hooks work too); <code class="doc-code">skill status</code> shows the install state; an existing skill with the same name that this tool did not install is reported as a conflict instead of overwritten.'
+      desc: '<code class="doc-code">anotifyctl skill show</code> prints the behavior guide embedded in the current binary version, so upgrading the CLI updates it without reinstalling; <code class="doc-code">skill setup</code> installs only a thin shell and is safe to run repeatedly, writes no hooks and does not change Agent settings (agents such as Pi and OpenCode without hooks work too); <code class="doc-code">skill status</code> shows the install state; an existing skill with the same name that this tool did not install is reported as a conflict instead of overwritten.'
     commands:
       title: Common commands
     safety:
@@ -1142,7 +1142,7 @@ docs:
       secret: 'Never print or pass on credentials or sensitive logs; <code class="doc-code">whoami</code> and <code class="doc-code">context</code> never show a token or secret either.'
       write: 'Preview write operations with <code class="doc-code">--dry-run</code> first, then confirm with an explicit <code class="doc-code">--yes</code>; non-interactive runs never prompt, and failed or timed-out writes are <b class="doc-em">never retried automatically</b>.'
       timeout: 'A timeout is not a failure: a <code class="doc-code">--wait</code> timeout has its own exit code and prints the IDs, phases and waiting reasons that are not terminal yet; check with <code class="doc-code">outcome</code> or <code class="doc-code">tasks</code> before deciding, and do not resubmit the write.'
-      forbidden: 'Out-of-bounds actions (for example a Node CLI ServiceAccount doing admin operations, or writing node settings or system config) are rejected by the server; on 403, read reason and scopes in the error, then use a credential with the right permission or ask an admin instead of working around it.'
+      forbidden: 'Out-of-bounds actions (for example a Node CLI ServiceAccount doing admin operations, or writing node settings or system config) are rejected by the server; on 403, read reason and message in the error, then use <code class="doc-code">anotifyctl whoami</code> and <code class="doc-code">anotifyctl context</code> to check the current credential''s scopes and namespace allowlist, then switch to a credential with the right permission or ask an admin instead of working around it.'
     discover:
       desc: 'Use <code class="doc-code">anotifyctl api list</code> and <code class="doc-code">anotifyctl api describe</code> to inspect operations, parameters and examples; the server also serves the <code class="doc-code">/llms.txt</code> entry index and a read-only OpenAPI, so an Agent can discover commands and constraints instead of guessing.'
   api:

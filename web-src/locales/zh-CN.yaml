@@ -1080,7 +1080,7 @@ docs:
     note: 事件入库即返回 200。即使派发失败也是 200——事件不会因为下游出错而丢失，你可以稍后重放。
     curl:
       title: curl 示例
-      prereq: '示例里的源 <code class="doc-code">agent</code> 必须先建好（见「接入 Agent」第 5 步），否则照抄会得到 404 source not found。'
+      prereq: '示例里的源 <code class="doc-code">agent</code> 必须先建好（见「让 Agent 上报事件」第 5 步），否则照抄会得到 404 source not found。'
   node:
     intro: '节点是跑代码的地方。它主动连中枢、声明自己能跑哪些能力，然后接收 assign 帧干活。'
     connect:
@@ -1134,7 +1134,7 @@ docs:
       whoami: '先跑 <code class="doc-code">anotifyctl whoami</code> 与 <code class="doc-code">anotifyctl context</code> 确认服务端、凭证来源、身份与权限；显式传 <code class="doc-code">--server</code> 和 <code class="doc-code">-n/--namespace</code>，不要猜命名空间、服务端或目标，出现歧义就停下来问。'
     skill:
       title: 装上动态 Skill 指南
-      desc: '<code class="doc-code">anotifyctl skill show</code> 按当前二进制与服务端版本输出行为指南，升级 CLI 后立即可用、不需要重装；<code class="doc-code">skill setup</code> 只装一层薄壳，重复执行结果不变，不写 hooks、不改 Agent 的设置（Pi / OpenCode 这类没有 hook 的 Agent 也能用）；<code class="doc-code">skill status</code> 查看安装状态；遇到同名且不是本工具安装的 skill 会报冲突，不会覆盖。'
+      desc: '<code class="doc-code">anotifyctl skill show</code> 输出随当前二进制版本内嵌的行为指南，升级 CLI 后立即可用、不需要重装；<code class="doc-code">skill setup</code> 只装一层薄壳，重复执行结果不变，不写 hooks、不改 Agent 的设置（Pi / OpenCode 这类没有 hook 的 Agent 也能用）；<code class="doc-code">skill status</code> 查看安装状态；遇到同名且不是本工具安装的 skill 会报冲突，不会覆盖。'
     commands:
       title: 常用命令
     safety:
@@ -1143,7 +1143,7 @@ docs:
       secret: '不输出、不传播凭证与敏感日志；<code class="doc-code">whoami</code> 与 <code class="doc-code">context</code> 也从不显示 token 或 secret。'
       write: '写操作先用 <code class="doc-code">--dry-run</code> 预览，再显式加 <code class="doc-code">--yes</code> 确认；非交互环境不弹提示，写操作失败或超时<b class="doc-em">不会自动重试</b>。'
       timeout: '超时不等于失败：<code class="doc-code">--wait</code> 超时有独立退出码，并打印尚未终态的 ID、阶段与等待原因；先用 <code class="doc-code">outcome</code> 或 <code class="doc-code">tasks</code> 查清再决定，不要重复提交写操作。'
-      forbidden: '越界动作（例如 Node CLI ServiceAccount 做管理员操作、写节点自身或系统配置）会被服务端直接拒绝；遇到 403 先看错误里的 reason 与 scopes，按提示换用有权限的凭证或请管理员处理，不要绕过。'
+      forbidden: '越界动作（例如 Node CLI ServiceAccount 做管理员操作、写节点自身或系统配置）会被服务端直接拒绝；遇到 403 先看错误里的 reason 与 message，再用 <code class="doc-code">anotifyctl whoami</code> 与 <code class="doc-code">anotifyctl context</code> 查当前凭证的 scopes 与命名空间白名单，换用有权限的凭证或请管理员处理，不要绕过。'
     discover:
       desc: '用 <code class="doc-code">anotifyctl api list</code> 与 <code class="doc-code">anotifyctl api describe</code> 查看操作、参数与示例；服务端还提供 <code class="doc-code">/llms.txt</code> 入口索引与只读 OpenAPI，Agent 可以从这些入口自行发现命令与约束，不要靠猜。'
   api:
