@@ -90,6 +90,7 @@ const HTTP_SUITES = [
 	"node_v4",
 	"playbook_release",
 	"namespace_credentials",
+	"node_cli_sa",
 ];
 const CHROME_SUITES = [
 	"i18n",
@@ -223,10 +224,11 @@ const SUITE_TIMEOUT_OVERRIDE = {
 	node_v4: 300_000,
 	// capacity（#336）：保留期清理挂 30s 租约巡检 tick，三轮 ≈150s；默认 120s 会 SIGKILL。
 	capacity: 300_000,
+	node_cli_sa: 300_000,
 };
 // 注册套件数冻结（#338）：一次全量 = 32 个套件（#476 vars_ui，#505 playbook_release，#554 namespace_credentials，#616 keys_create）；
 // 增删套件要同步 AUTHORITY 清单（离线核对 --authority-plan），否则启动即 exit 2。
-const SUITE_REGISTRY_SIZE = 32;
+const SUITE_REGISTRY_SIZE = 33;
 const RESULTS_DIR =
 	process.env.E2E_RESULTS_DIR || path.join(ROOT, ".e2e-bin", "results");
 const CONCURRENCY = parseInt(process.env.E2E_CONCURRENCY || "4", 10);

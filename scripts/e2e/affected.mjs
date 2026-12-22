@@ -99,7 +99,7 @@ const CHROME_CLASS_HINT = undefined; // 已废弃：Chrome 类由 chromeSuites()
 export const HTTP_SUITES = [
 	"api_contract", "contract", "ws_protocol", "routing", "persistence", "security",
 	"edge_cases", "passkeys", "capacity", "orphans", "deploy", "live_agent", "node_v4",
-	"playbook_release", "namespace_credentials",
+	"playbook_release", "namespace_credentials", "node_cli_sa",
 ];
 
 /**
@@ -109,7 +109,7 @@ export const HTTP_SUITES = [
 export const HEAVY_SUITES = ["frontend", "ui_shift", "i18n", "i18n_coverage"];
 
 /** 只吃节点二进制的套件：`cmd/anode/**` 改动时它们的风险面。 */
-export const ANODE_ONLY_SUITES = ["deploy", "live_agent", "node_v4"];
+export const ANODE_ONLY_SUITES = ["deploy", "live_agent", "node_v4", "node_cli_sa"];
 
 /**
  * 执行顺序 = 注册表顺序（HTTP 类在前，Chrome 类按 parallel_runner 的声明顺序）。

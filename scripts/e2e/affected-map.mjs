@@ -179,6 +179,20 @@ export const SUITE_SURFACES = {
 			"internal/sourcespec/**",
 		],
 	},
+	node_cli_sa: {
+		why: "Node CLI ServiceAccount 持久凭证生命周期（真实 hub + 真实 anode + anotifyctl：自动下发、0600、任务内 whoami/写资源、离线重连、升级、轮换、停用/删除立即失效与凭证隔离）",
+		paths: [
+			"cmd/anotifyctl/**",
+			"cmd/anode/**",
+			"internal/auth/**",
+			"internal/protocol/**",
+			"internal/ws/**",
+			"internal/server/node_cli_access.go",
+			"internal/server/resource_node.go",
+			"internal/server/authz.go",
+			"internal/store/node_cli_service_accounts.go",
+		],
+	},
 
 	// ---- Chrome 类（15）----
 	// pages 的来源：f3-cases.mjs 里每个注册 case 各自 goto 的页面。
