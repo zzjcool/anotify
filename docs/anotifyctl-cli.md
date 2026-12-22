@@ -96,12 +96,12 @@ anotifyctl capabilities test --namespace demo --capability cap_analyze --params 
 ```bash
 anotifyctl api list --filter tasks
 anotifyctl api describe --operation 'GET /v1/namespaces/{namespace}/tasks'
-anotifyctl api call --operation 'POST /v1/namespaces/{namespace}/sources/{name}/fire' --input ./body.json
+anotifyctl api call --operation 'POST /v1/namespaces/demo/sources/src_main/fire' --input ./body.json
 anotifyctl api call --method GET --path /v1/auth/me --json
 ```
 
 - `api list` / `api describe` 的数据源是服务端/内嵌的 `api/` 五份 OpenAPI 真源，不维护第二套；`describe` 输出 input/output schema、请求/响应示例与 schema 表达不了的 validation notes。
-- `api call` 接受 JSON 或 `@file`/`-`；不默认注入 namespace（需显式目标），但按凭证与服务端规则鉴权。
+- `api call` 的 `--operation` 可用 operationId 或 `METHOD /concrete/path`；模板里的 `{param}` 必须用 `--path` 换成具体值才发请求。输入接受 JSON 或 `@file`/`-`；不默认注入 namespace（需显式目标），但按凭证与服务端规则鉴权。
 - 文档发现路径：`api describe`、服务端 `/llms.txt`、OpenAPI（`/openapi.yaml` 或 `/openapi/`），与 HTML 文档保持链接可达。
 
 ### 2.5 Skill
