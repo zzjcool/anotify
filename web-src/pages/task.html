@@ -330,6 +330,7 @@
     const node = id => document.getElementById(id);
     const content = node("msg-content");
     let task = null;
+    let outcome = null;
     let emissionCursor = "";
     let emissions = new Map();
     let emissionBusy = false;
@@ -378,66 +379,82 @@
       flashLogs();
       loadLogs(attempt > 0 ? attempt : 0);
     }
-    const HANDOFF_OUTCOMES = {
-      merge_escalate: () => t("task.v4.outcome.merge_escalate", "评审已通过，合并受阻"),
-      escalate: () => t("task.v4.outcome.escalate", "评审未通过，已升级交回人"),
-      stuck: () => t("task.v4.outcome.stuck", "执行体未能完成"),
-      interrupted: () => t("task.v4.outcome.interrupted", "流程被中断"),
-    };
-    function taskParams() {
-      const params = task && task.params;
-      return params && typeof params === "object" && !Array.isArray(params) ? params : {};
+    const OUTCOME_KINDS = new Set(["success", "needs_human", "failed", "pruned", "running", "pending", "stopped", "unknown", "multi"]);
+    function outcomeText(value) {
+      if (value == null) return "";
+      if (typeof value === "string") return value.trim();
+      if (typeof value === "number" || typeof value === "boolean") return String(value);
+      return "";
     }
-    function handoffOutcome() {
-      const params = taskParams();
-      const raw = params.outcome == null ? "" : String(params.outcome).trim();
-      const key = raw.toLowerCase();
-      if (!Object.hasOwn(HANDOFF_OUTCOMES, key)) return null;
-      return { raw, key, label: HANDOFF_OUTCOMES[key]() };
+    function outcomeKind(raw) {
+      const kind = outcomeText(raw && raw.kind);
+      return OUTCOME_KINDS.has(kind) ? kind : "unknown";
     }
-    function collectUrls(value, out, seen, depth) {
-      if (depth > 4 || value == null) return;
-      if (typeof value === "string") {
-        const matches = value.match(/https?:\/\/[^\s"'`<>]+/gi) || [];
-        for (const match of matches) {
-          const url = match.replace(/[.,;:!?)\]}'"。，；：！？】）]+$/g, "");
-          if (!/^https?:\/\//i.test(url) || seen.has(url)) continue;
-          seen.add(url);
-          out.push(url);
-        }
-        return;
-      }
-      if (Array.isArray(value)) {
-        for (const item of value) collectUrls(item, out, seen, depth + 1);
-        return;
-      }
-      if (typeof value === "object") {
-        for (const item of Object.values(value)) collectUrls(item, out, seen, depth + 1);
-      }
+    function outcomeRaw(raw) {
+      return outcomeText(raw && (raw.rawOutcome != null ? raw.rawOutcome : raw.outcomeValue != null ? raw.outcomeValue : raw.value));
     }
-    function evidenceUrls() {
-      const params = taskParams();
-      const urls = [];
+    function outcomeReason(raw) {
+      return outcomeText(raw && (raw.reasonCode != null ? raw.reasonCode : raw.reason));
+    }
+    function outcomeLinks(raw) {
+      const out = [];
       const seen = new Set();
-      collectUrls(params, urls, seen, 0);
-      if (task.result) collectUrls({ summary: task.result.summary, error: task.result.error }, urls, seen, 0);
-      const repo = params.repo == null ? "" : String(params.repo).trim();
-      if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) {
-        for (const [kind, value] of [["pull", params.pr], ["issues", params.issue]]) {
-          if (value == null) continue;
-          const match = /^#?(\d+)$/.exec(String(value).trim());
-          if (!match) continue;
-          const url = "https://github.com/" + repo + "/" + kind + "/" + match[1];
-          if (seen.has(url)) continue;
-          seen.add(url);
-          urls.push(url);
+      for (const item of Array.isArray(raw && raw.links) ? raw.links : []) {
+        let url = "";
+        let kind = "";
+        if (typeof item === "string") url = item.trim();
+        else if (item && typeof item === "object") {
+          url = outcomeText(item.url || item.href);
+          kind = outcomeText(item.kind);
         }
+        if (!url || seen.has(url)) continue;
+        seen.add(url);
+        if (!kind) kind = /\/pull\/\d+/.test(url) ? "pr" : /\/issues\/\d+/.test(url) ? "issue" : "link";
+        if (kind === "pull") kind = "pr";
+        if (kind !== "pr" && kind !== "issue" && kind !== "link") kind = "link";
+        out.push({ url, kind });
       }
-      return urls;
+      return out;
     }
-    function evidenceLink(url) {
-      const pr = /\/pull\/(\d+)/.exec(url);
-      const issue = /\/issues\/(\d+)/.exec(url);
+    function outcomeSummaryText(raw) {
+      const summary = raw && raw.summary;
+      if (summary && typeof summary === "object" && !Array.isArray(summary)) {
+        const code = outcomeText(summary.code || summary.kind || summary.key);
+        const vars = summary.vars && typeof summary.vars === "object" ? summary.vars : summary.params && typeof summary.params === "object" ? summary.params : summary;
+        if (code) {
+          const text = t("outcome.summary." + code, vars, "");
+          if (text) return text;
+        }
+        const text = outcomeText(summary.text || summary.raw);
+        if (text) return text;
+      }
+      const text = outcomeText(summary);
+      if (text) return text;
+      const kind = outcomeKind(raw);
+      return t("outcome.kind." + kind, kind);
+    }
+    function handoffLabel(raw) {
+      const value = outcomeRaw(raw);
+      if (value) {
+        const key = value.toLowerCase();
+        const legacy = t("task.v4.outcome." + key, "");
+        if (legacy) return legacy;
+        const label = t("outcome.value." + key, "");
+        if (label) return label;
+      }
+      return outcomeSummaryText(raw) || t("outcome.kind.needs_human", "需要人接手");
+    }
+    function embeddedOutcome(resource) {
+      const candidates = [resource && resource.status && resource.status.outcome, resource && resource.outcome, resource && resource.spec && resource.spec.outcome];
+      for (const item of candidates) {
+        if (item && typeof item === "object" && !Array.isArray(item) && typeof item.kind === "string") return item;
+      }
+      return null;
+    }
+    function evidenceLink(link) {
+      const url = link.url;
+      const pr = link.kind === "pr" ? /\/pull\/(\d+)/.exec(url) : null;
+      const issue = link.kind === "issue" ? /\/issues\/(\d+)/.exec(url) : null;
       const label = pr
         ? t("task.v4.evidence_pr", "打开 PR") + (pr[1] ? " #" + pr[1] : "")
         : issue
@@ -448,7 +465,7 @@
         href: url,
         target: "_blank",
         rel: "noopener noreferrer",
-        "data-evidence": pr ? "pr" : issue ? "issue" : "link",
+        "data-evidence": link.kind,
         text: label,
       });
     }
@@ -461,19 +478,21 @@
       return box;
     }
     function failureConclusion() {
-      const handoff = handoffOutcome();
+      const raw = outcome && typeof outcome === "object" ? outcome : null;
+      const kind = raw ? outcomeKind(raw) : "";
+      const handoff = kind === "needs_human";
       const error = task.result && task.result.error;
-      const rawReason = error && typeof error.reason === "string" ? error.reason : "";
+      const rawReason = outcomeReason(raw) || (error && typeof error.reason === "string" ? error.reason : "");
       const reason = rawReason ? A.codeLabel("taskReason", rawReason) : "";
       const box = el("div", {
         class: "task-conclusion " + (handoff ? "is-handoff is-warn" : "is-error"),
         id: "task-conclusion",
         role: handoff ? "status" : "alert",
       });
-      if (handoff) box.setAttribute("data-outcome", handoff.raw);
+      if (handoff) box.setAttribute("data-outcome", outcomeRaw(raw) || kind);
       const body = el("div", { class: "task-conclusion-body" });
       const title = handoff
-        ? t("task.v4.conclusion_handoff_reason", { reason: handoff.label }, "需要人接手：{reason}")
+        ? t("task.v4.conclusion_handoff_reason", { reason: handoffLabel(raw) }, "需要人接手：{reason}")
         : reason && reason !== rawReason
           ? t("task.v4.conclusion_failed_reason", { reason: reason }, "任务失败：{reason}")
           : t("task.v4.conclusion_failed", "任务失败");
@@ -481,15 +500,14 @@
       if (handoff) {
         body.append(el("p", { class: "task-conclusion-evidence", text: t("task.v4.conclusion_handoff_hint", "流程主动交回人处理，不是脚本崩溃；请查看证据后决定下一步。") }));
       }
-      const rawFindings = taskParams().findings;
-      const findings = typeof rawFindings === "string" ? rawFindings.trim() : "";
+      const findings = raw ? outcomeText(raw.findings) : "";
       if (findings) body.append(findingsNode(findings));
       box.append(body);
       const actions = el("div", { class: "task-conclusion-actions" });
       const viewLogs = el("button", { type: "button", class: "btn btn-primary btn-sm", id: "task-view-logs", text: t("task.v4.attempt_logs") });
       viewLogs.addEventListener("click", () => jumpToLogs(failedAttemptNumber()));
       actions.append(viewLogs);
-      for (const url of evidenceUrls()) actions.append(evidenceLink(url));
+      for (const link of outcomeLinks(raw)) actions.append(evidenceLink(link));
       if (task.traceUID) {
         actions.append(el("a", {
           class: "btn btn-ghost btn-sm",
@@ -1047,7 +1065,7 @@
         cancelBadge.setAttribute("title", t("task.v4.cancelling_hint"));
         badges.push(cancelBadge);
       }
-      const conclusion = task.phase === "failed"
+      const conclusion = task.phase === "failed" || (outcome && outcomeKind(outcome) === "needs_human")
         ? failureConclusion()
         : task.phase === "pending"
           ? pendingDiagnosis()
@@ -1735,15 +1753,24 @@
       content.setAttribute("aria-busy", "true");
       node("msg-error").replaceChildren();
       const current = ++revision;
+      outcome = null;
       factsFailures = 0;
       paintFactsStale();
       try {
         await ready();
         if (!name) throw Object.assign(new Error(t("task.v4.missing", "URL 缺少任务 id。")), { msgMissingId: true });
-        const resource = await api(nsPath("tasks", name));
+        const taskURL = nsPath("tasks", name);
+        const outcomeRequest = api(taskURL + "/outcome").then(
+          payload => payload && typeof payload === "object" && !Array.isArray(payload) && typeof payload.kind === "string" ? payload : null,
+          () => null,
+        );
+        const resource = await api(taskURL);
         if (current !== revision) return;
         if (resource.kind !== "Task" || resource.metadata?.name !== name) throw new Error("malformed Task");
+        const outcomePayload = await outcomeRequest;
+        if (current !== revision) return;
         task = model.task(resource);
+        outcome = outcomePayload || embeddedOutcome(resource);
         emissionCursor = "";
         emissions = new Map();
         emissionBusy = false;

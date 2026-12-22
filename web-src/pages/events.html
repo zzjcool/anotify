@@ -525,6 +525,7 @@
           if (!event.metadata?.uid || (namespace !== "*" && event.metadata.namespace !== namespace)) throw new Error("invalid Event identity/scope");
         }
         scheduleFailedSnapshots(doc.items);
+        scheduleEventOutcomes(doc.items);
         return { items: doc.items, cursor: doc.metadata.continue || "" };
       },
       keyOf: (event) => event.metadata.uid,
@@ -904,107 +905,180 @@
       return box;
     }
 
-    const HUMAN_OUTCOMES = new Set(["merge_escalate", "escalate", "stuck", "interrupted", "needs_human"]);
-
-    function taskParamsOf(task) {
-      return task && task.params && typeof task.params === "object" ? task.params : {};
+    const OUTCOME_KINDS = new Set(["success", "needs_human", "failed", "pruned", "running", "pending", "stopped", "unknown", "multi"]);
+    function outcomeText(value) {
+      if (value == null) return "";
+      if (typeof value === "string") return value.trim();
+      if (typeof value === "number" || typeof value === "boolean") return String(value);
+      return "";
     }
-
-    function taskOutcomeOf(task) {
-      const raw = taskParamsOf(task).outcome;
-      return raw == null ? "" : String(raw).trim().toLowerCase();
+    function outcomeKind(raw) {
+      const kind = outcomeText(raw && raw.kind);
+      return OUTCOME_KINDS.has(kind) ? kind : "unknown";
     }
-
-    function taskFindingsOf(task) {
-      const params = taskParamsOf(task);
-      const raw = params.findings != null ? params.findings : params.detail;
-      if (raw == null) return "";
-      if (typeof raw === "string") return raw.trim();
-      if (Array.isArray(raw)) return raw.map(String).join(" · ").trim();
-      if (typeof raw === "object") {
-        try {
-          return JSON.stringify(raw);
-        } catch (e) {
-          return "";
-        }
+    function outcomeRaw(raw) {
+      return outcomeText(raw && (raw.rawOutcome != null ? raw.rawOutcome : raw.outcomeValue != null ? raw.outcomeValue : raw.value));
+    }
+    function outcomeReason(raw) {
+      return outcomeText(raw && (raw.reasonCode != null ? raw.reasonCode : raw.reason));
+    }
+    function outcomePruneCode(raw) {
+      for (const item of Array.isArray(raw && raw.prunedItems) ? raw.prunedItems : []) {
+        const code = outcomeText(item && (item.code || item.reason));
+        if (code) return code;
       }
-      return String(raw).trim();
+      const reasons = raw && Array.isArray(raw.prunedReasons) ? raw.prunedReasons.map(outcomeText).filter(Boolean) : [];
+      return reasons[0] || "";
     }
-
-    function taskReasonOf(task) {
-      const error = task && task.result && task.result.error;
-      return error && error.reason != null ? String(error.reason).trim() : "";
+    function outcomePruneDetail(raw) {
+      for (const item of Array.isArray(raw && raw.prunedItems) ? raw.prunedItems : []) {
+        const detail = outcomeText(item && (item.detail || item.message));
+        if (detail) return detail;
+      }
+      return "";
     }
-
-    function failedOutcomeLabel(reason) {
-      if (!reason) return t("events.v4.run_outcome_failed", "执行失败");
-      if (reason === "script_failed") return t("events.v4.run_outcome_script_failed", "脚本失败");
-      return t("events.v4.run_outcome_failed_reason", { reason: A.codeLabel("taskReason", reason) || reason }, "失败：{reason}");
+    function outcomeFacts(raw, event) {
+      const counts = raw && raw.counts && typeof raw.counts === "object" ? raw.counts : {};
+      const tasks = Number.isFinite(Number(counts.total)) ? Number(counts.total) : Number(event && event.dispatched) || 0;
+      const events = Number.isFinite(Number(raw && raw.eventsCount)) ? Number(raw.eventsCount) : 1;
+      const pruned = Number.isFinite(Number(raw && raw.prunedCount)) ? Number(raw.prunedCount) : Number(event && event.prunedCount) || 0;
+      return t("events.v4.run_outcome_facts", {
+        tasks: String(tasks),
+        events: String(events),
+        pruned: String(pruned),
+      }, "任务 {tasks} · 事件 {events} · 剪枝 {pruned}");
     }
-
-    function prunedOutcomeLabel(reason) {
-      if (!reason) return t("events.v4.run_outcome_pruned", "已剪枝");
-      return t("events.v4.run_outcome_pruned_reason", { reason: pruneReason(reason) }, "已剪枝：{reason}");
+    function outcomeSummaryText(raw) {
+      const summary = raw && raw.summary;
+      if (summary && typeof summary === "object" && !Array.isArray(summary)) {
+        const code = outcomeText(summary.code || summary.kind || summary.key);
+        const vars = summary.vars && typeof summary.vars === "object" ? summary.vars : summary.params && typeof summary.params === "object" ? summary.params : summary;
+        if (code) {
+          const text = t("outcome.summary." + code, vars, "");
+          if (text) return text;
+        }
+        const text = outcomeText(summary.text || summary.raw);
+        if (text) return text;
+      }
+      const text = outcomeText(summary);
+      if (text) return text;
+      return "";
     }
-
+    function outcomeLabel(raw) {
+      const kind = outcomeKind(raw);
+      if (kind === "success") return t("events.v4.run_outcome_success", "已完成");
+      if (kind === "needs_human") return t("events.v4.run_outcome_needs_human", "需人接手");
+      if (kind === "failed") {
+        const reason = outcomeReason(raw);
+        if (!reason) return t("events.v4.run_outcome_failed", "执行失败");
+        if (reason === "script_failed") return t("events.v4.run_outcome_script_failed", "脚本失败");
+        return t("events.v4.run_outcome_failed_reason", { reason: A.codeLabel("taskReason", reason) || reason }, "失败：{reason}");
+      }
+      if (kind === "pruned") {
+        const reason = outcomePruneCode(raw) || outcomeReason(raw);
+        if (!reason) return t("events.v4.run_outcome_pruned", "已剪枝");
+        return t("events.v4.run_outcome_pruned_reason", { reason: pruneReason(reason) }, "已剪枝：{reason}");
+      }
+      if (kind === "running") return t("events.v4.run_outcome_running", "运行中");
+      if (kind === "pending") return t("events.v4.run_outcome_waiting", "等待中");
+      if (kind === "unknown") return t("events.v4.run_outcome_unknown", "未识别结局");
+      return t("outcome.kind." + kind, kind);
+    }
+    function outcomeTitle(raw, event) {
+      const kind = outcomeKind(raw);
+      const label = outcomeLabel(raw);
+      if (kind === "needs_human") {
+        return [outcomeRaw(raw), outcomeText(raw && raw.findings)].filter(Boolean).join(" · ") || label;
+      }
+      if (kind === "failed") {
+        const reason = outcomeReason(raw);
+        const reasonLabel = reason ? A.codeLabel("taskReason", reason) || reason : "";
+        return [reasonLabel, outcomeText(raw && raw.findings)].filter(Boolean).join(" · ") || label;
+      }
+      if (kind === "pruned") return outcomePruneDetail(raw) || outcomeText(raw && raw.error) || label;
+      if (kind === "unknown") return outcomeFacts(raw, event);
+      return outcomeSummaryText(raw) || label;
+    }
+    function embeddedOutcome(resource) {
+      const candidates = [resource && resource.status && resource.status.outcome, resource && resource.outcome, resource && resource.spec && resource.spec.outcome];
+      for (const item of candidates) {
+        if (item && typeof item === "object" && !Array.isArray(item) && typeof item.kind === "string") return item;
+      }
+      return null;
+    }
     function runOutcomeBadge(kind, label, title) {
       const cls = {
         needs_human: "badge badge-sm badge-warn",
         failed: "badge badge-sm badge-error",
         pruned: "badge badge-sm badge-warn",
         running: "badge badge-sm badge-accent",
+        pending: "badge badge-sm badge-accent",
         waiting: "badge badge-sm badge-accent",
+        stopped: "badge badge-sm badge-neutral",
+        multi: "badge badge-sm badge-warn",
         success: "badge badge-sm badge-success",
         unknown: "badge badge-sm badge-neutral",
       }[kind] || "badge badge-sm badge-neutral";
       return el("span", { class: cls, "data-ev-outcome": kind, title: title || label, text: label });
     }
-
-    function eventRunOutcome(event) {
-      const failed = failedTasksOf(event);
-      const human = failed.find((task) => HUMAN_OUTCOMES.has(taskOutcomeOf(task)));
-      if (human && event.reason !== "Pruned") {
-        const outcome = taskOutcomeOf(human);
-        const findings = taskFindingsOf(human);
-        return {
-          kind: "needs_human",
-          label: t("events.v4.run_outcome_needs_human", "需人接手"),
-          title: [outcome, findings].filter(Boolean).join(" · ") || t("events.v4.run_outcome_needs_human", "需人接手"),
-        };
-      }
-      const ownPruned = event.reason === "Pruned" || (event.prunedCount > 0 && event.pruned && event.involvedObject && event.involvedObject.kind === "Task");
-      if (ownPruned) {
-        const reason = (event.pruned && event.pruned.reason) || event.eventType || "";
-        return { kind: "pruned", label: prunedOutcomeLabel(reason), title: (event.pruned && event.pruned.detail) || "" };
-      }
-      const failedCount = failed.length || event.failedCount || 0;
-      if (failedCount > 0) {
-        const reason = failed.map(taskReasonOf).find(Boolean) || "";
-        const primary = failed.find((task) => taskReasonOf(task)) || failed[0];
-        const reasonLabel = reason ? (A.codeLabel("taskReason", reason) || reason) : "";
-        const title = [reasonLabel, primary ? taskFindingsOf(primary) : ""].filter(Boolean).join(" · ");
-        return { kind: "failed", label: failedOutcomeLabel(reason), title };
-      }
-      if (event.eventType === "task_failed") {
-        const payload = event.payload && typeof event.payload === "object" ? event.payload : {};
-        const reason = payload.failureReason != null ? String(payload.failureReason).trim() : "";
-        return { kind: "failed", label: failedOutcomeLabel(reason), title: reason };
-      }
-      if (event.prunedCount > 0 && event.pruned) {
-        const reason = event.pruned.reason || "";
-        return { kind: "pruned", label: prunedOutcomeLabel(reason), title: event.pruned.detail || "" };
-      }
-      if (event.dispatched > 0 || event.traceUID) {
-        const facts = t("events.v4.run_outcome_facts", {
-          tasks: String(event.dispatched || 0),
-          events: "1",
-          pruned: String(event.prunedCount || 0),
-        }, "任务 {tasks} · 事件 {events} · 剪枝 {pruned}");
-        return { kind: "unknown", label: t("events.v4.run_outcome_unknown", "未识别结局"), title: facts };
-      }
-      return null;
+    const eventOutcomes = new Map();
+    const eventOutcomePending = new Map();
+    let eventOutcomeGeneration = 0;
+    function clearEventOutcomes() {
+      eventOutcomeGeneration += 1;
+      eventOutcomes.clear();
+      eventOutcomePending.clear();
     }
-
+    function fetchEventOutcome(ns, traceUID, gen) {
+      const key = ns + "/" + traceUID;
+      if (eventOutcomes.has(key)) return Promise.resolve(false);
+      if (!eventOutcomePending.has(key)) {
+        const pending = api("/v1/namespaces/" + encodeURIComponent(ns) + "/traces/" + encodeURIComponent(traceUID) + "/outcome")
+          .then((payload) => {
+            if (gen !== eventOutcomeGeneration) return false;
+            if (!payload || typeof payload !== "object" || Array.isArray(payload) || typeof payload.kind !== "string") return false;
+            eventOutcomes.set(key, payload);
+            return true;
+          }, () => false)
+          .finally(() => {
+            if (eventOutcomePending.get(key) === pending) eventOutcomePending.delete(key);
+          });
+        eventOutcomePending.set(key, pending);
+      }
+      return eventOutcomePending.get(key);
+    }
+    function scheduleEventOutcomes(items) {
+      const gen = eventOutcomeGeneration;
+      const wanted = new Map();
+      for (const resource of Array.isArray(items) ? items : []) {
+        if (embeddedOutcome(resource)) continue;
+        const ns = resource && resource.metadata && resource.metadata.namespace;
+        const traceUID = resource && resource.spec && resource.spec.traceUID;
+        if (!ns || !traceUID) continue;
+        const key = ns + "/" + traceUID;
+        if (eventOutcomes.has(key) || wanted.has(key)) continue;
+        wanted.set(key, { ns, traceUID });
+      }
+      if (!wanted.size) return;
+      const jobs = [...wanted.values()].map(({ ns, traceUID }) => fetchEventOutcome(ns, traceUID, gen));
+      Promise.allSettled(jobs).then((results) => {
+        if (gen !== eventOutcomeGeneration) return;
+        if (results.some((result) => result.status === "fulfilled" && result.value)) render();
+      }).catch(() => {});
+    }
+    function eventOutcomeOf(resource, event) {
+      const embedded = embeddedOutcome(resource);
+      if (embedded) return embedded;
+      const ns = event.namespace || (resource && resource.metadata && resource.metadata.namespace);
+      const traceUID = event.traceUID || (resource && resource.spec && resource.spec.traceUID);
+      if (!ns || !traceUID) return null;
+      return eventOutcomes.get(ns + "/" + traceUID) || null;
+    }
+    function eventOutcomeSummary(resource, event) {
+      const raw = eventOutcomeOf(resource, event);
+      if (!raw) return null;
+      return { kind: outcomeKind(raw), label: outcomeLabel(raw), title: outcomeTitle(raw, event) };
+    }
     function outcomeChip(event, planSlot) {
       if (event.prunedCount > 0 && event.pruned) {
         const more = event.prunedCount > 1 ? " +" + (event.prunedCount - 1) : "";
@@ -1045,7 +1119,7 @@
     }
     function eventRow(resource) {
       const event = model.event(resource);
-      const summary = eventRunOutcome(event);
+      const summary = eventOutcomeSummary(resource, event);
       const row = el("article", { class: "card ev-row", "data-uid": event.uid, id: "ev-" + event.uid });
       const planSlot = el("div");
       const chips = el("div", { class: "ev-chips" },
@@ -1151,6 +1225,7 @@
     }
     async function refresh() {
       clearFailedSnapshots();
+      clearEventOutcomes();
       try {
         await paging.load({ keep: true });
       } catch (error) {
@@ -1160,6 +1235,7 @@
     }
     async function reset() {
       clearFailedSnapshots();
+      clearEventOutcomes();
       replayResults.clear();
       filters = readFilters();
       paintFilterCount();
