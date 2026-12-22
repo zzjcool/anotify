@@ -1310,6 +1310,8 @@
 
     const { el, api, mountLayout, mountPullRefresh, copyText, fmt, t } =
       window.Anotify;
+    const A = window.Anotify;
+    const pruneReason = A.pruneReason;
     const IX_EMPTY_EVENTS_ICON =
       '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l2.5 6 5-14 2.5 8h4"/></svg>';
     const IX_EMPTY_FLOW_ICON =
@@ -1989,21 +1991,207 @@
       const reasons = raw && Array.isArray(raw.prunedReasons) ? raw.prunedReasons.map(outcomeText).filter(Boolean) : [];
       return reasons[0] || "";
     }
+    function outcomeValueText(raw) {
+      const value = outcomeRaw(raw).toLowerCase();
+      if (!value) return "";
+      return t("outcome.value." + value, "");
+    }
+    function outcomeArtifactCount(raw) {
+      if (!raw || typeof raw !== "object") return 0;
+      if (Number.isFinite(Number(raw.artifactsCount))) return Number(raw.artifactsCount);
+      if (Array.isArray(raw.artifacts)) return raw.artifacts.length;
+      const summary = raw.summary && typeof raw.summary === "object" ? raw.summary : {};
+      if (Number.isFinite(Number(summary.artifacts))) return Number(summary.artifacts);
+      return 0;
+    }
+    function outcomePrunedReason(raw) {
+      for (const item of Array.isArray(raw && raw.prunedItems) ? raw.prunedItems : []) {
+        const code = outcomeText(item && (item.code || item.reason));
+        if (code) return code;
+      }
+      const reasons = raw && Array.isArray(raw.prunedReasons) ? raw.prunedReasons.map(outcomeText).filter(Boolean) : [];
+      return reasons[0] || "";
+    }
+    function outcomeMultiParts(raw) {
+      const summary = raw && raw.summary && typeof raw.summary === "object" ? raw.summary : {};
+      const parts = Array.isArray(summary.parts) ? summary.parts : [];
+      let entries = [];
+      if (parts.length) {
+        entries = parts.map(part => ({
+          kind: outcomeKind({ kind: part && part.kind }),
+          count: Number(part && part.count) || 0,
+        }));
+      } else {
+        const counts = new Map();
+        for (const root of Array.isArray(raw && raw.roots) ? raw.roots : []) {
+          const kind = outcomeKind(root);
+          counts.set(kind, (counts.get(kind) || 0) + 1);
+        }
+        entries = [...counts.entries()].map(([kind, count]) => ({ kind, count }));
+      }
+      return entries.map(entry =>
+        t("outcome.multi_part", { kind: t("outcome.kind." + entry.kind, entry.kind), n: String(entry.count) }, "{kind} ×{n}")
+      ).join(" · ");
+    }
+    function outcomeReasonLabel(code) {
+      const raw = outcomeText(code);
+      return raw ? A.codeLabel("taskReason", raw) || raw : "";
+    }
+    function outcomeWaitingLabel(code) {
+      const raw = outcomeText(code);
+      return raw ? A.codeLabel("waitingReason", raw) || raw : "";
+    }
+    function outcomePhaseLabel(code) {
+      const raw = outcomeText(code);
+      return raw ? A.codeLabel("phase", raw) || raw : "";
+    }
+    function outcomePruneLabel(code) {
+      const raw = outcomeText(code);
+      return raw ? pruneReason(raw) || raw : "";
+    }
+    function outcomeFailedText(valueText, reasonLabel) {
+      const reason = reasonLabel
+        ? t("outcome.summary.failed", { reason: reasonLabel }, "执行失败：{reason}")
+        : t("outcome.summary.failed_no_reason", "执行失败");
+      return valueText ? valueText + " · " + reason : reason;
+    }
+    function outcomeSummaryValue(code, vars, raw) {
+      const c = outcomeText(code);
+      if (!c) return "";
+      const kind = outcomeKind(raw);
+      const v = vars && typeof vars === "object" && !Array.isArray(vars) ? vars : {};
+      const explicitValue = outcomeText(v.value || v.rawOutcome || v.outcomeValue);
+      const valueText = explicitValue ? outcomeValueText({ rawOutcome: explicitValue }) : outcomeValueText(raw);
+      const reasonCode = outcomeText((raw && (raw.reasonCode != null ? raw.reasonCode : raw.reason)) || v.reasonCode || "");
+      const reasonLabel = outcomeReasonLabel(reasonCode);
+      if (c === "failed" || c === "failed_no_reason") {
+        const value = valueText || outcomeValueText({ rawOutcome: v.value });
+        if (c === "failed") return outcomeFailedText(value, reasonLabel);
+        return value ? value + " · " + t("outcome.summary.failed_no_reason", "执行失败") : t("outcome.summary.failed_no_reason", "执行失败");
+      }
+      if (c === "needs_human" || c === "value") {
+        return valueText || t("outcome.summary.needs_human", "已交回人处理");
+      }
+      if (c === "success") {
+        if (valueText) return valueText;
+        const count = outcomeArtifactCount(raw);
+        return count > 0
+          ? t("outcome.summary.success_artifacts", { n: String(count) }, "已成功完成，生成 {n} 个产物")
+          : t("outcome.summary.success", "已成功完成");
+      }
+      if (c === "success_artifacts") {
+        const n = outcomeText(v.n) || String(outcomeArtifactCount(raw));
+        return t("outcome.summary.success_artifacts", { n }, "已成功完成，生成 {n} 个产物");
+      }
+      if (c === "running" || c === "running_plain") {
+        if (c === "running_plain") return t("outcome.summary.running_plain", "正在执行");
+        const a = v.a != null ? v.a : v.attempt != null ? v.attempt : raw && raw.attempt;
+        const m = v.m != null ? v.m : v.maxAttempts != null ? v.maxAttempts : raw && raw.maxAttempts;
+        if (a == null || m == null) return t("outcome.summary.running_plain", "正在执行");
+        return t("outcome.summary.running", { a: String(a), m: String(m) }, "正在执行（第 {a}/{m} 次尝试）");
+      }
+      if (c === "pending" || c === "pending_plain") {
+        if (c === "pending_plain") return t("outcome.summary.pending_plain", "等待执行");
+        const reason = outcomeWaitingLabel(outcomeText(v.reason) || outcomeText(raw && raw.waitingReason));
+        if (!reason) return t("outcome.summary.pending_plain", "等待执行");
+        return t("outcome.summary.pending", { reason }, "等待中：{reason}");
+      }
+      if (c === "stopped") {
+        const phase = outcomePhaseLabel(outcomeText(v.phase) || outcomeText(raw && raw.phase));
+        return t("outcome.summary.stopped", { phase }, "已终止：{phase}");
+      }
+      if (c === "pruned" || c === "pruned_no_reason") {
+        if (c === "pruned_no_reason") return t("outcome.summary.pruned_no_reason", "已剪枝");
+        const reason = outcomePruneLabel(outcomeText(v.reason) || outcomePrunedReason(raw));
+        if (!reason) return t("outcome.summary.pruned_no_reason", "已剪枝");
+        return t("outcome.summary.pruned", { reason }, "已剪枝：{reason}");
+      }
+      if (c === "multi") {
+        const roots = Array.isArray(raw && raw.roots) ? raw.roots : [];
+        const n = outcomeText(v.n) || (v.rootCount != null ? v.rootCount : raw && raw.rootCount != null ? raw.rootCount : roots.length);
+        const parts = outcomeText(v.parts) || outcomeMultiParts(raw);
+        return t("outcome.summary.multi", { n: String(n != null ? n : roots.length || 0), parts }, "共 {n} 个根任务：{parts}");
+      }
+      if (c === "unknown") {
+        if (kind !== "unknown") return "";
+        return t("outcome.summary.unknown", "无法从现有事实判断这次运行的结局");
+      }
+      const generic = Object.assign({}, v);
+      if (generic.reason && kind === "pending") generic.reason = outcomeWaitingLabel(generic.reason);
+      if (generic.phase && kind === "stopped") generic.phase = outcomePhaseLabel(generic.phase);
+      if (!generic.reason && raw && raw.waitingReason) generic.reason = outcomeWaitingLabel(raw.waitingReason);
+      if (!generic.a && raw && raw.attempt != null) generic.a = raw.attempt;
+      if (!generic.m && raw && raw.maxAttempts != null) generic.m = raw.maxAttempts;
+      if (!generic.phase && raw && raw.phase) generic.phase = outcomePhaseLabel(raw.phase);
+      if (!generic.n && kind === "success") generic.n = outcomeArtifactCount(raw);
+      return t("outcome.summary." + c, generic, "");
+    }
+    function outcomeSummaryFallback(kind, raw) {
+      const summary = raw && raw.summary && typeof raw.summary === "object" ? raw.summary : {};
+      if (kind === "pending") {
+        const reason = outcomeWaitingLabel((raw && raw.waitingReason) || summary.reason);
+        return reason
+          ? t("outcome.summary.pending", { reason }, "等待中：{reason}")
+          : t("outcome.summary.pending_plain", "等待执行");
+      }
+      if (kind === "running") {
+        const a = raw && raw.attempt != null ? raw.attempt : summary.attempt;
+        const m = raw && raw.maxAttempts != null ? raw.maxAttempts : summary.maxAttempts;
+        return a != null && m != null
+          ? t("outcome.summary.running", { a: String(a), m: String(m) }, "正在执行（第 {a}/{m} 次尝试）")
+          : t("outcome.summary.running_plain", "正在执行");
+      }
+      if (kind === "stopped") {
+        const phase = outcomePhaseLabel((raw && raw.phase) || summary.phase);
+        return t("outcome.summary.stopped", { phase }, "已终止：{phase}");
+      }
+      if (kind === "needs_human") return outcomeValueText(raw) || t("outcome.summary.needs_human", "已交回人处理");
+      if (kind === "failed") return outcomeFailedText(outcomeValueText(raw), outcomeReasonLabel(outcomeReason(raw)));
+      if (kind === "success") {
+        const value = outcomeValueText(raw);
+        if (value) return value;
+        const count = outcomeArtifactCount(raw);
+        return count > 0
+          ? t("outcome.summary.success_artifacts", { n: String(count) }, "已成功完成，生成 {n} 个产物")
+          : t("outcome.summary.success", "已成功完成");
+      }
+      if (kind === "pruned") {
+        const reason = outcomePruneLabel(outcomePrunedReason(raw) || outcomeReason(raw));
+        return reason
+          ? t("outcome.summary.pruned", { reason }, "已剪枝：{reason}")
+          : t("outcome.summary.pruned_no_reason", "已剪枝");
+      }
+      if (kind === "multi") {
+        const roots = Array.isArray(raw && raw.roots) ? raw.roots : [];
+        const n = raw && raw.rootCount != null ? raw.rootCount : summary.rootCount != null ? summary.rootCount : roots.length;
+        const parts = outcomeMultiParts(raw);
+        return t("outcome.summary.multi", { n: String(n != null ? n : roots.length), parts }, "共 {n} 个根任务：{parts}");
+      }
+      return t("outcome.summary.unknown", "无法从现有事实判断这次运行的结局");
+    }
     function outcomeSummaryText(raw) {
       const summary = raw && raw.summary;
+      const kind = outcomeKind(raw);
       if (summary && typeof summary === "object" && !Array.isArray(summary)) {
-        const code = outcomeText(summary.code || summary.kind || summary.key);
+        let code = outcomeText(summary.code || summary.kind || summary.key);
+        if (code.startsWith("outcome.summary.")) code = code.slice("outcome.summary.".length);
         const vars = summary.vars && typeof summary.vars === "object" ? summary.vars : summary.params && typeof summary.params === "object" ? summary.params : summary;
         if (code) {
-          const text = t("outcome.summary." + code, vars, "");
+          const text = outcomeSummaryValue(code, vars, raw);
           if (text) return text;
         }
-        const text = outcomeText(summary.text || summary.raw);
-        if (text) return text;
+        const explicit = outcomeText(summary.text || summary.raw);
+        if (explicit) return explicit;
+      } else if (typeof summary === "string") {
+        let code = outcomeText(summary);
+        if (code.startsWith("outcome.summary.")) code = code.slice("outcome.summary.".length);
+        if (code) {
+          const text = outcomeSummaryValue(code, {}, raw);
+          if (text) return text;
+          return summary;
+        }
       }
-      const text = outcomeText(summary);
-      if (text) return text;
-      return "";
+      return outcomeSummaryFallback(kind, raw);
     }
     function outcomeLabel(raw) {
       const kind = outcomeKind(raw);

@@ -28059,6 +28059,259 @@ test("#1392 index latest trace renders run outcome summary for human, failed, su
 	assert.ok(outcomeCalls >= 1, 'outcome endpoint was attempted');
 });
 
+test("#1446 task auto-refresh refetches outcome when an active task reaches a terminal conclusion", async () => {
+	const zh = zhDict();
+	const runningOutcome = {
+		kind: "running", summary: { kind: "running", attempt: 1, maxAttempts: 3 }, taskId: "tsk_mock_6", namespace: "default",
+		traceUID: "trace_mock_t1", phase: "running", attempt: 1, maxAttempts: 3, rawOutcome: "", reasonCode: "",
+		findings: "", error: "", resultSummary: "", links: [], artifacts: [], attention: [], roots: [], rootCount: 1,
+		counts: { total: 1, succeeded: 0, failed: 0, running: 1, pending: 0, stopped: 0 }, eventsCount: 0, prunedCount: 0, prunedItems: [], prunedReasons: [],
+	};
+	const run = await b2Page('task', '?namespace=default&id=tsk_mock_6', run => {
+		stubEventSource(run);
+		run.sandbox.AnotifyI18n = zh;
+		run.Mock.state.taskOutcomes = { "default/tsk_mock_6": runningOutcome };
+	});
+	const clock = fakeClock(run);
+	run.sandbox.document.visibilityState = "visible";
+	await run.fireDoc("visibilitychange");
+	assert.deepEqual(clock.scheduled(), [5000]);
+	const task = run.Mock.state.tasks.find(t => t.name === "tsk_mock_6");
+	task.phase = "failed";
+	task.result = { summary: "review 已通过，合并门禁红", artifacts: [], error: { reason: "script_failed", message: "exit 1" } };
+	run.Mock.state.taskOutcomes["default/tsk_mock_6"] = {
+		...runningOutcome,
+		kind: "needs_human", summary: { kind: "value", value: "merge_escalate" }, phase: "failed", rawOutcome: "merge_escalate",
+		reasonCode: "script_failed", findings: "review 已通过，合并门禁红",
+		links: [{ url: "https://github.com/acme/api/pull/42", kind: "pr", number: "42" }],
+		counts: { total: 1, succeeded: 0, failed: 1, running: 0, pending: 0, stopped: 0 },
+	};
+	const before = run.calls.filter(c => String(c.url).endsWith("/tasks/tsk_mock_6/outcome")).length;
+	clock.next();
+	await run.settle();
+	const after = run.calls.filter(c => String(c.url).endsWith("/tasks/tsk_mock_6/outcome")).length;
+	assert.ok(after > before, "auto refresh re-reads the task outcome endpoint");
+	const box = run.get("task-conclusion");
+	assert.ok(box && String(box.className).includes("is-handoff"), "handoff conclusion appears after auto refresh");
+	assert.equal(box.getAttribute("data-outcome"), "merge_escalate");
+	assert.ok(b2Text(box).includes("review 已通过，合并门禁红"));
+	assert.equal(b2Find(box, n => n.tagName === "A" && n.getAttribute("data-evidence") === "pr" && n.getAttribute("href") === "https://github.com/acme/api/pull/42").length, 1);
+
+	const pendingOutcome = {
+		kind: "pending", summary: { kind: "pending", reason: "waiting_for_slot" }, taskId: "tsk_mock_7", namespace: "default",
+		traceUID: "trace_mock_t1", phase: "pending", waitingReason: "waiting_for_slot", rawOutcome: "", reasonCode: "",
+		findings: "", error: "", resultSummary: "", links: [], artifacts: [], attention: [], roots: [], rootCount: 1,
+		counts: { total: 1, succeeded: 0, failed: 0, running: 0, pending: 1, stopped: 0 }, eventsCount: 0, prunedCount: 0, prunedItems: [], prunedReasons: [],
+	};
+	const failedRun = await b2Page('task', '?namespace=default&id=tsk_mock_7', run => {
+		stubEventSource(run);
+		run.sandbox.AnotifyI18n = zh;
+		run.Mock.state.taskOutcomes = { "default/tsk_mock_7": pendingOutcome };
+	});
+	const failedClock = fakeClock(failedRun);
+	failedRun.sandbox.document.visibilityState = "visible";
+	await failedRun.fireDoc("visibilitychange");
+	assert.deepEqual(failedClock.scheduled(), [5000]);
+	const pendingTask = failedRun.Mock.state.tasks.find(t => t.name === "tsk_mock_7");
+	pendingTask.phase = "failed";
+	pendingTask.result = { summary: "脚本执行失败", artifacts: [], error: { reason: "script_failed", message: "exit 1" } };
+	failedRun.Mock.state.taskOutcomes["default/tsk_mock_7"] = {
+		...pendingOutcome,
+		kind: "failed", summary: { kind: "failed", reason: "script_failed" }, phase: "failed",
+		reasonCode: "script_failed", waitingReason: "", findings: "最终失败证据",
+		counts: { total: 1, succeeded: 0, failed: 1, running: 0, pending: 0, stopped: 0 },
+	};
+	failedClock.next();
+	await failedRun.settle();
+	const failedBox = failedRun.get("task-conclusion");
+	assert.ok(failedBox && String(failedBox.className).includes("is-error"));
+	assert.equal(String(failedBox.className).includes("is-handoff"), false);
+	assert.ok(b2Text(failedBox).includes(zh["task.v4.conclusion_failed_reason"].replace("{reason}", zh["code.task_reason.script_failed"])));
+	assert.ok(b2Text(failedBox).includes("最终失败证据"));
+});
+
+test("#1446 task falls back to embedded status.outcome and localizes string summary codes", async () => {
+	const zh = zhDict();
+	const embedded = {
+		kind: "needs_human", summary: { kind: "value", value: "merge_escalate" }, taskId: "tsk_mock_4", namespace: "default",
+		traceUID: "trace_mock_t1", phase: "failed", rawOutcome: "merge_escalate", reasonCode: "script_failed",
+		findings: "嵌入结论证据", error: "", resultSummary: "", links: [{ url: "https://github.com/acme/api/pull/42", kind: "pr", number: "42" }],
+		artifacts: [], attention: [], roots: [], rootCount: 1,
+		counts: { total: 1, succeeded: 0, failed: 1, running: 0, pending: 0, stopped: 0 }, eventsCount: 0, prunedCount: 0, prunedItems: [], prunedReasons: [],
+	};
+	const run = await b2Page('task', '?namespace=default&id=tsk_mock_4', run => {
+		stubEventSource(run);
+		run.sandbox.AnotifyI18n = zh;
+		run.Mock.state.taskOutcomes = { "default/tsk_mock_4": embedded };
+		const inner = run.A.api;
+		run.A.api = async (url, opts) => {
+			if (String(url).endsWith("/tasks/tsk_mock_4/outcome")) throw new Error("outcome unavailable");
+			return inner(url, opts);
+		};
+	});
+	const box = run.get("task-conclusion");
+	assert.ok(box && String(box.className).includes("is-handoff"));
+	assert.equal(box.getAttribute("data-outcome"), "merge_escalate");
+	assert.ok(b2Text(box).includes("嵌入结论证据"));
+	assert.equal(b2Find(box, n => n.tagName === "A" && n.getAttribute("data-evidence") === "pr").length, 1);
+
+	const stringCode = await b2Page('task', '?namespace=default&id=tsk_mock_4', run => {
+		stubEventSource(run);
+		run.sandbox.AnotifyI18n = zh;
+		run.Mock.state.taskOutcomes = {
+			"default/tsk_mock_4": {
+				kind: "needs_human", summary: "needs_human", taskId: "tsk_mock_4", namespace: "default",
+				traceUID: "trace_mock_t1", phase: "failed", rawOutcome: "", reasonCode: "", findings: "", error: "", resultSummary: "",
+				links: [], artifacts: [], attention: [], roots: [], rootCount: 1,
+				counts: { total: 1, succeeded: 0, failed: 1, running: 0, pending: 0, stopped: 0 }, eventsCount: 0, prunedCount: 0, prunedItems: [], prunedReasons: [],
+			},
+		};
+		const inner = run.A.api;
+		run.A.api = async (url, opts) => {
+			if (String(url).endsWith("/tasks/tsk_mock_4/outcome")) throw new Error("outcome unavailable");
+			return inner(url, opts);
+		};
+	});
+	const stringTitle = b2Text(stringCode.get("task-conclusion-title"));
+	assert.ok(stringTitle.includes(zh["outcome.summary.needs_human"]), "string summary code is localized, got: " + stringTitle);
+	assert.equal(stringTitle.includes("needs_human"), false, "string summary code is not echoed raw");
+});
+
+test("#1446 events outcome badge titles localize server summary kinds and string codes", async () => {
+	const zh = zhDict();
+	const run = await b2Page('events', '?namespace=default&category=all', ({ Mock, sandbox }) => {
+		sandbox.AnotifyI18n = zh;
+		const base = Mock.state.events.find(e => e.name === "evt_mock_1");
+		const names = ["pending", "running", "stopped", "success_artifacts", "multi", "string_code"];
+		Mock.state.events = names.map(name => ({
+			...base, name: "evt_i18n_" + name, traceUID: "trace_i18n_" + name,
+			reason: "Ingested", eventType: "deploy", payload: {}, prunedCount: 0,
+			createdAt: base.createdAt, deliveredAt: base.deliveredAt,
+		}));
+		Mock.state.eventOutcomes = {
+			"default/evt_i18n_pending": { kind: "pending", summary: { kind: "pending", reason: "retry_backoff" }, waitingReason: "retry_backoff" },
+			"default/evt_i18n_running": { kind: "running", summary: { kind: "running", attempt: 2, maxAttempts: 3 }, attempt: 2, maxAttempts: 3 },
+			"default/evt_i18n_stopped": { kind: "stopped", summary: { kind: "stopped", phase: "cancelled" }, phase: "cancelled" },
+			"default/evt_i18n_success_artifacts": { kind: "success", summary: { kind: "success_artifacts", artifacts: 2 }, artifactsCount: 2, artifacts: [{}, {}] },
+			"default/evt_i18n_multi": {
+				kind: "multi", summary: { kind: "multi", rootCount: 2, parts: [{ kind: "failed", count: 1 }, { kind: "success", count: 1 }] },
+				roots: [{ kind: "failed" }, { kind: "success" }], rootCount: 2,
+			},
+			"default/evt_i18n_string_code": { kind: "pending", summary: "pending", waitingReason: "waiting_for_slot" },
+		};
+	});
+	const titleOf = name => {
+		const row = b2Find(run.get("ev-list"), n => n.getAttribute && n.getAttribute("data-uid") === "evt_mock_uid_evt_i18n_" + name)[0];
+		assert.ok(row, name + " row rendered");
+		const badge = b2Find(row, n => n.getAttribute && n.getAttribute("data-ev-outcome") != null)[0];
+		assert.ok(badge, name + " badge rendered");
+		return String(badge.getAttribute("title"));
+	};
+	assert.equal(titleOf("pending"), "等待中：上一次失败后正在退避");
+	assert.equal(titleOf("running"), "正在执行（第 2/3 次尝试）");
+	assert.equal(titleOf("stopped"), "已终止：已取消");
+	assert.equal(titleOf("success_artifacts"), "已成功完成，生成 2 个产物");
+	assert.equal(titleOf("multi"), "共 2 个根任务：执行失败 ×1 · 成功完成 ×1");
+	assert.equal(titleOf("string_code"), "等待中：所有可用节点都没有空槽");
+});
+
+test("#1446 events outcome fetch dedups same trace and ignores stale generation responses", async () => {
+	let dedupCalls = 0;
+	let raceCalls = 0;
+	let resolveFirstRace = null;
+	const run = await b2Page('events', '?namespace=default&category=all', run => {
+		run.sandbox.AnotifyI18n = {};
+		const base = run.Mock.state.events.find(e => e.name === "evt_mock_1");
+		run.Mock.state.events = [
+			{ ...base, name: "evt_dedup_a", traceUID: "trace_dedup", createdAt: base.createdAt, deliveredAt: base.deliveredAt },
+			{ ...base, name: "evt_dedup_b", traceUID: "trace_dedup", createdAt: base.createdAt, deliveredAt: base.deliveredAt },
+			{ ...base, name: "evt_race", traceUID: "trace_race", createdAt: base.createdAt, deliveredAt: base.deliveredAt },
+		];
+		run.Mock.state.traceOutcomes = {
+			"default/trace_dedup": { kind: "failed", summary: { kind: "failed", reason: "script_failed" }, reasonCode: "script_failed" },
+			"default/trace_race": { kind: "failed", summary: { kind: "failed", reason: "script_failed" }, reasonCode: "script_failed" },
+		};
+		const inner = run.A.api;
+		run.A.api = async (url, opts) => {
+			const text = String(url);
+			if (text === "/v1/namespaces/default/traces/trace_dedup/outcome") dedupCalls += 1;
+			if (text === "/v1/namespaces/default/traces/trace_race/outcome") {
+				raceCalls += 1;
+				if (raceCalls === 1) {
+					return await new Promise(resolve => {
+						resolveFirstRace = () => resolve({ kind: "success", summary: { kind: "success" }, taskId: "", namespace: "default", roots: [] });
+					});
+				}
+			}
+			return inner(url, opts);
+		};
+	});
+	const rowOf = uid => b2Find(run.get("ev-list"), n => n.getAttribute && n.getAttribute("data-uid") === uid)[0];
+	const badgeOf = row => b2Find(row, n => n.getAttribute && n.getAttribute("data-ev-outcome") != null)[0];
+	await b2WaitUntil(() => {
+		const a = rowOf("evt_mock_uid_evt_dedup_a");
+		const b = rowOf("evt_mock_uid_evt_dedup_b");
+		return a && b && badgeOf(a) && badgeOf(b);
+	}, "shared trace dedup badges");
+	assert.equal(dedupCalls, 1, "two events on the same trace share one outcome request");
+	assert.equal(badgeOf(rowOf("evt_mock_uid_evt_dedup_a")).getAttribute("data-ev-outcome"), "failed");
+	assert.equal(badgeOf(rowOf("evt_mock_uid_evt_dedup_b")).getAttribute("data-ev-outcome"), "failed");
+	await b2WaitUntil(() => resolveFirstRace !== null, "first race request held");
+	await run.get("ev-refresh").fire("click");
+	await run.settle();
+	await b2WaitUntil(() => {
+		const row = rowOf("evt_mock_uid_evt_race");
+		const badge = row && badgeOf(row);
+		return badge && badge.getAttribute("data-ev-outcome") === "failed";
+	}, "refreshed race outcome badge");
+	assert.equal(raceCalls, 2, "refresh starts a new-generation outcome read");
+	resolveFirstRace();
+	await run.settle();
+	assert.equal(badgeOf(rowOf("evt_mock_uid_evt_race")).getAttribute("data-ev-outcome"), "failed", "stale generation response is ignored");
+});
+
+test("#1446 index flow outcome localizes server summary kinds and falls back by kind", async () => {
+	const zh = zhDict();
+	const badgeOf = page => b2Find(page.get("flow-outcome"), n => n.getAttribute && n.getAttribute("data-flow-outcome") != null)[0];
+	const render = async patch => b2Page("index", "?namespace=default", ({ Mock, sandbox }) => {
+		sandbox.AnotifyI18n = zh;
+		Mock.state.traceOutcomes = {
+			...(Mock.state.traceOutcomes || {}),
+			"default/trace_mock_t1": {
+				kind: "unknown", summary: { kind: "unknown" }, traceUID: "trace_mock_t1", namespace: "default",
+				taskId: "tsk_mock_4", primaryTaskId: "tsk_mock_4", rawOutcome: "", reasonCode: "", phase: "",
+				findings: "", error: "", resultSummary: "", links: [], artifacts: [], artifactsCount: 0,
+				attention: [], roots: [], rootCount: 7,
+				counts: { total: 7, succeeded: 0, failed: 0, running: 0, pending: 0, stopped: 0 },
+				eventsCount: 3, prunedCount: 0, prunedItems: [], prunedReasons: [],
+				...patch,
+			},
+		};
+	});
+	const pending = await render({ kind: "pending", summary: { kind: "pending", reason: "retry_backoff" }, waitingReason: "retry_backoff" });
+	assert.equal(badgeOf(pending).getAttribute("title"), "等待中：上一次失败后正在退避");
+	const running = await render({ kind: "running", summary: { kind: "running", attempt: 2, maxAttempts: 3 }, attempt: 2, maxAttempts: 3 });
+	assert.equal(badgeOf(running).getAttribute("title"), "正在执行（第 2/3 次尝试）");
+	const stopped = await render({ kind: "stopped", summary: { kind: "stopped", phase: "abandoned" }, phase: "abandoned" });
+	assert.equal(badgeOf(stopped).getAttribute("title"), "已终止：已放弃");
+	const success = await render({ kind: "success", summary: { kind: "success_artifacts", artifacts: 3 }, artifactsCount: 3, artifacts: [{}, {}, {}] });
+	assert.equal(badgeOf(success).getAttribute("title"), "已成功完成，生成 3 个产物");
+	const multi = await render({
+		kind: "multi", summary: { kind: "multi", rootCount: 2, parts: [{ kind: "failed", count: 1 }, { kind: "success", count: 1 }] },
+		roots: [{ kind: "failed" }, { kind: "success" }], rootCount: 2,
+	});
+	assert.equal(badgeOf(multi).getAttribute("title"), "共 2 个根任务：执行失败 ×1 · 成功完成 ×1");
+	assert.match(b2Text(multi.get("flow-outcome")), /共 2 个根任务：执行失败 ×1 · 成功完成 ×1/);
+	assert.equal(/[{}]/.test(b2Text(multi.get("flow-outcome"))), false, "multi detail has no unresolved placeholders");
+	const mismatched = await render({ kind: "success", summary: { kind: "unknown" } });
+	assert.equal(badgeOf(mismatched).getAttribute("title"), "已成功完成");
+	const stringCode = await render({ kind: "success", summary: "success" });
+	assert.equal(badgeOf(stringCode).getAttribute("title"), "已成功完成");
+	const stringFailed = await render({ kind: "failed", summary: "failed", reasonCode: "script_failed" });
+	assert.match(badgeOf(stringFailed).getAttribute("title"), /脚本执行失败/);
+	assert.equal(badgeOf(stringFailed).getAttribute("title").includes("failed"), false, "string summary code is not echoed raw");
+});
+
 test("#1392 run outcome locale keys keep placeholder parity across four languages", () => {
 	const required = [
 		"run_outcome_success",
@@ -28118,6 +28371,10 @@ test("#1446 task/events/index pages consume server outcome without local classif
 	}
 	for (const [file, source] of [['task.html', task], ['events.html', events], ['index.html', index]]) {
 		assert.ok(source.includes('/outcome'), file + ' must read server outcome');
+	}
+	for (const [file, source] of [['task.html', task], ['events.html', events]]) {
+		assert.equal(source.includes('resource.outcome'), false, file + ' must not probe non-schema resource.outcome');
+		assert.equal(source.includes('resource.spec && resource.spec.outcome'), false, file + ' must not probe non-schema resource.spec.outcome');
 	}
 });
 

@@ -2209,7 +2209,17 @@
 		};
 	}
 
+	function taskOutcomeFor(row) {
+		const table = state.taskOutcomes && typeof state.taskOutcomes === "object" ? state.taskOutcomes : null;
+		if (!table) return null;
+		const key = row.ns + "/" + row.name;
+		return Object.hasOwn(table, key) ? clone(table[key]) : null;
+	}
+
 	function taskResource(row) {
+		const status = taskStatus(row);
+		const outcome = taskOutcomeFor(row);
+		if (outcome) status.outcome = outcome;
 		return {
 			apiVersion: API_VERSION,
 			kind: "Task",
@@ -2234,7 +2244,7 @@
 				},
 				params: clone(row.params || {}),
 			},
-			status: taskStatus(row),
+			status,
 		};
 	}
 
