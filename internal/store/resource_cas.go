@@ -378,7 +378,8 @@ func (d *DB) DeleteNodeByName(ctx context.Context, name, expectedVersion string)
 	if _, _, err := parseResourceVersion(expectedVersion); err != nil {
 		return err
 	}
-	return d.writeTx(ctx, "delete node by name", func(ex txExec) error {
+	var deletedNodeID string
+	if err := d.writeTx(ctx, "delete node by name", func(ex txExec) error {
 		n, err := getNodeOn(ctx, ex, "name", name)
 		if err != nil {
 			return err
@@ -389,8 +390,13 @@ func (d *DB) DeleteNodeByName(ctx context.Context, name, expectedVersion string)
 		if err := deleteNodeOn(ctx, ex, n); err != nil {
 			return err
 		}
+		deletedNodeID = n.ID
 		return ex.commit()
-	})
+	}); err != nil {
+		return err
+	}
+	d.notifyNodeCLIServiceAccountChanged(deletedNodeID)
+	return nil
 }
 
 func getNamespaceOn(ctx context.Context, ex queryExec, key, value string) (*Namespace, error) {

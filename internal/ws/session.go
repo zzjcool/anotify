@@ -31,6 +31,7 @@ type Session struct {
 	stateMu  sync.Mutex
 	isClosed bool
 
+	featuresMu       sync.RWMutex
 	protocolFeatures []string
 }
 
@@ -41,12 +42,29 @@ func (s *Session) NodeName() string { return s.nodeName }
 
 func (s *Session) Auth() store.NodeAuthorization { return s.auth }
 
+func (s *Session) setProtocolFeatures(features []string) {
+	copied := append([]string(nil), features...)
+	s.featuresMu.Lock()
+	s.protocolFeatures = copied
+	s.featuresMu.Unlock()
+}
+
+func (s *Session) hasProtocolFeature(feature string) bool {
+	s.featuresMu.RLock()
+	defer s.featuresMu.RUnlock()
+	return protocol.HasProtocolFeature(s.protocolFeatures, feature)
+}
+
 func (s *Session) supportsLeaseReject() bool {
-	return protocol.HasProtocolFeature(s.protocolFeatures, protocol.FeatureLeaseReject)
+	return s.hasProtocolFeature(protocol.FeatureLeaseReject)
 }
 
 func (s *Session) supportsResumePreCheck() bool {
-	return protocol.HasProtocolFeature(s.protocolFeatures, protocol.FeatureResumePreCheck)
+	return s.hasProtocolFeature(protocol.FeatureResumePreCheck)
+}
+
+func (s *Session) supportsCLICredential() bool {
+	return s.hasProtocolFeature(protocol.FeatureCLICredential)
 }
 
 // Send 编码并写出一帧（写串行化 + 有界写超时）。
@@ -193,6 +211,9 @@ func (h *Hub) dispatchFrame(ctx context.Context, sess *Session, frame any) error
 		if err := h.sendWelcome(ctx, sess); err != nil {
 			return err
 		}
+		if err := h.syncCLICredentialOnHello(ctx, sess, false); err != nil {
+			return err
+		}
 		if err := h.syncPlacementScope(ctx, "", "", "node_hello", false, sess.nodeID, true); err != nil {
 			h.log.Debug("placement sync after rehello failed", "err", err)
 		}
@@ -222,6 +243,8 @@ func (h *Hub) dispatchFrame(ctx context.Context, sess *Session, frame any) error
 		return h.handleUpgradeAck(ctx, sess, f)
 	case *protocol.UpgradeStatusFrame:
 		return h.handleUpgradeStatus(ctx, sess, f)
+	case *protocol.CLICredentialAckFrame:
+		return h.handleCLICredentialAck(ctx, sess, f)
 	default:
 		return nil
 	}

@@ -205,7 +205,7 @@ func (m *KeyManager) CreateKey(userID, name string, scopes []string) (plaintext 
 // ValidateKey 校验一个明文 Key，返回所属 userID 与 scopes。
 //
 // 判定顺序是安全边界，不允许调换：
-//  1. 没有 ant_ 前缀 → 直接拒绝，且**不进缓存**（连 HMAC 都不算，避免拿垃圾输入打表）；
+//  1. 不是 ant_send_/ant_key_ 前缀 → 直接拒绝，且**不进缓存**（连 HMAC 都不算，避免拿垃圾输入打表）；
 //  2. 缓存键 = HMAC(进程密钥, 前缀‖0x00‖明文) → 查表，命中且未过期、generation 匹配
 //     → **再做一次常量时间比对**（verifier）通过才放行；
 //  3. 未命中 → 原路径：前缀查记录 → !Enabled 拒绝 → verifyKey(argon2 常量时间比对)
@@ -215,7 +215,7 @@ func (m *KeyManager) CreateKey(userID, name string, scopes []string) (plaintext 
 // 就能把进程内存顶到上限，还顺手把热 key 挤出有效集合。
 // 校验失败统一返回错误（不区分原因以防枚举）。
 func (m *KeyManager) ValidateKey(plaintext string) (userID string, scopes []string, err error) {
-	if !strings.HasPrefix(plaintext, "ant_") {
+	if !strings.HasPrefix(plaintext, "ant_send_") && !strings.HasPrefix(plaintext, "ant_key_") {
 		return "", nil, errors.New("auth: key 无效")
 	}
 	now := time.Now()
