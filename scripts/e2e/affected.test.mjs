@@ -180,6 +180,12 @@ const COUPLED = [
 		mustNot: [],
 	},
 	{
+		why: "#1449 改 trace/task 页或 outcome 读命令：outcome_parity 必须重跑（同源渲染对比不能漏）",
+		files: ["web-src/pages/task.html", "web-src/pages/trace.html", "cmd/anotifyctl/read.go"],
+		must: ["outcome_parity", "frontend"],
+		mustNot: ["passkeys", "routing"],
+	},
+	{
 		// api/** 在 FULL_SURFACES 里：OpenAPI 是「HTTP 形状的正本」，无法局部判定，
 		// 所以这里断言的是「全量」而不是某个子集 —— 保守面必须显式写在测试里。
 		why: "改 OpenAPI 真源 ⇒ 全量（fail-closed，而不是挑几个套件）",

@@ -246,6 +246,11 @@ export const SUITE_SURFACES = {
 		pages: ["keys"],
 		paths: ["web-src/locales/zh-CN.yaml"],
 	},
+	outcome_parity: {
+		why: "CLI outcome 与 Web trace/task 同源渲染一致性：真 server + 真 anotifyctl + 真 Chrome 对比全 kind 的 kind/证据/attention/链接/产物与四语言文案",
+		pages: ["task", "trace", "capability", "source-detail"],
+		paths: ["internal/server/outcome.go", "internal/server/resource_task.go", "cmd/anotifyctl/read.go"],
+	},
 	events_paging: {
 		why: "events 游标分页 + 资源分层",
 		pages: ["events", "index", "source-detail", "sources", "trace"],

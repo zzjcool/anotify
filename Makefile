@@ -368,11 +368,12 @@ anode: ## 构建节点二进制 anode（带版本信息；输出名 ANODE_OUT，
 anotifyctl: ## 构建操作 CLI anotifyctl（带版本信息；输出 ./anotifyctl）
 	$(call build_anotifyctl,.)
 
-e2e-bins: ## 把 e2e 要的三个二进制建到 .e2e-bin（供 scripts/e2e/run_all.sh 调用；命令仍只有上面一份）
+e2e-bins: ## 把 e2e 要的四个二进制建到 .e2e-bin（供 scripts/e2e/run_all.sh 调用；命令仍只有上面一份）
 	@test -d internal/server/dist || { echo "✗ e2e-bins 需要前端产物 internal/server/dist（-tags embeddist 的 //go:embed all:dist）—— 先跑 make fe"; exit 1; }
 	$(call build_server,$(E2E_BIN_DIR))
 	$(call build_devseed,$(E2E_BIN_DIR))
 	$(call build_anode,$(E2E_BIN_DIR))
+	$(call build_anotifyctl,$(E2E_BIN_DIR))
 
 # 产物对账：issue #334 要求「make build 产物 manifest 可对账」——二进制 sha256、
 # git sha、五份 spec 的合并 hash、前端指纹（dist/manifest.json）各一行，便于和

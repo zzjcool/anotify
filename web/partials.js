@@ -457,6 +457,8 @@
 		"multi",
 	]);
 
+	const OUTCOME_TONES = new Set(["success", "error", "warn", "info", "neutral"]);
+
 	function outcomeKindTone(kind) {
 		if (kind === "success") return "success";
 		if (kind === "failed") return "error";
@@ -737,6 +739,7 @@
 			if (!isObj(raw)) continue;
 			const rawKind = outcomeViewText(raw.kind);
 			const itemKind = OUTCOME_KINDS.has(rawKind) ? rawKind : "unknown";
+			const rawTone = outcomeViewText(raw.tone);
 			const capRaw = raw.capability;
 			const capability = isObj(capRaw) ? outcomeViewText(capRaw.name) : outcomeViewText(capRaw);
 			const reasonCode = outcomeViewText(raw.reasonCode || raw.reason);
@@ -747,7 +750,7 @@
 				phase: outcomeViewText(raw.phase).toLowerCase(),
 				kind: itemKind,
 				label: outcomeKindLabel(itemKind),
-				tone: outcomeKindTone(itemKind),
+				tone: OUTCOME_TONES.has(rawTone) ? rawTone : outcomeKindTone(itemKind),
 				summary: outcomeViewText(raw.summary),
 				reasonCode,
 				reasonLabel: reasonCode ? codeLabel("taskReason", reasonCode) : "",
@@ -855,9 +858,10 @@
 			maxAttempts,
 		};
 		const summary = outcomeSummaryText(src, ctx);
+		const rawTone = outcomeViewText(src.tone);
 		const view = {
 			kind,
-			tone: outcomeKindTone(kind),
+			tone: OUTCOME_TONES.has(rawTone) ? rawTone : outcomeKindTone(kind),
 			label: outcomeKindLabel(kind),
 			summary,
 			detail:
