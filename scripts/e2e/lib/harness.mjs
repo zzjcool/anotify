@@ -36,6 +36,8 @@ export const DEVSEED_BIN =
 // 只在需要**真执行**的套件里用（node_v4）；缺文件时套件必须报错而不是跳过。
 export const ANODE_BIN =
 	process.env.ANODE_BIN || path.join(ROOT, ".e2e-bin/anode");
+export const ANOTIFYCTL_BIN =
+	process.env.ANOTIFYCTL_BIN || path.join(ROOT, ".e2e-bin/anotifyctl");
 export const ROOT_DIR = ROOT;
 
 const PLAYWRIGHT_CACHE = path.join(homedir(), ".cache/ms-playwright");
@@ -1113,6 +1115,7 @@ export const SUITE_PORTS = {
 	playbook_release: 7500,
 	namespace_credentials: 7550,
 	keys_create: 7600,
+	cli_machine_contract: 7650,
 };
 
 // findFreePort(base): 用 net.listen 探测端口是否可用，冲突 +1 重试（最多 50 次）。

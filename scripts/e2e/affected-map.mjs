@@ -70,7 +70,7 @@ export const FULL_SURFACES = [
 	{ glob: "cmd/devseed/**", why: "每个套件都用 devseed 播种身份/Key" },
 	{ glob: "go.mod", why: "依赖图变了，无法局部判定" },
 	{ glob: "go.sum", why: "依赖图变了，无法局部判定" },
-	{ glob: "scripts/build-version.sh", why: "e2e 三个二进制的版本注入面（#960）：无法局部判定" },
+	{ glob: "scripts/build-version.sh", why: "e2e 四个二进制的版本注入面（#960）：无法局部判定" },
 ];
 
 /** 逐套件映射面。`why` 写的是「为什么是这些面」，不是复述页面名。 */
@@ -177,6 +177,17 @@ export const SUITE_SURFACES = {
 			"internal/server/resource_credential.go",
 			"internal/store/namespace_credential.go",
 			"internal/sourcespec/**",
+		],
+	},
+	cli_machine_contract: {
+		why: "#1449 anotifyctl 机器契约：本地 socket 与 Node SA 上下文、--json 稳定输出/完整 ID、错误透传与 CAS 409 details.current、非 TTY 不阻塞、dry-run 0 写入、写操作不自动重试、fire/test --wait 与 wait task|trace 的成功/失败/超时退出码、logs --follow SSE 的 afterSequence/snapshot/end、api list|describe|call 逃生口与 skill show|setup 隔离 HOME 幂等",
+		paths: [
+			"cmd/anotifyctl/**",
+			"cmd/anode/internal/clicredential/**",
+			"internal/server/localsocket.go",
+			"internal/server/node_cli_access.go",
+			"internal/server/resource_node.go",
+			"internal/server/resource_task.go",
 		],
 	},
 
