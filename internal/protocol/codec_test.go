@@ -241,7 +241,7 @@ func TestFrameTimeFieldsStayOnTopLevel(t *testing.T) {
 		seen += len(direct)
 	}
 	if seen == 0 {
-		t.Fatal("24 帧里一个顶层 time.Time 都没看到：帧清单或遍历已经失明，本守卫是假绿")
+		t.Fatal("26 帧里一个顶层 time.Time 都没看到：帧清单或遍历已经失明，本守卫是假绿")
 	}
 }
 
@@ -353,7 +353,7 @@ func TestTimeFieldIndexesMatchFrameTopLevelTimes(t *testing.T) {
 		}
 	}
 	if checked == 0 {
-		t.Fatal("24 帧里一个顶层时刻都没比对到：本用例是空转")
+		t.Fatal("26 帧里一个顶层时刻都没比对到：本用例是空转")
 	}
 }
 
