@@ -265,8 +265,8 @@ func TestMigration40UpgradesOldDatabase(t *testing.T) {
 	if _, err := db.Exec(`DROP TABLE capability_placements`); err != nil {
 		t.Fatalf("drop placement table: %v", err)
 	}
-	if _, err := db.Exec(`DELETE FROM schema_version WHERE version = 40`); err != nil {
-		t.Fatalf("delete ledger 40: %v", err)
+	if _, err := db.Exec(`DELETE FROM schema_version WHERE version >= 40`); err != nil {
+		t.Fatalf("delete ledger 40+: %v", err)
 	}
 	if v, err := db.SchemaVersion(); err != nil || v != 39 {
 		t.Fatalf("回退后的版本 = %d, %v; want 39", v, err)
@@ -279,8 +279,8 @@ func TestMigration40UpgradesOldDatabase(t *testing.T) {
 		t.Fatalf("reopen old db: %v", err)
 	}
 	defer func() { _ = reopened.Close() }()
-	if v, err := reopened.SchemaVersion(); err != nil || v != 40 {
-		t.Fatalf("迁移后版本 = %d, %v; want 40", v, err)
+	if v, err := reopened.SchemaVersion(); err != nil || v != 41 {
+		t.Fatalf("迁移后版本 = %d, %v; want 41", v, err)
 	}
 	if !tableExists(t, reopened, "capability_placements") {
 		t.Fatal("迁移 40 应建出 capability_placements 表")

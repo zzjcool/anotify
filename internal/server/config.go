@@ -34,6 +34,8 @@ const (
 // Config 服务配置（全部可用环境变量覆盖）。
 type Config struct {
 	Addr                    string
+	LocalSocket             string
+	localSocketDefault      bool
 	DBPath                  string
 	CDNPrefix               string
 	StaticDir               string
@@ -279,6 +281,37 @@ func (c Config) ArtifactSpoolPath() string {
 	return filepath.Join(dir, "artifacts")
 }
 
+func defaultLocalSocketPath(dbPath string) string {
+	dir := filepath.Dir(strings.TrimSpace(dbPath))
+	if dir == "" {
+		dir = "."
+	}
+	return filepath.Join(dir, "anotify.sock")
+}
+
+func localSocketFromEnv(dbPath string) (string, bool) {
+	raw, ok := os.LookupEnv("ANOTIFY_LOCAL_SOCKET")
+	if !ok {
+		return defaultLocalSocketPath(dbPath), true
+	}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed == "-" {
+		return "-", false
+	}
+	return trimmed, false
+}
+
+func (c Config) LocalSocketPath() string {
+	raw := strings.TrimSpace(c.LocalSocket)
+	if raw == "-" {
+		return ""
+	}
+	if raw == "" || c.localSocketDefault {
+		return defaultLocalSocketPath(c.DBPath)
+	}
+	return raw
+}
+
 // ArtifactGCInterval 把配置换算成 GC 周期：<=0 = 禁用（不启 goroutine）。
 //
 // 与 StatsInterval 的区别：这里 0 与「未设置」都是禁用，因为默认值已经由
@@ -475,9 +508,10 @@ func cacheTTLFromEnv(key string, def time.Duration) time.Duration {
 
 // FromEnv 从环境变量加载配置。
 func FromEnv() Config {
+	dbPath := get("ANOTIFY_DB", "./anotify.db")
 	cfg := Config{
 		Addr:      get("ANOTIFY_ADDR", ":8080"),
-		DBPath:    get("ANOTIFY_DB", "./anotify.db"),
+		DBPath:    dbPath,
 		CDNPrefix: get("ANOTIFY_CDN_PREFIX", ""),
 		// 默认空 → 使用 embed 内嵌前端（生产单二进制）；
 		// 开发期显式设 ANOTIFY_STATIC=./web 走本地目录。
@@ -533,6 +567,7 @@ func FromEnv() Config {
 		MaxHops:         positiveIntFromEnv("ANOTIFY_MAX_HOPS", defaultMaxHops),
 		TraceTaskBudget: positiveIntFromEnv("ANOTIFY_TRACE_TASK_BUDGET", defaultTraceTaskBudget),
 	}
+	cfg.LocalSocket, cfg.localSocketDefault = localSocketFromEnv(dbPath)
 	// 布尔开关要在字面量之外赋值：它们有两个出口（开/关 + 非法哨兵），且只认 1/true/on/yes（#624 / #620）。
 	cfg.Pprof, cfg.pprofInvalid = envBoolEnabled("ANOTIFY_PPROF")
 	cfg.PollAllowPrivate, cfg.pollAllowPrivateInvalid = envBoolEnabled("ANOTIFY_POLL_ALLOW_PRIVATE")
@@ -576,6 +611,11 @@ func bootIDFromEnv() string {
 
 // Validate 校验关键配置。
 func (c Config) Validate() error {
+	if sock := c.LocalSocketPath(); sock != "" {
+		if err := validateLocalSocketPath(sock); err != nil {
+			return fmt.Errorf("ANOTIFY_LOCAL_SOCKET 非法（当前 %q）：%w", c.LocalSocket, err)
+		}
+	}
 	// 布尔开关（#624 / #620）：看不懂的取值**启动即拒**，不静默当关。
 	//
 	// 为什么不能静默：`ANOTIFY_PPROF=ture` 下服务能起来，运维却以为采样窗口已打开；

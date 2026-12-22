@@ -178,6 +178,7 @@ make pr-ready     # 推送前的放行：make ci，再加这次改动选中的 e
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `ANOTIFY_ADDR` | `:8080` | 中枢监听地址。容器内固定 8080，改它不会改宿主端口映射（那是 `ANOTIFY_HOST_PORT`） |
+| `ANOTIFY_LOCAL_SOCKET` | 空（`<ANOTIFY_DB 目录>/anotify.sock`） | 本地 Unix socket 路径（0660，访问者等同管理员）；`-`/空禁用；不得是网络地址 |
 | `ANOTIFY_DB` | `./anotify.db` | SQLite 文件路径；同目录下的 artifacts/ 是产物托管根（见 `ANOTIFY_ARTIFACT_SPOOL_DIR`） |
 | `ANOTIFY_DB_MAX_CONNS` | `8` | SQLite 连接池上限；`:memory:` 恒为 1，非法值回落到 8（不静默改成「不限」） |
 | `ANOTIFY_STATIC` | 空（用内嵌前端） | 开发时设为 `./web`，改页面不用重新打包 |
@@ -185,7 +186,7 @@ make pr-ready     # 推送前的放行：make ci，再加这次改动选中的 e
 | `ANOTIFY_RP_ID` | `localhost` | WebAuthn 的 RP 域名（不含协议/端口），必须等于访问用的域名 |
 | `ANOTIFY_RP_ORIGIN` | `http://localhost:8080` | WebAuthn 的 Origin（含协议）；与真实访问地址不一致时 Passkey 注册直接失败 |
 | `ANOTIFY_RP_DISPLAY` | `Anotify` | 登录对话框显示的服务名 |
-| `ANOTIFY_REGISTRATION` | `first-user-only` | 自助注册。`first-user-only`：只有空库的首个用户能注册（之后入口 403 `registration_closed`）；`open`：任何人可注册，启动打 WARN，公网不要用；`invite` 尚未实现，配了拒绝启动。当前策略看 `GET /v1/auth/registration` |
+| `ANOTIFY_REGISTRATION` | `first-user-only` | 自助注册。`first-user-only`：仅空库首个用户可注册（之后 403 `registration_closed`）；`open`：任何人可注册（公网勿用）；`invite` 未实现 |
 | `ANOTIFY_TRUST_PROXY` | 空（不信任） | 非空即信任 `X-Forwarded-For` / `X-Forwarded-Proto`；只有部署在反向代理之后才该开 |
 | `ANOTIFY_POLL_ALLOW_PRIVATE` | 空（不放开） | poll 源的回环逃生口（#620）：只认 `1`/`true`/`on`/`yes`，其它取值启动即拒；开了才允许 `kind: poll` 请求 `127.0.0.0/8` 与 `::1`（启动打 WARN）。`https://` 的私网目标与其它内网段永远拒 |
 | `ANOTIFY_LOG_LEVEL` | `info` | 日志级别（`debug`/`info`/`warn`/`error`）；非法值回退 `info` 并打 WARN |
@@ -215,7 +216,7 @@ make pr-ready     # 推送前的放行：make ci，再加这次改动选中的 e
 | `ANOTIFY_DEV_PPROF_PORT` | `6060` | 只影响 `docker-compose.dev.yml` 里 pprof 的**宿主**端口映射（容器内固定 6060）；服务端不读它，改服务端监听地址用 `ANOTIFY_PPROF_ADDR` |
 | `ANOTIFY_DEV_USER` | `demo` | `make dev-seed` / `make dev-demo` 播种的开发账号用户名 |
 | `ANOTIFY_DEMO_SEC` | `30` | `make dev` 示例节点保持在线的秒数上限（链跑完会提前退出） |
-| `ANOTIFY_TUNNEL` | `quick` | `make dev` / `make mock` 的隧道模式：`quick`（默认）= trycloudflare 随机域名；`named` = 命名 tunnel（需 `ANOTIFY_TUNNEL_NAME`，事先 `cloudflared login` + `tunnel create` + DNS）；`NO_TUNNEL=1` 覆盖成不起隧道，其它取值按 `quick` 处理 |
+| `ANOTIFY_TUNNEL` | `quick` | `make dev` / `make mock` 隧道模式：`quick` = trycloudflare 随机域名；`named` = 命名 tunnel（需 `ANOTIFY_TUNNEL_NAME`）；`NO_TUNNEL=1` 不起隧道，其它按 `quick` |
 | `ANOTIFY_TUNNEL_NAME` | `anotify` | `ANOTIFY_TUNNEL=named` 时跑的命名 tunnel（`cloudflared tunnel run <name>`） |
 <!-- env-docs:end -->
 

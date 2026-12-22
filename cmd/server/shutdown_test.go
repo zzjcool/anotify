@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -564,5 +567,117 @@ func TestServeLogsDBInUseWithHeldConnection(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("serve 没有返回：关库被借出的连接挂住了")
+	}
+}
+
+func TestServeLocalSocketAndTCPLifecycle(t *testing.T) {
+	_, cancel, app, _ := newServeTestApp(t)
+	sigCtx, sigStop := context.WithCancel(context.Background())
+	defer sigStop()
+
+	tcpLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen tcp: %v", err)
+	}
+	tcpAddr := tcpLn.Addr().String()
+	sockPath := filepath.Join(t.TempDir(), "nested", "anotify.sock")
+	localLn, err := server.ListenLocalSocket(sockPath)
+	if err != nil {
+		t.Fatalf("ListenLocalSocket: %v", err)
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- serve(sigCtx, cancel, app, tcpLn, shutdownTimeout, localLn) }()
+
+	localClient := &http.Client{
+		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", sockPath)
+		}},
+		Timeout: 5 * time.Second,
+	}
+	t.Cleanup(localClient.CloseIdleConnections)
+	doLocal := func(path string) (int, string, error) {
+		req, rerr := http.NewRequest(http.MethodGet, "http://unix"+path, nil)
+		if rerr != nil {
+			return 0, "", rerr
+		}
+		resp, rerr := localClient.Do(req)
+		if rerr != nil {
+			return 0, "", rerr
+		}
+		defer resp.Body.Close()
+		body, rerr := io.ReadAll(resp.Body)
+		if rerr != nil {
+			return 0, "", rerr
+		}
+		return resp.StatusCode, string(body), nil
+	}
+
+	wantID := fmt.Sprintf("local:%d", os.Geteuid())
+	code, body, lerr := doLocal("/v1/auth/me")
+	if lerr != nil || code != http.StatusOK || !strings.Contains(body, `"id":"`+wantID+`"`) {
+		t.Fatalf("local /v1/auth/me = %d %s err=%v", code, body, lerr)
+	}
+	resp, err := (&http.Client{Timeout: 5 * time.Second}).Get("http://" + tcpAddr + "/v1/auth/me")
+	if err != nil {
+		t.Fatalf("tcp /v1/auth/me: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("tcp /v1/auth/me = %d, want 401", resp.StatusCode)
+	}
+
+	var wg sync.WaitGroup
+	errCh := make(chan error, 16)
+	for i := 0; i < 8; i++ {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			code, body, lerr := doLocal("/health")
+			if lerr != nil {
+				errCh <- lerr
+				return
+			}
+			if code != http.StatusOK {
+				errCh <- fmt.Errorf("local health = %d %s", code, body)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			r, gerr := (&http.Client{Timeout: 5 * time.Second}).Get("http://" + tcpAddr + "/health")
+			if gerr != nil {
+				errCh <- gerr
+				return
+			}
+			r.Body.Close()
+			if r.StatusCode != http.StatusOK {
+				errCh <- fmt.Errorf("tcp health = %d", r.StatusCode)
+			}
+		}()
+	}
+	wg.Wait()
+	close(errCh)
+	for reqErr := range errCh {
+		if reqErr != nil {
+			t.Fatalf("concurrent request: %v", reqErr)
+		}
+	}
+
+	sigStop()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serve 返回 %v, want nil", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("serve 没有返回")
+	}
+	if _, err := os.Lstat(sockPath); !os.IsNotExist(err) {
+		t.Fatalf("socket must be removed after shutdown, lstat err=%v", err)
+	}
+	if c, dialErr := net.DialTimeout("tcp", tcpAddr, time.Second); dialErr == nil {
+		c.Close()
+		t.Fatal("tcp listener still accept after shutdown")
 	}
 }
