@@ -61,6 +61,30 @@ func (d *serverDeps) authorizeQueryNamespace(r *http.Request) (string, error) {
 
 // #921：跨 ns 汇总的逐 ns 授权只有这一份，收紧命名空间权限只改 store.AuthorizeNamespace。
 func (d *serverDeps) authorizedNamespaceIDs(ctx context.Context, raw string) ([]string, bool, error) {
+	if p := principalFromContext(ctx); p != nil && p.Kind != PrincipalSession {
+		if p.Kind == PrincipalExternal {
+			return nil, false, errStatus(http.StatusForbidden, reasonForbidden, auth.ErrForbidden.Error())
+		}
+		if strings.TrimSpace(raw) != store.AllNamespaces {
+			ns, serr := d.scopeFor(ctx, raw)
+			if serr != nil {
+				return nil, false, serr
+			}
+			return []string{ns.ID}, false, nil
+		}
+		if p.Kind == PrincipalNodeServiceAccount {
+			return nil, false, errStatus(http.StatusForbidden, reasonForbidden, "namespace * is not allowed for this principal")
+		}
+		all, lerr := d.DB.ListNamespaces(ctx)
+		if lerr != nil {
+			return nil, true, lerr
+		}
+		ids := make([]string, 0, len(all))
+		for _, ns := range all {
+			ids = append(ids, ns.ID)
+		}
+		return ids, true, nil
+	}
 	userID, err := requireUser(ctx)
 	if err != nil {
 		return nil, false, err
@@ -118,6 +142,33 @@ func resolveNamespaceForUser(ctx context.Context, db *store.DB, userID, raw stri
 // scopeFor 是全文件唯一的判据实现。
 func (d *serverDeps) scopeFor(ctx context.Context, raw string) (*store.Namespace, error) {
 	raw = strings.TrimSpace(raw)
+	if p := principalFromContext(ctx); p != nil && p.Kind != PrincipalSession {
+		if p.Kind == PrincipalExternal {
+			return nil, errStatus(http.StatusForbidden, reasonForbidden, auth.ErrForbidden.Error())
+		}
+		if raw == "" {
+			return nil, errStatus(http.StatusBadRequest, reasonBadRequest,
+				"namespace is required（不回退默认命名空间）")
+		}
+		if raw == store.AllNamespaces {
+			return nil, errStatus(http.StatusBadRequest, reasonBadRequest,
+				"namespace * is only allowed for cross-namespace reads")
+		}
+		ns, err := d.namespaceBySlugOrID(ctx, raw)
+		if err != nil {
+			return nil, err
+		}
+		if p.Kind == PrincipalNodeServiceAccount && !principalAllowsResolvedNamespace(p, ns) {
+			return nil, errStatus(http.StatusForbidden, reasonForbidden, auth.ErrForbidden.Error())
+		}
+		if err := d.DB.AuthorizeNamespaceForNode(ctx, ns.ID); err != nil {
+			return nil, err
+		}
+		if d.display != nil {
+			d.display.put(ns.ID, ns.Slug)
+		}
+		return ns, nil
+	}
 	userID := auth.UserIDFromContext(ctx)
 	if userID == "" {
 		return nil, store.ErrAuthRequired
@@ -229,6 +280,29 @@ func (d *serverDeps) namespaceDisplay(ctx context.Context, id string) string {
 
 // requireUser 返回当前登录用户 id；未登录给 401。
 func requireUser(ctx context.Context) (string, error) {
+	if p := principalFromContext(ctx); p != nil {
+		switch p.Kind {
+		case PrincipalSession:
+			if p.UserID != "" {
+				return p.UserID, nil
+			}
+		case PrincipalLocal:
+			if p.LocalUID != "" {
+				return p.LocalUID, nil
+			}
+			return "local", nil
+		case PrincipalNodeServiceAccount:
+			if p.ServiceAccountID != "" {
+				return p.ServiceAccountID, nil
+			}
+			if p.NodeID != "" {
+				return p.NodeID, nil
+			}
+			return "node", nil
+		default:
+			return "", errStatus(http.StatusForbidden, reasonForbidden, auth.ErrForbidden.Error())
+		}
+	}
 	userID := auth.UserIDFromContext(ctx)
 	if userID == "" {
 		return "", store.ErrAuthRequired

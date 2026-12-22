@@ -1,9 +1,15 @@
 package server
 
 import (
+	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
+
+	"github.com/zzjcool/anotify/internal/auth"
+	"github.com/zzjcool/anotify/internal/authn"
+	"github.com/zzjcool/anotify/internal/store"
 )
 
 const (
@@ -52,4 +58,132 @@ func wrapHandler(mux http.Handler, hsts, trustProxy bool, inflight *inflightTrac
 
 func secureOrigin(origin string) bool {
 	return strings.HasPrefix(strings.ToLower(origin), "https://")
+}
+
+func writeAuthzFailure(w http.ResponseWriter, err error) {
+	code := http.StatusForbidden
+	message := "权限不足"
+	var ae *apiError
+	if errors.As(err, &ae) {
+		code = ae.Code
+		message = ae.Message
+	}
+	writeErr(w, code, message)
+}
+
+type CredentialProvider interface {
+	ResolvePrincipal(ctx context.Context, r *http.Request) (*Principal, error)
+}
+
+type credentialChain struct {
+	db        *store.DB
+	sessions  func(http.Handler) http.Handler
+	keys      *auth.KeyManager
+	providers []CredentialProvider
+}
+
+func newCredentialChain(db *store.DB, sessions func(http.Handler) http.Handler, keys *auth.KeyManager, providers ...CredentialProvider) *credentialChain {
+	return &credentialChain{db: db, sessions: sessions, keys: keys, providers: providers}
+}
+
+func (c *credentialChain) Require(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if p := principalFromContext(r.Context()); p != nil {
+			if err := authorizePrincipalRequest(r.Context(), c.db, p, r); err != nil {
+				writeAuthzFailure(w, err)
+				return
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
+		if _, err := r.Cookie(auth.SessionCookieName); err == nil {
+			if c.sessions == nil {
+				writeErr(w, http.StatusUnauthorized, "未登录")
+				return
+			}
+			c.sessions(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				uid := auth.UserIDFromContext(r.Context())
+				if uid == "" || c.db == nil {
+					writeErr(w, http.StatusUnauthorized, "未登录")
+					return
+				}
+				u, err := c.db.GetUserByID(uid)
+				if err != nil || u == nil || u.Disabled {
+					writeErr(w, http.StatusUnauthorized, "未登录")
+					return
+				}
+				p := sessionPrincipalForUser(u)
+				if err := authorizePrincipalRequest(r.Context(), c.db, p, r); err != nil {
+					writeAuthzFailure(w, err)
+					return
+				}
+				next.ServeHTTP(w, r.WithContext(withPrincipal(r.Context(), p)))
+			})).ServeHTTP(w, r)
+			return
+		}
+		if tok := authn.BearerToken(r.Header.Get("Authorization")); tok != "" {
+			p, ok := c.bearerPrincipal(r, tok)
+			if !ok {
+				writeErr(w, http.StatusUnauthorized, auth.ErrUnauthorized.Error())
+				return
+			}
+			if err := authorizePrincipalRequest(r.Context(), c.db, p, r); err != nil {
+				writeAuthzFailure(w, err)
+				return
+			}
+			ctx := withPrincipal(r.Context(), p)
+			if p.Kind == PrincipalSession && p.UserID != "" {
+				ctx = auth.WithUserID(ctx, p.UserID)
+			}
+			next.ServeHTTP(w, r.WithContext(ctx))
+			return
+		}
+		writeErr(w, http.StatusUnauthorized, "未登录")
+	})
+}
+
+func (c *credentialChain) bearerPrincipal(r *http.Request, tok string) (*Principal, bool) {
+	if c.keys != nil {
+		uid, scopes, err := c.keys.ValidateKey(tok)
+		if err == nil {
+			return &Principal{
+				Kind:       PrincipalSession,
+				UserID:     uid,
+				Scopes:     append([]string(nil), scopes...),
+				Credential: principalCredentialAPIKey,
+			}, true
+		}
+	}
+	for _, provider := range c.providers {
+		if provider == nil {
+			continue
+		}
+		p, err := provider.ResolvePrincipal(r.Context(), r)
+		if err != nil || p == nil {
+			continue
+		}
+		if p.Credential == "" {
+			if p.Kind == PrincipalNodeServiceAccount {
+				p.Credential = principalCredentialNodeSA
+			} else if p.Kind == PrincipalExternal {
+				p.Credential = principalCredentialExternal
+			}
+		}
+		return p, true
+	}
+	return nil, false
+}
+
+func (c *credentialChain) AdminMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if principalFromContext(r.Context()) == nil {
+			writeErr(w, http.StatusUnauthorized, "未登录")
+			return
+		}
+		if code, msg := authorizeAdmin(r.Context(), c.db); code != 0 {
+			writeErr(w, code, msg)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
