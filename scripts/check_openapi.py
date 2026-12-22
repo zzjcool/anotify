@@ -113,6 +113,8 @@ SECURITY_SCHEMES = {
     "nodeToken": "节点身份令牌（`Authorization: Bearer <node token>`）",
     "taskToken": "任务级决策凭据（`Authorization: Bearer <decision token>`，#522）",
     "adminSession": "登录会话 + 超管权限（两层中间件）",
+    "nodeServiceAccount": "Node CLI ServiceAccount（`Authorization: Bearer <node-sa token>`；仅 console:read/console:write，namespace 白名单；永不 admin）",
+    "localPrincipal": "本地 Unix socket 对端身份（连接层注入；console:read/console:write/admin）",
 }
 
 # 安全方案的**语义**字段（跨文件一致性只比这些，description 不比）。
@@ -710,6 +712,8 @@ def minimal_docs() -> dict[str, dict]:
         "nodeToken": scheme("bearer", ""),
         "adminSession": scheme("cookie", "anotify_session"),
         "taskToken": scheme("bearer", ""),
+        "nodeServiceAccount": scheme("bearer", ""),
+        "localPrincipal": {"type": "mutualTLS"},
     }
 
     def op(op_id: str, security: list) -> dict:
@@ -888,6 +892,18 @@ def self_test() -> list[str]:
         ]
         del docs["resource"]["components"]["securitySchemes"]["adminSession"]
 
+    def wrong_scheme_semantics(docs: dict) -> None:
+        docs["events"]["components"]["securitySchemes"] = copy.deepcopy(
+            docs["events"]["components"]["securitySchemes"]
+        )
+        docs["events"]["components"]["securitySchemes"]["nodeServiceAccount"]["scheme"] = "basic"
+
+    def undeclared_local_principal(docs: dict) -> None:
+        docs["resource"]["components"]["pathItems"]["ThingItem"]["get"]["security"] = [
+            {"localPrincipal": []}
+        ]
+        del docs["resource"]["components"]["securitySchemes"]["localPrincipal"]
+
     def bad_path_item_key(docs: dict) -> None:
         docs["resource"]["components"]["pathItems"]["ThingItem"]["gets"] = docs["resource"][
             "components"
@@ -975,6 +991,8 @@ def self_test() -> list[str]:
     expect("缺 security", missing_security, "缺少 security 声明")
     expect("未知 scheme", bad_scheme, "安全方案")
     expect("scheme 未在本文件定义", undeclared_scheme, "未定义它")
+    expect("新方案语义跨文件分叉", wrong_scheme_semantics, "语义不一致")
+    expect("localPrincipal 未在本文件定义", undeclared_local_principal, "未定义它")
     expect("path item 打错方法键", bad_path_item_key, "非法键")
     expect("错误响应缺具名组件", bad_error_shape, "必须 $ref")
     expect("错误响应组件名与状态码不符", wrong_error_name, "组件名")
