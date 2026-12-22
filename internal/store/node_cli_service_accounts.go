@@ -16,7 +16,7 @@ const (
 	NodeCLIServiceAccountDefaultName          = "default"
 	NodeCLIServiceAccountScopeConsoleRead     = "console:read"
 	NodeCLIServiceAccountScopeConsoleWrite    = "console:write"
-	NodeCLIServiceAccountCredentialPrefix     = "nsa_"
+	NodeCLIServiceAccountCredentialPrefix     = "ant_sa_"
 	NodeCLIServiceAccountCredentialOverlapSec = int64(60)
 )
 
@@ -76,7 +76,7 @@ func HashNodeCLIServiceAccountCredential(credential string) string {
 }
 
 func NewNodeCLIServiceAccountCredential() (string, string, error) {
-	var b [24]byte
+	var b [32]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		return "", "", fmt.Errorf("generate node cli service account credential: %w", err)
 	}
@@ -277,7 +277,7 @@ func (d *DB) PutNodeCLIServiceAccount(ctx context.Context, nodeID, accountName s
 			next.CredentialAckedVersion = 0
 			next.CredentialIssued = false
 		} else if cur.CredentialHash == "" {
-			plaintext, hash, err := NewNodeCLIServiceAccountCredential()
+			plaintext, hash, err := d.newNodeCLIServiceAccountCredential()
 			if err != nil {
 				return err
 			}
@@ -356,7 +356,7 @@ func (d *DB) RotateNodeCLIServiceAccountCredential(ctx context.Context, nodeID, 
 		if !cur.Enabled || cur.CredentialHash == "" {
 			return fmt.Errorf("%w: service account %q 未启用或未签发凭证，无法轮换", ErrConfigInvalid, name)
 		}
-		plaintext, hash, err := NewNodeCLIServiceAccountCredential()
+		plaintext, hash, err := d.newNodeCLIServiceAccountCredential()
 		if err != nil {
 			return err
 		}
@@ -504,6 +504,21 @@ func (d *DB) TouchNodeCLIServiceAccountLastUsed(ctx context.Context, accountID s
 		return false, fmt.Errorf("touch node cli service account last used rows: %w", err)
 	}
 	return n > 0, nil
+}
+
+func (d *DB) SetNodeCLIServiceAccountCredentialIssuer(fn func() (string, string, error)) {
+	if fn == nil {
+		d.cliSAIssuer.Store(nil)
+		return
+	}
+	d.cliSAIssuer.Store(&fn)
+}
+
+func (d *DB) newNodeCLIServiceAccountCredential() (string, string, error) {
+	if p := d.cliSAIssuer.Load(); p != nil && *p != nil {
+		return (*p)()
+	}
+	return NewNodeCLIServiceAccountCredential()
 }
 
 func (d *DB) SetNodeCLIServiceAccountInvalidator(fn func(nodeID string)) {

@@ -156,6 +156,8 @@ type Hub struct {
 	cliCreds     map[string]*cliCredentialRecord
 	cliCredLocks map[string]*sync.Mutex
 
+	CLICredentialAckHook func(context.Context, string, *protocol.CLICredentialAckFrame)
+
 	placementSyncEvery time.Duration
 }
 

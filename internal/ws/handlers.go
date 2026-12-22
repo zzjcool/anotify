@@ -538,7 +538,13 @@ func (h *Hub) handleCLICredentialAck(ctx context.Context, sess *Session, f *prot
 	}
 	nodeMu := h.cliCredNodeLock(sess.nodeID)
 	nodeMu.Lock()
-	defer nodeMu.Unlock()
+	var acknowledged *protocol.CLICredentialAckFrame
+	defer func() {
+		nodeMu.Unlock()
+		if acknowledged != nil && h.CLICredentialAckHook != nil {
+			h.CLICredentialAckHook(ctx, sess.nodeID, acknowledged)
+		}
+	}()
 
 	h.cliCredMu.Lock()
 	rec := h.cliCreds[sess.nodeID]
@@ -572,6 +578,8 @@ func (h *Hub) handleCLICredentialAck(ctx context.Context, sess *Session, f *prot
 		rec.previousVersion = 0
 		rec.previousValid = false
 	}
+	copied := *f
+	acknowledged = &copied
 	h.cliCredMu.Unlock()
 	h.log.Info("cli credential acknowledged", "node_id", sess.nodeID,
 		"version", f.Version, "state", f.State)

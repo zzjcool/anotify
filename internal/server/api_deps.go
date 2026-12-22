@@ -29,6 +29,8 @@ type serverDeps struct {
 	Log     *slog.Logger
 	Now     func() int64
 
+	APIBaseURL string
+
 	// Session 是会话 Cookie 中间件（未登录直 401）。资源域与保留域共用同一份，
 	// 不允许各域自己再包一层鉴权：两份实现迟早对「未登录」给不同状态码。
 	Session func(http.Handler) http.Handler
