@@ -2,8 +2,7 @@
 -- 连接初始化 PRAGMA（在代码里设置）：
 --   journal_mode=WAL; synchronous=NORMAL; busy_timeout=5000; foreign_keys=ON;
 --
--- 本文件同时是**迁移脚本**：按 `-- +migration N name` 切块，
--- store.migrateWith 逐块应用，schema_version 记账（见 migrate.go）。
+-- 本文件同时是**迁移脚本**：按 `-- +migration N name` 切块，store.migrateWith 逐块应用，schema_version 记账（见 migrate.go）。
 --
 -- 块序列：`1 baseline`（v4 的全新结构）+ 之后按编号追加的增量块（`2 …`）。
 -- 每追加一块都要把 migrate.go 的 headVersion 一起 +1，并在 schema_version 里记账。
@@ -1066,3 +1065,42 @@ CREATE TABLE IF NOT EXISTS capability_placements (
     updated_by       TEXT NOT NULL DEFAULT '',
     UNIQUE (namespace_id, name)
 );
+
+-- +migration 41 node_cli_service_accounts
+CREATE TABLE IF NOT EXISTS node_cli_service_accounts (
+    id                             TEXT PRIMARY KEY,
+    node_id                        TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+    name                           TEXT NOT NULL DEFAULT 'default',
+    enabled                        INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+    scopes                         TEXT NOT NULL DEFAULT '[]',
+    namespaces                     TEXT NOT NULL DEFAULT '[]',
+    credential_hash                TEXT NOT NULL DEFAULT '',
+    credential_version             INTEGER NOT NULL DEFAULT 0 CHECK (credential_version >= 0),
+    credential_issued_at           INTEGER NOT NULL DEFAULT 0,
+    credential_rotated_at          INTEGER NOT NULL DEFAULT 0,
+    credential_acked_version       INTEGER NOT NULL DEFAULT 0 CHECK (credential_acked_version >= 0),
+    previous_credential_hash       TEXT NOT NULL DEFAULT '',
+    previous_credential_expires_at INTEGER NOT NULL DEFAULT 0,
+    last_used_at                   INTEGER,
+    resource_version               INTEGER NOT NULL DEFAULT 1 CHECK (resource_version >= 1),
+    created_at                     INTEGER NOT NULL,
+    updated_at                     INTEGER NOT NULL,
+    updated_by                     TEXT NOT NULL DEFAULT '',
+    UNIQUE (node_id, name)
+);
+CREATE INDEX IF NOT EXISTS idx_node_cli_sa_credential_hash
+    ON node_cli_service_accounts(credential_hash) WHERE credential_hash <> '';
+CREATE INDEX IF NOT EXISTS idx_node_cli_sa_previous_credential_hash
+    ON node_cli_service_accounts(previous_credential_hash) WHERE previous_credential_hash <> '';
+INSERT INTO node_cli_service_accounts
+    (id, node_id, name, enabled, scopes, namespaces, credential_hash, credential_version,
+     credential_issued_at, credential_rotated_at, credential_acked_version,
+     previous_credential_hash, previous_credential_expires_at,
+     last_used_at, resource_version, created_at, updated_at, updated_by)
+SELECT 'nsa_' || lower(hex(randomblob(16))), n.id, 'default', 0, '[]', '[]', '', 0,
+       0, 0, 0, '', 0, NULL, 1, n.created_at, n.created_at, ''
+  FROM nodes n
+ WHERE NOT EXISTS (
+       SELECT 1 FROM node_cli_service_accounts a
+        WHERE a.node_id = n.id AND a.name = 'default'
+ );
