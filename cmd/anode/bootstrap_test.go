@@ -70,12 +70,16 @@ out=""
 url=""
 hdrfile=""
 cfg=""
+writeout=""
+fail="no"
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --output) out=$2; shift 2 ;;
     --dump-header) hdrfile=$2; shift 2 ;;
     --config) cfg=$2; shift 2 ;;
-    --connect-timeout|--max-time|--write-out|--header) shift 2 ;;
+    --write-out) writeout=$2; shift 2 ;;
+    --connect-timeout|--max-time|--header) shift 2 ;;
+    --fail|-f) fail=yes; shift ;;
     -*) shift ;;
     *) url=$1; shift ;;
   esac
@@ -90,17 +94,30 @@ if [ -n "$cfg" ]; then
   fi
 fi
 [ -n "$out" ] || { printf 'fake-curl: 没有 --output\n' >&2; exit 90; }
+status=200
 case "$url" in
+  *anotifyctl*sha256)
+    code="${FIXTURE_CLI_SUM_HTTP:-200}"
+    if [ "$code" = "200" ]; then cp "$FIXTURE_CLI_SUM" "$out"; else status=$code; : > "$out"; fi
+    ;;
+  *anotifyctl*)
+    code="${FIXTURE_CLI_HTTP:-200}"
+    if [ "$code" = "200" ]; then cp "$FIXTURE_CLI_PAYLOAD" "$out"; else status=$code; : > "$out"; fi
+    ;;
   *sha256) cp "$FIXTURE_SUM" "$out" ;;
   *"${FIXTURE_BINARY_PATH:-/v1/node/binary}")
     if [ -n "$hdrfile" ]; then
       printf 'HTTP/1.1 200 OK\r\nX-Agent-Version: old-v1\r\nX-Agent-Sha256: %s\r\n\r\n' "$(cut -d' ' -f1 "$FIXTURE_SUM")" > "$hdrfile"
     fi
     cp "$FIXTURE_PAYLOAD" "$out"
-    printf '200'
     ;;
   *) cp "$FIXTURE_PAYLOAD" "$out" ;;
 esac
+if [ "$fail" = "yes" ] && [ "$status" -ge 400 ]; then
+  [ -z "$writeout" ] || printf '%s' "$status"
+  exit 22
+fi
+[ -z "$writeout" ] || printf '%s' "$status"
 `
 
 const fakeSystemctl = `#!/bin/sh
@@ -233,6 +250,22 @@ exit 2
 
 // 假 rm 只删夹具根目录里的东西：越界一律拒绝（卸载用例会遍历 /usr/local/bin/anode、
 // /etc/anode/anode.yaml、/var/lib/anode 这些真实落点，不能让集成测试真的动它们）。
+const fakeMV = `#!/bin/sh
+printf 'mv %s\n' "$*" >> "$FIXTURE_LOG"
+if [ "${FIXTURE_CLI_MV_FAIL:-}" = "1" ]; then
+  for a in "$@"; do
+    case "$a" in
+      *anotifyctl.tmp.*) printf 'fake-mv: failure\n' >&2; exit 1 ;;
+    esac
+  done
+fi
+for p in /usr/bin/mv /bin/mv; do
+  [ -x "$p" ] && exec "$p" "$@"
+done
+printf 'fake-mv: mv not found\n' >&2
+exit 127
+`
+
 const fakeRM = `#!/bin/sh
 printf 'rm %s\n' "$*" >> "$FIXTURE_LOG"
 for a in "$@"; do
@@ -257,11 +290,19 @@ type scriptFixture struct {
 	homeDir string // HOME：用户级落点的锚
 	stage   string // --prefix 的目标（系统级落点全部落到它下面）
 
-	logPath string // 调用日志（一行一次，含命令名）
-	counter string // systemctl is-active 的调用计数
-	realBin string // 真 anode 二进制（TestMain 构出的 builtOld）
-	payload string // 假 curl "下载"下来的东西：一个只记日志、其余原样 exec realBin 的垫片
-	sumPath string // payload 的真 sha256（sha256sum 两空格格式）
+	logPath    string // 调用日志（一行一次，含命令名）
+	counter    string // systemctl is-active 的调用计数
+	realBin    string // 真 anode 二进制（TestMain 构出的 builtOld）
+	payload    string // 假 curl "下载"下来的东西：一个只记日志、其余原样 exec realBin 的垫片
+	sumPath    string // payload 的真 sha256（sha256sum 两空格格式）
+	cliPayload string
+	cliSumPath string
+	cliVersion string
+	cliHTTP    string
+	cliSumHTTP string
+	cliNoJSON  bool
+	cliMVFail  bool
+	extraEnv   []string
 
 	hubWS       string // 假中枢的 ws:// 地址（--server）
 	downloadURL string // --download-url（假 curl 认这两个 URL）
@@ -316,6 +357,9 @@ func newScriptFixture(t *testing.T) *scriptFixture {
 		realBin:      filepath.Join(root, "payload", "anode-real"),
 		payload:      filepath.Join(root, "payload", "anode-download"),
 		sumPath:      filepath.Join(root, "payload", "anode.sha256"),
+		cliPayload:   filepath.Join(root, "payload", "anotifyctl-download"),
+		cliSumPath:   filepath.Join(root, "payload", "anotifyctl.sha256"),
+		cliVersion:   "old-v1",
 		downloadURL:  "fixture.test/anode",
 		checksumURL:  "fixture.test/anode.sha256",
 		isActiveFail: 2,
@@ -348,9 +392,26 @@ func newScriptFixture(t *testing.T) *scriptFixture {
 	put(t, f.payload, payload, 0755)
 	sum := sha256.Sum256([]byte(payload))
 	f.writeSum(hex.EncodeToString(sum[:]))
+	cliPayload := `#!/bin/sh
+printf '%s %s\n' "$0" "$*" >> "${FIXTURE_LOG:-/dev/null}" 2>/dev/null || true
+ver="${FIXTURE_CLI_VERSION:-old-v1}"
+if [ "$1" = "version" ] && [ "$2" = "--json" ]; then
+  if [ "${FIXTURE_CLI_NO_JSON:-}" = "1" ]; then exit 2; fi
+  printf '{"version":"%s","commit":"old-commit"}\n' "$ver"
+  exit 0
+fi
+if [ "$1" = "--version" ]; then
+  printf '{"version":"%s","commit":"old-commit"}\n' "$ver"
+  exit 0
+fi
+exit 2
+`
+	put(t, f.cliPayload, cliPayload, 0755)
+	cliSum := sha256.Sum256([]byte(cliPayload))
+	put(t, f.cliSumPath, hex.EncodeToString(cliSum[:])+"  anotifyctl\n", 0600)
 	for name, body := range map[string]string{
 		"curl": fakeCurl, "systemctl": fakeSystemctl, "sudo": fakeSudo,
-		"loginctl": fakeLoginctl, "chown": fakeChown, "getent": fakeGetent, "rm": fakeRM,
+		"loginctl": fakeLoginctl, "chown": fakeChown, "getent": fakeGetent, "rm": fakeRM, "mv": fakeMV,
 	} {
 		put(t, filepath.Join(f.binDir, name), body, 0755)
 	}
@@ -363,6 +424,11 @@ func newScriptFixture(t *testing.T) *scriptFixture {
 func (f *scriptFixture) writeSum(digest string) {
 	f.t.Helper()
 	put(f.t, f.sumPath, digest+"  anode\n", 0600)
+}
+
+func (f *scriptFixture) writeCLISum(digest string) {
+	f.t.Helper()
+	put(f.t, f.cliSumPath, digest+"  anotifyctl\n", 0600)
 }
 
 // seedHostInstall 在夹具里种一份「**宿主**已经装过 anode」的诱饵，并把它接在
@@ -463,6 +529,10 @@ func (f *scriptFixture) env() []string {
 		"FIXTURE_ROOT=" + f.root,
 		"FIXTURE_PAYLOAD=" + f.payload,
 		"FIXTURE_SUM=" + f.sumPath,
+		"FIXTURE_CLI_PAYLOAD=" + f.cliPayload,
+		"FIXTURE_CLI_SUM=" + f.cliSumPath,
+		"FIXTURE_CLI_VERSION=" + f.cliVersion,
+		"ANODE_DOWNLOAD_BASE=fixture.test/releases",
 		"FIXTURE_COUNTER=" + f.counter,
 		fmt.Sprintf("FIXTURE_ISACTIVE_FAIL=%d", f.isActiveFail),
 		"FIXTURE_UNIT_FILE=" + filepath.Join(f.stage, "etc/systemd/system/anode.service"),
@@ -483,6 +553,19 @@ func (f *scriptFixture) env() []string {
 	if f.installExit != "" {
 		env = append(env, "FIXTURE_INSTALL_EXIT="+f.installExit)
 	}
+	if f.cliHTTP != "" {
+		env = append(env, "FIXTURE_CLI_HTTP="+f.cliHTTP)
+	}
+	if f.cliSumHTTP != "" {
+		env = append(env, "FIXTURE_CLI_SUM_HTTP="+f.cliSumHTTP)
+	}
+	if f.cliNoJSON {
+		env = append(env, "FIXTURE_CLI_NO_JSON=1")
+	}
+	if f.cliMVFail {
+		env = append(env, "FIXTURE_CLI_MV_FAIL=1")
+	}
+	env = append(env, f.extraEnv...)
 	// forcePrivileged 模拟的是 runner：SUDO_USER 不存在（resolve_runner 只在 id -u == 0 时读它，
 	// 真实 runner 上也没这个变量）。root 机器上夹具会补一个假安装者，这里要去掉。
 	if f.sudoUser != "" && !f.forcePrivileged {
@@ -661,9 +744,11 @@ func TestInstallScriptHappyPath(t *testing.T) {
 	}
 
 	bin := filepath.Join(f.stage, "usr/local/bin/anode")
+	cli := filepath.Join(f.stage, "usr/local/bin/anotifyctl")
 	cfg := filepath.Join(f.stage, "etc/anode/anode.yaml")
 	unit := filepath.Join(f.stage, "etc/systemd/system/anode.service")
 	f.assertPerm(bin, 0755)
+	f.assertPerm(cli, 0755)
 	f.assertPerm(cfg, 0600)
 	f.assertPerm(unit, 0644)
 
@@ -671,6 +756,10 @@ func TestInstallScriptHappyPath(t *testing.T) {
 	vcode, vout, verr := binaryRun(t, bin, nil, "--version")
 	if vcode != 0 || !strings.Contains(vout, "old-v1") {
 		t.Fatalf("装出来的二进制不是下载的那个：%d %s %s", vcode, vout, verr)
+	}
+	ccode, cout, cerr := binaryRun(t, cli, nil, "version", "--json")
+	if ccode != 0 || !strings.Contains(cout, `"version":"old-v1"`) {
+		t.Fatalf("装出来的 anotifyctl 不是下载的那个：%d %s %s", ccode, cout, cerr)
 	}
 	configBody, err := os.ReadFile(cfg)
 	if err != nil {
@@ -695,6 +784,12 @@ func TestInstallScriptHappyPath(t *testing.T) {
 	}
 	if _, line := findLine(lines, func(l string) bool { return hasArg(l, f.checksumURL) }); line == "" {
 		t.Fatalf("没有下载校验和：%v", lines)
+	}
+	if _, line := findLine(lines, func(l string) bool { return hasArg(l, "fixture.test/anotifyctl") }); line == "" {
+		t.Fatalf("没有下载 anotifyctl：%v", lines)
+	}
+	if _, line := findLine(lines, func(l string) bool { return hasArg(l, "fixture.test/anotifyctl.sha256") }); line == "" {
+		t.Fatalf("没有下载 anotifyctl 校验和：%v", lines)
 	}
 	// 下载完先跑 --version 核对发布版本（D4），再 install —— 顺序反了就等于信没验过的包。
 	versionAt, versionLine := findLine(lines, func(l string) bool { return hasArg(l, "--version") })
@@ -760,6 +855,179 @@ func TestInstallScriptHappyPath(t *testing.T) {
 	if strings.Contains(strings.Join(lines, "\n"), fixtureToken) {
 		t.Fatalf("令牌泄露到调用日志")
 	}
+}
+
+func TestInstallScriptSyncsAnotifyctl(t *testing.T) {
+	f := newScriptFixture(t)
+	cli := filepath.Join(f.stage, "usr/local/bin/anotifyctl")
+
+	if code, out, errOut := f.run(append(f.baseArgs(), "--token", fixtureToken)...); code != 0 {
+		t.Fatalf("首次安装失败 %d\nstdout:\n%s\nstderr:\n%s", code, out, errOut)
+	}
+	installed, err := os.ReadFile(cli)
+	if err != nil {
+		t.Fatalf("读已安装 anotifyctl: %v", err)
+	}
+	want, err := os.ReadFile(f.cliPayload)
+	if err != nil {
+		t.Fatalf("读夹具 anotifyctl: %v", err)
+	}
+	if !bytes.Equal(installed, want) {
+		t.Fatalf("已安装 anotifyctl 不是下载的载荷")
+	}
+	f.assertPerm(cli, 0755)
+
+	if err := os.WriteFile(cli, []byte("#!/bin/sh\nexit 9\n"), 0755); err != nil {
+		t.Fatalf("覆盖旧 anotifyctl: %v", err)
+	}
+	f.resetLog()
+	if code, out, errOut := f.run(append(f.baseArgs(), "--token", fixtureToken)...); code != 0 {
+		t.Fatalf("升级失败 %d\nstdout:\n%s\nstderr:\n%s", code, out, errOut)
+	}
+	upgraded, err := os.ReadFile(cli)
+	if err != nil {
+		t.Fatalf("读升级后 anotifyctl: %v", err)
+	}
+	if !bytes.Equal(upgraded, want) {
+		t.Fatalf("升级没有替换陈旧的 anotifyctl")
+	}
+	if code, out, errOut := binaryRun(t, cli, nil, "version", "--json"); code != 0 || !strings.Contains(out, `"version":"old-v1"`) {
+		t.Fatalf("升级后的 anotifyctl 不可用：%d %s %s", code, out, errOut)
+	}
+
+	t.Run("expl-checksum-mismatch", func(t *testing.T) {
+		f := newScriptFixture(t)
+		f.writeCLISum(strings.Repeat("0", 64))
+		code, out, errOut := f.run(append(f.baseArgs(), "--token", fixtureToken)...)
+		if code != 2 || !strings.Contains(out+errOut, "sha256") {
+			t.Fatalf("anotifyctl 校验和不匹配应退 2 并点名 sha256：%d\n%s\n%s", code, out, errOut)
+		}
+		f.mustNotExist(f.stage)
+		if countLines(f.calls(), isAnodeInstallCall) != 0 {
+			t.Fatalf("anotifyctl 校验失败却已经调用 anode install：%v", f.calls())
+		}
+	})
+
+	t.Run("version-mismatch", func(t *testing.T) {
+		f := newScriptFixture(t)
+		f.cliVersion = "other-v9"
+		code, out, errOut := f.run(append(f.baseArgs(), "--token", fixtureToken)...)
+		if code != 2 || !strings.Contains(errOut, "anotifyctl") || !strings.Contains(errOut, "版本") {
+			t.Fatalf("anotifyctl 版本不一致应退 2 并说明版本：%d\n%s\n%s", code, out, errOut)
+		}
+		f.mustNotExist(f.stage)
+		if countLines(f.calls(), isAnodeInstallCall) != 0 {
+			t.Fatalf("anotifyctl 版本不一致却已经调用 anode install：%v", f.calls())
+		}
+	})
+
+	t.Run("explicit-url", func(t *testing.T) {
+		f := newScriptFixture(t)
+		custom := "fixture.test/mirror/anotifyctl-custom"
+		code, out, errOut := f.run(append(f.baseArgs(), "--token", fixtureToken,
+			"--anotifyctl-download-url", custom,
+			"--anotifyctl-checksum-url", custom+".sha256")...)
+		if code != 0 {
+			t.Fatalf("显式 --anotifyctl-download-url 应该成功：%d\n%s\n%s", code, out, errOut)
+		}
+		if _, line := findLine(f.calls(), func(l string) bool { return hasArg(l, custom) }); line == "" {
+			t.Fatalf("没有使用 --anotifyctl-download-url：%v", f.calls())
+		}
+	})
+
+	t.Run("custom-download-url-name-rejected", func(t *testing.T) {
+		f := newScriptFixture(t)
+		code, out, errOut := f.run(
+			"--name", fixtureName,
+			"--server", f.hubWS,
+			"--version", "old-v1",
+			"--download-url", "fixture.test/mirror/node-linux-amd64",
+			"--checksum-url", "fixture.test/mirror/node-linux-amd64.sha256",
+			"--prefix", f.stage,
+			"--token", fixtureToken,
+		)
+		if code != 2 || !strings.Contains(errOut, "--anotifyctl-download-url") {
+			t.Fatalf("自定义文件名 + --version 应退 2 并提示 --anotifyctl-download-url：%d\n%s\n%s", code, out, errOut)
+		}
+		f.mustNotExist(f.stage)
+		if countLines(f.calls(), isAnodeInstallCall) != 0 {
+			t.Fatalf("猜不出 anotifyctl 地址却已经调用 anode install：%v", f.calls())
+		}
+		if _, line := findLine(f.calls(), func(l string) bool { return strings.Contains(l, "fixture.test/releases") }); line != "" {
+			t.Fatalf("不该偷偷改从 GitHub Release 下载：%v", f.calls())
+		}
+	})
+
+	t.Run("download-failure-hint-names-cli-flags", func(t *testing.T) {
+		f := newScriptFixture(t)
+		f.cliHTTP = "500"
+		code, out, errOut := f.run(append(f.baseArgs(), "--token", fixtureToken)...)
+		if code != 2 || !strings.Contains(errOut, "--anotifyctl-download-url") || !strings.Contains(errOut, "--anotifyctl-checksum-url") {
+			t.Fatalf("anotifyctl 下载失败应把用户指向 CLI 专用参数：%d\n%s\n%s", code, out, errOut)
+		}
+	})
+
+	t.Run("checksum-failure-hint-names-cli-flag", func(t *testing.T) {
+		f := newScriptFixture(t)
+		f.cliSumHTTP = "500"
+		code, out, errOut := f.run(append(f.baseArgs(), "--token", fixtureToken)...)
+		if code != 2 || !strings.Contains(errOut, "--anotifyctl-checksum-url") {
+			t.Fatalf("anotifyctl 校验和失败应提示 --anotifyctl-checksum-url：%d\n%s\n%s", code, out, errOut)
+		}
+	})
+
+	t.Run("env-overrides", func(t *testing.T) {
+		f := newScriptFixture(t)
+		dl := "fixture.test/env/anotifyctl-env"
+		sum := "fixture.test/env/anotifyctl-env.sha256"
+		f.extraEnv = []string{"ANOTIFYCTL_DOWNLOAD_URL=" + dl, "ANOTIFYCTL_CHECKSUM_URL=" + sum}
+		code, out, errOut := f.run(append(f.baseArgs(), "--token", fixtureToken)...)
+		if code != 0 {
+			t.Fatalf("ANOTIFYCTL_* 环境变量覆盖应该成功：%d\n%s\n%s", code, out, errOut)
+		}
+		lines := f.calls()
+		if _, line := findLine(lines, func(l string) bool { return hasArg(l, dl) }); line == "" {
+			t.Fatalf("没有使用 ANOTIFYCTL_DOWNLOAD_URL：%v", lines)
+		}
+		if _, line := findLine(lines, func(l string) bool { return hasArg(l, sum) }); line == "" {
+			t.Fatalf("没有使用 ANOTIFYCTL_CHECKSUM_URL：%v", lines)
+		}
+	})
+
+	t.Run("version-json-fallback", func(t *testing.T) {
+		f := newScriptFixture(t)
+		f.cliNoJSON = true
+		code, out, errOut := f.run(append(f.baseArgs(), "--token", fixtureToken)...)
+		if code != 0 {
+			t.Fatalf("version --json 不可用时 --version 回退应该成功：%d\n%s\n%s", code, out, errOut)
+		}
+		lines := f.calls()
+		if _, line := findLine(lines, func(l string) bool { return strings.Contains(l, "anotifyctl") && hasArg(l, "--version") }); line == "" {
+			t.Fatalf("check_cli_version 没有回退到 --version：%v", lines)
+		}
+	})
+
+	t.Run("release-asset-missing-skips-cli", func(t *testing.T) {
+		f := newScriptFixture(t)
+		f.cliHTTP = "404"
+		code, out, errOut := f.run(
+			"--name", fixtureName,
+			"--server", f.hubWS,
+			"--version", "old-v1",
+			"--prefix", f.stage,
+			"--token", fixtureToken,
+		)
+		if code != 0 {
+			t.Fatalf("Release 缺 anotifyctl 资产时 anode 仍应安装成功：%d\n%s\n%s", code, out, errOut)
+		}
+		f.mustNotExist(filepath.Join(f.stage, "usr/local/bin/anotifyctl"))
+		if !strings.Contains(out+errOut, "anotifyctl") || !strings.Contains(out+errOut, "跳过") {
+			t.Fatalf("跳过 anotifyctl 没有明确告警：stdout=%s stderr=%s", out, errOut)
+		}
+		if _, err := os.Stat(filepath.Join(f.stage, "usr/local/bin/anode")); err != nil {
+			t.Fatalf("anode 没有安装：%v", err)
+		}
+	})
 }
 
 // ---- 2. 篡改 sha256：中止且未落盘 ----
@@ -996,15 +1264,20 @@ func TestInstallScriptUninstallModes(t *testing.T) {
 		return out, errOut
 	}
 
+	cli := filepath.Join(f.stage, "usr/local/bin/anotifyctl")
 	// (a) 默认卸载：unit/二进制/配置都删，data 保留；install.json（PATH 记录）跟配置同生共死。
 	install()
 	record := filepath.Join(f.stage, "etc/anode/install.json")
 	if _, err := os.Stat(record); err != nil {
 		t.Fatalf("装完之后应该有 PATH 记录 %s: %v", record, err)
 	}
+	if _, err := os.Stat(cli); err != nil {
+		t.Fatalf("装完之后应该有 anotifyctl %s: %v", cli, err)
+	}
 	out, _ := uninstall()
 	f.mustNotExist(unit)
 	f.mustNotExist(bin)
+	f.mustNotExist(cli)
 	f.mustNotExist(cfg)
 	f.mustNotExist(record)
 	if _, err := os.Stat(marker); err != nil {
@@ -1022,6 +1295,7 @@ func TestInstallScriptUninstallModes(t *testing.T) {
 	install()
 	out, _ = uninstall("--keep-config")
 	f.mustNotExist(bin)
+	f.mustNotExist(cli)
 	f.mustNotExist(unit)
 	if _, err := os.Stat(cfg); err != nil {
 		t.Fatalf("--keep-config 却删了配置: %v", err)
@@ -1035,6 +1309,7 @@ func TestInstallScriptUninstallModes(t *testing.T) {
 	uninstall("--purge")
 	f.mustNotExist(cfg)
 	f.mustNotExist(bin)
+	f.mustNotExist(cli)
 	f.mustNotExist(data)
 }
 
@@ -1064,6 +1339,9 @@ func TestInstallScriptDryRun(t *testing.T) {
 	}
 	if !strings.Contains(out, "dry-run") {
 		t.Fatalf("预演输出没有标明是 dry-run：%s", out)
+	}
+	if !strings.Contains(out, "anotifyctl") {
+		t.Fatalf("预演没有说明会同步安装 anotifyctl：%s", out)
 	}
 }
 
@@ -1447,6 +1725,15 @@ func TestInstallScriptHubDownloadKeepsTokenOutOfArgv(t *testing.T) {
 	if binReq != 1 {
 		t.Fatalf("应该向中枢请求 %s 恰好 1 次，实际 %d：%v", protocol.NodeBinaryPath, binReq, lines)
 	}
+	if countLines(lines, func(l string) bool {
+		return strings.HasPrefix(l, "curl ") && (strings.Contains(l, "fixture.test/releases") || strings.Contains(l, "github.com"))
+	}) != 0 {
+		t.Fatalf("中枢默认路径不该再去 GitHub/Release 猜 anotifyctl：%v", lines)
+	}
+	f.mustNotExist(filepath.Join(f.stage, "usr/local/bin/anotifyctl"))
+	if !strings.Contains(out+errOut, "anotifyctl") || !strings.Contains(out+errOut, "跳过") {
+		t.Fatalf("中枢默认路径跳过 anotifyctl 应明确告警：stdout=%s stderr=%s", out, errOut)
+	}
 	for _, l := range lines {
 		if strings.Contains(l, fixtureToken) {
 			t.Fatalf("令牌进了 curl 的 argv（同机其他用户可从 /proc/<pid>/cmdline 读到）：%s", l)
@@ -1461,6 +1748,59 @@ func TestInstallScriptHubDownloadKeepsTokenOutOfArgv(t *testing.T) {
 	}
 	if strings.Contains(out+errOut, fixtureToken) {
 		t.Fatalf("令牌泄露到输出：stdout=%s stderr=%s", out, errOut)
+	}
+}
+
+func TestInstallScriptCLIInstallFailureRestoresService(t *testing.T) {
+	t.Run("root 直跑", func(t *testing.T) {
+		f := newScriptFixture(t)
+		prepareCLIInstallFailure(t, f)
+		code, out, errOut := f.run(append(f.baseArgs(), "--token", fixtureToken)...)
+		if code != 2 || !strings.Contains(errOut, "anotifyctl 安装失败") {
+			t.Fatalf("anotifyctl 安装失败应退 2 并点名：%d\n%s\n%s", code, out, errOut)
+		}
+		runCLIInstallFailureContract(t, f)
+	})
+	t.Run("提权分支（非 root + sudo）", func(t *testing.T) {
+		f := newScriptFixture(t)
+		f.forcePrivileged = true
+		prepareCLIInstallFailure(t, f)
+		code, out, errOut := f.run(append(f.baseArgs(), "--token", fixtureToken)...)
+		if code != 2 || !strings.Contains(errOut, "anotifyctl 安装失败") {
+			t.Fatalf("anotifyctl 安装失败应退 2 并点名：%d\n%s\n%s", code, out, errOut)
+		}
+		runCLIInstallFailureContract(t, f)
+	})
+}
+
+func prepareCLIInstallFailure(t *testing.T, f *scriptFixture) {
+	t.Helper()
+	if code, out, errOut := f.run(append(f.baseArgs(), "--token", fixtureToken)...); code != 0 {
+		t.Fatalf("首次安装失败 %d\n%s\n%s", code, out, errOut)
+	}
+	f.cliMVFail = true
+	f.resetLog()
+}
+
+func runCLIInstallFailureContract(t *testing.T, f *scriptFixture) {
+	t.Helper()
+	lines := f.calls()
+	stopAt, stopLine := findLine(lines, func(l string) bool { return isDirectSystemctl(l) && hasArg(l, "stop") })
+	startAt, startLine := findLine(lines, func(l string) bool { return isDirectSystemctl(l) && hasArg(l, "start") })
+	if stopLine == "" || startLine == "" || startAt < stopAt {
+		t.Fatalf("anotifyctl 安装失败后应恢复升级前停掉的旧服务：%v", lines)
+	}
+	if countLines(lines, func(l string) bool { return isDirectSystemctl(l) && hasArg(l, "restart") }) != 0 {
+		t.Fatalf("anotifyctl 安装失败却 restart 了服务：%v", lines)
+	}
+	entries, err := os.ReadDir(filepath.Join(f.stage, "usr/local/bin"))
+	if err != nil {
+		t.Fatalf("读安装目录: %v", err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), "anotifyctl.tmp.") {
+			t.Fatalf("残留 anotifyctl staging 文件：%s", e.Name())
+		}
 	}
 }
 

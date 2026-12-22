@@ -83,6 +83,22 @@ SUB_CALL_RE = re.compile(r"\banode ([a-z][a-z0-9-]*)")
 FLAG_RE = re.compile(r"(?<![\w<>/:-])(--?[A-Za-z][A-Za-z0-9-]*)(?![\w<])")
 # `-h` / `<sub> -h` 的 PrintDefaults 形状：两空格缩进 + `-name`。
 HELP_FLAG_RE = re.compile(r"^\s+(-[A-Za-z][A-Za-z0-9-]*)")
+ANOTIFYCTL_CALL_RE = re.compile(r"(?<![\w-])anotifyctl(?:\s|$)")
+CLI_INSTALLER_MARKERS = (
+    ("anotifyctl_linux_${ARCH}", "install-anode.sh 必须下载发布资产 anotifyctl_linux_<arch>"),
+    ("--anotifyctl-download-url", "install-anode.sh 必须提供 --anotifyctl-download-url 覆盖"),
+    ("version --json", "install-anode.sh 必须用 anotifyctl version --json 核对同版本"),
+    ("anotifyctl 版本与 anode 不一致", "install-anode.sh 必须拒绝与 anode 版本不一致的 anotifyctl"),
+    ("${_b%/*}/anotifyctl", "install-anode.sh 卸载时必须删除同目录的 anotifyctl"),
+)
+CLI_DOC_MARKERS = (
+    ("anotifyctl", "手册必须说明 anotifyctl"),
+    ("/usr/local/bin/anotifyctl", "手册必须写出节点 CLI 可用路径"),
+    ("/var/lib/anode/cli-credential.json", "手册必须写出节点 CLI 凭证文件位置"),
+    ("ANOTIFY_CLI_URL", "手册必须写出任务内 CLI URL 变量"),
+    ("ANOTIFY_CLI_CREDENTIAL_FILE", "手册必须写出任务内凭证文件变量"),
+    ("--credential-file", "手册必须说明节点宿主如何指定凭证文件"),
+)
 
 
 def fail(errors: list[str], title: str) -> int:
@@ -269,6 +285,8 @@ def check_manual(text: str, sub_flags: dict[str, set[str]]) -> list[str]:
     referenced: set[str] = set()
     for block in blocks:
         for line in join_continuations(block):
+            if ANOTIFYCTL_CALL_RE.search(line):
+                continue
             sub = None
             m = SUB_CALL_RE.search(line)
             if m:
@@ -301,6 +319,24 @@ def check_manual(text: str, sub_flags: dict[str, set[str]]) -> list[str]:
     return errors
 
 
+def check_installer_cli(script: str) -> list[str]:
+    errors: list[str] = []
+    for needle, why in CLI_INSTALLER_MARKERS:
+        if needle not in script:
+            errors.append(f"{why}（缺 {needle!r}）")
+    return errors
+
+
+def check_cli_docs(text: str) -> list[str]:
+    errors: list[str] = []
+    for needle, why in CLI_DOC_MARKERS:
+        if needle not in text:
+            errors.append(f"{why}（缺 {needle!r}）")
+    if not any("anotifyctl" in block for block in iter_code_blocks(text)):
+        errors.append("docs/anode-cli.md 的代码块没有 anotifyctl 调用示例")
+    return errors
+
+
 def check_installer(binary: Path, workdir: Path) -> list[str]:
     """A4：安装脚本的版本校验必须吃得下真 `--version`（允许 `+<commit>` 后缀）。"""
     errors: list[str] = []
@@ -316,6 +352,7 @@ def check_installer(binary: Path, workdir: Path) -> list[str]:
     ):
         if needle not in script:
             errors.append(f"{why}（缺 {needle!r}）")
+    errors.extend(check_installer_cli(script))
 
     # 真的把版本校验跑一遍：用同一份注入值的二进制输出喂给脚本里的匹配规则。
     code, out, _ = run([str(binary), "--version"], cwd=workdir, env=clean_env(), timeout=15)
@@ -413,6 +450,7 @@ anode install -prefix /usr/local/bin \\
   -token t0ken
 anode path -config /etc/anotify/anode.yaml
 anode emit -to /tmp/out -id abc
+anotifyctl whoami --json
 ```
 
 anode --version
@@ -447,6 +485,21 @@ anode --version
          check_manual("```\nanode serve -config x\n```\n", sub_flags), "没有覆盖")
     case("⑩ 没有 fenced 代码块 → 红（手册操作面不可机检）",
          check_manual("只有散文。\n", sub_flags), "代码块")
+    good_script = "\n".join(n for n, _ in CLI_INSTALLER_MARKERS)
+    case("⑯ 安装器同步 anotifyctl 的标记齐全 → 绿", check_installer_cli(good_script), None)
+    for needle, _ in CLI_INSTALLER_MARKERS:
+        mutated = "\n".join(n for n in good_script.splitlines() if n != needle)
+        got = check_installer_cli(mutated)
+        if not any(needle in e for e in got):
+            failures.append(f"⑯b 安装器删掉 {needle!r} 没抓到（实际 {got}）")
+    good_doc = "\n".join(n for n, _ in CLI_DOC_MARKERS) + "\n```bash\nanotifyctl whoami --json\n```\n"
+    case("⑰ 手册覆盖 anotifyctl 路径/凭证/调用 → 绿", check_cli_docs(good_doc), None)
+    case("⑱ 手册缺凭证位置 → 红",
+         check_cli_docs(good_doc.replace("/var/lib/anode/cli-credential.json", "")),
+         "/var/lib/anode/cli-credential.json")
+    case("⑲ 手册没有 anotifyctl 代码块 → 红",
+         check_cli_docs(good_doc.replace("anotifyctl whoami --json", "true")),
+         "代码块")
 
     parsed = parse_flags("  -config string\n    \t路径\n  -check\n")
     if parsed != {"-config", "-check"}:
@@ -468,7 +521,7 @@ def main(argv: list[str] | None = None) -> int:
         failures = self_test()
         if failures:
             return fail(failures, "anode CLI 守卫自测失败（守卫本身坏了，绿了也不可信）")
-        print("  ✅ anode CLI 守卫自测通过（15 组：手册对账红/绿双侧 + 四个纯解析函数）")
+        print("  ✅ anode CLI 守卫自测通过（手册对账红/绿双侧 + anotifyctl 安装器/手册对账 + 四个纯解析函数）")
         return 0
     if not MANUAL.exists():
         print(f"❌ 找不到 {MANUAL}", file=sys.stderr)
@@ -488,10 +541,11 @@ def main(argv: list[str] | None = None) -> int:
         installer_errors = check_installer(binary, workdir)
 
     manual_errors = check_manual(manual_text, sub_flags)
+    cli_doc_errors = check_cli_docs(manual_text)
     boundary_errors = check_boundary()
     copy_errors = check_installer_copy()
 
-    errors = (dynamic_errors + installer_errors + manual_errors
+    errors = (dynamic_errors + installer_errors + manual_errors + cli_doc_errors
               + boundary_errors + copy_errors + self_test())
     if errors:
         return fail(errors, "anode CLI 可发现性校验失败（手册/安装脚本 ↔ 真二进制）")
@@ -502,6 +556,7 @@ def main(argv: list[str] | None = None) -> int:
         f"{len(sub_flags['install'])} 个 install flag、"
         f"版本 {TEST_LABEL}（--version JSON 与 install-anode.sh 的核对一致）；"
         "下发副本 web/install-anode.sh 与 scripts/install-anode.sh 字节一致；"
+        "同步安装同版本 anotifyctl（手册路径/凭证/调用已对账）；"
         "边界：仅依赖零依赖叶子包 internal/assert + internal/protocol + internal/artifact + internal/schema + internal/inflight + internal/backoff + internal/jsonutil + internal/timefmt，不直连数据库"
     )
     return 0

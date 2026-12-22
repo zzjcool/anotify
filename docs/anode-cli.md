@@ -203,6 +203,27 @@ anode --version   # 单行 JSON：{"version":"<label>","commit":"<sha>"}
 - 命令里**不写 `sudo`**：脚本自己探测提权（root 直跑 / `sudo -n` / 从 `/dev/tty` 读一次密码）；
   `curl|sh` 下 stdin 是管道，`sudo` 只能从终端读密码，所以把 `sudo` 写在管道前面反而会卡住。
 - 下发的 `install-anode.sh` 就是 `scripts/install-anode.sh` 的逐字节副本（`make check-anode-skill` 有 `cmp` 守卫）。
-- 重跑同一条命令 = **升级**（沿用现有 `anode.yaml`，只换二进制并 restart）；
+- 重跑同一条命令 = **升级**（沿用现有 `anode.yaml`，只换 `anode` 与 `anotifyctl` 两个二进制并 restart）；
   `--uninstall` 卸载（默认删配置，`--keep-config` 保留，`--purge` 连数据目录）。
 - 完整走查（下载优先级、服务模式与提权、预检诊断、卸载/升级、安全）见 `docs/anode-install.md`。
+
+## 8. 节点上的 `anotifyctl`（随节点同步安装）
+
+`anotifyctl` 是与 `anode` **同版本**发布的独立二进制，安装/升级脚本会同步下载、校验 sha256、核对版本并安装到 `anode` 同目录：
+
+| 安装布局 | `anotifyctl` 路径 |
+| --- | --- |
+| 系统服务 / 默认 | `/usr/local/bin/anotifyctl` |
+| `--prefix DIR` | `<DIR>/usr/local/bin/anotifyctl` |
+| 用户服务 | `$HOME/.anode/bin/anotifyctl` |
+
+- 取法与 `anode` 同步：`--anotifyctl-download-url URL`（或 `ANOTIFYCTL_DOWNLOAD_URL`）优先，摘要默认 `<URL>.sha256`、可用 `--anotifyctl-checksum-url`（`ANOTIFYCTL_CHECKSUM_URL`）覆盖；否则加 `--version` 时取 Release 资产 `anotifyctl_linux_<arch>`（该版本缺资产 404/410 时告警跳过 CLI，`anode` 照常安装）；用 `--download-url URL` 时按同目录的 `anotifyctl*` 推导（文件名不以 `anode` 开头会直接报错并提示 `--anotifyctl-download-url`）。中枢默认路径（不给 `--download-url`/`--version`）只下发 `anode`，不会按 `X-Agent-Version` 去 GitHub 拉 `anotifyctl`：未显式给 CLI 来源时告警并跳过 CLI。
+- 重跑同一条安装命令会把 `anode` 与 `anotifyctl` 一起升级（不会只升 `anode` 留下陈旧 CLI）；`--uninstall` 一并删除 `anotifyctl`。
+- 节点收到中枢下发的 `cli.credential` 后原子写入数据目录下的 `/var/lib/anode/cli-credential.json`（`0600`；数据目录随 `--data` 变化），轮换/吊销自动生效；凭证不进 `anode.yaml`、hello、日志或进程参数，不需要用户在节点上登录或复制 token。
+- **任务内**：启用 Node CLI 凭据时，节点作为 builtin 成对注入 `ANOTIFY_CLI_URL` 与 `ANOTIFY_CLI_CREDENTIAL_FILE`（独立于 `ANOTIFY_TASK_TOKEN` / emit / decision；`run.env` 与 `envPassthrough` 不可覆盖，未启用时不注入）。脚本直接调用 `anotifyctl` 即可；每次调用重新读凭证文件，长任务期间轮换仍有效。
+- **节点宿主**（同一服务用户）：用 `--credential-file` 指向同一份 `/var/lib/anode/cli-credential.json`，或使用环境变量 `ANOTIFY_CLI_URL` / `ANOTIFY_CLI_CREDENTIAL_FILE`；`anotifyctl` 不回退到用户 `notify:send` 凭证。
+
+```bash
+anotifyctl whoami --json
+anotifyctl --credential-file /var/lib/anode/cli-credential.json --server https://hub.example.com whoami --json
+```
