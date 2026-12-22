@@ -445,26 +445,17 @@
 		};
 	}
 
-	const OUTCOME_HUMAN = new Set([
-		"merge_escalate",
-		"escalate",
-		"stuck",
-		"interrupted",
-		"not_green",
-		"conflict",
+	const OUTCOME_KINDS = new Set([
+		"success",
+		"needs_human",
+		"failed",
+		"pruned",
+		"running",
+		"pending",
+		"stopped",
+		"unknown",
+		"multi",
 	]);
-	const OUTCOME_FAILED = new Set(["failure", "invalid"]);
-	const OUTCOME_SUCCESS = new Set([
-		"approved",
-		"clean",
-		"valid",
-		"covered",
-		"closed",
-		"noop",
-		"released",
-	]);
-	const OUTCOME_URL_RE =
-		/https?:\/\/[^\s"'\x60<>)\]}，。；：！？、（）【】「」『』《》〈〉…”’]+/gi;
 
 	function outcomeKindTone(kind) {
 		if (kind === "success") return "success";
@@ -486,43 +477,23 @@
 		return t("outcome.kind.unknown", "未识别结局");
 	}
 
+	function outcomeViewText(value) {
+		if (value == null) return "";
+		if (typeof value === "string") return value.trim();
+		if (typeof value === "number" || typeof value === "boolean") return String(value);
+		return "";
+	}
+
+	function outcomeViewNumber(value) {
+		if (value == null || value === "") return null;
+		const n = Number(value);
+		return Number.isFinite(n) ? n : null;
+	}
+
 	function outcomeValueText(raw) {
-		const text = raw == null ? "" : String(raw).trim();
+		const text = outcomeViewText(raw);
 		if (!text) return "";
 		return t("outcome.value." + text, "");
-	}
-
-	function outcomeText(value) {
-		if (value == null) return "";
-		if (typeof value === "string") return value.trim();
-		if (typeof value === "number" || typeof value === "boolean") return String(value);
-		return "";
-	}
-
-	function outcomeLongText(value) {
-		if (value == null) return "";
-		if (typeof value === "string") return value.trim();
-		if (typeof value === "number" || typeof value === "boolean") return String(value);
-		if (Array.isArray(value)) return value.map(outcomeLongText).filter(Boolean).join("; ");
-		if (isObj(value)) {
-			try {
-				return JSON.stringify(value);
-			} catch (e) {
-				return "";
-			}
-		}
-		return "";
-	}
-
-	function outcomeUrlsIn(text, out) {
-		if (!text) return;
-		const raw = String(text);
-		OUTCOME_URL_RE.lastIndex = 0;
-		let m;
-		while ((m = OUTCOME_URL_RE.exec(raw))) {
-			const url = m[0].replace(/[.,;:!?)\]}\x22\x27。，；：！？…”’]+$/g, "");
-			if (url) out.add(url);
-		}
 	}
 
 	function outcomeFailedSummary(valueText, reasonLabel) {
@@ -532,20 +503,6 @@
 		return valueText ? valueText + " · " + reason : reason;
 	}
 
-	function outcomeCollectUrls(value, out, depth) {
-		if (depth > 6 || value == null) return;
-		if (typeof value === "string") {
-			outcomeUrlsIn(value, out);
-			return;
-		}
-		if (typeof value !== "object") return;
-		if (Array.isArray(value)) {
-			for (const item of value) outcomeCollectUrls(item, out, depth + 1);
-			return;
-		}
-		for (const item of Object.values(value)) outcomeCollectUrls(item, out, depth + 1);
-	}
-
 	function outcomeLinkText(url, kind) {
 		const m = /\/(?:pull|issues)\/(\d+)/.exec(url);
 		if (kind === "pr" && m) return t("outcome.link_pr", { n: m[1] }, "PR #{n}");
@@ -553,614 +510,375 @@
 		return url;
 	}
 
-	function outcomeDurationMs(facts) {
-		let start = Infinity;
-		let end = -Infinity;
-		let active = false;
-		for (const f of facts) {
-			const s = Date.parse(f.startedAt || "");
-			if (Number.isFinite(s) && s < start) start = s;
-			const e = Date.parse(f.finishedAt || "");
-			if (Number.isFinite(e) && e > end) end = e;
-			if (!f.finishedAt && (f.phase === "running" || f.phase === "pending")) active = true;
+	function outcomeMultiParts(roots) {
+		const kinds = [];
+		const counts = new Map();
+		for (const root of roots || []) {
+			const kind = OUTCOME_KINDS.has(root.kind) ? root.kind : "unknown";
+			if (!counts.has(kind)) {
+				kinds.push(kind);
+				counts.set(kind, 0);
+			}
+			counts.set(kind, counts.get(kind) + 1);
 		}
-		if (!Number.isFinite(start)) return null;
-		if (active) end = Math.max(end, Date.now());
-		if (!Number.isFinite(end) || end < start) return null;
-		return end - start;
+		return kinds
+			.map((kind) =>
+				t(
+					"outcome.multi_part",
+					{ kind: outcomeKindLabel(kind), n: String(counts.get(kind)) },
+					"{kind} ×{n}",
+				),
+			)
+			.join(" · ");
 	}
 
-	function outcomeTaskFacts(input, opts) {
-		const o = isObj(opts) ? opts : {};
-		const r = isObj(input) ? input : {};
-		const isResource = isObj(r.metadata) || isObj(r.spec) || isObj(r.status);
-		const task = isResource ? modelTask(r) : r;
-		const capRaw = task.capability;
-		let capability = "";
-		if (typeof capRaw === "string") capability = capRaw;
-		else if (isObj(capRaw) && capRaw.name != null) capability = String(capRaw.name);
-		const params = isObj(task.params) ? task.params : {};
-		const resultRaw = isObj(task.result) ? task.result : {};
-		const errorRaw = isObj(resultRaw.error) ? resultRaw.error : null;
-		const artifactsRaw = Array.isArray(resultRaw.artifacts) ? resultRaw.artifacts : [];
-		const attemptsRaw = Array.isArray(task.attempts) ? task.attempts : [];
-		const artifacts = artifactsRaw
-			.filter(isObj)
-			.map((a) => ({
-				path: a.path == null ? "" : String(a.path),
-				sha256: a.sha256 == null ? "" : String(a.sha256),
-			}))
-			.filter((a) => a.path || a.sha256);
-		const attemptVal = Number(task.attempt);
-		const attemptIndexVal = Number(task.attemptIndex);
-		const maxVal = Number(task.maxAttempts);
-		let attempt = null;
-		if (Number.isFinite(attemptVal) && attemptVal > 0) attempt = attemptVal;
-		else if (Number.isFinite(attemptIndexVal) && attemptIndexVal > 0) attempt = attemptIndexVal;
-		else if (attemptsRaw.length > 0) attempt = attemptsRaw.length;
-		const maxAttempts = Number.isFinite(maxVal) && maxVal > 0 ? maxVal : null;
-		return {
-			name: outcomeText(task.name),
-			namespace: outcomeText(task.namespace != null ? task.namespace : o.namespace),
-			capability,
-			phase: outcomeText(task.phase).toLowerCase(),
-			params,
-			outcomeValue: outcomeText(isObj(params) ? params.outcome : ""),
-			findings: isObj(params) ? outcomeLongText(params.findings) : "",
-			resultSummary: outcomeLongText(resultRaw.summary),
-			errorReason: errorRaw && errorRaw.reason != null ? String(errorRaw.reason) : "",
-			errorMessage: errorRaw ? outcomeLongText(errorRaw.message) : "",
-			artifacts,
-			attempt,
-			maxAttempts,
-			waitingReason: outcomeText(task.waitingReason),
-			startedAt: task.startedAt != null ? task.startedAt : null,
-			finishedAt: task.finishedAt != null ? task.finishedAt : null,
-			parentTaskId: outcomeText(task.parentTaskId),
-			traceUID: outcomeText(task.traceUID != null ? task.traceUID : o.traceUID),
-		};
+	function outcomeFirstPruneLabel(items) {
+		for (const item of items || []) {
+			if (item && item.code) return pruneReason(item.code) || item.code;
+		}
+		return "";
 	}
 
-	function outcomeFromFacts(f, opts) {
-		const urls = new Set();
-		outcomeCollectUrls(f.params, urls, 0);
-		outcomeUrlsIn(f.findings, urls);
-		outcomeUrlsIn(f.resultSummary, urls);
-		outcomeUrlsIn(f.errorMessage, urls);
-		const params = isObj(f.params) ? f.params : {};
-		const repo = outcomeText(params.repo).trim();
-		if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) {
-			for (const [kind, raw] of [
-				["pull", params.pr],
-				["issues", params.issue],
-			]) {
-				if (raw == null) continue;
-				const match = /^#?(\d+)$/.exec(String(raw).trim());
-				if (!match) continue;
-				urls.add("https://github.com/" + repo + "/" + kind + "/" + match[1]);
+	function outcomeSummaryValue(code, vars, ctx) {
+		const v = Object.assign({}, isObj(vars) ? vars : {});
+		const reasonCode = outcomeViewText(v.reasonCode) || ctx.reasonCode;
+		const reasonLabel = reasonCode ? codeLabel("taskReason", reasonCode) : ctx.reasonLabel;
+		if (!v.reason && (code === "failed" || code === "failed_no_reason")) v.reason = reasonLabel;
+		if (code === "failed") return outcomeFailedSummary(ctx.valueText, reasonLabel);
+		if (code === "needs_human") return ctx.valueText || t("outcome.summary.needs_human", "已交回人处理");
+		if (code === "success") {
+			if (ctx.valueText) return ctx.valueText;
+			return ctx.artifactsCount
+				? t(
+						"outcome.summary.success_artifacts",
+						{ n: String(ctx.artifactsCount) },
+						"已成功完成，生成 {n} 个产物",
+					)
+				: t("outcome.summary.success", "已成功完成");
+		}
+		if (code === "success_artifacts" && !v.n) v.n = String(ctx.artifactsCount);
+		if (code === "running") {
+			if (v.a == null && ctx.attempt != null) v.a = String(ctx.attempt);
+			if (v.m == null && ctx.maxAttempts != null) v.m = String(ctx.maxAttempts);
+			if (v.a == null || v.m == null) return t("outcome.summary.running_plain", "正在执行");
+		}
+		if (code === "running_plain") return t("outcome.summary.running_plain", "正在执行");
+		if (code === "pending") {
+			if (!v.reason) {
+				v.reason = ctx.waitingReason
+					? codeLabel("waitingReason", ctx.waitingReason) || ctx.waitingReason
+					: "";
+			}
+			if (!v.reason) return t("outcome.summary.pending_plain", "等待执行");
+		}
+		if (code === "stopped" && !v.phase) v.phase = codeLabel("phase", ctx.phase) || ctx.phase;
+		if (code === "pruned") {
+			if (!v.reason) v.reason = outcomeFirstPruneLabel(ctx.prunedItems);
+			if (!v.reason) return t("outcome.summary.pruned_no_reason", "已剪枝");
+		}
+		if (code === "multi") {
+			if (v.n == null) v.n = String(ctx.roots.length || ctx.rootCount || 0);
+			if (!v.parts) v.parts = outcomeMultiParts(ctx.roots);
+		}
+		const text = t("outcome.summary." + code, v, "");
+		return text || "";
+	}
+
+	function outcomeSummaryText(src, ctx) {
+		const raw = src.summary;
+		if (isObj(raw)) {
+			let code = outcomeViewText(raw.code || raw.kind || raw.key);
+			if (code.startsWith("outcome.summary.")) code = code.slice("outcome.summary.".length);
+			const vars = isObj(raw.vars) ? raw.vars : isObj(raw.params) ? raw.params : raw;
+			if (code) {
+				const resolved = outcomeSummaryValue(code, vars, ctx);
+				if (resolved) return resolved;
+			}
+			const text = outcomeViewText(raw.text || raw.raw);
+			if (text) return text;
+		} else {
+			const text = outcomeViewText(raw);
+			if (text) {
+				const resolved = outcomeSummaryValue(text, {}, ctx);
+				return resolved || text;
 			}
 		}
-		const links = [];
-		for (const url of urls) {
-			const kind = /\/pull\/\d+/.test(url) ? "pr" : /\/issues\/\d+/.test(url) ? "issue" : "link";
-			links.push({ url, kind, text: outcomeLinkText(url, kind) });
-		}
-		const artifacts = f.artifacts.map((a) => ({
-			path: a.path,
-			sha256: a.sha256,
-			taskId: f.name,
-			namespace: f.namespace,
-			href:
-				f.namespace && f.name && a.sha256
-					? "/v1/namespaces/" +
-						encodeURIComponent(f.namespace) +
-						"/tasks/" +
-						encodeURIComponent(f.name) +
-						"/artifacts/" +
-						encodeURIComponent(a.sha256)
-					: "",
-		}));
-		const reasonLabel = f.errorReason ? codeLabel("taskReason", f.errorReason) : "";
-		const value = f.outcomeValue;
-		const valueText = outcomeValueText(value);
-		let kind = "unknown";
-		let summary = "";
-		if (f.phase === "pending") {
-			kind = "pending";
-			const waiting = f.waitingReason ? codeLabel("waitingReason", f.waitingReason) : "";
-			summary = f.waitingReason
-				? t("outcome.summary.pending", { reason: waiting }, "等待中：{reason}")
+		if (ctx.kind === "pending") {
+			return ctx.waitingReason
+				? t(
+						"outcome.summary.pending",
+						{ reason: codeLabel("waitingReason", ctx.waitingReason) || ctx.waitingReason },
+						"等待中：{reason}",
+					)
 				: t("outcome.summary.pending_plain", "等待执行");
-		} else if (f.phase === "running") {
-			kind = "running";
-			summary =
-				f.attempt != null && f.maxAttempts != null
-					? t(
-							"outcome.summary.running",
-							{ a: String(f.attempt), m: String(f.maxAttempts) },
-							"正在执行（第 {a}/{m} 次尝试）",
-						)
-					: t("outcome.summary.running_plain", "正在执行");
-		} else if (f.phase === "cancelled" || f.phase === "abandoned") {
-			kind = "stopped";
-			summary = t(
+		}
+		if (ctx.kind === "running") {
+			return ctx.attempt != null && ctx.maxAttempts != null
+				? t(
+						"outcome.summary.running",
+						{ a: String(ctx.attempt), m: String(ctx.maxAttempts) },
+						"正在执行（第 {a}/{m} 次尝试）",
+					)
+				: t("outcome.summary.running_plain", "正在执行");
+		}
+		if (ctx.kind === "stopped") {
+			return t(
 				"outcome.summary.stopped",
-				{ phase: codeLabel("phase", f.phase) },
+				{ phase: codeLabel("phase", ctx.phase) || ctx.phase },
 				"已终止：{phase}",
 			);
-		} else if (value) {
-			if (OUTCOME_HUMAN.has(value)) {
-				kind = "needs_human";
-				summary = valueText || t("outcome.summary.needs_human", "已交回人处理");
-			} else if (OUTCOME_FAILED.has(value)) {
-				kind = "failed";
-				summary = outcomeFailedSummary(valueText, reasonLabel);
-			} else if (OUTCOME_SUCCESS.has(value)) {
-				if (f.phase === "failed") {
-					kind = "failed";
-					summary = outcomeFailedSummary(valueText, reasonLabel);
-				} else {
-					kind = "success";
-					summary =
-						valueText ||
-						(artifacts.length
-							? t(
-									"outcome.summary.success_artifacts",
-									{ n: String(artifacts.length) },
-									"已成功完成，生成 {n} 个产物",
-								)
-							: t("outcome.summary.success", "已成功完成"));
-				}
-			} else {
-				kind = "unknown";
-				summary = t("outcome.summary.unknown", "无法从现有事实判断这次运行的结局");
-			}
-		} else if (f.phase === "succeeded") {
-			kind = "success";
-			summary = artifacts.length
+		}
+		if (ctx.kind === "needs_human") return ctx.valueText || t("outcome.summary.needs_human", "已交回人处理");
+		if (ctx.kind === "failed") return outcomeFailedSummary(ctx.valueText, ctx.reasonLabel);
+		if (ctx.kind === "success") {
+			if (ctx.valueText) return ctx.valueText;
+			return ctx.artifactsCount
 				? t(
 						"outcome.summary.success_artifacts",
-						{ n: String(artifacts.length) },
+						{ n: String(ctx.artifactsCount) },
 						"已成功完成，生成 {n} 个产物",
 					)
 				: t("outcome.summary.success", "已成功完成");
-		} else if (f.phase === "failed") {
-			kind = "failed";
-			summary = outcomeFailedSummary("", reasonLabel);
-		} else {
-			kind = "unknown";
-			summary = t("outcome.summary.unknown", "无法从现有事实判断这次运行的结局");
 		}
-		const findings = f.findings;
-		const error = f.errorMessage;
-		const resultSummary = f.resultSummary;
-		const counts = {
-			total: 1,
-			succeeded: f.phase === "succeeded" ? 1 : 0,
-			failed: f.phase === "failed" ? 1 : 0,
-			running: f.phase === "running" ? 1 : 0,
-			pending: f.phase === "pending" ? 1 : 0,
-			stopped: f.phase === "cancelled" || f.phase === "abandoned" ? 1 : 0,
-		};
-		return {
-			kind,
-			tone: outcomeKindTone(kind),
-			label: outcomeKindLabel(kind),
-			summary,
-			detail: findings || error || resultSummary || "",
-			findings,
-			error,
-			resultSummary,
-			rawOutcome: value,
-			valueText,
-			reasonCode: f.errorReason,
-			reasonLabel,
-			links,
-			artifacts,
-			artifactsCount: artifacts.length,
-			prunedCount: 0,
-			prunedReasons: [],
-			prunedItems: [],
-			taskId: f.name,
-			namespace: f.namespace,
-			capability: f.capability,
-			phase: f.phase,
-			rawPhase: f.phase,
-			traceUID: f.traceUID,
-			attempt: f.attempt,
-			maxAttempts: f.maxAttempts,
-			durationMs: outcomeDurationMs([f]),
-			counts,
-			eventsCount: 0,
-			source: "",
-			eventType: "",
-			origin: "",
-			attention: [],
-			roots: [],
-			rootCount: 1,
-			needsHuman: kind === "needs_human",
-			unknown: kind === "unknown",
-			primaryTaskId: f.name,
-			isTaskOutcome: true,
-		};
+		if (ctx.kind === "pruned") {
+			const reason = outcomeFirstPruneLabel(ctx.prunedItems);
+			return reason
+				? t("outcome.summary.pruned", { reason }, "已剪枝：{reason}")
+				: t("outcome.summary.pruned_no_reason", "已剪枝");
+		}
+		if (ctx.kind === "multi") {
+			return t(
+				"outcome.summary.multi",
+				{ n: String(ctx.roots.length || ctx.rootCount || 0), parts: outcomeMultiParts(ctx.roots) },
+				"共 {n} 个根任务：{parts}",
+			);
+		}
+		return t("outcome.summary.unknown", "无法从现有事实判断这次运行的结局");
 	}
 
-	function outcomeAggregate(entries, opts) {
-		const o = isObj(opts) ? opts : {};
-		const list = entries.map((e) => e.o);
-		const facts = entries.map((e) => e.f);
-		const pick = (kind) => list.find((x) => x.kind === kind) || null;
-		const primary =
-			pick("needs_human") ||
-			pick("failed") ||
-			pick("running") ||
-			pick("pending") ||
-			pick("unknown") ||
-			pick("stopped") ||
-			list[0];
-		let kind = primary.kind;
-		let summary = primary.summary;
-		if (kind === "success" && !(primary.rawOutcome && OUTCOME_SUCCESS.has(primary.rawOutcome))) {
-			let artifactCount = 0;
-			for (const x of list) artifactCount += x.artifactsCount;
-			summary = artifactCount
-				? t(
-						"outcome.summary.success_artifacts",
-						{ n: String(artifactCount) },
-						"已成功完成，生成 {n} 个产物",
-					)
-				: t("outcome.summary.success", "已成功完成");
-		}
-		const counts = { total: list.length, succeeded: 0, failed: 0, running: 0, pending: 0, stopped: 0 };
-		for (const c of list) {
-			counts.succeeded += c.counts.succeeded;
-			counts.failed += c.counts.failed;
-			counts.running += c.counts.running;
-			counts.pending += c.counts.pending;
-			counts.stopped += c.counts.stopped;
-		}
-		const links = [];
-		const seenLinks = new Set();
-		const artifacts = [];
-		const seenArtifacts = new Set();
-		for (const x of list) {
-			for (const link of x.links) {
-				if (seenLinks.has(link.url)) continue;
-				seenLinks.add(link.url);
-				links.push(link);
+	function outcomeLinksView(rawLinks) {
+		const out = [];
+		const seen = new Set();
+		for (const raw of Array.isArray(rawLinks) ? rawLinks : []) {
+			let url = "";
+			let kind = "";
+			let text = "";
+			if (typeof raw === "string") url = raw.trim();
+			else if (isObj(raw)) {
+				url = outcomeViewText(raw.url || raw.href);
+				kind = outcomeViewText(raw.kind);
+				text = outcomeViewText(raw.text);
 			}
-			for (const a of x.artifacts) {
-				const key = (a.namespace || "") + "/" + (a.taskId || "") + "/" + a.sha256 + "/" + a.path;
-				if (seenArtifacts.has(key)) continue;
-				seenArtifacts.add(key);
-				artifacts.push(a);
-			}
+			if (!url || seen.has(url)) continue;
+			if (!kind) kind = /\/pull\/\d+/.test(url) ? "pr" : /\/issues\/\d+/.test(url) ? "issue" : "link";
+			if (kind !== "pr" && kind !== "issue" && kind !== "link") kind = "link";
+			seen.add(url);
+			const label = kind === "link" ? text || url : outcomeLinkText(url, kind);
+			out.push({ url, kind, text: label });
 		}
-		const firstText = (key) => {
-			for (const x of [primary, ...list]) if (x[key]) return x[key];
-			return "";
-		};
-		const findings = firstText("findings");
-		const error = firstText("error");
-		const resultSummary = firstText("resultSummary");
-		const reasonCode = primary.reasonCode || firstText("reasonCode");
-		const reasonLabel = primary.reasonLabel || firstText("reasonLabel");
-		const attention = [];
-		for (const wanted of ["needs_human", "failed", "unknown"]) {
-			for (const x of list) {
-				if (x.kind !== wanted) continue;
-				attention.push({
-					taskId: x.taskId,
-					namespace: x.namespace,
-					capability: x.capability,
-					phase: x.phase,
-					kind: x.kind,
-					label: x.label,
-					summary: x.summary,
-					tone: x.tone,
-					reasonCode: x.reasonCode,
-					reasonLabel: x.reasonLabel,
-					rawOutcome: x.rawOutcome,
+		return out;
+	}
+
+	function outcomeArtifactsView(rawArtifacts, namespace, taskId) {
+		const out = [];
+		for (const raw of Array.isArray(rawArtifacts) ? rawArtifacts : []) {
+			if (!isObj(raw)) continue;
+			const path = outcomeViewText(raw.path);
+			const sha256 = outcomeViewText(raw.sha256);
+			const itemTask = outcomeViewText(raw.taskId) || taskId;
+			const itemNs = outcomeViewText(raw.namespace) || namespace;
+			if (!path && !sha256) continue;
+			const href =
+				outcomeViewText(raw.href) ||
+				(itemNs && itemTask && sha256
+					? "/v1/namespaces/" +
+						encodeURIComponent(itemNs) +
+						"/tasks/" +
+						encodeURIComponent(itemTask) +
+						"/artifacts/" +
+						encodeURIComponent(sha256)
+					: "");
+			out.push({ path, sha256, taskId: itemTask, namespace: itemNs, href });
+		}
+		return out;
+	}
+
+	function outcomeAttentionView(rawItems, namespace) {
+		const out = [];
+		for (const raw of Array.isArray(rawItems) ? rawItems : []) {
+			if (!isObj(raw)) continue;
+			const rawKind = outcomeViewText(raw.kind);
+			const itemKind = OUTCOME_KINDS.has(rawKind) ? rawKind : "unknown";
+			const capRaw = raw.capability;
+			const capability = isObj(capRaw) ? outcomeViewText(capRaw.name) : outcomeViewText(capRaw);
+			const reasonCode = outcomeViewText(raw.reasonCode || raw.reason);
+			out.push({
+				taskId: outcomeViewText(raw.taskId || raw.name),
+				namespace: outcomeViewText(raw.namespace) || namespace,
+				capability,
+				phase: outcomeViewText(raw.phase).toLowerCase(),
+				kind: itemKind,
+				label: outcomeKindLabel(itemKind),
+				tone: outcomeKindTone(itemKind),
+				summary: outcomeViewText(raw.summary),
+				reasonCode,
+				reasonLabel: reasonCode ? codeLabel("taskReason", reasonCode) : "",
+				rawOutcome: outcomeViewText(raw.rawOutcome != null ? raw.rawOutcome : raw.outcomeValue),
+			});
+		}
+		return out;
+	}
+
+	function outcomePrunedView(rawItems) {
+		const out = [];
+		for (const raw of Array.isArray(rawItems) ? rawItems : []) {
+			if (!isObj(raw)) continue;
+			const code = outcomeViewText(raw.code || raw.reason || raw.eventType);
+			const detail = outcomeViewText(raw.detail || raw.message);
+			const target = outcomeViewText(raw.target || raw.to || raw.capability);
+			if (code || detail) out.push({ code, detail, target });
+		}
+		return out;
+	}
+
+	function outcomeBuild(raw, nested) {
+		const src0 = isObj(raw) ? raw : {};
+		const src = isObj(src0.outcome) && src0.kind == null ? src0.outcome : src0;
+		const rawKind = outcomeViewText(src.kind);
+		const kind = OUTCOME_KINDS.has(rawKind) ? rawKind : "unknown";
+		const rawOutcome = outcomeViewText(
+			src.rawOutcome != null
+				? src.rawOutcome
+				: src.outcomeValue != null
+					? src.outcomeValue
+					: typeof src.outcome === "string"
+						? src.outcome
+						: "",
+		);
+		const valueText = outcomeValueText(rawOutcome);
+		const reasonCode = outcomeViewText(src.reasonCode != null ? src.reasonCode : src.reason);
+		const reasonLabel = reasonCode ? codeLabel("taskReason", reasonCode) : "";
+		const phase = outcomeViewText(src.phase != null ? src.phase : src.rawPhase).toLowerCase();
+		const waitingReason = outcomeViewText(src.waitingReason || src.waitReason);
+		const namespace = outcomeViewText(src.namespace);
+		const taskId = outcomeViewText(src.taskId != null ? src.taskId : src.name != null ? src.name : "");
+		const primaryTaskId = outcomeViewText(src.primaryTaskId != null ? src.primaryTaskId : taskId);
+		const traceUID = outcomeViewText(src.traceUID != null ? src.traceUID : src.traceId);
+		const capRaw = src.capability;
+		const capability = isObj(capRaw) ? outcomeViewText(capRaw.name) : outcomeViewText(capRaw);
+		const links = outcomeLinksView(src.links);
+		const artifacts = outcomeArtifactsView(src.artifacts, namespace, primaryTaskId || taskId);
+		const prunedItems = outcomePrunedView(
+			Array.isArray(src.prunedItems) ? src.prunedItems : src.pruned,
+		);
+		const prunedCountRaw = outcomeViewNumber(src.prunedCount);
+		const prunedCount = prunedCountRaw != null ? prunedCountRaw : prunedItems.length;
+		const prunedReasons =
+			Array.isArray(src.prunedReasons) && src.prunedReasons.length
+				? src.prunedReasons.map(outcomeViewText).filter(Boolean)
+				: prunedItems.map((item) => item.code).filter(Boolean);
+		const attention = outcomeAttentionView(src.attention, namespace);
+		const roots = nested
+			? []
+			: (Array.isArray(src.roots) ? src.roots : []).map((rawRoot) => {
+					const view = outcomeBuild(rawRoot, true);
+					const r = isObj(rawRoot) ? rawRoot : {};
+					view.rootTaskId = outcomeViewText(r.rootTaskId || r.taskId || r.name || view.taskId);
+					view.rootTaskCapability = outcomeViewText(r.rootTaskCapability || view.capability);
+					view.rootTaskPhase = outcomeViewText(r.rootTaskPhase || view.phase);
+					return view;
 				});
-			}
-		}
-		let attempt = primary.attempt;
-		let maxAttempts = primary.maxAttempts;
-		if (attempt == null) {
-			const withAttempt = list.filter((x) => x.attempt != null);
-			if (withAttempt.length) {
-				attempt = Math.max(...withAttempt.map((x) => x.attempt));
-				const maxes = list.map((x) => x.maxAttempts).filter((v) => v != null);
-				maxAttempts = maxes.length ? Math.max(...maxes) : null;
-			}
-		}
-		const taskId = primary.taskId;
-		const namespace = primary.namespace || firstText("namespace");
-		const traceUID =
-			o.traceUID != null && o.traceUID !== "" ? String(o.traceUID) : firstText("traceUID") || "";
-		return {
+		const countsRaw = isObj(src.counts) ? src.counts : {};
+		const counts = {
+			total: outcomeViewNumber(countsRaw.total) || 0,
+			succeeded: outcomeViewNumber(countsRaw.succeeded) || 0,
+			failed: outcomeViewNumber(countsRaw.failed) || 0,
+			running: outcomeViewNumber(countsRaw.running) || 0,
+			pending: outcomeViewNumber(countsRaw.pending) || 0,
+			stopped: outcomeViewNumber(countsRaw.stopped) || 0,
+		};
+		const attempt = outcomeViewNumber(src.attempt);
+		const maxAttempts = outcomeViewNumber(src.maxAttempts);
+		const durationMs = outcomeViewNumber(src.durationMs != null ? src.durationMs : src.duration);
+		const trigger = isObj(src.trigger) ? src.trigger : {};
+		const source = outcomeViewText(src.source != null ? src.source : trigger.source);
+		const eventType = outcomeViewText(src.eventType != null ? src.eventType : trigger.eventType);
+		const origin = outcomeViewText(src.origin != null ? src.origin : trigger.origin);
+		const findings = outcomeViewText(src.findings);
+		const error = outcomeViewText(src.error);
+		const resultSummary = outcomeViewText(src.resultSummary);
+		const eventsCount = outcomeViewNumber(src.eventsCount) || 0;
+		const rootCountRaw = outcomeViewNumber(src.rootCount);
+		const rootCount = rootCountRaw != null ? rootCountRaw : roots.length || (nested ? 1 : 0);
+		const ctx = {
+			kind,
+			rawOutcome,
+			valueText,
+			reasonCode,
+			reasonLabel,
+			phase,
+			waitingReason,
+			prunedItems,
+			artifactsCount: artifacts.length,
+			roots,
+			rootCount,
+			counts,
+			attempt,
+			maxAttempts,
+		};
+		const summary = outcomeSummaryText(src, ctx);
+		const view = {
 			kind,
 			tone: outcomeKindTone(kind),
 			label: outcomeKindLabel(kind),
 			summary,
-			detail: findings || error || resultSummary || "",
+			detail:
+				findings ||
+				error ||
+				resultSummary ||
+				(kind === "pruned" && prunedItems[0] ? prunedItems[0].detail : "") ||
+				"",
 			findings,
 			error,
 			resultSummary,
-			rawOutcome: primary.rawOutcome,
-			valueText: primary.valueText,
+			rawOutcome,
+			valueText,
 			reasonCode,
 			reasonLabel,
 			links,
 			artifacts,
 			artifactsCount: artifacts.length,
-			prunedCount: 0,
-			prunedReasons: [],
-			prunedItems: [],
+			prunedCount,
+			prunedReasons,
+			prunedItems,
 			taskId,
 			namespace,
-			capability: primary.capability,
-			phase: primary.phase,
-			rawPhase: primary.phase,
+			capability,
+			phase,
+			rawPhase: phase,
+			waitingReason,
 			traceUID,
 			attempt,
 			maxAttempts,
-			durationMs: outcomeDurationMs(facts),
+			durationMs,
 			counts,
-			eventsCount: 0,
-			source: "",
-			eventType: "",
-			origin: "",
+			eventsCount,
+			source,
+			eventType,
+			origin,
 			attention,
-			roots: [],
-			rootCount: 1,
-			needsHuman: kind === "needs_human",
-			unknown: kind === "unknown",
-			primaryTaskId: taskId,
-			isTaskOutcome: false,
+			roots,
+			rootCount,
+			primaryTaskId,
 		};
+		view.needsHuman = kind === "needs_human" || roots.some((r) => r.needsHuman);
+		view.unknown = kind === "unknown" || roots.some((r) => r.unknown);
+		return view;
 	}
 
-	function outcomePruneItem(fact) {
-		const f = isObj(fact) ? fact : {};
-		const isEvent = isObj(f.metadata) || isObj(f.spec) || isObj(f.status);
-		if (isEvent) {
-			const ev = modelEvent(f);
-			const pruned = isObj(ev.pruned) ? ev.pruned : {};
-			const payload = isObj(ev.payload) ? ev.payload : {};
-			const inv = isObj(ev.involvedObject) ? ev.involvedObject : {};
-			return {
-				code: outcomeText(pruned.reason || ev.eventType || ev.reason),
-				detail: outcomeLongText(pruned.detail),
-				target: outcomeText(
-					pruned.capability || payload.to || payload.capability || (inv.kind === "Task" ? inv.name : ""),
-				),
-			};
-		}
-		return {
-			code: outcomeText(f.reason || f.code),
-			detail: outcomeLongText(f.detail || f.message || ""),
-			target: outcomeText(f.to || ""),
-		};
+	function runOutcomeView(outcome) {
+		return outcomeBuild(outcome, false);
 	}
-
-	function outcomePrunedItems(doc) {
-		const list = Array.isArray(doc.pruned) ? doc.pruned : [];
-		const out = [];
-		for (const fact of list) {
-			const item = outcomePruneItem(fact);
-			if (item.code || item.detail) out.push(item);
-		}
-		if (out.length) return out;
-		const events = Array.isArray(doc.events) ? doc.events : [];
-		for (const raw of events) {
-			const ev = modelEvent(raw);
-			if (!isObj(ev.pruned) && outcomeText(ev.reason) !== "Pruned") continue;
-			const item = outcomePruneItem(raw);
-			if (item.code || item.detail) out.push(item);
-		}
-		return out;
-	}
-
-	function outcomeTriggerFrom(events) {
-		const list = Array.isArray(events) ? events : [];
-		for (const raw of list) {
-			const ev = modelEvent(raw);
-			const inv = isObj(ev.involvedObject) ? ev.involvedObject : {};
-			if (inv.kind !== "Source" || !inv.name || inv.name === "route") continue;
-			return {
-				source: String(inv.name),
-				eventType: outcomeText(ev.eventType || ev.reason || ""),
-				origin: outcomeText(ev.origin || ""),
-			};
-		}
-		return { source: "", eventType: "", origin: "" };
-	}
-
-	function outcomeFromTrace(doc, opts) {
-		const o = isObj(opts) ? opts : {};
-		const rawTasks = Array.isArray(doc.tasks) ? doc.tasks : [];
-		const facts = rawTasks.map((t) => outcomeTaskFacts(t, o));
-		const prunedItems = outcomePrunedItems(doc);
-		const trigger = outcomeTriggerFrom(doc.events);
-		const eventsCount = Array.isArray(doc.events) ? doc.events.length : 0;
-		let traceUID = o.traceUID != null ? String(o.traceUID) : "";
-		if (!traceUID) {
-			for (const f of facts) {
-				if (f.traceUID) {
-					traceUID = f.traceUID;
-					break;
-				}
-			}
-		}
-		let namespace = o.namespace != null ? String(o.namespace) : "";
-		if (!namespace) {
-			for (const f of facts) {
-				if (f.namespace) {
-					namespace = f.namespace;
-					break;
-				}
-			}
-		}
-		const prunedReasons = prunedItems.map((p) => p.code).filter(Boolean);
-		const finish = (out) => {
-			out.traceUID = traceUID || out.traceUID || "";
-			out.namespace = namespace || out.namespace || "";
-			out.eventsCount = eventsCount;
-			out.source = trigger.source;
-			out.eventType = trigger.eventType;
-			out.origin = trigger.origin;
-			out.prunedItems = prunedItems;
-			out.prunedCount = prunedItems.length;
-			out.prunedReasons = prunedReasons;
-			out.needsHuman = out.kind === "needs_human" || (out.roots || []).some((r) => r.needsHuman);
-			out.unknown = out.kind === "unknown" || (out.roots || []).some((r) => r.unknown);
-			return out;
-		};
-		if (!facts.length) {
-			const base = {
-				findings: "",
-				error: "",
-				resultSummary: "",
-				rawOutcome: "",
-				valueText: "",
-				links: [],
-				artifacts: [],
-				artifactsCount: 0,
-				taskId: "",
-				namespace: "",
-				capability: "",
-				phase: "",
-				rawPhase: "",
-				traceUID: "",
-				attempt: null,
-				maxAttempts: null,
-				durationMs: null,
-				counts: { total: 0, succeeded: 0, failed: 0, running: 0, pending: 0, stopped: 0 },
-				attention: [],
-				roots: [],
-				rootCount: 0,
-				primaryTaskId: "",
-				isTaskOutcome: false,
-			};
-			if (prunedItems.length) {
-				const first = prunedItems[0];
-				const reasonLabel = first.code ? codeLabel("prune", first.code) : "";
-				return finish(
-					Object.assign(base, {
-						kind: "pruned",
-						tone: outcomeKindTone("pruned"),
-						label: outcomeKindLabel("pruned"),
-						summary: reasonLabel
-							? t("outcome.summary.pruned", { reason: reasonLabel }, "已剪枝：{reason}")
-							: t("outcome.summary.pruned_no_reason", "已剪枝"),
-						detail: first.detail || "",
-						reasonCode: first.code,
-						reasonLabel,
-					}),
-				);
-			}
-			return finish(
-				Object.assign(base, {
-					kind: "unknown",
-					tone: outcomeKindTone("unknown"),
-					label: outcomeKindLabel("unknown"),
-					summary: t("outcome.summary.unknown", "无法从现有事实判断这次运行的结局"),
-					detail: "",
-					reasonCode: "",
-					reasonLabel: "",
-				}),
-			);
-		}
-		const per = facts.map((f) => outcomeFromFacts(f, o));
-		const byName = new Map();
-		facts.forEach((f, i) => {
-			if (f.name) byName.set(f.name, i);
-		});
-		const rootIndexOf = (idx) => {
-			let cur = idx;
-			const seen = new Set();
-			for (;;) {
-				const f = facts[cur];
-				const parent = f && f.parentTaskId;
-				if (!parent || !byName.has(parent) || seen.has(cur)) return cur;
-				seen.add(cur);
-				cur = byName.get(parent);
-			}
-		};
-		const groups = new Map();
-		facts.forEach((f, i) => {
-			const r = rootIndexOf(i);
-			if (!groups.has(r)) groups.set(r, []);
-			groups.get(r).push({ f, o: per[i] });
-		});
-		const rootEntries = [];
-		for (const [rootIndex, entries] of groups) {
-			entries.sort((a, b) => {
-				const ar = a.f.name && a.f.name === facts[rootIndex].name ? 0 : 1;
-				const br = b.f.name && b.f.name === facts[rootIndex].name ? 0 : 1;
-				return ar - br;
-			});
-			const rootOutcome = outcomeAggregate(entries, { traceUID, namespace });
-			const rootFact = facts[rootIndex];
-			rootOutcome.rootTaskId = rootFact.name || rootOutcome.taskId;
-			rootOutcome.rootTaskCapability = rootFact.capability || "";
-			rootOutcome.rootTaskPhase = rootFact.phase || "";
-			rootEntries.push(rootOutcome);
-		}
-		if (rootEntries.length === 1) {
-			const only = rootEntries[0];
-			only.roots = [];
-			only.rootCount = 1;
-			return finish(only);
-		}
-		const kinds = [];
-		const kindCounts = new Map();
-		for (const entry of rootEntries) {
-			if (!kindCounts.has(entry.kind)) {
-				kinds.push(entry.kind);
-				kindCounts.set(entry.kind, 0);
-			}
-			kindCounts.set(entry.kind, kindCounts.get(entry.kind) + 1);
-		}
-		const parts = kinds
-			.map((k) =>
-				t(
-					"outcome.multi_part",
-					{ kind: outcomeKindLabel(k), n: String(kindCounts.get(k)) },
-					"{kind} ×{n}",
-				),
-			)
-			.join(" · ");
-		const ranked = ["needs_human", "failed", "running", "pending", "unknown", "stopped", "success"];
-		const topKind = ranked.find((k) => kindCounts.has(k)) || "unknown";
-		const overall = outcomeAggregate(
-			facts.map((f, i) => ({ f, o: per[i] })),
-			{ traceUID, namespace },
-		);
-		overall.kind = "multi";
-		overall.tone =
-			topKind === "failed" ? "error" : topKind === "success" ? "success" : "warn";
-		overall.label = outcomeKindLabel("multi");
-		overall.summary = t(
-			"outcome.summary.multi",
-			{ n: String(rootEntries.length), parts },
-			"共 {n} 个根任务：{parts}",
-		);
-		overall.roots = rootEntries;
-		overall.rootCount = rootEntries.length;
-		return finish(overall);
-	}
-
-	function runOutcome(input, opts) {
-		const o = isObj(opts) ? opts : {};
-		const src = isObj(input) ? input : {};
-		if (Array.isArray(src.tasks) || Array.isArray(src.pruned) || Array.isArray(src.events)) {
-			return outcomeFromTrace(src, o);
-		}
-		return outcomeFromFacts(outcomeTaskFacts(src, o), o);
-	}
-
 	const REDUCE_MOTION =
 		typeof window.matchMedia === "function"
 			? window.matchMedia("(prefers-reduced-motion: reduce)")
@@ -9135,7 +8853,7 @@
 		pruneReason,
 		linkify,
 		stateProjection,
-		runOutcome,
+		runOutcomeView,
 		upgradeErrorCode,
 		upgradeErrorText,
 		upgradeAckStale,
