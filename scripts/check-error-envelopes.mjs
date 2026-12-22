@@ -56,7 +56,7 @@ const COMMENT_LINE = /^\s*(\/\/|\*|\/\*)/;
 const TOP_LEVEL = /^(?:\}|(?:var|const|type|import)\b)/;
 const HANDROLLED = /map\[string\]string\{\s*"error"/;
 const OUTLET_CALL = /(^|[^\w.])(writeErr|writeAPIError|writeStatus|writeStatusDoc|writeInternal|writeReadJSONErr|writeArtifactActionError)\(/;
-const stripOutletCalls = (text) => text.split("\n").filter((line) => !OUTLET_CALL.test(line)).join("\n");
+const stripOutletCalls = (text) => text.split("\n").filter((line) => FUNC_DEF.test(line) || !OUTLET_CALL.test(line)).join("\n");
 
 export function goFiles(dir) {
 	const out = [];
@@ -308,7 +308,7 @@ function selfTest() {
 	run(
 		"⑪ 扫描面归零 → 退 2 SCAN_FLOOR（不许静默变绿）",
 		CODES.SCAN_FLOOR,
-		withText("internal/server/resource_task.go", stripOutletCalls),
+		(base) => ({ sources: base.sources.map((s) => ({ file: s.file, text: stripOutletCalls(s.text) })) }),
 	);
 	run(
 		"⑫ 登记表多一个不存在的 family → 退 2",
@@ -327,7 +327,7 @@ function selfTest() {
 		const base = loadRepo();
 		const printed = [];
 		const code = runCheck({
-			repo: { registry: base.registry, sources: base.sources.map((s) => (s.file === "internal/server/resource_task.go" ? { file: s.file, text: stripOutletCalls(s.text) } : s)) },
+			repo: { registry: base.registry, sources: base.sources.map((s) => ({ file: s.file, text: stripOutletCalls(s.text) })) },
 			log: () => {},
 			error: (line) => printed.push(String(line)),
 		});

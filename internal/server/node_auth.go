@@ -2,10 +2,6 @@ package server
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"fmt"
 
@@ -33,20 +29,4 @@ func requireNode(ctx context.Context, db *store.DB, header string) (*store.Node,
 		return nil, fmt.Errorf("%w: %v", errNodeTokenInvalid, err)
 	}
 	return node, nil
-}
-
-const nodeCLIAccessCredentialPrefix = "ancli_"
-
-func newNodeCLIAccessCredential() (token, hash string, err error) {
-	var b [24]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", "", fmt.Errorf("generate node cli access credential: %w", err)
-	}
-	token = nodeCLIAccessCredentialPrefix + base64.RawURLEncoding.EncodeToString(b[:])
-	return token, hashNodeCLIAccessCredential(token), nil
-}
-
-func hashNodeCLIAccessCredential(token string) string {
-	sum := sha256.Sum256([]byte(token))
-	return hex.EncodeToString(sum[:])
 }

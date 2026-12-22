@@ -260,6 +260,8 @@ func NewApp(ctx context.Context, cfg Config) *App {
 		// 两条缓存必须分开传入（失效策略不同，见各自构造器注释）。
 		SessionCacheTTL: cfg.SessionCacheTTL,
 		KeyCacheTTL:     cfg.APIKeyCacheTTL,
+
+		NodeServiceAccountStore: nodeServiceAccountStore{db: db},
 	})
 	if err != nil {
 		slog.Error("auth service init failed",
@@ -269,6 +271,8 @@ func NewApp(ctx context.Context, cfg Config) *App {
 		)
 		os.Exit(1)
 	}
+	db.SetNodeCLIServiceAccountInvalidator(authSvc.InvalidateNodeServiceAccounts)
+	db.SetNodeCLIServiceAccountCredentialIssuer(authSvc.IssueNodeServiceAccountCredential)
 	// 非回环监听 + 非 https 的 RP_ORIGIN = 会话 Cookie 没有 Secure（#624）。
 	//
 	// 这不是启动失败（开发机、内网 HTTP 部署都合法），但它在生产上确实是一个缺陷：
@@ -335,7 +339,7 @@ func NewApp(ctx context.Context, cfg Config) *App {
 		"note", "0 = 不启用；超阈时 POST /v1/namespaces/{ns}/events · POST /v1/hooks/{token} · POST …/sources/{name}/fire 返回 503+Retry-After，读端点不受影响",
 	)
 
-	credChain := newCredentialChain(db, authSvc.Sessions().Middleware, keys)
+	credChain := newCredentialChain(db, authSvc.Sessions().Middleware, keys, nodeServiceAccountCredentialProvider{svc: authSvc})
 	sessMW := credChain.Require
 	adminMW := sessMW(credChain.AdminMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		adminH := &adminHandler{db: db, svc: authSvc}
@@ -356,6 +360,7 @@ func NewApp(ctx context.Context, cfg Config) *App {
 		ws.WithLogger(slog.Default()),
 		ws.WithUpgradeStuckAfter(cfg.UpgradeStuckAfter()),
 	)
+	hub.CLICredentialAckHook = nodeCLICredentialAckHook(db)
 	sources := source.New(db, router)
 	sched := trigger.New(db, sources, slog.Default())
 	poller := source.NewPoller(db, sources, slog.Default())
@@ -406,9 +411,10 @@ func NewApp(ctx context.Context, cfg Config) *App {
 	deps := &serverDeps{
 		DB: db, Router: router, Sources: sources, Poller: poller, Hub: hub, Sweeper: sweeper,
 		Log: slog.Default(), Now: nowMilli, Session: sessMW, Backpressure: bp.Wrap,
-		Spool:   spool,
-		rl:      lims,
-		display: &nsDisplay{},
+		APIBaseURL: strings.TrimRight(strings.TrimSpace(cfg.RPOrigin), "/"),
+		Spool:      spool,
+		rl:         lims,
+		display:    &nsDisplay{},
 	}
 	cliAuthH.throttle = deps.polls()
 	enrollH.throttle = deps.polls()
