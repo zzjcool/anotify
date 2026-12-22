@@ -9,6 +9,7 @@
 - 凭证上下文有三种：本地 Unix socket（`--server unix:///path` 或 `ANOTIFY_LOCAL_SOCKET`，对端为 local principal）、Node SA（`ANOTIFY_CLI_URL` + `ANOTIFY_CLI_CREDENTIAL_FILE`，或 `--server` + `--credential-file`）、预留的远端上下文。每次命令重新读取凭证文件以兼容轮换。
 - 绝不读取或复用 `~/.config/anotify/credentials.json` 里的 `notify:send` Key，也不使用 `ANOTIFY_TASK_TOKEN` 或 emit endpoint 作为 CLI 凭证。
 - 先运行 `whoami` 与 `context` 确认 server、凭证来源、principal kind、user/node/account、scopes、可用 scopes/namespaces。歧义停下来问，不猜 namespace/server/目标。显式目标优先于上下文。
+- 版本与兼容性：先运行 `anotifyctl --version` 或 `anotifyctl version --json` 确认二进制与 `apiRevision`；需要连服务端时用 `anotifyctl version --check`（或 `--json`）校验服务端 service、apiRevision 与发布版本 major，不兼容会明确返回 `server_incompatible` 并失败，不要绕过或静默降级。
 - 不输出或传播凭证与敏感日志；`whoami/context`、`--json` 输出与错误体都不含 token、secret 或密钥。
 
 ## 安全红线
@@ -43,6 +44,7 @@ anotifyctl api describe --operation 'GET /v1/namespaces/{namespace}/tasks'
 anotifyctl api call --operation 'POST /v1/namespaces/{namespace}/sources/{name}/fire' --input ./body.json
 anotifyctl skill show --json
 anotifyctl version --json
+anotifyctl version --check --json
 ```
 
 - 等待任务或 trace 用 `wait task` / `wait trace`（或 `--wait`）：超时返回独立退出码，并打印尚未终态的完整 ID、phase 与 waitingReason。
