@@ -122,15 +122,15 @@ const maxRefDepth = 8
 // 删一个 schema，都必须同时改这里的数字，并在 PR 里写清为什么。
 const (
 	// parityPairsFloor 是 parityPairs() 的对数（历史区间见 git log）。
-	parityPairsFloor = 225
+	parityPairsFloor = 226
 	// bareMountFloor 是 bareMountSpec() 的条目数。
 	bareMountFloor = 27
 	// muxPatternCount 是静态收集到的真实 mux pattern 总数（含裸挂载与兜底），历史见提交信息。
-	muxPatternCount = 152
+	muxPatternCount = 153
 	// bareOpFloor 是裸挂载表登记的 spec operation 总数。
 	bareOpFloor = 34
 	// specSchemaFloor 是五份 spec 的 components.schemas 总数（历史区间见 git log）。
-	specSchemaFloor = 265
+	specSchemaFloor = 273
 )
 
 // ---------- 测试入口 ----------
@@ -163,8 +163,8 @@ func TestOpenAPIParitySpecLoadAndRefs(t *testing.T) {
 
 	ops, _ := collectSpecOps(docs)
 	// 快照逐次只增（历次增量见 git log）：#554 的凭据 CRUD 四条 + #555 的立即拉取 + #561 的按快照重装。
-	if len(ops) != 159 {
-		t.Errorf("五份 spec 的 operation 总数 = %d，本门禁冻结的是 159（156 + #1423 placement GET/PUT + #1424 placement sync）", len(ops))
+	if len(ops) != 160 {
+		t.Errorf("五份 spec 的 operation 总数 = %d，本门禁冻结的是 160（159 + #1446 trace outcome）", len(ops))
 	}
 	// 至少一条来自 components.pathItems（agent.yaml 四条 + events/ingress 的共享 pathItem）。
 	fromPathItems := 0
@@ -3890,6 +3890,7 @@ func parityPairs() []parityPair {
 
 		// ---- events.yaml 的保留读模型 ----
 		{GoLabel: "taskTraceView", File: "events.yaml", Schema: "TraceView", Sample: taskTraceView{}},
+		{GoLabel: "traceOutcomeDoc", File: "events.yaml", Schema: "RunOutcome", Sample: traceOutcomeDoc{}},
 		{GoLabel: "deletedCapabilityDoc", File: "events.yaml", Schema: "DeletedCapability", Sample: deletedCapabilityDoc{}},
 		{GoLabel: "retainedReadAPI.orphans", File: "events.yaml", Schema: "Orphans",
 			Wire: &goWire{File: "retained_reads.go", Func: "retainedReadAPI.orphans", Kind: "response", Select: -1}},

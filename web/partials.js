@@ -541,8 +541,12 @@
 
 	function outcomeSummaryValue(code, vars, ctx) {
 		const v = Object.assign({}, isObj(vars) ? vars : {});
-		const reasonCode = outcomeViewText(v.reasonCode) || ctx.reasonCode;
-		const reasonLabel = reasonCode ? codeLabel("taskReason", reasonCode) : ctx.reasonLabel;
+		const rawReason = outcomeViewText(v.reason) || outcomeViewText(v.reasonCode);
+		const reasonLabel = rawReason
+			? codeLabel("taskReason", rawReason) || rawReason
+			: outcomeViewText(v.reasonCode) || ctx.reasonCode
+				? codeLabel("taskReason", outcomeViewText(v.reasonCode) || ctx.reasonCode) || ctx.reasonLabel
+				: ctx.reasonLabel;
 		if (!v.reason && (code === "failed" || code === "failed_no_reason")) v.reason = reasonLabel;
 		if (code === "failed") return outcomeFailedSummary(ctx.valueText, reasonLabel);
 		if (code === "needs_human") return ctx.valueText || t("outcome.summary.needs_human", "已交回人处理");
@@ -564,16 +568,25 @@
 		}
 		if (code === "running_plain") return t("outcome.summary.running_plain", "正在执行");
 		if (code === "pending") {
-			if (!v.reason) {
-				v.reason = ctx.waitingReason
+			const rawWaiting = outcomeViewText(v.reason);
+			v.reason = rawWaiting
+				? codeLabel("waitingReason", rawWaiting) || rawWaiting
+				: ctx.waitingReason
 					? codeLabel("waitingReason", ctx.waitingReason) || ctx.waitingReason
 					: "";
-			}
 			if (!v.reason) return t("outcome.summary.pending_plain", "等待执行");
 		}
-		if (code === "stopped" && !v.phase) v.phase = codeLabel("phase", ctx.phase) || ctx.phase;
+		if (code === "stopped") {
+			const rawPhase = outcomeViewText(v.phase);
+			v.phase = rawPhase
+				? codeLabel("phase", rawPhase) || rawPhase
+				: codeLabel("phase", ctx.phase) || ctx.phase;
+		}
 		if (code === "pruned") {
-			if (!v.reason) v.reason = outcomeFirstPruneLabel(ctx.prunedItems);
+			const rawPrune = outcomeViewText(v.reason);
+			v.reason = rawPrune
+				? codeLabel("prune", rawPrune) || rawPrune
+				: outcomeFirstPruneLabel(ctx.prunedItems);
 			if (!v.reason) return t("outcome.summary.pruned_no_reason", "已剪枝");
 		}
 		if (code === "multi") {

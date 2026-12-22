@@ -26526,6 +26526,33 @@ test("#1392 runOutcomeView localizes server outcome kinds and evidence without l
 	assert.equal(keyObject.summary, zh["outcome.summary.pending"].replace("{reason}", zh["task.v4.waiting_reason.retry_backoff"]));
 });
 
+test("#1446 runOutcomeView localizes raw server summary vars codes", () => {
+	const zh = zhDict();
+	const { A, sandbox } = loadAnotify();
+	sandbox.AnotifyI18n = zh;
+	const view = (input) => plain(A.runOutcomeView(input));
+	const pending = view(
+		outcomeSeed({ kind: "pending", summary: { code: "pending", vars: { reason: "retry_backoff" } }, waitingReason: "" }),
+	);
+	assert.equal(pending.summary, zh["outcome.summary.pending"].replace("{reason}", zh["task.v4.waiting_reason.retry_backoff"]));
+	const pendingLabel = view(
+		outcomeSeed({ kind: "pending", summary: { code: "pending", vars: { reason: zh["task.v4.waiting_reason.retry_backoff"] } }, waitingReason: "" }),
+	);
+	assert.equal(pendingLabel.summary, zh["outcome.summary.pending"].replace("{reason}", zh["task.v4.waiting_reason.retry_backoff"]));
+	const stopped = view(outcomeSeed({ kind: "stopped", summary: { code: "stopped", vars: { phase: "cancelled" } }, phase: "" }));
+	assert.ok(stopped.summary.includes(zh["task.v4.phase.cancelled"]));
+	assert.equal(stopped.summary.includes("cancelled"), false);
+	const pruned = view(outcomeSeed({ kind: "pruned", summary: { code: "pruned", vars: { reason: "no_target" } } }));
+	assert.equal(pruned.summary, zh["outcome.summary.pruned"].replace("{reason}", zh["prune.no_target"]));
+	const failed = view(outcomeSeed({ kind: "failed", summary: { code: "failed", vars: { reason: "script_failed" } }, rawOutcome: "failure" }));
+	assert.ok(failed.summary.includes(zh["outcome.value.failure"]));
+	assert.ok(failed.summary.includes(zh["code.task_reason.script_failed"]));
+	const failedCode = view(outcomeSeed({ kind: "failed", summary: { code: "failed", vars: { reasonCode: "script_failed" } }, rawOutcome: "failure" }));
+	assert.ok(failedCode.summary.includes(zh["code.task_reason.script_failed"]));
+	const failedCtx = view(outcomeSeed({ kind: "failed", summary: { code: "failed" }, reasonCode: "script_failed" }));
+	assert.ok(failedCtx.summary.includes(zh["code.task_reason.script_failed"]));
+});
+
 test("#1392 runOutcomeView normalizes server evidence, attention, multi roots and counts", () => {
 	const zh = zhDict();
 	const { A, sandbox } = loadAnotify();

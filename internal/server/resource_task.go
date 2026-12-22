@@ -105,7 +105,8 @@ const (
 	// nsEventsPath 是命名空间内的事件流（资源列表，非投递入口）。
 	nsEventsPath = "/v1/namespaces/{ns}/events"
 	// nsTracePath 是一条 trace 的全景读模型（只读、不能 list）。
-	nsTracePath = "/v1/namespaces/{ns}/traces/{traceId}"
+	nsTracePath        = "/v1/namespaces/{ns}/traces/{traceId}"
+	nsTraceOutcomePath = "/v1/namespaces/{ns}/traces/{traceId}/outcome"
 	// consoleEventsPath 是控制台事件流（cluster 级读模型，`?namespace=` 唯一来源）。
 	consoleEventsPath = "/v1/console/events"
 
@@ -151,6 +152,7 @@ func (a *taskAPI) register(mux *http.ServeMux) {
 	route("GET "+nsEventsPath, a.events)
 	route("POST "+nsEventsPath+"/{eventId}/replay", a.replayEvent)
 	route("GET "+nsTracePath, a.trace)
+	route("GET "+nsTraceOutcomePath, a.traceOutcome)
 	route("GET "+consoleEventsPath, a.consoleEvents)
 }
 
@@ -1242,6 +1244,52 @@ func (a *taskAPI) trace(w http.ResponseWriter, r *http.Request) {
 			taskAttemptIndexOf(indexes, t.ID)))
 	}
 	writeJSON(w, http.StatusOK, view)
+}
+
+func (a *taskAPI) traceOutcome(w http.ResponseWriter, r *http.Request) {
+	ns, err := a.d.authorizePathNamespace(r)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	traceID := strings.TrimSpace(r.PathValue("traceId"))
+	if traceID == "" {
+		writeAPIError(w, errStatus(http.StatusBadRequest, reasonBadRequest, "traceId is required"))
+		return
+	}
+	_, perr := a.d.DB.GetEventByTrace(r.Context(), ns, traceID)
+	if perr != nil && !errors.Is(perr, store.ErrNotFound) {
+		writeAPIError(w, perr)
+		return
+	}
+	tasks, err := a.d.DB.ListTasksByTrace(r.Context(), ns, traceID)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	if errors.Is(perr, store.ErrNotFound) && len(tasks) == 0 {
+		writeAPIError(w, errStatus(http.StatusNotFound, reasonNotFound, "trace not found"))
+		return
+	}
+	rows, err := a.d.DB.ListEvents(r.Context(), ns, traceID, "", pageLimitCap)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	indexes, xerr := a.taskAttemptIndexes(r.Context(), ns, tasks)
+	if xerr != nil {
+		writeAPIError(w, xerr)
+		return
+	}
+	doc := buildTraceOutcome(traceOutcomeInput{
+		Namespace:      a.d.namespaceDisplay(r.Context(), ns),
+		TraceID:        traceID,
+		Tasks:          tasks,
+		Events:         rows,
+		AttemptIndexes: indexes,
+		NowMs:          a.d.now(),
+	})
+	writeJSON(w, http.StatusOK, doc)
 }
 
 func (a *taskAPI) traceDeletedCapabilities(ctx context.Context, namespaceID string, tasks []*store.Task) ([]deletedCapabilityDoc, error) {
