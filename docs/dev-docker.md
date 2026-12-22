@@ -162,7 +162,15 @@ make mock-local   # 只本机
 为什么删：把"服务挂了"画成"示例数据"，会让故障看起来像功能；而且用户注册时踩到任何 4xx
 都会被甩进演示态还回不去（#273）。
 
-## 7. 推送域已退役（V4-D7）
+## 7. 本地 Unix socket（本地 Agent / CLI）
+
+服务端在 TCP 之外默认监听 `<ANOTIFY_DB 所在目录>/anotify.sock`（容器内为 `/data/anotify.sock`，随 `anotify-data` 数据卷保存）；用 `ANOTIFY_LOCAL_SOCKET` 改路径，设 `-` 或显式空禁用。socket 权限固定 `0660`，不经过公网 TCP。
+
+本地 Agent / CLI（如 `anotifyctl --server unix:///data/anotify.sock`）通过标准 HTTP-over-Unix 访问。**本地信任边界就是文件系统权限**：能连上该 socket 的 OS 身份（owner 或其所在组）等同于管理员（`local:<uid>`，内置 `console:read`/`console:write`/`admin`）。部署时用容器/宿主机 UID 与组控制访问；不要在公网暴露 socket，也不要把它放进任何网络共享。
+
+宿主机 Agent 访问容器内 socket 时，把 `/data`（或单独挂载的 socket 目录）bind mount 到宿主机，并确保容器进程 UID（镜像默认 `10001`）与宿主机调用方同组（或让调用方以容器 UID 运行）；否则 `0660` 会拒绝连接。重启时会清理陈旧 socket；路径上已有普通文件/目录会拒绝启动且不删除该文件。
+
+## 8. 推送域已退役（V4-D7）
 
 「手机推送」（Web Push / VAPID / 接收设备页）已**整体删除**，不是隐藏：能力 `notify.phone`、
 `devices` 表与 `/v1/devices*`、`/v1/vapid-public-key`、`ANOTIFY_VAPID_*`、

@@ -133,18 +133,38 @@ func main() {
 		os.Exit(1)
 	}
 
+	sockPath := cfg.LocalSocketPath()
+	var localLn net.Listener
+	if sockPath != "" {
+		localLn, err = server.ListenLocalSocket(sockPath)
+		if err != nil {
+			slog.Error("local socket listen failed",
+				"event", "server.local_socket.listen_failed",
+				"path", sockPath,
+				"error", err.Error(),
+			)
+			os.Exit(1)
+		}
+		defer localLn.Close()
+	}
+
 	app := server.NewApp(ctx, cfg)
 
 	slog.Info("server started",
 		"event", "server.start",
 		"addr", ln.Addr().String(),
+		"local_socket", sockPath,
 		"static_dir", cfg.StaticDir,
 		"cdn_prefix", cfg.CDNPrefix,
 		"log_level", cfg.LogLevel,
 		"log_format", cfg.LogFormat,
 		"version", version.String(),
 	)
-	if err := serve(sigCtx, cancel, app, ln, shutdownTimeout); err != nil {
+	var extra []net.Listener
+	if localLn != nil {
+		extra = append(extra, localLn)
+	}
+	if err := serve(sigCtx, cancel, app, ln, shutdownTimeout, extra...); err != nil {
 		slog.Error("server stopped on error",
 			"event", "server.fatal",
 			"error", err.Error(),
@@ -154,10 +174,16 @@ func main() {
 }
 
 // serve 按契约收尾（#259 / #340 / #948 / #976）：Shutdown → WaitSessions → cancel → WaitInflight → WaitBackground → db.Close。
-func serve(sigCtx context.Context, cancel context.CancelFunc, app *server.App, ln net.Listener, shutdownBudget time.Duration) error {
-	srv := server.NewHTTPServer(ln.Addr().String(), app.Handler)
-	serveErr := make(chan error, 1)
-	go func() { serveErr <- srv.Serve(ln) }() // goroutine-owner: serve(serveErr select)
+func serve(sigCtx context.Context, cancel context.CancelFunc, app *server.App, ln net.Listener, shutdownBudget time.Duration, extra ...net.Listener) error {
+	listeners := append([]net.Listener{ln}, extra...)
+	servers := make([]*http.Server, 0, len(listeners))
+	serveErr := make(chan error, len(listeners))
+	for _, l := range listeners {
+		srv := server.NewHTTPServerForListener(l.Addr().String(), app.Handler, l)
+		servers = append(servers, srv)
+		go func(s *http.Server, listener net.Listener) { serveErr <- s.Serve(listener) }(srv, l) // goroutine-owner: serve(serveErr select)
+	}
+	srv := servers[0]
 
 	var runErr error
 	select {
@@ -174,7 +200,16 @@ func serve(sigCtx context.Context, cancel context.CancelFunc, app *server.App, l
 	)
 	deadline := time.Now().Add(shutdownBudget)
 	shutdownCtx, shutdownCancel := context.WithDeadline(context.Background(), deadline)
-	shutdownErr := srv.Shutdown(shutdownCtx)
+	shutdownErrCh := make(chan error, len(servers))
+	for _, s := range servers {
+		go func(srv *http.Server) { shutdownErrCh <- srv.Shutdown(shutdownCtx) }(s) // goroutine-owner: serve(shutdownErrCh collect)
+	}
+	var shutdownErr error
+	for range servers {
+		if err := <-shutdownErrCh; err != nil && shutdownErr == nil {
+			shutdownErr = err
+		}
+	}
 	shutdownCancel()
 	if shutdownErr != nil {
 		slog.Warn("in-flight requests still running after shutdown timeout; closing anyway",

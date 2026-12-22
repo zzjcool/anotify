@@ -91,6 +91,12 @@ export const ENV_DOCS = [
 		origin: "hub",
 	},
 	{
+		name: "ANOTIFY_LOCAL_SOCKET",
+		def: "空（`<ANOTIFY_DB 目录>/anotify.sock`）",
+		desc: "本地 Unix socket 路径（0660，访问者等同管理员）；`-`/空禁用；不得是网络地址",
+		origin: "hub",
+	},
+	{
 		name: "ANOTIFY_DB",
 		def: "./anotify.db",
 		desc: "SQLite 文件路径；同目录下的 artifacts/ 是产物托管根（见 `ANOTIFY_ARTIFACT_SPOOL_DIR`）",
@@ -135,7 +141,7 @@ export const ENV_DOCS = [
 	{
 		name: "ANOTIFY_REGISTRATION",
 		def: "first-user-only",
-		desc: "自助注册。`first-user-only`：只有空库的首个用户能注册（之后入口 403 `registration_closed`）；`open`：任何人可注册，启动打 WARN，公网不要用；`invite` 尚未实现，配了拒绝启动。当前策略看 `GET /v1/auth/registration`",
+		desc: "自助注册。`first-user-only`：仅空库首个用户可注册（之后 403 `registration_closed`）；`open`：任何人可注册（公网勿用）；`invite` 未实现",
 		origin: "hub",
 	},
 	{
@@ -315,7 +321,7 @@ export const ENV_DOCS = [
 	{
 		name: "ANOTIFY_TUNNEL",
 		def: "quick",
-		desc: "`make dev` / `make mock` 的隧道模式：`quick`（默认）= trycloudflare 随机域名；`named` = 命名 tunnel（需 `ANOTIFY_TUNNEL_NAME`，事先 `cloudflared login` + `tunnel create` + DNS）；`NO_TUNNEL=1` 覆盖成不起隧道，其它取值按 `quick` 处理",
+		desc: "`make dev` / `make mock` 隧道模式：`quick` = trycloudflare 随机域名；`named` = 命名 tunnel（需 `ANOTIFY_TUNNEL_NAME`）；`NO_TUNNEL=1` 不起隧道，其它按 `quick`",
 		origin: "dev",
 	},
 	{
