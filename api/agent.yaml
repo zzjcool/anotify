@@ -1432,7 +1432,7 @@ components:
         version:
           type: integer
           minimum: 1
-          description: 凭证版本；轮换必须严格递增，同版本载荷必须完全一致
+          description: 凭证版本；每次签发或轮换 active 凭证必须严格递增，同版本 active 载荷必须完全一致；撤销帧复用被撤销凭证的 version，以 (version, state) 联合区分
         credential:
           type: string
           writeOnly: true

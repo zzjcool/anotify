@@ -536,6 +536,10 @@ func (h *Hub) handleCLICredentialAck(ctx context.Context, sess *Session, f *prot
 	if err := protocol.ValidateCLICredentialAck(f); err != nil {
 		return fmt.Errorf("%w: %v", errProtocolViolation, err)
 	}
+	nodeMu := h.cliCredNodeLock(sess.nodeID)
+	nodeMu.Lock()
+	defer nodeMu.Unlock()
+
 	h.cliCredMu.Lock()
 	rec := h.cliCreds[sess.nodeID]
 	if rec == nil {
@@ -553,6 +557,9 @@ func (h *Hub) handleCLICredentialAck(ctx context.Context, sess *Session, f *prot
 		return h.pushCLICredentialToSession(ctx, sess, &desired)
 	}
 	if !f.Accepted {
+		rec.acked = false
+		rec.ackedVersion = 0
+		rec.ackedState = ""
 		h.cliCredMu.Unlock()
 		h.log.Warn("cli credential rejected by node", "node_id", sess.nodeID,
 			"version", f.Version, "state", f.State, "reason", f.Error)

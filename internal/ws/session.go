@@ -31,6 +31,7 @@ type Session struct {
 	stateMu  sync.Mutex
 	isClosed bool
 
+	featuresMu       sync.RWMutex
 	protocolFeatures []string
 }
 
@@ -41,16 +42,29 @@ func (s *Session) NodeName() string { return s.nodeName }
 
 func (s *Session) Auth() store.NodeAuthorization { return s.auth }
 
+func (s *Session) setProtocolFeatures(features []string) {
+	copied := append([]string(nil), features...)
+	s.featuresMu.Lock()
+	s.protocolFeatures = copied
+	s.featuresMu.Unlock()
+}
+
+func (s *Session) hasProtocolFeature(feature string) bool {
+	s.featuresMu.RLock()
+	defer s.featuresMu.RUnlock()
+	return protocol.HasProtocolFeature(s.protocolFeatures, feature)
+}
+
 func (s *Session) supportsLeaseReject() bool {
-	return protocol.HasProtocolFeature(s.protocolFeatures, protocol.FeatureLeaseReject)
+	return s.hasProtocolFeature(protocol.FeatureLeaseReject)
 }
 
 func (s *Session) supportsResumePreCheck() bool {
-	return protocol.HasProtocolFeature(s.protocolFeatures, protocol.FeatureResumePreCheck)
+	return s.hasProtocolFeature(protocol.FeatureResumePreCheck)
 }
 
 func (s *Session) supportsCLICredential() bool {
-	return protocol.HasProtocolFeature(s.protocolFeatures, protocol.FeatureCLICredential)
+	return s.hasProtocolFeature(protocol.FeatureCLICredential)
 }
 
 // Send 编码并写出一帧（写串行化 + 有界写超时）。

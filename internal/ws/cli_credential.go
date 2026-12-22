@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/zzjcool/anotify/internal/protocol"
 )
@@ -47,6 +48,20 @@ func (h *Hub) RotateCLICredential(ctx context.Context, nodeID string, frame *pro
 	return h.applyActiveCLICredential(ctx, nodeID, frame, true)
 }
 
+func (h *Hub) cliCredNodeLock(nodeID string) *sync.Mutex {
+	h.cliCredMu.Lock()
+	defer h.cliCredMu.Unlock()
+	if h.cliCredLocks == nil {
+		h.cliCredLocks = map[string]*sync.Mutex{}
+	}
+	mu := h.cliCredLocks[nodeID]
+	if mu == nil {
+		mu = &sync.Mutex{}
+		h.cliCredLocks[nodeID] = mu
+	}
+	return mu
+}
+
 func (h *Hub) applyActiveCLICredential(ctx context.Context, nodeID string, frame *protocol.CLICredentialFrame, rotate bool) error {
 	if nodeID == "" {
 		return errors.New("ws: cli credential nodeID 为空")
@@ -61,6 +76,10 @@ func (h *Hub) applyActiveCLICredential(ctx context.Context, nodeID string, frame
 	if err := protocol.ValidateCLICredential(&desired); err != nil {
 		return fmt.Errorf("ws: 非法 cli credential: %w", err)
 	}
+
+	nodeMu := h.cliCredNodeLock(nodeID)
+	nodeMu.Lock()
+	defer nodeMu.Unlock()
 
 	h.cliCredMu.Lock()
 	if h.cliCreds == nil {
@@ -137,6 +156,10 @@ func (h *Hub) RevokeCLICredential(ctx context.Context, nodeID, reason string) er
 		return fmt.Errorf("ws: 未知 cli credential 撤销原因 %q", reason)
 	}
 
+	nodeMu := h.cliCredNodeLock(nodeID)
+	nodeMu.Lock()
+	defer nodeMu.Unlock()
+
 	h.cliCredMu.Lock()
 	rec := h.cliCreds[nodeID]
 	if rec == nil {
@@ -201,11 +224,23 @@ func (h *Hub) pushCLICredentialToSession(ctx context.Context, sess *Session, fra
 }
 
 func (h *Hub) syncCLICredentialOnHello(ctx context.Context, sess *Session, newSession bool) error {
+	if sess == nil {
+		return nil
+	}
+	nodeMu := h.cliCredNodeLock(sess.nodeID)
+	nodeMu.Lock()
+	defer nodeMu.Unlock()
+
 	h.cliCredMu.Lock()
 	rec := h.cliCreds[sess.nodeID]
 	if rec == nil {
 		h.cliCredMu.Unlock()
 		return nil
+	}
+	if newSession {
+		rec.acked = false
+		rec.ackedVersion = 0
+		rec.ackedState = ""
 	}
 	needPush := newSession || !rec.acked || rec.ackedVersion != rec.frame.Version || rec.ackedState != rec.frame.State
 	desired := rec.frame

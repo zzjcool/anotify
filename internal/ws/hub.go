@@ -152,8 +152,9 @@ type Hub struct {
 	connsMu   sync.Mutex
 	liveConns map[*websocket.Conn]struct{}
 
-	cliCredMu sync.Mutex
-	cliCreds  map[string]*cliCredentialRecord
+	cliCredMu    sync.Mutex
+	cliCreds     map[string]*cliCredentialRecord
+	cliCredLocks map[string]*sync.Mutex
 
 	placementSyncEvery time.Duration
 }
@@ -171,6 +172,7 @@ func NewHub(db *store.DB, router *route.Router, opts ...Option) *Hub {
 		gate:               sessionGate{done: make(chan struct{})},
 		liveConns:          map[*websocket.Conn]struct{}{},
 		cliCreds:           map[string]*cliCredentialRecord{},
+		cliCredLocks:       map[string]*sync.Mutex{},
 	}
 	for _, opt := range opts {
 		opt(h)
@@ -398,7 +400,7 @@ func (h *Hub) applyHello(ctx context.Context, sess *Session, hello *protocol.Hel
 		return err
 	}
 	reconnected := firstOfConn && prev.LastSeenAt != nil
-	sess.protocolFeatures = append([]string(nil), hello.ProtocolFeatures...)
+	sess.setProtocolFeatures(hello.ProtocolFeatures)
 	if err := h.db.RecordHello(ctx, sess.nodeID, hello.Facts, hello.Capabilities,
 		hello.Namespaces, hello.LocalVars, limitsToMap(hello.LocalLimits),
 		hello.AgentVersion, hello.AgentCommit); err != nil {

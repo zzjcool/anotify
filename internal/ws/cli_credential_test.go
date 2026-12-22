@@ -2,7 +2,9 @@ package ws
 
 import (
 	"context"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -410,5 +412,297 @@ func TestCLICredentialInvalidAckClosesConnection(t *testing.T) {
 	st, _ := e.hub.CLICredentialStatus(e.node.ID)
 	if st.Acked {
 		t.Fatalf("非法 ack 不得被确认: %+v", st)
+	}
+}
+
+func TestCLICredentialPublishSameVersionPayloadIdempotent(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	secret := "ansa_idem_secret_1a2b"
+	frame := testCLICredFrame(e, 1, secret)
+	if err := e.hub.PublishCLICredential(ctx, e.node.ID, frame); err != nil {
+		t.Fatalf("发布 v1: %v", err)
+	}
+	if err := e.hub.PublishCLICredential(ctx, e.node.ID, frame); err != nil {
+		t.Fatalf("未 ack 时同版本同载荷重复发布不应失败: %v", err)
+	}
+	conn := e.dialNodeWithFeatures(t, e.node.Name, e.token, cliCredFeatures())
+	got := e.read(t, conn)
+	if cred, ok := got.(*protocol.CLICredentialFrame); !ok || cred.Version != 1 || cred.Credential != secret {
+		t.Fatalf("期望 v1 凭证，得到 %T %+v", got, got)
+	}
+	e.send(t, conn, &protocol.CLICredentialAckFrame{
+		Type: protocol.FrameCLICredentialAck, Version: 1, State: protocol.CLICredentialStateActive, Accepted: true,
+	})
+	if !waitFor(t, time.Second, func() bool {
+		st, ok := e.hub.CLICredentialStatus(e.node.ID)
+		return ok && st.Acked
+	}) {
+		t.Fatal("v1 ack 未落账")
+	}
+	if err := e.hub.PublishCLICredential(ctx, e.node.ID, frame); err != nil {
+		t.Fatalf("已 ack 后同版本同载荷重复发布不应失败: %v", err)
+	}
+	e.handled(t, conn)
+	st, _ := e.hub.CLICredentialStatus(e.node.ID)
+	if !st.Acked || st.Version != 1 || st.PreviousValid || st.PreviousVersion != 0 {
+		t.Fatalf("幂等发布改坏了状态: %+v", st)
+	}
+}
+
+func TestCLICredentialReissueAfterRevokeRequiresHigherVersion(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	if err := e.hub.PublishCLICredential(ctx, e.node.ID, testCLICredFrame(e, 1, "ansa_reissue_v1_secret")); err != nil {
+		t.Fatalf("发布 v1: %v", err)
+	}
+	conn := e.dialNodeWithFeatures(t, e.node.Name, e.token, cliCredFeatures())
+	got := e.read(t, conn)
+	if cred, ok := got.(*protocol.CLICredentialFrame); !ok || cred.Version != 1 {
+		t.Fatalf("期望 v1，得到 %T", got)
+	}
+	if err := e.hub.RevokeCLICredential(ctx, e.node.ID, protocol.CLICredentialRevokeDisabled); err != nil {
+		t.Fatalf("撤销 v1: %v", err)
+	}
+	got = e.read(t, conn)
+	revoked, ok := got.(*protocol.CLICredentialFrame)
+	if !ok || revoked.State != protocol.CLICredentialStateRevoked || revoked.Version != 1 {
+		t.Fatalf("期望 v1 撤销帧，得到 %T %+v", got, got)
+	}
+	if err := e.hub.PublishCLICredential(ctx, e.node.ID, testCLICredFrame(e, 1, "ansa_reissue_v1_again")); err == nil {
+		t.Fatal("撤销后同版本重新签发必须报错")
+	}
+	if err := e.hub.PublishCLICredential(ctx, e.node.ID, testCLICredFrame(e, 2, "ansa_reissue_v2_secret")); err != nil {
+		t.Fatalf("撤销后更高版本重新签发应成功: %v", err)
+	}
+	got = e.read(t, conn)
+	active, ok := got.(*protocol.CLICredentialFrame)
+	if !ok || active.State != protocol.CLICredentialStateActive || active.Version != 2 ||
+		active.Credential != "ansa_reissue_v2_secret" || active.Reason != "" {
+		t.Fatalf("重新签发帧不对: %T %+v", got, got)
+	}
+	st, _ := e.hub.CLICredentialStatus(e.node.ID)
+	if st.State != protocol.CLICredentialStateActive || st.Version != 2 || st.PreviousValid || st.Acked {
+		t.Fatalf("重新签发后状态不对: %+v", st)
+	}
+}
+
+func TestCLICredentialRehelloAddingFeaturePushesCurrent(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	secret := "ansa_rehello_feature_secret"
+	if err := e.hub.PublishCLICredential(ctx, e.node.ID, testCLICredFrame(e, 1, secret)); err != nil {
+		t.Fatalf("发布 v1: %v", err)
+	}
+	conn := e.dialNodeWithFeatures(t, e.node.Name, e.token, []string{protocol.FeatureLeaseReject})
+	e.handled(t, conn)
+	e.send(t, conn, &protocol.HelloFrame{
+		Type: protocol.FrameHello, Name: e.node.Name, Token: e.token,
+		Namespaces:       []string{"default"},
+		Instances:        []protocol.HelloInstance{{Slot: intPtr(0)}},
+		ProtocolFeatures: cliCredFeatures(),
+	})
+	frame := e.read(t, conn)
+	if _, ok := frame.(*protocol.WelcomeFrame); !ok {
+		t.Fatalf("rehello 后应先收到 welcome，得到 %T", frame)
+	}
+	frame = e.read(t, conn)
+	cred, ok := frame.(*protocol.CLICredentialFrame)
+	if !ok || cred.Version != 1 || cred.State != protocol.CLICredentialStateActive || cred.Credential != secret {
+		t.Fatalf("rehello 新增 cli.credential 特性后应补发当前凭证，得到 %T %+v", frame, frame)
+	}
+}
+
+func TestCLICredentialNewSessionRejectionClearsAck(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	secret := "ansa_new_session_reject_secret"
+	if err := e.hub.PublishCLICredential(ctx, e.node.ID, testCLICredFrame(e, 1, secret)); err != nil {
+		t.Fatalf("发布 v1: %v", err)
+	}
+	conn := e.dialNodeWithFeatures(t, e.node.Name, e.token, cliCredFeatures())
+	frame := e.read(t, conn)
+	if cred, ok := frame.(*protocol.CLICredentialFrame); !ok || cred.Version != 1 {
+		t.Fatalf("期望 v1，得到 %T", frame)
+	}
+	e.send(t, conn, &protocol.CLICredentialAckFrame{
+		Type: protocol.FrameCLICredentialAck, Version: 1, State: protocol.CLICredentialStateActive, Accepted: true,
+	})
+	if !waitFor(t, time.Second, func() bool {
+		st, ok := e.hub.CLICredentialStatus(e.node.ID)
+		return ok && st.Acked
+	}) {
+		t.Fatal("v1 ack 未落账")
+	}
+	if err := conn.Close(websocket.StatusNormalClosure, ""); err != nil {
+		t.Fatalf("关闭连接: %v", err)
+	}
+	if !waitFor(t, time.Second, func() bool { return !e.hub.Online(e.node.ID) }) {
+		t.Fatal("节点未离线")
+	}
+
+	conn2 := e.dialNodeWithFeatures(t, e.node.Name, e.token, cliCredFeatures())
+	frame = e.read(t, conn2)
+	if cred, ok := frame.(*protocol.CLICredentialFrame); !ok || cred.Version != 1 || cred.Credential != secret {
+		t.Fatalf("重连应重新推送 v1，得到 %T %+v", frame, frame)
+	}
+	st, _ := e.hub.CLICredentialStatus(e.node.ID)
+	if st.Acked {
+		t.Fatalf("新会话推送后旧 acked 必须清零: %+v", st)
+	}
+	e.send(t, conn2, &protocol.CLICredentialAckFrame{
+		Type: protocol.FrameCLICredentialAck, Version: 1, State: protocol.CLICredentialStateActive,
+		Accepted: false, Error: protocol.CLICredentialErrPersistFailed,
+	})
+	e.handled(t, conn2)
+	st, _ = e.hub.CLICredentialStatus(e.node.ID)
+	if st.Acked || st.AckedVersion != 0 || st.AckedState != "" {
+		t.Fatalf("拒绝 ack 不得保留旧 acked: %+v", st)
+	}
+	e.send(t, conn2, &protocol.HelloFrame{
+		Type: protocol.FrameHello, Name: e.node.Name, Token: e.token,
+		Namespaces:       []string{"default"},
+		Instances:        []protocol.HelloInstance{{Slot: intPtr(0)}},
+		ProtocolFeatures: cliCredFeatures(),
+	})
+	frame = e.read(t, conn2)
+	if _, ok := frame.(*protocol.WelcomeFrame); !ok {
+		t.Fatalf("rehello 后应先收到 welcome，得到 %T", frame)
+	}
+	frame = e.read(t, conn2)
+	if cred, ok := frame.(*protocol.CLICredentialFrame); !ok || cred.Version != 1 || cred.Credential != secret {
+		t.Fatalf("拒绝后同连接 rehello 应补发当前凭证，得到 %T %+v", frame, frame)
+	}
+}
+
+func TestCLICredentialConcurrentOperationsKeepSendOrder(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	if err := e.hub.PublishCLICredential(ctx, e.node.ID, testCLICredFrame(e, 1, "ansa_concurrent_v1_secret")); err != nil {
+		t.Fatalf("发布 v1: %v", err)
+	}
+	conn := e.dialNodeWithFeatures(t, e.node.Name, e.token, cliCredFeatures())
+	frame := e.read(t, conn)
+	if cred, ok := frame.(*protocol.CLICredentialFrame); !ok || cred.Version != 1 {
+		t.Fatalf("期望 v1，得到 %T", frame)
+	}
+	ackActive := func(version int64) {
+		t.Helper()
+		e.send(t, conn, &protocol.CLICredentialAckFrame{
+			Type: protocol.FrameCLICredentialAck, Version: version, State: protocol.CLICredentialStateActive, Accepted: true,
+		})
+		if !waitFor(t, time.Second, func() bool {
+			st, ok := e.hub.CLICredentialStatus(e.node.ID)
+			return ok && st.Acked && st.AckedVersion == version && st.State == protocol.CLICredentialStateActive
+		}) {
+			st, _ := e.hub.CLICredentialStatus(e.node.ID)
+			t.Fatalf("v%d ack 未落账: %+v", version, st)
+		}
+	}
+	ackActive(1)
+
+	reArm := func() int64 {
+		t.Helper()
+		st, ok := e.hub.CLICredentialStatus(e.node.ID)
+		if !ok {
+			t.Fatal("凭证状态缺失")
+		}
+		next := st.Version + 1
+		if err := e.hub.PublishCLICredential(ctx, e.node.ID, testCLICredFrame(e, next, fmt.Sprintf("ansa_concurrent_%d", next))); err != nil {
+			t.Fatalf("重新签发 v%d: %v", next, err)
+		}
+		f := e.read(t, conn)
+		cred, ok := f.(*protocol.CLICredentialFrame)
+		if !ok || cred.Version != next || cred.State != protocol.CLICredentialStateActive {
+			t.Fatalf("重新签发应收到 v%d active，得到 %T %+v", next, f, f)
+		}
+		ackActive(next)
+		return next
+	}
+
+	runPair := func(name string, ops ...func(cur int64) error) {
+		t.Helper()
+		cur := reArm()
+		start := make(chan struct{})
+		errs := make([]error, len(ops))
+		var wg sync.WaitGroup
+		for i, op := range ops {
+			wg.Add(1)
+			go func(i int, op func(cur int64) error) {
+				defer wg.Done()
+				<-start
+				errs[i] = op(cur)
+			}(i, op)
+		}
+		close(start)
+		wg.Wait()
+		want := 0
+		for _, err := range errs {
+			if err == nil {
+				want++
+			}
+		}
+		if want == 0 {
+			t.Fatalf("%s: 并发操作全部失败: %v", name, errs)
+		}
+		frames := make([]*protocol.CLICredentialFrame, 0, want)
+		for i := 0; i < want; i++ {
+			f, _, err := e.readRaw(t, conn, 3*time.Second)
+			if err != nil {
+				t.Fatalf("%s: 读第 %d 帧: %v", name, i+1, err)
+			}
+			cred, ok := f.(*protocol.CLICredentialFrame)
+			if !ok {
+				t.Fatalf("%s: 期望 cli.credential，得到 %T", name, f)
+			}
+			frames = append(frames, cred)
+		}
+		st, _ := e.hub.CLICredentialStatus(e.node.ID)
+		last := frames[len(frames)-1]
+		if last.State != st.State || last.Version != st.Version || last.Reason != st.Reason ||
+			last.APIBaseURL != st.APIBaseURL || last.Account != st.Account {
+			t.Fatalf("%s: 最后一帧与 Hub 状态不一致：frame=%+v status=%+v errs=%v", name, last, st, errs)
+		}
+		for i := 1; i < len(frames); i++ {
+			if frames[i].Version < frames[i-1].Version {
+				t.Fatalf("%s: 发送顺序版本倒退：%+v 之后是 %+v", name, frames[i-1], frames[i])
+			}
+		}
+		revoked := map[int64]bool{}
+		for _, f := range frames {
+			if f.State == protocol.CLICredentialStateRevoked {
+				revoked[f.Version] = true
+			}
+			if f.State == protocol.CLICredentialStateActive && revoked[f.Version] {
+				t.Fatalf("%s: 撤销帧之后又发出同版本 active：%+v", name, frames)
+			}
+		}
+	}
+
+	for i := 0; i < 5; i++ {
+		runPair("rotate+revoke",
+			func(cur int64) error {
+				return e.hub.RotateCLICredential(ctx, e.node.ID, testCLICredFrame(e, cur+1, fmt.Sprintf("ansa_rot_%d", cur+1)))
+			},
+			func(cur int64) error {
+				return e.hub.RevokeCLICredential(ctx, e.node.ID, protocol.CLICredentialRevokeDisabled)
+			},
+		)
+		runPair("publish+revoke",
+			func(cur int64) error {
+				return e.hub.PublishCLICredential(ctx, e.node.ID, testCLICredFrame(e, cur+1, fmt.Sprintf("ansa_pub_%d", cur+1)))
+			},
+			func(cur int64) error {
+				return e.hub.RevokeCLICredential(ctx, e.node.ID, protocol.CLICredentialRevokeDisabled)
+			},
+		)
+		runPair("rotate+publish",
+			func(cur int64) error {
+				return e.hub.RotateCLICredential(ctx, e.node.ID, testCLICredFrame(e, cur+1, fmt.Sprintf("ansa_rota_%d", cur+1)))
+			},
+			func(cur int64) error {
+				return e.hub.PublishCLICredential(ctx, e.node.ID, testCLICredFrame(e, cur+2, fmt.Sprintf("ansa_puba_%d", cur+2)))
+			},
+		)
 	}
 }
