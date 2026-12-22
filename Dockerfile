@@ -2,9 +2,10 @@
 # 构建：make docker（或 docker build -t anotify .）
 # 运行：docker run -p 8080:8080 -e ANOTIFY_RP_ID=example.com -e ANOTIFY_RP_ORIGIN=https://example.com anotify
 #
-# v4 只包含两个产品二进制（#334）：
-#   · /usr/local/bin/anotify  中枢（server，内嵌指纹前端）
-#   · /app/anode              节点二进制 —— 升级源（GET /v1/node/binary，api/agent.yaml）
+# v4 包含产品二进制：
+#   · /usr/local/bin/anotify      中枢（server，内嵌指纹前端）
+#   · /app/anode                  节点二进制 —— 升级源（GET /v1/node/binary，api/agent.yaml）
+#   · /usr/local/bin/anotifyctl   操作 CLI
 # v3 的 `/agent`（cmd/agent）已随节点产品换代为 anode 退役，镜像不再构建它。
 
 # ---- 前端生成（web-src → web/*.html）----
@@ -55,8 +56,10 @@ ARG GIT_SHA=
 ARG BUILT_AT=
 RUN SERVER_LDFLAGS="$(sh scripts/build-version.sh --ldflags server)" \
     && ANODE_LDFLAGS="$(sh scripts/build-version.sh --ldflags anode)" \
+    && ANOTIFYCTL_LDFLAGS="$(sh scripts/build-version.sh --ldflags anotifyctl)" \
     && go build -trimpath -ldflags="-s -w ${SERVER_LDFLAGS}" -tags embeddist -o /anotify ./cmd/server \
     && go build -trimpath -ldflags="-s -w ${ANODE_LDFLAGS}" -o /anode ./cmd/anode \
+    && go build -trimpath -ldflags="-s -w ${ANOTIFYCTL_LDFLAGS}" -o /anotifyctl ./cmd/anotifyctl \
     && go build -trimpath -ldflags="-s -w ${SERVER_LDFLAGS}" -o /devseed ./cmd/devseed
 
 # ---- 运行 ----
@@ -82,6 +85,7 @@ COPY --from=build /anotify /usr/local/bin/anotify
 # 环境变量名 `ANOTIFY_AGENT_BIN` 是 server 侧历史命名（internal/server/config.go），
 # v4 它指向的文件就是 `anode`；显式设一次，让 `docker inspect` 里也能看出镜像带了什么。
 COPY --from=build /anode /app/anode
+COPY --from=build /anotifyctl /usr/local/bin/anotifyctl
 # 单二进制内嵌前端；仅需挂载数据目录持久化 sqlite
 ENV ANOTIFY_ADDR=:8080 \
     ANOTIFY_STATIC= \
@@ -92,5 +96,5 @@ USER anotify
 VOLUME ["/data"]
 ENTRYPOINT ["anotify"]
 # devseed 只在 build 阶段产出（不复制进 runtime）：本地开发用它播种。
-# 生产镜像刻意只带 server（/usr/local/bin/anotify）与节点升级源（/app/anode）。
+# 生产镜像带 server（/usr/local/bin/anotify）、节点升级源（/app/anode）与 anotifyctl。
 # 见 docker-compose.dev.yml 的 seed/demo 服务与 docs/anode-cli.md。

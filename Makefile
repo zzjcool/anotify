@@ -39,6 +39,7 @@ BUILD_VERSION := $(or $(VERSION),dev)
 VERSION_LABEL := $(shell VERSION='$(VERSION)' GIT_SHA='$(GIT_SHA)' ./scripts/build-version.sh --field label)
 VERSION_LDFLAGS := $(shell VERSION='$(VERSION)' GIT_SHA='$(GIT_SHA)' BUILT_AT='$(BUILT_AT)' ./scripts/build-version.sh --ldflags server)
 ANODE_LDFLAGS := $(shell VERSION='$(VERSION)' GIT_SHA='$(GIT_SHA)' ./scripts/build-version.sh --ldflags anode)
+ANOTIFYCTL_LDFLAGS := $(shell VERSION='$(VERSION)' GIT_SHA='$(GIT_SHA)' ./scripts/build-version.sh --ldflags anotifyctl)
 
 # 节点二进制的输出名（与 scripts/install-anode.sh 下载的发布资产同名：anode）。
 ANODE_OUT ?= anode
@@ -53,7 +54,7 @@ TIMINGS_GO := $(TIMINGS_DIR)/go.json
 TIMINGS_OUT := $(TIMINGS_DIR)/summary.json
 NODE_TEST_TAP = node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=tap --test-reporter-destination
 
-.PHONY: help build build-server anode e2e-bins manifest fe dist contract fe-clean check-wire-fields check-agents agent-context check-makefile check-module-capabilities check-dom-contract sitegen test test-repeat test-race test-property cover-report cover-update fuzz check-fuzz bench bench-dispatch bench-report run dev dev-local dev-env dev-up dev-down dev-reset dev-wipe dev-logs dev-seed dev-demo dev-sh dev-node dev-tunnel-setup dev-tunnel-quick doctor audit-mobile docker docker-anode docker-run up down push integration tunnel tunnel-url clean check-classes check-tailwind check-graph-access check-anode-skill check-anotifyctl-skill tmp-leak-guard check-reap tailwind ci mock mock-local fe-preview fe-preview-port check-css check-i18n-keys check-ui-copy check-contrast check-dist-fresh check-test-discipline check-no-raw-errors check-comment-density check-globals check-error-envelopes check-guard-selftest check-annotations check-release-injection check-doc-links check-doc-endpoints check-doc-index check-retired check-examples check-secrets check-config-writes check-raw-fetch check-yaml-doc check-doc-fields check-affected-map check-e2e-lock hooks lint-go lint-go-core agent-gate check-errcheck tools test-frontend test-frontend-v4 test-e2e-harness test-affected e2e e2e-parallel e2e-serial e2e-one e2e-quick e2e-affected plan-affected pr-ready check-pr-comments check-guard-manifest check-env-docs env-docs mutate mutate-diff check-mutation check-timings timings
+.PHONY: help build build-server anode e2e-bins manifest fe dist contract fe-clean check-wire-fields check-agents agent-context check-makefile check-module-capabilities check-dom-contract sitegen test anotifyctl test-repeat test-race test-property cover-report cover-update fuzz check-fuzz bench bench-dispatch bench-report run dev dev-local dev-env dev-up dev-down dev-reset dev-wipe dev-logs dev-seed dev-demo dev-sh dev-node dev-tunnel-setup dev-tunnel-quick doctor audit-mobile docker docker-anode docker-run up down push integration tunnel tunnel-url clean check-classes check-tailwind check-graph-access check-anode-skill check-anotifyctl-skill tmp-leak-guard check-reap tailwind ci mock mock-local fe-preview fe-preview-port check-css check-i18n-keys check-ui-copy check-contrast check-dist-fresh check-test-discipline check-no-raw-errors check-comment-density check-globals check-error-envelopes check-guard-selftest check-annotations check-release-injection check-doc-links check-doc-endpoints check-doc-index check-retired check-examples check-secrets check-config-writes check-raw-fetch check-yaml-doc check-doc-fields check-affected-map check-e2e-lock hooks lint-go lint-go-core agent-gate check-errcheck tools test-frontend test-frontend-v4 test-e2e-harness test-affected e2e e2e-parallel e2e-serial e2e-one e2e-quick e2e-affected plan-affected pr-ready check-pr-comments check-guard-manifest check-env-docs env-docs mutate mutate-diff check-mutation check-timings timings
 
 help: ## 显示帮助
 	@grep -E '^[a-zA-Z0-9_.-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -328,8 +329,8 @@ fe-clean: ## 清掉前端生成物（web/*.html + 语言目录 + i18n js + dist�
 
 # 默认 go build / go run 不嵌入 dist（开发期 ANOTIFY_STATIC 即可编译）。
 # 生产单二进制加 -tags embeddist，且依赖本目标先跑的 fe。
-# v4 只有两个产品二进制：中枢 anotify（server，内嵌前端）与节点 anode。
-# VERSION_LDFLAGS / ANODE_LDFLAGS 让两者报同一份构建事实（版本 + commit）。
+# v4 产品二进制：中枢 anotify（server，内嵌前端）、节点 anode 与操作 CLI anotifyctl。
+# VERSION_LDFLAGS / ANODE_LDFLAGS / ANOTIFYCTL_LDFLAGS 共用同一份构建事实（版本 + commit）。
 # 构建命令行只有这一份（#936）：`make build` / `make ci` / e2e 都走这里的 define，
 # 输出目录由参数给。各抄一份时会分叉 —— e2e 那份就曾不带 ldflags，版本恒为 dev（#960）。
 E2E_BIN_DIR ?= .e2e-bin
@@ -343,11 +344,14 @@ endef
 define build_anode
 	go build -trimpath -ldflags="-s -w $(ANODE_LDFLAGS)" -o $(1)/$(ANODE_OUT) ./cmd/anode
 endef
+define build_anotifyctl
+	go build -trimpath -ldflags="-s -w $(ANOTIFYCTL_LDFLAGS)" -o $(1)/anotifyctl ./cmd/anotifyctl
+endef
 
 # 顺序 recipe 而不是同级前置（#936）：并行构建时同级前置会在 fe 产出 dist 之前起 build-server。
-build: fe ## 构建生产二进制：anotify（server，内嵌指纹前端）+ anode（节点）
-	$(MAKE) --no-print-directory build-server anode
-	@echo "✅ anotify + $(ANODE_OUT) 已构建（$(VERSION_LABEL)）"
+build: fe ## 构建生产二进制：anotify（server，内嵌指纹前端）+ anode（节点）+ anotifyctl
+	$(MAKE) --no-print-directory build-server anode anotifyctl
+	@echo "✅ anotify + $(ANODE_OUT) + anotifyctl 已构建（$(VERSION_LABEL)）"
 
 build-server: ## 只构建中枢二进制 anotify（不跑 fe —— ci 自己会跑 fe）
 	$(call build_server,.)
@@ -357,6 +361,9 @@ build-server: ## 只构建中枢二进制 anotify（不跑 fe —— ci 自己�
 # 同一份版本信息——否则节点升级上来以后 hello 里报的还是 dev，控制台永远显示「过期」。
 anode: ## 构建节点二进制 anode（带版本信息；输出名 ANODE_OUT，缺省 ./anode）
 	$(call build_anode,.)
+
+anotifyctl: ## 构建操作 CLI anotifyctl（带版本信息；输出 ./anotifyctl）
+	$(call build_anotifyctl,.)
 
 e2e-bins: ## 把 e2e 要的三个二进制建到 .e2e-bin（供 scripts/e2e/run_all.sh 调用；命令仍只有上面一份）
 	@test -d internal/server/dist || { echo "✗ e2e-bins 需要前端产物 internal/server/dist（-tags embeddist 的 //go:embed all:dist）—— 先跑 make fe"; exit 1; }
@@ -371,7 +378,7 @@ manifest: build ## 打印构建产物对账信息（二进制 sha256 / 版本 / 
 	@echo "version:  $(VERSION_LABEL)"
 	@echo "git:      $(GIT_SHA)"
 	@echo "built_at: $(BUILT_AT)"
-	@sha256sum anotify $(ANODE_OUT)
+	@sha256sum anotify $(ANODE_OUT) anotifyctl
 	@printf 'spec:     %s  (api/*.yaml)\n' "$$(cat api/*.yaml | sha256sum | cut -d' ' -f1)"
 	@printf 'fe:       %s  (internal/server/dist/manifest.json)\n' "$$(sha256sum internal/server/dist/manifest.json | cut -d' ' -f1)"
 
@@ -987,4 +994,4 @@ tunnel-url: ## 读取隧道公网地址（固定 dev.openaaas.org）
 	@echo https://dev.openaaas.org
 
 clean: ## 清理构建产物
-	rm -rf dist anotify $(ANODE_OUT) server agent sitegen internal/server/dist
+	rm -rf dist anotify $(ANODE_OUT) anotifyctl server agent sitegen internal/server/dist
