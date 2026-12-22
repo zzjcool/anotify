@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/zzjcool/anotify/internal/jsonutil"
 	"github.com/zzjcool/anotify/internal/store"
 )
 
@@ -303,10 +304,12 @@ func outcomeDecodeParams(raw []byte) map[string]any {
 	if len(trimmed) == 0 {
 		return map[string]any{}
 	}
-	dec := json.NewDecoder(bytes.NewReader(trimmed))
-	dec.UseNumber()
-	var out map[string]any
-	if err := dec.Decode(&out); err != nil || out == nil {
+	v, err := jsonutil.Value(trimmed)
+	if err != nil {
+		return map[string]any{}
+	}
+	out, ok := v.(map[string]any)
+	if !ok || out == nil {
 		return map[string]any{}
 	}
 	return out
@@ -857,10 +860,10 @@ func outcomePrunedItems(events []*store.Event) []taskOutcomePrunedItem {
 		}
 		var payload map[string]any
 		if len(bytes.TrimSpace(e.Payload)) > 0 {
-			dec := json.NewDecoder(bytes.NewReader(e.Payload))
-			dec.UseNumber()
-			if err := dec.Decode(&payload); err != nil {
-				payload = nil
+			if v, err := jsonutil.Value(e.Payload); err == nil {
+				if m, ok := v.(map[string]any); ok {
+					payload = m
+				}
 			}
 		}
 		target := outcomeText(payload["to"])
