@@ -104,8 +104,8 @@ func TestLogsAttemptDoesNotChangeOtherFrames(t *testing.T) {
 			t.Fatalf("测试自身写错了：%s", name)
 		}
 	}
-	if got := len(UpstreamFrames()) + len(DownstreamFrames()); got != 24 {
-		t.Fatalf("帧总数必须仍是 24，实际 %d", got)
+	if got := len(UpstreamFrames()) + len(DownstreamFrames()); got != 26 {
+		t.Fatalf("帧总数必须仍是 26，实际 %d", got)
 	}
 }
 

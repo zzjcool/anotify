@@ -152,6 +152,10 @@ type Hub struct {
 	connsMu   sync.Mutex
 	liveConns map[*websocket.Conn]struct{}
 
+	cliCredMu    sync.Mutex
+	cliCreds     map[string]*cliCredentialRecord
+	cliCredLocks map[string]*sync.Mutex
+
 	placementSyncEvery time.Duration
 }
 
@@ -167,6 +171,8 @@ func NewHub(db *store.DB, router *route.Router, opts ...Option) *Hub {
 		sessions:           map[string]*Session{},
 		gate:               sessionGate{done: make(chan struct{})},
 		liveConns:          map[*websocket.Conn]struct{}{},
+		cliCreds:           map[string]*cliCredentialRecord{},
+		cliCredLocks:       map[string]*sync.Mutex{},
 	}
 	for _, opt := range opts {
 		opt(h)
@@ -351,6 +357,9 @@ func (h *Hub) handshake(ctx context.Context, sess *Session) error {
 	if err := h.sendWelcome(ctx, sess); err != nil {
 		return err
 	}
+	if err := h.syncCLICredentialOnHello(ctx, sess, true); err != nil {
+		return err
+	}
 	// 重放在 welcome 之后：节点先完成配置对齐，再收到「中枢希望它持有的部署」。
 	return h.replayDeployments(ctx, sess)
 }
@@ -391,7 +400,7 @@ func (h *Hub) applyHello(ctx context.Context, sess *Session, hello *protocol.Hel
 		return err
 	}
 	reconnected := firstOfConn && prev.LastSeenAt != nil
-	sess.protocolFeatures = append([]string(nil), hello.ProtocolFeatures...)
+	sess.setProtocolFeatures(hello.ProtocolFeatures)
 	if err := h.db.RecordHello(ctx, sess.nodeID, hello.Facts, hello.Capabilities,
 		hello.Namespaces, hello.LocalVars, limitsToMap(hello.LocalLimits),
 		hello.AgentVersion, hello.AgentCommit); err != nil {
