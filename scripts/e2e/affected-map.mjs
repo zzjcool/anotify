@@ -179,6 +179,20 @@ export const SUITE_SURFACES = {
 			"internal/sourcespec/**",
 		],
 	},
+	local_socket_cli: {
+		why: "本地 Unix socket CLI 端到端验收（真 server + 真 anotifyctl：local principal、读写与管理员端点、无凭证 TCP 401、审计 actor 带 local:<uid>、socket 权限与陈旧回收及退出清理）",
+		paths: [
+			"cmd/anotifyctl/**",
+			"cmd/server/main.go",
+			"internal/auth/local*.go",
+			"internal/server/localsocket.go",
+			"internal/server/config.go",
+			"internal/server/security.go",
+			"internal/server/authz.go",
+			"internal/server/middleware.go",
+			"internal/server/httpserver.go",
+		],
+	},
 
 	// ---- Chrome 类（15）----
 	// pages 的来源：f3-cases.mjs 里每个注册 case 各自 goto 的页面。
