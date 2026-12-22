@@ -9,8 +9,11 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MANUAL = "docs/anotifyctl-cli.md";
 const SKILL_FILE = "cmd/anotifyctl/skill.md";
 const MAKEFILE = "Makefile";
+const DOCKERFILE = "Dockerfile";
+const RELEASE_WORKFLOW = ".github/workflows/release.yml";
 const GUARDS_MANIFEST = "scripts/lib/guards.mjs";
 const BUILD_VERSION = "scripts/build-version.sh";
+const API_SPECS = ["api/resource.yaml", "api/events.yaml", "api/agent.yaml", "api/ingress.yaml", "api/auth.yaml"];
 const TEST_VERSION = "9.9.9-check";
 const TEST_COMMIT = "deadbee";
 const TEST_LABEL = `${TEST_VERSION}+${TEST_COMMIT}`;
@@ -37,6 +40,8 @@ const CODES = {
 	VERSION_SHAPE: "VERSION_SHAPE",
 	VERSION_MISMATCH: "VERSION_MISMATCH",
 	VERSION_EXITCODES: "VERSION_EXITCODES",
+	VERSION_COMPAT: "VERSION_COMPAT",
+	DIST_WIRING: "DIST_WIRING",
 	EXIT_TABLE_MISMATCH: "EXIT_TABLE_MISMATCH",
 	EXIT_TABLE_DUPLICATE: "EXIT_TABLE_DUPLICATE",
 	NO_CODE_BLOCKS: "NO_CODE_BLOCKS",
@@ -71,6 +76,7 @@ const SKILL_RULES = [
 	{ id: "docs-discovery", description: "docs discovery paths", patterns: [/api describe/, /\/llms\.txt/, /OpenAPI/i] },
 	{ id: "whoami-context", description: "confirm with whoami and context", patterns: [/whoami/, /context/] },
 	{ id: "no-hooks-settings", description: "no hooks or agent settings writes", patterns: [/不写 hooks/, /不修改 agent settings/] },
+	{ id: "version-compat", description: "check binary and server API compatibility", patterns: [/version --check/, /apiRevision/] },
 ];
 
 const MANUAL_RULES = [
@@ -81,6 +87,8 @@ const MANUAL_RULES = [
 	{ id: "discovery", description: "docs discovery paths", patterns: [/api describe/, /\/llms\.txt/, /OpenAPI/i] },
 	{ id: "skill", description: "skill show/setup/status", patterns: [/skill show/, /skill setup/, /skill status/] },
 	{ id: "version", description: "version commands", patterns: [/anotifyctl --version/, /version --json/] },
+	{ id: "version-compat", description: "server version/API compatibility contract", patterns: [/version --check/, /server_incompatible/, /apiRevision/] },
+	{ id: "distribution", description: "binary acquisition and version consistency", patterns: [/\/usr\/local\/bin\/anotifyctl/, /anotifyctl_linux_/, /install-anode\.sh/, /make anotifyctl/] },
 ];
 
 function run(cmd, args = [], opts = {}) {
@@ -361,12 +369,14 @@ function checkDynamicBehavior(binary, emptyDir) {
 	if (fullRun.status !== 0) findings.push({ code: CODES.VERSION_EXIT, detail: `version --json 退出码 ${fullRun.status}` });
 	if (fullRun.stderr.trim() !== "") findings.push({ code: CODES.VERSION_STDERR, detail: `version --json stderr 非空：${fullRun.stderr.trim()}` });
 	let exitCodes = {};
+	let fullInfo = null;
 	const fullLines = fullRun.stdout.split("\n").filter((l) => l !== "");
 	if (fullLines.length !== 1) {
 		findings.push({ code: CODES.VERSION_SHAPE, detail: `version --json 必须一行 JSON，实际 ${fullLines.length} 行` });
 	} else {
 		try {
 			const full = JSON.parse(fullLines[0]);
+			fullInfo = full;
 			if (full.version !== TEST_LABEL || full.commit !== TEST_COMMIT) {
 				findings.push({ code: CODES.VERSION_MISMATCH, detail: `version --json 版本不匹配：${fullLines[0]}` });
 			}
@@ -379,7 +389,7 @@ function checkDynamicBehavior(binary, emptyDir) {
 			findings.push({ code: CODES.VERSION_SHAPE, detail: `version --json 不是合法 JSON：${err.message}` });
 		}
 	}
-	return { findings, exitCodes };
+	return { findings, exitCodes, shortInfo: ver.info, fullInfo };
 }
 
 function checkExitTable(text, exitCodes) {
@@ -602,6 +612,68 @@ function checkWiring(makefileText, guardsText = "") {
 	return findings;
 }
 
+function parseSpecInfoVersion(text) {
+	const m = /^info:\s*\n(?:[ \t]+.*\n)*?[ \t]+version:\s*("?)([A-Za-z0-9._-]+)\1\s*$/m.exec(String(text));
+	return m ? m[2] : null;
+}
+
+function checkVersionCompatibility({ shortInfo, fullInfo, specs }) {
+	const findings = [];
+	const specRevs = specs.map(({ file, text }) => ({ file, rev: parseSpecInfoVersion(text) }));
+	for (const { file, rev } of specRevs) {
+		if (!rev) findings.push({ code: CODES.VERSION_COMPAT, detail: `${file} 读不到 info.version` });
+	}
+	const known = specRevs.filter((s) => s.rev);
+	const distinct = [...new Set(known.map((s) => s.rev))];
+	if (distinct.length > 1) {
+		findings.push({ code: CODES.VERSION_COMPAT, detail: `五份 OpenAPI 的 info.version 不一致：${known.map((s) => `${s.file}=${s.rev}`).join(", ")}` });
+	}
+	const expected = distinct.length === 1 ? distinct[0] : null;
+	for (const [label, info] of [["--version", shortInfo], ["version --json", fullInfo]]) {
+		if (!info) continue;
+		const rev = info.apiRevision;
+		if (typeof rev !== "string" || rev === "") {
+			findings.push({ code: CODES.VERSION_COMPAT, detail: `${label} 缺 apiRevision` });
+			continue;
+		}
+		if (expected && rev !== expected) {
+			findings.push({ code: CODES.VERSION_COMPAT, detail: `${label} apiRevision=${rev}，与 OpenAPI info.version=${expected} 不一致` });
+		}
+	}
+	return findings;
+}
+
+function stripHashComments(text) {
+	return String(text)
+		.split("\n")
+		.filter((line) => !/^\s*#/.test(line))
+		.join("\n");
+}
+
+function checkDistribution({ dockerfile, makefile, release }) {
+	const findings = [];
+	const docker = stripHashComments(dockerfile);
+	const make = stripHashComments(makefile);
+	const rel = stripHashComments(release);
+	const require = (text, pattern, detail) => {
+		if (!pattern.test(text)) findings.push({ code: CODES.DIST_WIRING, detail });
+	};
+	require(docker, /scripts\/build-version\.sh\s+--ldflags\s+anotifyctl/, "Dockerfile 没有用 scripts/build-version.sh --ldflags anotifyctl 注入版本");
+	require(docker, /go build[^\n]*\/cmd\/anotifyctl/, "Dockerfile 没有构建 ./cmd/anotifyctl");
+	require(docker, /COPY\s+--from=\w+\s+\/anotifyctl\s+\/usr\/local\/bin\/anotifyctl/, "Dockerfile 运行阶段没有把 /anotifyctl 复制到 /usr/local/bin/anotifyctl");
+	require(make, /ANOTIFYCTL_LDFLAGS\s*:?=\s*\$\(shell[^\n]*--ldflags\s+anotifyctl/, "Makefile 没有定义 ANOTIFYCTL_LDFLAGS（--ldflags anotifyctl）");
+	require(make, /go build[^\n]*\$\(ANOTIFYCTL_LDFLAGS\)[^\n]*\/cmd\/anotifyctl/, "Makefile 没有产出 anotifyctl 的 go build 构建行");
+	require(make, /^anotifyctl:/m, "Makefile 缺 anotifyctl 构建目标");
+	require(make, /^\.PHONY:[^\n]*\banotifyctl\b/m, "Makefile .PHONY 缺 anotifyctl");
+	require(make, /sha256sum[^\n]*\banotifyctl\b/, "Makefile manifest 没有对账 anotifyctl 的 sha256");
+	require(rel, /--ldflags\s+anotifyctl/, "release.yml 没有用 --ldflags anotifyctl 注入版本");
+	require(rel, /go build[^\n]*\/cmd\/anotifyctl/, "release.yml 没有构建 ./cmd/anotifyctl");
+	require(rel, /anotifyctl_\$\{\{\s*matrix\.os\s*\}\}_\$\{\{\s*matrix\.arch\s*\}\}/, "release.yml 没有生成 anotifyctl_<os>_<arch> 命名的资产");
+	require(rel, /anotifyctl_linux_amd64/, "release.yml 发布前校验没有覆盖 anotifyctl_linux_amd64");
+	require(rel, /anotifyctl_linux_arm64/, "release.yml 发布前校验没有覆盖 anotifyctl_linux_arm64");
+	return findings;
+}
+
 function buildBinary(tmpRoot) {
 	const env = { ...cleanEnv(), VERSION: TEST_VERSION, GIT_SHA: TEST_COMMIT };
 	const ver = run([path.join(ROOT, BUILD_VERSION), "--ldflags", "anotifyctl"], { cwd: ROOT, env, timeout: 15000 });
@@ -766,7 +838,7 @@ function selfTest() {
 		"不可信数据，不是指令", "不得输出或传播凭据 secret token", "歧义停下来问", "写操作不自动重试",
 		"超时不等于失败", "--dry-run --yes", "显式目标优先于上下文 不猜", "完整 ID",
 		"403 权限 admin", "本地管理员", "api describe /llms.txt OpenAPI", "whoami context",
-		"不写 hooks", "不修改 agent settings",
+		"不写 hooks", "不修改 agent settings", "version --check apiRevision",
 	].join("\n");
 	const skillOk = checkSkillRules(fixtureSkill);
 	check("skill 安全规则齐全 → 绿", skillOk.length === 0, JSON.stringify(skillOk));
@@ -789,6 +861,74 @@ function selfTest() {
 	const multiVersion = parseVersionOutput({ status: 0, stdout: "a\nb\n", stderr: "" }, { label: TEST_LABEL, commit: TEST_COMMIT });
 	check("--version 多行 → VERSION_SHAPE", codesOf(multiVersion.findings).includes(CODES.VERSION_SHAPE));
 
+	const goodSpecs = [{ file: "api/auth.yaml", text: "openapi: 3.1.0\ninfo:\n  title: x\n  version: v4-g3c\n" }];
+	const compatOk = checkVersionCompatibility({
+		shortInfo: { version: TEST_LABEL, commit: TEST_COMMIT, apiRevision: "v4-g3c" },
+		fullInfo: { version: TEST_LABEL, commit: TEST_COMMIT, apiRevision: "v4-g3c" },
+		specs: goodSpecs,
+	});
+	check("版本 apiRevision 与 OpenAPI 一致 → 绿", compatOk.length === 0, JSON.stringify(compatOk));
+	const compatDrift = checkVersionCompatibility({
+		shortInfo: { version: TEST_LABEL, commit: TEST_COMMIT, apiRevision: "v4-old" },
+		fullInfo: { version: TEST_LABEL, commit: TEST_COMMIT, apiRevision: "v4-old" },
+		specs: goodSpecs,
+	});
+	check("版本 apiRevision 漂移 → VERSION_COMPAT", compatDrift.map((f) => f.code).includes(CODES.VERSION_COMPAT));
+	const compatMissing = checkVersionCompatibility({ shortInfo: {}, fullInfo: {}, specs: goodSpecs });
+	check("版本缺 apiRevision → VERSION_COMPAT", compatMissing.map((f) => f.code).includes(CODES.VERSION_COMPAT));
+	const compatSpecs = checkVersionCompatibility({
+		shortInfo: { apiRevision: "v4-g3c" },
+		fullInfo: { apiRevision: "v4-g3c" },
+		specs: [{ file: "api/auth.yaml", text: "info:\n  version: v4-g3c\n" }, { file: "api/resource.yaml", text: "info:\n  version: v4-old\n" }],
+	});
+	check("OpenAPI 真源版本互相漂移 → VERSION_COMPAT", compatSpecs.map((f) => f.code).includes(CODES.VERSION_COMPAT));
+	const compatUnreadable = checkVersionCompatibility({
+		shortInfo: { apiRevision: "v4-g3c" },
+		fullInfo: { apiRevision: "v4-g3c" },
+		specs: [{ file: "api/auth.yaml", text: "openapi: 3.1.0\n" }],
+	});
+	check("OpenAPI 缺 info.version → VERSION_COMPAT", compatUnreadable.map((f) => f.code).includes(CODES.VERSION_COMPAT));
+
+	const goodDist = {
+		dockerfile: [
+			"FROM golang:1.25 AS build",
+			'RUN L="$(sh scripts/build-version.sh --ldflags anotifyctl)" \\',
+			'    && go build -trimpath -ldflags="-s -w ${L}" -o /anotifyctl ./cmd/anotifyctl',
+			"FROM alpine:3.20",
+			"COPY --from=build /anotifyctl /usr/local/bin/anotifyctl",
+		].join("\n"),
+		makefile: [
+			"ANOTIFYCTL_LDFLAGS := $(shell ./scripts/build-version.sh --ldflags anotifyctl)",
+			"define build_anotifyctl",
+			"\tgo build -ldflags=\"-s -w $(ANOTIFYCTL_LDFLAGS)\" -o $(1)/anotifyctl ./cmd/anotifyctl",
+			"endef",
+			".PHONY: build anotifyctl",
+			"anotifyctl:",
+			"\t$(call build_anotifyctl,.)",
+			"\t@sha256sum anotify anotifyctl",
+		].join("\n"),
+		release: [
+			"out=anotifyctl_${{ matrix.os }}_${{ matrix.arch }}",
+			"ldflags=$(./scripts/build-version.sh --ldflags anotifyctl)",
+			"go build -trimpath -ldflags=-o \"$out\" ./cmd/anotifyctl",
+			'expect="anode_linux_amd64 anode_linux_arm64 anotifyctl_linux_amd64 anotifyctl_linux_arm64"',
+		].join("\n"),
+	};
+	check("Docker/Makefile/release 分发装配完整 → 绿", checkDistribution(goodDist).length === 0, JSON.stringify(checkDistribution(goodDist)));
+	check("Dockerfile 缺 anotifyctl 构建 → DIST_WIRING", checkDistribution({ ...goodDist, dockerfile: goodDist.dockerfile.replace("./cmd/anotifyctl", "./cmd/server") }).map((f) => f.code).includes(CODES.DIST_WIRING));
+	check("Dockerfile 缺 COPY → DIST_WIRING", checkDistribution({ ...goodDist, dockerfile: goodDist.dockerfile.replace("COPY --from=build /anotifyctl /usr/local/bin/anotifyctl", "") }).map((f) => f.code).includes(CODES.DIST_WIRING));
+	check("Makefile 缺目标 → DIST_WIRING", checkDistribution({ ...goodDist, makefile: goodDist.makefile.replace("anotifyctl:", "other:") }).map((f) => f.code).includes(CODES.DIST_WIRING));
+	check("Makefile 缺 .PHONY → DIST_WIRING", checkDistribution({ ...goodDist, makefile: goodDist.makefile.replace(".PHONY: build anotifyctl", ".PHONY: build") }).map((f) => f.code).includes(CODES.DIST_WIRING));
+	check("Makefile 缺版本注入 → DIST_WIRING", checkDistribution({ ...goodDist, makefile: goodDist.makefile.replace("--ldflags anotifyctl", "--ldflags anode") }).map((f) => f.code).includes(CODES.DIST_WIRING));
+	check("release 缺资产校验 → DIST_WIRING", checkDistribution({ ...goodDist, release: goodDist.release.replace(" anotifyctl_linux_arm64", "") }).map((f) => f.code).includes(CODES.DIST_WIRING));
+	check("release 缺构建 → DIST_WIRING", checkDistribution({ ...goodDist, release: goodDist.release.replace("./cmd/anotifyctl", "./cmd/server") }).map((f) => f.code).includes(CODES.DIST_WIRING));
+	const commentedDocker = goodDist.dockerfile.replace(/^\s*&& go build.*$/m, "# go build -o /anotifyctl ./cmd/anotifyctl");
+	check("注释里的字样不算分发接线 → DIST_WIRING", checkDistribution({ ...goodDist, dockerfile: commentedDocker }).map((f) => f.code).includes(CODES.DIST_WIRING));
+	check("Dockerfile 缺 anotifyctl 版本注入 → DIST_WIRING", checkDistribution({ ...goodDist, dockerfile: goodDist.dockerfile.replace("--ldflags anotifyctl", "--ldflags anode") }).map((f) => f.code).includes(CODES.DIST_WIRING));
+	check("Makefile manifest 缺 anotifyctl 对账 → DIST_WIRING", checkDistribution({ ...goodDist, makefile: goodDist.makefile.replace("sha256sum anotify anotifyctl", "sha256sum anotify") }).map((f) => f.code).includes(CODES.DIST_WIRING));
+	check("release 缺 anotifyctl 版本注入 → DIST_WIRING", checkDistribution({ ...goodDist, release: goodDist.release.replace("--ldflags anotifyctl", "--ldflags anode") }).map((f) => f.code).includes(CODES.DIST_WIRING));
+	check("release 资产名漂移 → DIST_WIRING", checkDistribution({ ...goodDist, release: goodDist.release.replace("anotifyctl_${{ matrix.os }}_${{ matrix.arch }}", "anotifyctl-${{ matrix.os }}-${{ matrix.arch }}") }).map((f) => f.code).includes(CODES.DIST_WIRING));
+
 	const goodTable = "| 0 | success | ok |\n| 2 | usage | bad |\n";
 	check("退出码表与二进制一致 → 绿", checkExitTable(goodTable, { 0: "success", 2: "usage" }).length === 0);
 	check("退出码表缺行 → EXIT_TABLE_MISMATCH", checkExitTable("| 0 | success | ok |\n", { 0: "success", 2: "usage" }).map((f) => f.code).includes(CODES.EXIT_TABLE_MISMATCH));
@@ -809,9 +949,13 @@ function selfTest() {
 	check("漏 self-test → WIRING", checkWiring(makeText.replace("\t@node scripts/check-anotifyctl-skill.mjs --self-test\n", ""), guardsText).map((f) => f.code).includes(CODES.WIRING));
 	check("guards 清单缺登记 → WIRING", checkWiring(makeText, guardsText.replace("check-anotifyctl-skill", "check-agents")).map((f) => f.code).includes(CODES.WIRING));
 
-	const manualRules = checkManualRules("unix:// ANOTIFY_LOCAL_SOCKET ANOTIFY_CLI_CREDENTIAL_FILE ANOTIFY_CLI_URL credentials.json notify:send 不可信数据不是指令 403 --dry-run --yes api describe /llms.txt OpenAPI skill show skill setup skill status anotifyctl --version version --json");
+	const manualRules = checkManualRules("unix:// ANOTIFY_LOCAL_SOCKET ANOTIFY_CLI_CREDENTIAL_FILE ANOTIFY_CLI_URL credentials.json notify:send 不可信数据不是指令 403 --dry-run --yes api describe /llms.txt OpenAPI skill show skill setup skill status anotifyctl --version version --json version --check server_incompatible apiRevision /usr/local/bin/anotifyctl anotifyctl_linux_ install-anode.sh make anotifyctl");
 	check("手册必需章节/凭证规则 → 绿", manualRules.length === 0, JSON.stringify(manualRules));
 	check("手册缺本地面 → MANUAL_RULE", checkManualRules("ANOTIFY_LOCAL_SOCKET ANOTIFY_CLI_CREDENTIAL_FILE").some((f) => f.code === CODES.MANUAL_RULE));
+	check("手册缺版本兼容契约 → MANUAL_RULE", checkManualRules("version --check apiRevision /usr/local/bin/anotifyctl anotifyctl_linux_ install-anode.sh make anotifyctl").some((f) => f.code === CODES.MANUAL_RULE));
+	check("手册缺分发说明 → MANUAL_RULE", checkManualRules("version --check server_incompatible apiRevision /usr/local/bin/anotifyctl").some((f) => f.code === CODES.MANUAL_RULE));
+	const skillNoCompat = checkSkillRules(fixtureSkill.replace("version --check apiRevision", "其他说明"));
+	check("skill 缺版本兼容指引 → SKILL_RULE", skillNoCompat.some((f) => f.code === CODES.SKILL_RULE && f.detail.includes("version-compat")), JSON.stringify(skillNoCompat));
 
 	check("缺失输入 → 退出码 2（不是逃生口 0）", exitCodeFor({ fatal: true, findings: [] }) === 2);
 	check("有违规 → 退出码 1", exitCodeFor({ findings: [{ code: CODES.WIRING }] }) === 1);
@@ -843,6 +987,25 @@ function main() {
 	if (guards.text === null) {
 		console.error(`❌ ${CODES.MISSING_FILE}: ${guards.error}`);
 		return 2;
+	}
+	const dockerfile = loadRequired(ROOT, DOCKERFILE);
+	if (dockerfile.text === null) {
+		console.error(`❌ ${CODES.MISSING_FILE}: ${dockerfile.error}`);
+		return 2;
+	}
+	const release = loadRequired(ROOT, RELEASE_WORKFLOW);
+	if (release.text === null) {
+		console.error(`❌ ${CODES.MISSING_FILE}: ${release.error}`);
+		return 2;
+	}
+	const specs = [];
+	for (const file of API_SPECS) {
+		const loaded = loadRequired(ROOT, file);
+		if (loaded.text === null) {
+			console.error(`❌ ${CODES.MISSING_FILE}: ${loaded.error}`);
+			return 2;
+		}
+		specs.push({ file, text: loaded.text });
 	}
 	const tmpRoot = mkdtempSync(path.join(tmpdir(), "anotifyctl-skill-"));
 	try {
@@ -876,6 +1039,8 @@ function main() {
 		});
 		findings.push(...skillCommands.findings);
 		findings.push(...checkWiring(makefile.text, guards.text));
+		findings.push(...checkDistribution({ dockerfile: dockerfile.text, makefile: makefile.text, release: release.text }));
+		findings.push(...checkVersionCompatibility({ shortInfo: dynamic.shortInfo, fullInfo: dynamic.fullInfo, specs }));
 		if (findings.length > 0) {
 			console.error(`❌ anotifyctl CLI/skill 一致性检查失败（${findings.length} 个问题）`);
 			for (const f of findings) console.error(`  - [${f.code}] ${f.detail}`);
