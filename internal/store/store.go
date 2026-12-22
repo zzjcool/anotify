@@ -45,6 +45,7 @@ type DB struct {
 	registration     atomic.Int32 // 自助注册闸门（#574；0 = RegistrationOpen），见 registration.go
 	clock            atomic.Pointer[clockHolder]
 	cliSAInvalidator atomic.Pointer[func(string)]
+	cliSAIssuer      atomic.Pointer[func() (string, string, error)]
 	path             string
 }
 

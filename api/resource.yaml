@@ -2020,6 +2020,79 @@ paths:
         '404': {$ref: '#/components/responses/Status404'}
         '500': {$ref: '#/components/responses/Status500'}
 
+  /v1/nodes/{name}/cli-access:
+    parameters:
+      - $ref: '#/components/parameters/NodeNamePath'
+    get:
+      operationId: getNodeCLIAccess
+      tags: [nodes]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
+      summary: "读取节点 CLI ServiceAccount 配置与只读凭证状态"
+      description: |
+        返回该节点默认 ServiceAccount 的持久配置与只读派生状态。任何响应都不包含
+        凭证明文或凭证哈希；`status` 只投影是否已签发、版本、最近轮换与最近使用。
+        未登录 401，节点不存在 404。
+      responses:
+        '200':
+          description: "NodeCLIAccess"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NodeCLIAccess'}
+        '401': {$ref: '#/components/responses/AuthError401'}
+        '404': {$ref: '#/components/responses/Status404'}
+        '500': {$ref: '#/components/responses/Status500'}
+    put:
+      operationId: putNodeCLIAccess
+      tags: [nodes]
+      security: [{session: []}, {localTransport: []}]
+      summary: "全量更新节点 CLI ServiceAccount 配置（CAS 走 metadata.resourceVersion）"
+      description: |
+        严格信封：未知字段 400，`status` 不可写 400，缺少或非法的
+        `metadata.resourceVersion` 400，旧令牌 409 且带 `details.current.resourceVersion`。
+        `scopes` 只接受 `console:read` / `console:write`；`namespaces` 只接受已存在的
+        命名空间名，显式列表默认 `[]` 拒绝全部权限，不接受 `*` 通配。开启时自动签发新凭证，
+        停用立即吊销旧凭证；任何响应都不包含凭证明文或哈希。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NodeCLIAccessWrite'}
+      responses:
+        '200':
+          description: "更新后的 NodeCLIAccess"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NodeCLIAccess'}
+        '400': {$ref: '#/components/responses/Status400'}
+        '401': {$ref: '#/components/responses/AuthError401'}
+        '404': {$ref: '#/components/responses/Status404'}
+        '409': {$ref: '#/components/responses/Status409'}
+        '500': {$ref: '#/components/responses/Status500'}
+
+  /v1/nodes/{name}/cli-access/rotate:
+    parameters:
+      - $ref: '#/components/parameters/NodeNamePath'
+    post:
+      operationId: rotateNodeCLIAccess
+      tags: [nodes]
+      security: [{session: []}, {localTransport: []}]
+      summary: "显式轮换节点 CLI ServiceAccount 凭证（旧凭证立即失效）"
+      description: |
+        动作请求体必须为空（或 `{}`）；凭证必须处于启用状态，否则 409
+        `cli_access_disabled`。成功后版本递增、旧凭证立即吊销，响应仍是严格信封且不含
+        任何明文或哈希。
+      responses:
+        '200':
+          description: "轮换后的 NodeCLIAccess"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NodeCLIAccess'}
+        '400': {$ref: '#/components/responses/Status400'}
+        '401': {$ref: '#/components/responses/AuthError401'}
+        '404': {$ref: '#/components/responses/Status404'}
+        '409': {$ref: '#/components/responses/Status409'}
+        '500': {$ref: '#/components/responses/Status500'}
+
   /v1/nodes/{name}/config:
     parameters:
       - $ref: '#/components/parameters/NodeNamePath'
@@ -5514,6 +5587,71 @@ components:
           type: object
           additionalProperties: true
           description: "显式 null（total / perCapability / 能力项）= 该项不设置；0 / 负数 / 字符串仍 400"
+      additionalProperties: false
+    NodeCLIAccessSpec:
+      type: object
+      required: [enabled, scopes, namespaces]
+      properties:
+        enabled:
+          type: boolean
+          description: "默认 false；开启时自动签发凭证"
+        scopes:
+          type: array
+          items:
+            type: string
+            enum: [console:read, console:write]
+          description: "只允许 console:read / console:write；拒绝 admin 及其他 scope"
+        namespaces:
+          type: array
+          items: {type: string}
+          description: "显式已存在命名空间名列表；默认 [] = 拒绝全部；不支持 * 通配"
+      additionalProperties: false
+    NodeCLIAccessStatus:
+      type: object
+      required: [credentialIssued, credentialVersion]
+      properties:
+        credentialIssued:
+          type: boolean
+          description: "当前是否已签发有效凭证（停用或未签发为 false）"
+        credentialVersion:
+          type: integer
+          minimum: 0
+          description: "凭证版本；开启或显式轮换时递增"
+        rotatedAt:
+          type: string
+          format: date-time
+          description: "最近一次签发/轮换时刻（UTC RFC3339）"
+        lastUsedAt:
+          type: string
+          format: date-time
+          description: "最近一次认证使用时刻（UTC RFC3339）；从未使用省略"
+      additionalProperties: false
+    NodeCLIAccess:
+      type: object
+      required: [apiVersion, kind, metadata, spec, status]
+      properties:
+        apiVersion: {type: string, enum: [anotify/v1]}
+        kind: {type: string, enum: [NodeCLIAccess]}
+        metadata: {$ref: '#/components/schemas/ObjectMeta'}
+        spec: {$ref: '#/components/schemas/NodeCLIAccessSpec'}
+        status: {$ref: '#/components/schemas/NodeCLIAccessStatus'}
+      additionalProperties: false
+    NodeCLIAccessWrite:
+      type: object
+      required: [apiVersion, kind, metadata, spec]
+      properties:
+        apiVersion: {type: string, enum: [anotify/v1]}
+        kind: {type: string, enum: [NodeCLIAccess]}
+        metadata:
+          type: object
+          required: [resourceVersion]
+          properties:
+            name: {type: string}
+            resourceVersion:
+              type: string
+              description: "必填（CAS）；旧令牌 409 并带 details.current.resourceVersion"
+          additionalProperties: false
+        spec: {$ref: '#/components/schemas/NodeCLIAccessSpec'}
       additionalProperties: false
     NodeToken:
       type: object

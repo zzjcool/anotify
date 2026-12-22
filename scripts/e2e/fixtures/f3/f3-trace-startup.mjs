@@ -180,7 +180,10 @@ async function missingGraphs(d) {
     [...document.querySelectorAll('script[src*="graphs"]')].map((s) => s.getAttribute('src')).filter(Boolean).pop() || '/graphs.js');
   await d.page.addScriptTag({ url: graphSrc });
   await d.page.waitForFunction(() => typeof window.AnotifyGraphs?.taskChain === 'function', null, { timeout: 4500 });
-  const before = await d.page.evaluate(() => (window.__f3Calls || []).filter((c) => /\/traces\//.test(c.url)).length);
+  const before = await d.page.evaluate(() => ({
+    trace: (window.__f3Calls || []).filter((c) => /\/traces\/[^/]+$/.test(c.url)).length,
+    outcome: (window.__f3Calls || []).filter((c) => /\/traces\/[^/]+\/outcome$/.test(c.url)).length,
+  }));
   await d.page.click('#trace-error button');
   await d.page.waitForFunction((want) => document.querySelectorAll('#trace-tasks [data-task]').length === want, Number(d.fx('chainTasks')) || 7, { timeout: 4500 });
   const healed = await d.page.evaluate((previous) => ({
@@ -188,11 +191,13 @@ async function missingGraphs(d) {
     graphNodes: document.querySelectorAll('#trace-graph [data-node-id]').length,
     nodeIds: [...document.querySelectorAll('#trace-graph [data-node-id]')].map(n => n.getAttribute('data-node-id')),
     error: (document.getElementById('trace-error')?.textContent || '').trim(),
-    traceCalls: (window.__f3Calls || []).filter((c) => /\/traces\//.test(c.url)).length,
+    traceCalls: (window.__f3Calls || []).filter((c) => /\/traces\/[^/]+$/.test(c.url)).length,
+    outcomeCalls: (window.__f3Calls || []).filter((c) => /\/traces\/[^/]+\/outcome$/.test(c.url)).length,
     previous,
   }), before);
   console.log('TRACE-STARTUP SCENE healed-graphs ' + JSON.stringify(healed));
-  assert.equal(healed.traceCalls, before + 1, 'the real retry click issues a fresh Trace GET');
+  assert.equal(healed.traceCalls, before.trace + 1, 'the real retry click issues a fresh Trace GET');
+  assert.equal(healed.outcomeCalls, before.outcome + 1, 'the real retry click refreshes the server outcome');
   assert.ok(healed.graphNodes >= 2, 'retry draws the real graph: ' + healed.graphNodes);
   assert.ok(healed.nodeIds.includes('__trigger__'), 'base graph carries the trigger node after retry');
   assert.equal(healed.error, '', 'error cleared after a successful retry');

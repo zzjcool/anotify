@@ -48,10 +48,11 @@ func (u *webAuthnUser) WebAuthnCredentials() []webauthn.Credential { return u.cr
 
 // Service 是认证服务，聚合 WebAuthn、会话、API Key。
 type Service struct {
-	wa   *webauthn.WebAuthn
-	db   *store.DB
-	sess *SessionManager
-	keys *KeyManager
+	wa      *webauthn.WebAuthn
+	db      *store.DB
+	sess    *SessionManager
+	keys    *KeyManager
+	nodeSAs *nodeServiceAccountVerifier
 
 	// challenges 是匿名可写的一次性 challenge 表（容量 / 清扫见 challenge.go）。
 	challenges *challengeStore
@@ -75,6 +76,9 @@ type Config struct {
 	// KeyCacheTTL 是 API Key 验证结果的进程内缓存存活时间（#227）。
 	// 语义同上。revoke 由 KeyManager.RevokeKey 同步失效，TTL 只兜「绕过本进程的写路径」。
 	KeyCacheTTL time.Duration
+
+	NodeServiceAccountStore    NodeServiceAccountStore
+	NodeServiceAccountCacheTTL time.Duration
 }
 
 // NewService 构造认证服务。
@@ -95,6 +99,7 @@ func NewService(db *store.DB, cfg Config) (*Service, error) {
 		db:         db,
 		sess:       NewSessionManagerTuned(db, cfg.SessionTTL, cfg.SecureCookie, cfg.SessionCacheTTL),
 		keys:       NewKeyManagerTuned(db, cfg.KeyCacheTTL),
+		nodeSAs:    newNodeServiceAccountVerifier(cfg.NodeServiceAccountStore, cfg.NodeServiceAccountCacheTTL),
 		challenges: newChallengeStore(maxChallenges),
 		stepUps:    newStepUpStore(),
 	}

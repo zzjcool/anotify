@@ -861,7 +861,9 @@ func outcomePrunedItems(events []*store.Event) []taskOutcomePrunedItem {
 		var payload map[string]any
 		if len(bytes.TrimSpace(e.Payload)) > 0 {
 			if v, err := jsonutil.Value(e.Payload); err == nil {
-				payload, _ = v.(map[string]any)
+				if m, ok := v.(map[string]any); ok {
+					payload = m
+				}
 			}
 		}
 		target := outcomeText(payload["to"])
