@@ -161,7 +161,6 @@ func commands() []commandSpec {
 			}},
 			{Name: "replay", Summary: "Replay one event", Flags: []flagSpec{
 				{Long: "event", Value: "string", Usage: "event ID to replay"},
-				{Long: "target", Value: "string", Usage: "explicit target capability"},
 			}},
 		}},
 		{Name: "artifacts", Summary: "List task artifacts", Flags: []flagSpec{
@@ -186,6 +185,7 @@ func commands() []commandSpec {
 				{Long: "source", Value: "string", Usage: "source name or ID"},
 				{Long: "event-file", Value: "string", Usage: "event payload file or - for stdin"},
 				{Long: "wait", Usage: "wait for the resulting task to settle"},
+				{Long: "timeout", Value: "string", Usage: "wait timeout"},
 			}},
 			{Name: "poll", Summary: "Trigger a source poll", Flags: []flagSpec{
 				{Long: "source", Value: "string", Usage: "source name or ID"},
@@ -196,6 +196,7 @@ func commands() []commandSpec {
 				{Long: "capability", Value: "string", Usage: "capability name or ID"},
 				{Long: "params", Value: "string", Usage: "JSON params object"},
 				{Long: "wait", Usage: "wait for the test task to settle"},
+				{Long: "timeout", Value: "string", Usage: "wait timeout"},
 			}},
 			{Name: "deploy", Summary: "Deploy a capability", Flags: []flagSpec{
 				{Long: "capability", Value: "string", Usage: "capability name or ID"},
@@ -234,6 +235,8 @@ func commands() []commandSpec {
 			}},
 			{Name: "reclaim", Summary: "Reclaim a node slot", Flags: []flagSpec{
 				{Long: "node", Value: "string", Usage: "node name"},
+				{Long: "slot", Value: "int", Usage: "node slot index"},
+				{Long: "reason", Value: "string", Usage: "reclaim reason for audit"},
 			}},
 		}},
 		{Name: "wait", Summary: "Wait for tasks or traces", Children: []commandSpec{
@@ -907,6 +910,12 @@ func run(args []string, out, errOut io.Writer) int {
 	case "artifacts":
 		return runArtifacts(st, out, errOut)
 	default:
+		if handled, code := runWriteCommand(st, out, errOut); handled {
+			return code
+		}
+		if handled, code := runWaitCommand(st, out, errOut); handled {
+			return code
+		}
 		return runUnimplemented(st, out, errOut)
 	}
 }

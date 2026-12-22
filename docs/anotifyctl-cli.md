@@ -52,11 +52,11 @@ anotifyctl artifacts --namespace demo --task tsk_0123456789abcdef --output json
 ```bash
 anotifyctl apply --file ./capability.yaml --namespace demo --dry-run
 anotifyctl patch --file ./patch.json --namespace demo --yes
-anotifyctl delete --namespace demo --resource-version rv_123 --yes
+anotifyctl delete capability/cap_analyze --namespace demo --resource-version rv_123 --yes
 anotifyctl tasks rerun tsk_0123456789abcdef --yes
 anotifyctl tasks cancel tsk_0123456789abcdef --reason operator-request --yes
 anotifyctl tasks abandon tsk_0123456789abcdef --yes
-anotifyctl events replay --namespace demo --event evt_0123456789abcdef --target cap_analyze --dry-run
+anotifyctl events replay --namespace demo --event evt_0123456789abcdef --dry-run
 anotifyctl sources dry-run --namespace demo --source src_main --event-file ./event.json
 anotifyctl sources fire --namespace demo --source src_main --event-file ./event.json --wait
 anotifyctl sources poll --namespace demo --source src_main
@@ -70,7 +70,7 @@ anotifyctl playbooks install --namespace demo --file ./playbook.yaml --params '{
 anotifyctl nodes drain --node node-a --yes
 anotifyctl nodes undrain --node node-a --yes
 anotifyctl nodes upgrade --node node-a --version 1.2.3 --yes
-anotifyctl nodes reclaim --node node-a --yes
+anotifyctl nodes reclaim --node node-a --slot 1 --reason "host rebuilt" --yes
 ```
 
 - 所有资源写命令带 CAS/`resourceVersion`：409 透传 `details.current` 并保留草稿，不静默覆盖。
