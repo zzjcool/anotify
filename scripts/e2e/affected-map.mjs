@@ -75,7 +75,7 @@ export const FULL_SURFACES = [
 
 /** 逐套件映射面。`why` 写的是「为什么是这些面」，不是复述页面名。 */
 export const SUITE_SURFACES = {
-	// ---- HTTP 类（14）----
+	// ---- HTTP 类（17）----
 	api_contract: {
 		why: "v4 资源面 API 契约矩阵（状态码/信封/CAS/camelCase/空列表）+ 静态产物缓存头",
 		// index 页：本套件断言 `/index.html` 的 Cache-Control（静态产物形状的一部分）。
@@ -188,6 +188,15 @@ export const SUITE_SURFACES = {
 			"internal/server/node_cli_access.go",
 			"internal/server/resource_node.go",
 			"internal/server/resource_task.go",
+		],
+	},
+	runtime_docs: {
+		why: "#1449 运行时文档与版本端点（/llms.txt、/openapi*、/meta.json、/v1/meta 的 200/缓存/与 api/ 同源）+ anotifyctl 手册/skill 守卫对真二进制",
+		paths: [
+			"internal/server/runtime_docs.go",
+			"internal/server/runtime_specs_gen.go",
+			"internal/version/**",
+			"cmd/anotifyctl/**",
 		],
 	},
 
