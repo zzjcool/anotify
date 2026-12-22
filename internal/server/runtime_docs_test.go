@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -650,6 +651,48 @@ func TestRuntimeDocsEndpointsAndCache(t *testing.T) {
 			t.Fatalf("conditional GET %s = %d bodylen=%d, want 304 empty", path, rr304.Code, rr304.Body.Len())
 		}
 	}
+	gzPaths := []string{"/openapi.yaml"}
+	for _, name := range runtimeSpecFiles {
+		gzPaths = append(gzPaths, "/openapi/"+name)
+	}
+	for _, path := range gzPaths {
+		rrID := baseGet(path, nil)
+		vary := strings.ToLower(strings.Join(rrID.Header().Values("Vary"), ","))
+		if !strings.Contains(vary, "accept-encoding") {
+			t.Fatalf("GET %s Vary = %v, want Accept-Encoding", path, rrID.Header().Values("Vary"))
+		}
+		rr := baseGet(path, map[string]string{"Accept-Encoding": "gzip"})
+		if rr.Code != http.StatusOK {
+			t.Fatalf("GET %s gzip = %d", path, rr.Code)
+		}
+		if got := rr.Header().Get("Content-Encoding"); got != "gzip" {
+			t.Fatalf("GET %s Content-Encoding = %q, want gzip", path, got)
+		}
+		vary = strings.ToLower(strings.Join(rr.Header().Values("Vary"), ","))
+		if !strings.Contains(vary, "accept-encoding") {
+			t.Fatalf("GET %s gzip Vary = %v, want Accept-Encoding", path, rr.Header().Values("Vary"))
+		}
+		gzETag := rr.Header().Get("ETag")
+		if gzETag == "" || gzETag == etags[path] || !strings.HasSuffix(gzETag, "-gz\"") {
+			t.Fatalf("GET %s gzip ETag = %q, identity ETag = %q", path, gzETag, etags[path])
+		}
+		zr, err := gzip.NewReader(bytes.NewReader(rr.Body.Bytes()))
+		if err != nil {
+			t.Fatalf("GET %s gzip body invalid: %v", path, err)
+		}
+		decoded, err := io.ReadAll(zr)
+		closeErr := zr.Close()
+		if err != nil || closeErr != nil {
+			t.Fatalf("GET %s gzip decode: %v / %v", path, err, closeErr)
+		}
+		if !bytes.Equal(decoded, rrID.Body.Bytes()) {
+			t.Fatalf("GET %s gzip body differs from identity body", path)
+		}
+		rr304 := baseGet(path, map[string]string{"Accept-Encoding": "gzip", "If-None-Match": gzETag})
+		if rr304.Code != http.StatusNotModified || rr304.Body.Len() != 0 {
+			t.Fatalf("conditional gzip GET %s = %d bodylen=%d, want 304 empty", path, rr304.Code, rr304.Body.Len())
+		}
+	}
 	for _, path := range []string{"/openapi/missing.yaml", "/openapi/resource.yaml/extra", "/openapi/nope"} {
 		if rr := appDo(t, app, http.MethodGet, path, nil); rr.Code != http.StatusNotFound {
 			t.Fatalf("GET %s = %d, want 404", path, rr.Code)
@@ -662,6 +705,12 @@ func TestRuntimeDocsEndpointsAndCache(t *testing.T) {
 		}
 		if !strings.Contains(rr.Header().Get("Allow"), http.MethodGet) {
 			t.Fatalf("POST %s Allow = %q", path, rr.Header().Get("Allow"))
+		}
+		if path == "/v1/meta" {
+			var errDoc map[string]string
+			if err := json.Unmarshal(rr.Body.Bytes(), &errDoc); err != nil || errDoc["error"] == "" {
+				t.Fatalf("POST /v1/meta error body = %q", rr.Body.String())
+			}
 		}
 	}
 	resourceBody := baseGet("/openapi/resource.yaml", nil).Body.Bytes()
@@ -700,7 +749,28 @@ func TestRuntimeDocsEndpointsAndCache(t *testing.T) {
 	if !strings.HasPrefix(digest, "sha256:") || len(digest) != len("sha256:")+64 {
 		t.Fatalf("meta apiDigest = %q", digest)
 	}
+	expectedMetaKeys := []string{"service", "version", "commit", "builtAt", "apiRevision", "apiDigest", "operationCount", "specFiles", "docs"}
+	if len(meta) != len(expectedMetaKeys) {
+		t.Fatalf("meta keys = %v", meta)
+	}
+	for _, key := range expectedMetaKeys {
+		if _, ok := meta[key]; !ok {
+			t.Fatalf("meta missing %q", key)
+		}
+	}
+	specFiles := meta["specFiles"].([]any)
+	if len(specFiles) != len(runtimeSpecFiles) {
+		t.Fatalf("meta specFiles = %v", specFiles)
+	}
+	for i, raw := range specFiles {
+		if raw != runtimeSpecFiles[i] {
+			t.Fatalf("meta specFiles[%d] = %v, want %s", i, raw, runtimeSpecFiles[i])
+		}
+	}
 	docsObj := meta["docs"].(map[string]any)
+	if len(docsObj) != 7 {
+		t.Fatalf("meta docs keys = %v", docsObj)
+	}
 	for key, want := range map[string]string{
 		"llms": "/llms.txt", "openapi": "/openapi.yaml", "openapiIndex": "/openapi/",
 		"skillGuide": "/agent-skill.md", "docsHtml": "/docs.html", "agentLoginScript": "/agent-login.sh",
@@ -902,6 +972,13 @@ func TestRuntimeDocsRateLimitAndFailurePaths(t *testing.T) {
 		broken.metaAPI(rr, req)
 		if rr.Code != http.StatusServiceUnavailable || rr.Body.Len() == 0 {
 			t.Fatalf("broken bundle GET /v1/meta = %d bodylen=%d, want 503 non-empty", rr.Code, rr.Body.Len())
+		}
+		if ct := rr.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+			t.Fatalf("broken bundle GET /v1/meta Content-Type = %q", ct)
+		}
+		var errDoc map[string]string
+		if err := json.Unmarshal(rr.Body.Bytes(), &errDoc); err != nil || errDoc["error"] == "" {
+			t.Fatalf("broken bundle GET /v1/meta body = %q", rr.Body.String())
 		}
 	}
 }

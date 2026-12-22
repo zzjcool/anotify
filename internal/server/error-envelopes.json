@@ -53,6 +53,7 @@
     "internal/server/resource_task.go": { "family": "status" },
     "internal/server/resource_yaml.go": { "family": "status" },
     "internal/server/retained_reads.go": { "family": "status" },
+    "internal/server/runtime_docs.go": { "family": "auth" },
     "internal/server/security.go": { "family": "auth" },
     "internal/server/stepup.go": { "family": "auth" }
   }

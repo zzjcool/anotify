@@ -6597,6 +6597,11 @@ components:
       content:
         application/json:
           schema: {$ref: '#/components/schemas/AuthError'}
+    AuthError503:
+      description: "服务暂不可用（运行时文档的内嵌 OpenAPI bundle 加载失败）"
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/AuthError'}
     AuthFlow409:
       description: |
         身份流程会话的状态冲突。两种真实形状（`oneOf`）：终态冲突回

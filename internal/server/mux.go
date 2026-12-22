@@ -593,7 +593,7 @@ func NewApp(ctx context.Context, cfg Config) *App {
 	mux.Handle("/openapi/", runtimeDocsH)
 	mux.Handle("/meta.json", runtimeDocsH)
 	mux.Handle("/agent-skill.md", runtimeDocsH)
-	mux.Handle("GET /v1/meta", noStore(http.HandlerFunc(runtimeDocsH.metaAPI)))
+	mux.Handle("/v1/meta", noStore(http.HandlerFunc(runtimeDocsH.metaAPI)))
 
 	// --- Passkey 设备授权（/v1/passkey-enroll/sessions/*） ---
 	// 旧设备发起（需登录 Cookie）

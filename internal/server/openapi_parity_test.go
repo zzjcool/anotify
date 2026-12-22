@@ -122,15 +122,15 @@ const maxRefDepth = 8
 // 删一个 schema，都必须同时改这里的数字，并在 PR 里写清为什么。
 const (
 	// parityPairsFloor 是 parityPairs() 的对数（历史区间见 git log）。
-	parityPairsFloor = 225
+	parityPairsFloor = 258
 	// bareMountFloor 是 bareMountSpec() 的条目数。
-	bareMountFloor = 27
+	bareMountFloor = 37
 	// muxPatternCount 是静态收集到的真实 mux pattern 总数（含裸挂载与兜底），历史见提交信息。
 	muxPatternCount = 163
 	// bareOpFloor 是裸挂载表登记的 spec operation 总数。
-	bareOpFloor = 34
+	bareOpFloor = 40
 	// specSchemaFloor 是五份 spec 的 components.schemas 总数（历史区间见 git log）。
-	specSchemaFloor = 265
+	specSchemaFloor = 311
 )
 
 // ---------- 测试入口 ----------
@@ -2428,6 +2428,13 @@ func bareMountSpec() []bareMountEntry {
 			Reason:  "未注册 API 路径的兜底：404 Status（/v1 不能落到静态兜底回 HTML）",
 		},
 		{
+			Pattern:     "/v1/meta",
+			HandlerFile: "runtime_docs.go",
+			Ops: []bareOp{
+				{"GET", "/v1/meta", `r.Method != http.MethodGet && r.Method != http.MethodHead`, "", `func (h *runtimeDocsHandler) metaAPI`},
+			},
+		},
+		{
 			Pattern:     "/v1/auth/",
 			HandlerFile: "auth_handlers.go",
 			Ops: []bareOp{
@@ -3914,6 +3921,8 @@ func parityPairs() []parityPair {
 			Wire: &goWire{File: "passkey_enroll_handlers.go", Func: "passkeyEnrollHandler.complete", Kind: "response", Select: -1}},
 		{GoLabel: "passkeyEnrollHandler.cancel", File: "auth.yaml", Schema: "PasskeyEnrollStatusResult",
 			Wire: &goWire{File: "passkey_enroll_handlers.go", Func: "passkeyEnrollHandler.cancel", Kind: "response", Select: -1}},
+		{GoLabel: "runtimeMetaDoc", File: "auth.yaml", Schema: "ServerMeta", Sample: runtimeMetaDoc{}},
+		{GoLabel: "runtimeMetaDocs", File: "auth.yaml", Schema: "ServerMetaDocs", Sample: runtimeMetaDocs{}},
 
 		// ---- ingress.yaml：投递体 / 内联预览（读 resource_source.go 的产品类型）----
 		{GoLabel: "source.HookBody", File: "ingress.yaml", Schema: "HookBody", Sample: source.HookBody{}},

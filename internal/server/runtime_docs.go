@@ -650,13 +650,18 @@ func (h *runtimeDocsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *runtimeDocsHandler) metaAPI(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
 	if h.limits(w, r) {
 		return
 	}
 	h.ensure()
 	if h.loadErr != nil {
 		slog.Error("runtime docs unavailable", "event", "server.runtime_docs.unavailable", "error", h.loadErr.Error())
-		http.Error(w, "runtime docs unavailable", http.StatusServiceUnavailable)
+		writeErr(w, http.StatusServiceUnavailable, "runtime docs unavailable")
 		return
 	}
 	writeJSON(w, http.StatusOK, h.metaDocument(h.set))

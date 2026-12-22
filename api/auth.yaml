@@ -4,8 +4,8 @@ info:
   version: v4-g3c
   description: |
     Anotify v4 身份域（exact-five 之一；清单类文档已删，本文件的 operation 集合即权威）。
-    覆盖 53 个 operation：Passkey / 密码 / 恢复码三套登录模型、会话、API Key、
-    CLI 设备授权（`curl | sh` 登录）、Passkey 设备补建、管理后台，以及唯一不在
+    覆盖 59 个 operation：Passkey / 密码 / 恢复码三套登录模型、会话、API Key、
+    CLI 设备授权（`curl | sh` 登录）、Passkey 设备补建、管理后台、运行时元信息，以及唯一不在
     `/v1` 下的 `/agent-login.sh`。
 
     鉴权方案：`session`（Cookie `anotify_session`）/ `consoleKey`（`Authorization: Bearer ant_...`）/
@@ -25,7 +25,7 @@ info:
     defined for this list"}`（本域错误体形状，与 `resource.yaml` 的 `Status.unknown_field`
     同一判据、同一份实现，#600）。
     405 只在「由 handler 自己分派方法」的路径上声明（`/v1/auth/*`、`/v1/keys`、
-    `/v1/admin/*`）；其中 `/v1/admin`、`/v1/admin/stats`、`/v1/admin/users`、`/v1/admin/events`、
+    `/v1/admin/*`、`/v1/meta`）；其中 `/v1/admin`、`/v1/admin/stats`、`/v1/admin/users`、`/v1/admin/events`、
     `/v1/admin/sessions` 的 405 由 handler 自己的方法守卫发出（`Allow: GET, HEAD`，HEAD 真的放行，
     不是只写进 `Allow`）。`/v1/` 前缀的**兜底**不套本域的 `AuthError`：未注册路径回
     `Status` 404、路径存在但方法未注册回 `Status` 405 + `Allow`（`resource.yaml` 的
@@ -1880,51 +1880,7 @@ paths:
           description: 运行时元信息
           content:
             application/json:
-              schema:
-                type: object
-                additionalProperties: false
-                required: [service, version, commit, builtAt, apiRevision, apiDigest, operationCount, specFiles, docs]
-                properties:
-                  service:
-                    type: string
-                    enum: [anotify]
-                  version:
-                    type: string
-                  commit:
-                    type: string
-                  builtAt:
-                    type: string
-                  apiRevision:
-                    type: string
-                  apiDigest:
-                    type: string
-                  operationCount:
-                    type: integer
-                  specFiles:
-                    type: array
-                    items:
-                      type: string
-                  docs:
-                    type: object
-                    additionalProperties: false
-                    required: [llms, openapi, openapiIndex, openapiFiles, skillGuide, docsHtml, agentLoginScript]
-                    properties:
-                      llms:
-                        type: string
-                      openapi:
-                        type: string
-                      openapiIndex:
-                        type: string
-                      openapiFiles:
-                        type: array
-                        items:
-                          type: string
-                      skillGuide:
-                        type: string
-                      docsHtml:
-                        type: string
-                      agentLoginScript:
-                        type: string
+              schema: { $ref: "#/components/schemas/ServerMeta" }
               example:
                 service: anotify
                 version: dev
@@ -1942,8 +1898,9 @@ paths:
                   skillGuide: /agent-skill.md
                   docsHtml: /docs.html
                   agentLoginScript: /agent-login.sh
+        "405": { $ref: "./resource.yaml#/components/responses/AuthError405" }
         "429": { $ref: "./resource.yaml#/components/responses/AuthError429" }
-        "500": { $ref: "./resource.yaml#/components/responses/AuthError500" }
+        "503": { $ref: "./resource.yaml#/components/responses/AuthError503" }
 
 components:
   # 安全方案必须在本文件定义（不能跨文件引用）。五份 spec 里的同名声明的定义逐字一致；
@@ -1991,6 +1948,40 @@ components:
       required: [ok]
       properties:
         ok: { type: boolean }
+
+    ServerMetaDocs:
+      type: object
+      additionalProperties: false
+      required: [llms, openapi, openapiIndex, openapiFiles, skillGuide, docsHtml, agentLoginScript]
+      properties:
+        llms: { type: string }
+        openapi: { type: string }
+        openapiIndex: { type: string }
+        openapiFiles:
+          type: array
+          items: { type: string }
+        skillGuide: { type: string }
+        docsHtml: { type: string }
+        agentLoginScript: { type: string }
+
+    ServerMeta:
+      type: object
+      additionalProperties: false
+      required: [service, version, commit, builtAt, apiRevision, apiDigest, operationCount, specFiles, docs]
+      properties:
+        service:
+          type: string
+          enum: [anotify]
+        version: { type: string }
+        commit: { type: string }
+        builtAt: { type: string }
+        apiRevision: { type: string }
+        apiDigest: { type: string }
+        operationCount: { type: integer }
+        specFiles:
+          type: array
+          items: { type: string }
+        docs: { $ref: "#/components/schemas/ServerMetaDocs" }
 
     UsernameRequest:
       type: object
