@@ -5,7 +5,6 @@ import path from "node:path";
 import * as H from "../lib/harness.mjs";
 
 const SUITE = "local_socket_cli";
-const PORT = 7700;
 const NS = "default";
 
 function buildCLI() {
@@ -152,7 +151,6 @@ async function main() {
 	let server = null;
 	try {
 		server = await H.startServer({
-			port: PORT,
 			suiteName: SUITE,
 			rpId: "localhost",
 			extraEnv: { ANOTIFY_LOCAL_SOCKET: socketPath },

@@ -193,6 +193,15 @@ export const SUITE_SURFACES = {
 			"internal/server/httpserver.go",
 		],
 	},
+	runtime_docs: {
+		why: "#1449 运行时文档与版本端点（/llms.txt、/openapi*、/meta.json、/v1/meta 的 200/缓存/与 api/ 同源）+ anotifyctl 手册/skill 守卫对真二进制",
+		paths: [
+			"internal/server/runtime_docs.go",
+			"internal/server/runtime_specs_gen.go",
+			"internal/version/**",
+			"cmd/anotifyctl/**",
+		],
+	},
 
 	// ---- Chrome 类（15）----
 	// pages 的来源：f3-cases.mjs 里每个注册 case 各自 goto 的页面。
