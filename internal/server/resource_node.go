@@ -9,7 +9,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
+	"github.com/zzjcool/anotify/internal/auth"
 	"github.com/zzjcool/anotify/internal/protocol"
 	"github.com/zzjcool/anotify/internal/store"
 	"github.com/zzjcool/anotify/internal/timefmt"
@@ -44,11 +46,12 @@ import (
 //     `online` 是派生事实（有没有已认证 WS 会话），`draining` 是落库的运维意图（#868）。
 //     控制台靠这两个 boolean 区分在线 / 离线 / 排空中，不投影就只能显示「未知」。
 
-// 本域的三个 kind 字面量（NodeToken 是动作文档，不是资源）。
+// 本域的 kind 字面量（NodeToken 是动作文档，不是资源）。
 const (
-	kindNode      = "Node"
-	kindNodeList  = "NodeList"
-	kindNodeToken = "NodeToken"
+	kindNode          = "Node"
+	kindNodeList      = "NodeList"
+	kindNodeToken     = "NodeToken"
+	kindNodeCLIAccess = "NodeCLIAccess"
 )
 
 // nodeUpgradeSource 是「中枢自带 agent 二进制」（升级源）在资源层的只读投影。
@@ -68,10 +71,14 @@ type nodeUpgradeSource interface {
 type nodeAPI struct {
 	d *serverDeps
 	// upgrade 由装配层注入（setUpgradeSource）；nil = 未启用自升级。
-	upgrade nodeUpgradeSource
+	upgrade     nodeUpgradeSource
+	cliMu       sync.Mutex
+	cliAccounts map[string]*nodeCLIAccessAccount
 }
 
-func newNodeAPI(d *serverDeps) *nodeAPI { return &nodeAPI{d: d} }
+func newNodeAPI(d *serverDeps) *nodeAPI {
+	return &nodeAPI{d: d, cliAccounts: map[string]*nodeCLIAccessAccount{}}
+}
 
 // notifyConfigChanged 推 config.changed（#569）：中枢只写库，节点要靠它才会 config.get → apply。
 // create 不调：新节点刚铸出 id，还没有任何会话，推了也是 no-op。
@@ -112,6 +119,9 @@ func (a *nodeAPI) register(mux *http.ServeMux) {
 	route("PATCH "+nodesPath+"/{name}", a.patch)
 	route("DELETE "+nodesPath+"/{name}", a.delete)
 	route("POST "+nodesPath+"/{name}/tokens", a.issueToken)
+	route("GET "+nodesPath+"/{name}/cli-access", a.cliAccessGet)
+	route("PUT "+nodesPath+"/{name}/cli-access", a.cliAccessPut)
+	route("POST "+nodesPath+"/{name}/cli-access/rotate", a.cliAccessRotate)
 	route("GET "+nodesPath+"/{name}/config", a.configGet)
 	route("PUT "+nodesPath+"/{name}/config", a.configPut)
 	// Node 文档的 YAML 读/写面（IA 重构 ②，实现见 `resource_node_yaml.go`）。
@@ -516,6 +526,7 @@ func (a *nodeAPI) delete(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
+	a.clearNodeCLIAccess(n.ID)
 	syncPlacementAfterWrite(a.d, r.Context(), "", "", "node_delete")
 	a.revokeSession(n.ID, "node deleted") // 删成功后必须关掉还挂着的会话（#619）：否则节点页仍显示在线、中枢继续往已删节点投 task.dispatch，TCP 也一直 ESTABLISHED
 	w.WriteHeader(http.StatusNoContent)
@@ -1271,4 +1282,338 @@ func nodeNonNilAnyMap(v map[string]any) map[string]any {
 		return map[string]any{}
 	}
 	return v
+}
+
+type nodeCLIAccessSpec struct {
+	Enabled    bool     `json:"enabled"`
+	Scopes     []string `json:"scopes"`
+	Namespaces []string `json:"namespaces"`
+}
+
+type nodeCLIAccessStatus struct {
+	CredentialIssued  bool   `json:"credentialIssued"`
+	CredentialVersion int64  `json:"credentialVersion"`
+	RotatedAt         string `json:"rotatedAt,omitempty"`
+	LastUsedAt        string `json:"lastUsedAt,omitempty"`
+}
+
+type nodeCLIAccessEnvelope struct {
+	APIVersion string              `json:"apiVersion"`
+	Kind       string              `json:"kind"`
+	Metadata   objectMeta          `json:"metadata"`
+	Spec       nodeCLIAccessSpec   `json:"spec"`
+	Status     nodeCLIAccessStatus `json:"status"`
+}
+
+type nodeCLIAccessAccount struct {
+	Enabled           bool
+	Scopes            []string
+	Namespaces        []string
+	CredentialHash    string
+	CredentialVersion int64
+	RotatedAt         int64
+	LastUsedAt        *int64
+	ResourceVersion   int64
+}
+
+func defaultNodeCLIAccessAccount() *nodeCLIAccessAccount {
+	return &nodeCLIAccessAccount{
+		Scopes:          []string{},
+		Namespaces:      []string{},
+		ResourceVersion: 1,
+	}
+}
+
+func cloneNodeCLIAccessAccount(in *nodeCLIAccessAccount) *nodeCLIAccessAccount {
+	if in == nil {
+		return defaultNodeCLIAccessAccount()
+	}
+	out := *in
+	out.Scopes = append([]string{}, in.Scopes...)
+	out.Namespaces = append([]string{}, in.Namespaces...)
+	if in.LastUsedAt != nil {
+		v := *in.LastUsedAt
+		out.LastUsedAt = &v
+	}
+	return &out
+}
+
+func (a *nodeAPI) snapshotNodeCLIAccess(nodeID string) *nodeCLIAccessAccount {
+	a.cliMu.Lock()
+	defer a.cliMu.Unlock()
+	if a.cliAccounts == nil {
+		a.cliAccounts = map[string]*nodeCLIAccessAccount{}
+	}
+	if acct := a.cliAccounts[nodeID]; acct != nil {
+		return cloneNodeCLIAccessAccount(acct)
+	}
+	return defaultNodeCLIAccessAccount()
+}
+
+func (a *nodeAPI) clearNodeCLIAccess(nodeID string) {
+	a.cliMu.Lock()
+	defer a.cliMu.Unlock()
+	delete(a.cliAccounts, nodeID)
+}
+
+func (a *nodeAPI) applyNodeCLIAccess(nodeID, uid string, rev int64, mutate func(*nodeCLIAccessAccount) error) (*nodeCLIAccessAccount, error) {
+	a.cliMu.Lock()
+	defer a.cliMu.Unlock()
+	if a.cliAccounts == nil {
+		a.cliAccounts = map[string]*nodeCLIAccessAccount{}
+	}
+	cur := defaultNodeCLIAccessAccount()
+	if existing := a.cliAccounts[nodeID]; existing != nil {
+		cur = cloneNodeCLIAccessAccount(existing)
+	}
+	if uid != nodeID || rev != cur.ResourceVersion {
+		return nil, &store.ResourceVersionConflictError{
+			CurrentResourceVersion: store.ResourceVersion(nodeID, cur.ResourceVersion),
+		}
+	}
+	if err := mutate(cur); err != nil {
+		return nil, err
+	}
+	cur.ResourceVersion++
+	a.cliAccounts[nodeID] = cur
+	return cloneNodeCLIAccessAccount(cur), nil
+}
+
+func (a *nodeAPI) rotateNodeCLIAccess(nodeID string, now int64) (*nodeCLIAccessAccount, error) {
+	a.cliMu.Lock()
+	defer a.cliMu.Unlock()
+	if a.cliAccounts == nil {
+		a.cliAccounts = map[string]*nodeCLIAccessAccount{}
+	}
+	cur := defaultNodeCLIAccessAccount()
+	if existing := a.cliAccounts[nodeID]; existing != nil {
+		cur = cloneNodeCLIAccessAccount(existing)
+	}
+	if !cur.Enabled {
+		return nil, errStatus(http.StatusConflict, "cli_access_disabled", "cli access is disabled")
+	}
+	_, hash, err := newNodeCLIAccessCredential()
+	if err != nil {
+		return nil, err
+	}
+	cur.CredentialHash = hash
+	cur.CredentialVersion++
+	cur.RotatedAt = now
+	cur.ResourceVersion++
+	a.cliAccounts[nodeID] = cur
+	return cloneNodeCLIAccessAccount(cur), nil
+}
+
+func parseNodeCLIAccessResourceVersion(token string) (string, int64, error) {
+	parts := strings.Split(token, ":")
+	if len(parts) != 3 || parts[0] != "rv1" || parts[1] == "" || strings.ContainsAny(parts[1], " \t\r\n\x00") {
+		return "", 0, errStatus(http.StatusBadRequest, reasonResourceVersionInvalid, "metadata.resourceVersion is malformed")
+	}
+	rev, err := strconv.ParseInt(parts[2], 10, 64)
+	if err != nil || rev <= 0 || strconv.FormatInt(rev, 10) != parts[2] {
+		return "", 0, errStatus(http.StatusBadRequest, reasonResourceVersionInvalid, "metadata.resourceVersion is malformed")
+	}
+	return parts[1], rev, nil
+}
+
+func nodeCLIAccessValueInvalid(field, message string) error {
+	return &apiError{
+		Code:    http.StatusBadRequest,
+		Reason:  reasonValueInvalid,
+		Message: message,
+		Details: &statusDetails{Causes: []statusCause{{
+			Reason:  reasonValueInvalid,
+			Field:   field,
+			Message: message,
+		}}},
+	}
+}
+
+func validateNodeCLIAccessScopes(in []string, enabled bool) ([]string, error) {
+	out := make([]string, 0, len(in))
+	seen := map[string]bool{}
+	for i, raw := range in {
+		if raw != auth.ScopeConsoleRead && raw != auth.ScopeConsoleWrite {
+			return nil, nodeCLIAccessValueInvalid("spec.scopes["+strconv.Itoa(i)+"]",
+				"scope must be console:read or console:write")
+		}
+		if seen[raw] {
+			continue
+		}
+		seen[raw] = true
+		out = append(out, raw)
+	}
+	if enabled && len(out) == 0 {
+		return nil, nodeCLIAccessValueInvalid("spec.scopes", "enabled cli access requires at least one scope")
+	}
+	return out, nil
+}
+
+func (a *nodeAPI) validateNodeCLIAccessNamespaces(ctx context.Context, in []string) ([]string, error) {
+	out := make([]string, 0, len(in))
+	seen := map[string]bool{}
+	for i, raw := range in {
+		field := "spec.namespaces[" + strconv.Itoa(i) + "]"
+		s := strings.TrimSpace(raw)
+		if s == "" || s == store.AllNamespaces || strings.Contains(s, "*") {
+			return nil, nodeCLIAccessValueInvalid(field, "namespace must be an explicit existing name")
+		}
+		ns, err := namespaceBySlugOrIDOn(ctx, a.d.DB, s)
+		if err != nil {
+			if errors.Is(err, store.ErrNamespaceNotFound) {
+				return nil, nodeCLIAccessValueInvalid(field, "namespace does not exist")
+			}
+			return nil, err
+		}
+		if ns == nil || ns.Slug == "" {
+			return nil, nodeCLIAccessValueInvalid(field, "namespace does not exist")
+		}
+		if seen[ns.Slug] {
+			continue
+		}
+		seen[ns.Slug] = true
+		out = append(out, ns.Slug)
+	}
+	return out, nil
+}
+
+func (a *nodeAPI) cliAccessEnvelope(n *store.Node, acct *nodeCLIAccessAccount) nodeCLIAccessEnvelope {
+	status := nodeCLIAccessStatus{
+		CredentialIssued:  acct.CredentialHash != "",
+		CredentialVersion: acct.CredentialVersion,
+		RotatedAt:         timefmt.UnixOrEmpty(acct.RotatedAt),
+	}
+	if acct.LastUsedAt != nil {
+		status.LastUsedAt = timefmt.UnixOrEmpty(*acct.LastUsedAt)
+	}
+	return nodeCLIAccessEnvelope{
+		APIVersion: apiVersionV1,
+		Kind:       kindNodeCLIAccess,
+		Metadata: objectMeta{
+			Name:            n.Name,
+			ResourceVersion: store.ResourceVersion(n.ID, acct.ResourceVersion),
+		},
+		Spec: nodeCLIAccessSpec{
+			Enabled:    acct.Enabled,
+			Scopes:     nodeNonNilStrings(acct.Scopes),
+			Namespaces: nodeNonNilStrings(acct.Namespaces),
+		},
+		Status: status,
+	}
+}
+
+func (a *nodeAPI) cliAccessGet(w http.ResponseWriter, r *http.Request) {
+	if err := rejectUnknownQuery(r); err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	n, err := a.nodeByName(r.Context(), r.PathValue("name"))
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	acct := a.snapshotNodeCLIAccess(n.ID)
+	writeEnvelope(w, http.StatusOK, a.cliAccessEnvelope(n, acct))
+}
+
+func (a *nodeAPI) cliAccessPut(w http.ResponseWriter, r *http.Request) {
+	if err := rejectUnknownQuery(r); err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	var in nodeCLIAccessSpec
+	meta, err := decodeWriteEnvelope(r, kindNodeCLIAccess, &in)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	name := strings.TrimSpace(r.PathValue("name"))
+	if err := nodeCheckPathName(meta, name); err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	rv, err := casTokenFromMeta(meta)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	uid, rev, err := parseNodeCLIAccessResourceVersion(rv)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	n, err := a.nodeByName(r.Context(), name)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	scopes, err := validateNodeCLIAccessScopes(in.Scopes, in.Enabled)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	namespaces, err := a.validateNodeCLIAccessNamespaces(r.Context(), in.Namespaces)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	acct, err := a.applyNodeCLIAccess(n.ID, uid, rev, func(acct *nodeCLIAccessAccount) error {
+		acct.Enabled = in.Enabled
+		acct.Scopes = append([]string{}, scopes...)
+		acct.Namespaces = append([]string{}, namespaces...)
+		if !acct.Enabled {
+			acct.CredentialHash = ""
+			return nil
+		}
+		if acct.CredentialHash == "" {
+			_, hash, gerr := newNodeCLIAccessCredential()
+			if gerr != nil {
+				return gerr
+			}
+			acct.CredentialHash = hash
+			acct.CredentialVersion++
+			acct.RotatedAt = taskNowSeconds(a.d)
+		}
+		return nil
+	})
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	a.d.logger().Info("node cli access updated",
+		"event", "api.nodes.cli_access_updated",
+		"node", n.Name, "node_id", n.ID,
+		"enabled", acct.Enabled,
+		"scopes", strings.Join(acct.Scopes, ","),
+		"namespaces", strings.Join(acct.Namespaces, ","),
+		"credential_version", acct.CredentialVersion,
+		"actor", auth.AuditActor(r.Context()))
+	writeEnvelope(w, http.StatusOK, a.cliAccessEnvelope(n, acct))
+}
+
+func (a *nodeAPI) cliAccessRotate(w http.ResponseWriter, r *http.Request) {
+	if err := rejectUnknownQuery(r); err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	if err := nodeRejectNonEmptyBody(r, "cli-access/rotate"); err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	n, err := a.nodeByName(r.Context(), r.PathValue("name"))
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	acct, err := a.rotateNodeCLIAccess(n.ID, taskNowSeconds(a.d))
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	a.d.logger().Info("node cli access rotated",
+		"event", "api.nodes.cli_access_rotated",
+		"node", n.Name, "node_id", n.ID,
+		"credential_version", acct.CredentialVersion,
+		"actor", auth.AuditActor(r.Context()))
+	writeEnvelope(w, http.StatusOK, a.cliAccessEnvelope(n, acct))
 }
