@@ -130,7 +130,6 @@ func commands() []commandSpec {
 			}},
 			{Name: "replay", Summary: "Replay one event", Flags: []flagSpec{
 				{Long: "event", Value: "string", Usage: "event ID to replay"},
-				{Long: "target", Value: "string", Usage: "explicit target capability"},
 			}},
 		}},
 		{Name: "artifacts", Summary: "List task artifacts", Flags: []flagSpec{
@@ -155,6 +154,7 @@ func commands() []commandSpec {
 				{Long: "source", Value: "string", Usage: "source name or ID"},
 				{Long: "event-file", Value: "string", Usage: "event payload file or - for stdin"},
 				{Long: "wait", Usage: "wait for the resulting task to settle"},
+				{Long: "timeout", Value: "string", Usage: "wait timeout"},
 			}},
 			{Name: "poll", Summary: "Trigger a source poll", Flags: []flagSpec{
 				{Long: "source", Value: "string", Usage: "source name or ID"},
@@ -165,6 +165,7 @@ func commands() []commandSpec {
 				{Long: "capability", Value: "string", Usage: "capability name or ID"},
 				{Long: "params", Value: "string", Usage: "JSON params object"},
 				{Long: "wait", Usage: "wait for the test task to settle"},
+				{Long: "timeout", Value: "string", Usage: "wait timeout"},
 			}},
 			{Name: "deploy", Summary: "Deploy a capability", Flags: []flagSpec{
 				{Long: "capability", Value: "string", Usage: "capability name or ID"},

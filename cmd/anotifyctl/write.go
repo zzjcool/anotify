@@ -11,11 +11,14 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/zzjcool/anotify/internal/jsonutil"
 )
 
 const (
@@ -384,15 +387,16 @@ func decodeJSONObjectFlag(name, raw string) (map[string]any, error) {
 	if raw == "" {
 		return nil, nil
 	}
-	decoder := json.NewDecoder(strings.NewReader(raw))
-	decoder.UseNumber()
-	var obj map[string]any
-	if err := decoder.Decode(&obj); err != nil {
+	if !json.Valid([]byte(raw)) {
+		return nil, fmt.Errorf("invalid --%s JSON", name)
+	}
+	value, err := jsonutil.Value([]byte(raw))
+	if err != nil {
 		return nil, fmt.Errorf("invalid --%s JSON: %w", name, err)
 	}
-	var extra any
-	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("invalid --%s JSON: trailing content", name)
+	obj, ok := value.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("invalid --%s JSON: value must be an object", name)
 	}
 	return obj, nil
 }
@@ -487,12 +491,124 @@ func yamlWrapper(raw []byte) ([]byte, error) {
 }
 
 type resourceRequest struct {
-	Method    string
-	Path      string
-	Body      []byte
-	Kind      string
-	Name      string
-	Namespace string
+	Method     string
+	Path       string
+	Body       []byte
+	Kind       string
+	Name       string
+	Namespace  string
+	capability *capabilityWritePlan
+}
+
+type capabilityWritePlan struct {
+	PatchBody           []byte
+	CreateBody          []byte
+	CreateBodyNoVersion []byte
+	DesiredVersion      *int
+	Immutable           map[string]json.RawMessage
+	RequestedRV         string
+}
+
+func marshalRaw(value any) json.RawMessage {
+	raw, _ := json.Marshal(value)
+	return raw
+}
+
+func buildCapabilityWritePlan(body []byte, name, rv string) (*capabilityWritePlan, error) {
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(body, &top); err != nil {
+		return nil, fmt.Errorf("parse capability document: %w", err)
+	}
+	var meta map[string]json.RawMessage
+	if raw, ok := top["metadata"]; ok {
+		if err := json.Unmarshal(raw, &meta); err != nil {
+			return nil, fmt.Errorf("parse capability metadata: %w", err)
+		}
+	}
+	patchMeta := map[string]json.RawMessage{
+		"name":            marshalRaw(name),
+		"resourceVersion": marshalRaw(rv),
+	}
+	createMetaBase := map[string]json.RawMessage{"name": marshalRaw(name)}
+	if value, ok := meta["displayName"]; ok {
+		patchMeta["displayName"] = value
+		createMetaBase["displayName"] = value
+	}
+	createMetaWithVersion := map[string]json.RawMessage{"name": marshalRaw(name)}
+	for key, value := range createMetaBase {
+		createMetaWithVersion[key] = value
+	}
+	var desiredVersion *int
+	if value, ok := meta["version"]; ok {
+		patchMeta["version"] = value
+		createMetaWithVersion["version"] = value
+		var parsed int
+		if json.Unmarshal(value, &parsed) == nil {
+			desiredVersion = &parsed
+		}
+	}
+	patchSpec := map[string]json.RawMessage{}
+	immutable := map[string]json.RawMessage{}
+	if rawSpec, ok := top["spec"]; ok {
+		var spec map[string]json.RawMessage
+		if err := json.Unmarshal(rawSpec, &spec); err != nil {
+			return nil, fmt.Errorf("parse capability spec: %w", err)
+		}
+		for key, value := range spec {
+			if key == "next" || key == "join" {
+				patchSpec[key] = value
+			} else {
+				immutable[key] = value
+			}
+		}
+	}
+	apiVersion := json.RawMessage(`"anotify/v1"`)
+	if value, ok := top["apiVersion"]; ok {
+		apiVersion = value
+	}
+	kind := json.RawMessage(`"Capability"`)
+	if value, ok := top["kind"]; ok {
+		kind = value
+	}
+	patchBody, err := json.Marshal(map[string]json.RawMessage{
+		"apiVersion": apiVersion,
+		"kind":       kind,
+		"metadata":   marshalRaw(patchMeta),
+		"spec":       marshalRaw(patchSpec),
+	})
+	if err != nil {
+		return nil, err
+	}
+	specRaw := json.RawMessage(`{}`)
+	if value, ok := top["spec"]; ok {
+		specRaw = value
+	}
+	createBodyNoVersion, err := json.Marshal(map[string]json.RawMessage{
+		"apiVersion": apiVersion,
+		"kind":       kind,
+		"metadata":   marshalRaw(createMetaBase),
+		"spec":       specRaw,
+	})
+	if err != nil {
+		return nil, err
+	}
+	createBody, err := json.Marshal(map[string]json.RawMessage{
+		"apiVersion": apiVersion,
+		"kind":       kind,
+		"metadata":   marshalRaw(createMetaWithVersion),
+		"spec":       specRaw,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &capabilityWritePlan{
+		PatchBody:           patchBody,
+		CreateBody:          createBody,
+		CreateBodyNoVersion: createBodyNoVersion,
+		DesiredVersion:      desiredVersion,
+		Immutable:           immutable,
+		RequestedRV:         rv,
+	}, nil
 }
 
 func buildResourceWriteRequest(st *cliState, raw []byte, patchOnly bool) (resourceRequest, error) {
@@ -530,6 +646,12 @@ func buildResourceWriteRequest(st *cliState, raw []byte, patchOnly bool) (resour
 		req.Body = body
 		switch kind {
 		case "capability":
+			plan, err := buildCapabilityWritePlan(body, name, rv)
+			if err != nil {
+				return resourceRequest{}, err
+			}
+			req.capability = plan
+			req.Body = plan.PatchBody
 			req.Method = http.MethodPatch
 			req.Path = "/v1/namespaces/" + url.PathEscape(ns) + "/capabilities/" + url.PathEscape(name)
 		case "source":
@@ -554,9 +676,14 @@ func buildResourceWriteRequest(st *cliState, raw []byte, patchOnly bool) (resour
 			if err != nil {
 				return resourceRequest{}, err
 			}
+			plan, err := buildCapabilityWritePlan(body, name, rv)
+			if err != nil {
+				return resourceRequest{}, err
+			}
+			req.capability = plan
 			req.Method = http.MethodPatch
 			req.Path = "/v1/namespaces/" + url.PathEscape(ns) + "/capabilities/" + url.PathEscape(name)
-			req.Body = body
+			req.Body = plan.PatchBody
 			return req, nil
 		}
 		req.Method = http.MethodPost
@@ -720,6 +847,97 @@ func unsupportedDryRun(st *cliState, errOut io.Writer, action string) bool {
 	return true
 }
 
+func finishResourceWrite(st *cliState, out, errOut io.Writer, action string, req resourceRequest, status int, body []byte, err error) int {
+	if err != nil {
+		return handleControlError(st, out, errOut, action, err)
+	}
+	if status < 200 || status >= 300 {
+		return handleHTTPFailure(st, out, errOut, action, status, body)
+	}
+	if status == http.StatusNoContent || len(bytes.TrimSpace(body)) == 0 {
+		raw, merr := json.Marshal(map[string]any{
+			"ok":     true,
+			"action": strings.ToLower(req.Method),
+			"kind":   req.Kind,
+			"name":   req.Name,
+		})
+		if merr == nil {
+			writeSuccessOutput(out, st, raw)
+		}
+		return exitOK
+	}
+	writeSuccessOutput(out, st, body)
+	return exitOK
+}
+
+func executeCapabilityManifestWrite(ctx context.Context, client *controlClient, st *cliState, out, errOut io.Writer, action string, req resourceRequest) int {
+	plan := req.capability
+	base := "/v1/namespaces/" + url.PathEscape(req.Namespace) + "/capabilities"
+	itemPath := base + "/" + url.PathEscape(req.Name)
+	status, body, err := client.do(ctx, http.MethodGet, itemPath, url.Values{"includeBody": []string{"true"}}, nil)
+	if err != nil {
+		return handleControlError(st, out, errOut, action, err)
+	}
+	if status != http.StatusOK {
+		return handleHTTPFailure(st, out, errOut, action, status, body)
+	}
+	var current struct {
+		Metadata struct {
+			ResourceVersion string `json:"resourceVersion"`
+			Version         *int   `json:"version"`
+		} `json:"metadata"`
+		Spec map[string]json.RawMessage `json:"spec"`
+	}
+	if err := json.Unmarshal(body, &current); err != nil {
+		fmt.Fprintf(errOut, "anotifyctl %s: decode capability response: %v\n", action, err)
+		return exitCommandFailed
+	}
+	mismatch := false
+	for key, desired := range plan.Immutable {
+		currentValue, ok := current.Spec[key]
+		if !ok || !jsonutil.Same(desired, currentValue) {
+			mismatch = true
+			break
+		}
+	}
+	if !mismatch {
+		status, body, err = client.do(ctx, http.MethodPatch, itemPath, nil, plan.PatchBody)
+		return finishResourceWrite(st, out, errOut, action, req, status, body, err)
+	}
+	if action == "patch" {
+		message := "capability spec content is immutable; use apply or create a new version"
+		if boolFlag(st, "json") {
+			raw, err := json.Marshal(map[string]string{"reason": "immutable_field", "message": message})
+			if err == nil {
+				writeSuccessOutput(out, st, raw)
+			}
+		}
+		fmt.Fprintf(errOut, "anotifyctl %s: %s\n", action, message)
+		return exitUsage
+	}
+	if strings.TrimSpace(current.Metadata.ResourceVersion) != strings.TrimSpace(plan.RequestedRV) {
+		raw, err := json.Marshal(map[string]any{
+			"message": "resourceVersion is stale",
+			"reason":  "resource_version_conflict",
+			"code":    http.StatusConflict,
+			"details": map[string]any{"current": map[string]string{"resourceVersion": current.Metadata.ResourceVersion}},
+		})
+		if err != nil {
+			fmt.Fprintf(errOut, "anotifyctl %s: %v\n", action, err)
+			return exitCommandFailed
+		}
+		return handleHTTPFailure(st, out, errOut, action, http.StatusConflict, raw)
+	}
+	createBody := plan.CreateBody
+	if plan.DesiredVersion != nil && current.Metadata.Version != nil && *plan.DesiredVersion == *current.Metadata.Version {
+		createBody = plan.CreateBodyNoVersion
+	}
+	status, body, err = client.do(ctx, http.MethodPost, base, nil, createBody)
+	createReq := req
+	createReq.Method = http.MethodPost
+	return finishResourceWrite(st, out, errOut, action, createReq, status, body, err)
+}
+
 func executeResourceWrite(st *cliState, out, errOut io.Writer, action string, req resourceRequest) int {
 	if boolFlag(st, "dry-run") {
 		emitDryRunPlan(out, st, req)
@@ -736,27 +954,11 @@ func executeResourceWrite(st *cliState, out, errOut io.Writer, action string, re
 	defer client.close()
 	ctx, cancel := writeRequestContext()
 	defer cancel()
+	if req.capability != nil && len(req.capability.Immutable) > 0 {
+		return executeCapabilityManifestWrite(ctx, client, st, out, errOut, action, req)
+	}
 	status, body, err := client.do(ctx, req.Method, req.Path, nil, req.Body)
-	if err != nil {
-		return handleControlError(st, out, errOut, action, err)
-	}
-	if status < 200 || status >= 300 {
-		return handleHTTPFailure(st, out, errOut, action, status, body)
-	}
-	if status == http.StatusNoContent || len(bytes.TrimSpace(body)) == 0 {
-		raw, err := json.Marshal(map[string]any{
-			"ok":     true,
-			"action": strings.ToLower(req.Method),
-			"kind":   req.Kind,
-			"name":   req.Name,
-		})
-		if err == nil {
-			writeSuccessOutput(out, st, raw)
-		}
-		return exitOK
-	}
-	writeSuccessOutput(out, st, body)
-	return exitOK
+	return finishResourceWrite(st, out, errOut, action, req, status, body, err)
 }
 
 func runApplyOrPatch(st *cliState, out, errOut io.Writer, key string) (bool, int) {
@@ -841,7 +1043,7 @@ func runDelete(st *cliState, out, errOut io.Writer) (bool, int) {
 	if boolFlag(st, "dry-run") {
 		query := url.Values{"resourceVersion": []string{rv}}
 		planReq := req
-		planReq.Path = path + "?resourceVersion=" + query.Encode()
+		planReq.Path = path + "?" + query.Encode()
 		emitDryRunPlan(out, st, planReq)
 		return true, exitOK
 	}
@@ -900,10 +1102,8 @@ func loadSourcePayloadBody(eventFile string) ([]byte, error) {
 			return nil, fmt.Errorf("parse event file: %w", err)
 		}
 	}
-	var value any
-	decoder := json.NewDecoder(bytes.NewReader(jsonBytes))
-	decoder.UseNumber()
-	if err := decoder.Decode(&value); err != nil {
+	value, err := jsonutil.Value(jsonBytes)
+	if err != nil {
 		return nil, fmt.Errorf("decode event file: %w", err)
 	}
 	if obj, ok := value.(map[string]any); ok {
@@ -943,7 +1143,16 @@ func runReceiptWait(st *cliState, out, errOut io.Writer, action string, client *
 		return exitOK
 	}
 	ids := receiptTaskIDs(receipt)
-	ctx, cancel := context.WithTimeout(context.Background(), defaultWaitTimeout)
+	timeout := defaultWaitTimeout
+	if raw := strings.TrimSpace(st.flags["timeout"]); raw != "" {
+		parsed, err := parseWaitTimeout(raw)
+		if err != nil {
+			fmt.Fprintf(errOut, "anotifyctl %s: %v\n", action, err)
+			return exitUsage
+		}
+		timeout = parsed
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	res, err := waitForTaskIDs(ctx, client, ns, ids, "completed")
 	if err != nil {
@@ -1220,24 +1429,148 @@ func runCapabilitiesCommand(st *cliState, out, errOut io.Writer, key string) (bo
 	return false, exitOK
 }
 
-func loadPlaybookSlug(path string) (string, error) {
+func loadPlaybookPackage(path string) (string, map[string]any, map[string]string, error) {
 	raw, err := readPathOrStdin(path)
 	if err != nil {
-		return "", err
+		return "", nil, nil, err
 	}
-	var doc struct {
-		Metadata struct {
-			Name string `yaml:"name"`
-		} `yaml:"metadata"`
+	var decoded any
+	if err := yaml.Unmarshal(raw, &decoded); err != nil {
+		return "", nil, nil, fmt.Errorf("parse playbook file: %w", err)
 	}
-	if err := yaml.Unmarshal(raw, &doc); err != nil {
-		return "", fmt.Errorf("parse playbook file: %w", err)
+	normalized, ok := normalizeYAMLValue(decoded).(map[string]any)
+	if !ok {
+		return "", nil, nil, errors.New("playbook file must be a YAML or JSON object")
 	}
-	slug := strings.TrimSpace(doc.Metadata.Name)
+	meta, _ := normalized["metadata"].(map[string]any)
+	slug, _ := meta["name"].(string)
+	slug = strings.TrimSpace(slug)
 	if slug == "" {
-		return "", errors.New("playbook file is missing metadata.name")
+		return "", nil, nil, errors.New("playbook file is missing metadata.name")
 	}
-	return slug, nil
+	spec, _ := normalized["spec"].(map[string]any)
+	files := map[string]string{}
+	if spec != nil {
+		if rawFiles, exists := spec["files"]; exists && rawFiles != nil {
+			fileMap, ok := rawFiles.(map[string]any)
+			if !ok {
+				return "", nil, nil, errors.New("playbook spec.files must be an object of path to content")
+			}
+			for name, value := range fileMap {
+				content, ok := value.(string)
+				if !ok {
+					return "", nil, nil, fmt.Errorf("playbook spec.files[%q] must be a string", name)
+				}
+				files[name] = content
+			}
+		} else {
+			files["playbook.yaml"] = string(raw)
+			if path != "-" {
+				dir := filepath.Dir(path)
+				for _, field := range []string{"capabilities", "sources"} {
+					entries, ok := spec[field].([]any)
+					if !ok {
+						continue
+					}
+					for _, entry := range entries {
+						rel, ok := entry.(string)
+						if !ok {
+							continue
+						}
+						rel = strings.TrimSpace(rel)
+						if rel == "" {
+							continue
+						}
+						content, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
+						if err != nil {
+							return "", nil, nil, fmt.Errorf("read playbook file %s: %w", rel, err)
+						}
+						files[rel] = string(content)
+					}
+				}
+			}
+		}
+	} else {
+		files["playbook.yaml"] = string(raw)
+	}
+	writeMeta := map[string]any{"name": slug}
+	if meta != nil {
+		if displayName, ok := meta["displayName"].(string); ok && strings.TrimSpace(displayName) != "" {
+			writeMeta["displayName"] = displayName
+		}
+		if version, ok := meta["version"]; ok && version != nil {
+			writeMeta["version"] = version
+		}
+	}
+	writeBody := map[string]any{
+		"apiVersion": "anotify/v1",
+		"kind":       "Playbook",
+		"metadata":   writeMeta,
+		"spec":       map[string]any{"files": files},
+	}
+	return slug, writeBody, files, nil
+}
+
+func playbookFilesEqual(a, b map[string]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for name, content := range a {
+		other, ok := b[name]
+		if !ok || other != content {
+			return false
+		}
+	}
+	return true
+}
+
+func syncPlaybookPackage(ctx context.Context, client *controlClient, ns, slug string, writeBody map[string]any, files map[string]string) (int, []byte, error) {
+	base := "/v1/namespaces/" + url.PathEscape(ns) + "/playbooks"
+	itemPath := base + "/" + url.PathEscape(slug)
+	status, body, err := client.do(ctx, http.MethodGet, itemPath, url.Values{"includeBody": []string{"true"}}, nil)
+	if err != nil {
+		return 0, nil, err
+	}
+	if status == http.StatusNotFound {
+		raw, err := json.Marshal(writeBody)
+		if err != nil {
+			return 0, nil, err
+		}
+		return client.do(ctx, http.MethodPost, base, nil, raw)
+	}
+	if status < 200 || status >= 300 {
+		return status, body, nil
+	}
+	var current struct {
+		Metadata struct {
+			ResourceVersion string `json:"resourceVersion"`
+		} `json:"metadata"`
+		Spec struct {
+			Files map[string]string `json:"files"`
+		} `json:"spec"`
+	}
+	if err := json.Unmarshal(body, &current); err != nil {
+		return 0, nil, fmt.Errorf("decode playbook response: %w", err)
+	}
+	if playbookFilesEqual(current.Spec.Files, files) {
+		return http.StatusOK, nil, nil
+	}
+	meta, _ := writeBody["metadata"].(map[string]any)
+	updatedMeta := make(map[string]any, len(meta)+1)
+	for key, value := range meta {
+		updatedMeta[key] = value
+	}
+	updatedMeta["resourceVersion"] = current.Metadata.ResourceVersion
+	updated := make(map[string]any, len(writeBody))
+	for key, value := range writeBody {
+		updated[key] = value
+	}
+	updated["metadata"] = updatedMeta
+	raw, err := json.Marshal(updated)
+	if err != nil {
+		return 0, nil, err
+	}
+	return client.do(ctx, http.MethodPut, itemPath, nil, raw)
 }
 
 func runPlaybooksCommand(st *cliState, out, errOut io.Writer, key string) (bool, int) {
@@ -1254,7 +1587,7 @@ func runPlaybooksCommand(st *cliState, out, errOut io.Writer, key string) (bool,
 		fmt.Fprintf(errOut, "anotifyctl %s: --file is required\n", key)
 		return true, exitUsage
 	}
-	slug, err := loadPlaybookSlug(file)
+	slug, writeBody, files, err := loadPlaybookPackage(file)
 	if err != nil {
 		fmt.Fprintf(errOut, "anotifyctl %s: %v\n", key, err)
 		return true, exitUsage
@@ -1290,6 +1623,13 @@ func runPlaybooksCommand(st *cliState, out, errOut io.Writer, key string) (bool,
 	defer client.close()
 	ctx, cancel := writeRequestContext()
 	defer cancel()
+	syncStatus, syncBody, err := syncPlaybookPackage(ctx, client, ns, slug, writeBody, files)
+	if err != nil {
+		return true, handleControlError(st, out, errOut, key, err)
+	}
+	if syncStatus < 200 || syncStatus >= 300 {
+		return true, handleHTTPFailure(st, out, errOut, key, syncStatus, syncBody)
+	}
 	action := "render"
 	if key == "playbooks install" {
 		action = "install"
@@ -1361,50 +1701,6 @@ func runTaskAction(st *cliState, out, errOut io.Writer, key string) (bool, int) 
 	return true, exitOK
 }
 
-func replayTargetPresence(raw []byte, target string) (bool, bool) {
-	var doc struct {
-		Targets []struct {
-			Capability string `json:"capability"`
-		} `json:"targets"`
-		Tasks []struct {
-			Capability string `json:"capability"`
-		} `json:"tasks"`
-		Pruned []struct {
-			Capability string `json:"capability"`
-		} `json:"pruned"`
-	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return false, false
-	}
-	found := false
-	saw := false
-	for _, item := range doc.Targets {
-		if item.Capability != "" {
-			saw = true
-			if item.Capability == target {
-				found = true
-			}
-		}
-	}
-	for _, item := range doc.Tasks {
-		if item.Capability != "" {
-			saw = true
-			if item.Capability == target {
-				found = true
-			}
-		}
-	}
-	for _, item := range doc.Pruned {
-		if item.Capability != "" {
-			saw = true
-			if item.Capability == target {
-				found = true
-			}
-		}
-	}
-	return found, saw
-}
-
 func runEventReplay(st *cliState, out, errOut io.Writer) (bool, int) {
 	ns, err := resolveWriteNamespace(st)
 	if err != nil {
@@ -1442,21 +1738,6 @@ func runEventReplay(st *cliState, out, errOut io.Writer) (bool, int) {
 	}
 	if status < 200 || status >= 300 {
 		return true, handleHTTPFailure(st, out, errOut, "events replay", status, respBody)
-	}
-	target := strings.TrimSpace(st.flags["target"])
-	if target != "" {
-		found, sawCapability := replayTargetPresence(respBody, target)
-		if sawCapability && !found {
-			message := fmt.Sprintf("replay result does not contain target capability %q", target)
-			if boolFlag(st, "json") {
-				raw, err := json.Marshal(map[string]string{"reason": "target_not_found", "message": message})
-				if err == nil {
-					writeSuccessOutput(out, st, raw)
-				}
-			}
-			fmt.Fprintf(errOut, "anotifyctl events replay: %s\n", message)
-			return true, exitNotFound
-		}
 	}
 	writeSuccessOutput(out, st, respBody)
 	return true, exitOK

@@ -2314,6 +2314,20 @@ paths:
       tags: [nodes]
       security: [{session: []}, {localTransport: []}]
       summary: "让节点升级到中枢自带的目标版本"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                version:
+                  type: string
+                  description: "目标版本；省略 = 中枢自身版本"
+                force:
+                  type: boolean
+                  description: "true = 即使版本号相同也重新下发"
+              additionalProperties: false
       responses:
         '200':
           description: |

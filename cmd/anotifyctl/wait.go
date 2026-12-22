@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/zzjcool/anotify/internal/backoff"
 )
 
 const (
@@ -153,33 +155,7 @@ func waitContextExpired(ctx context.Context, err error) bool {
 	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
 }
 
-func waitSleep(ctx context.Context, delay *time.Duration) bool {
-	d := *delay
-	if deadline, ok := ctx.Deadline(); ok {
-		remaining := time.Until(deadline)
-		if remaining <= 0 {
-			return false
-		}
-		if d > remaining {
-			d = remaining
-		}
-	}
-	if d <= 0 {
-		return ctx.Err() == nil
-	}
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-timer.C:
-	}
-	*delay = *delay * 3 / 2
-	if *delay > waitMaxDelay {
-		*delay = waitMaxDelay
-	}
-	return true
-}
+var waitBackoff = backoff.Options{Base: waitInitialDelay, Max: waitMaxDelay, Factor: 2}
 
 func waitForTaskIDs(ctx context.Context, client *controlClient, ns string, ids []string, forPhase string) (waitResult, error) {
 	res := waitResult{For: forPhase, Tasks: make([]waitTaskState, 0, len(ids))}
@@ -205,7 +181,7 @@ func waitForTaskIDs(ctx context.Context, client *controlClient, ns string, ids [
 		states[i] = waitTaskState{TaskID: id, Namespace: ns, Phase: "unknown"}
 		pending[i] = true
 	}
-	delay := waitInitialDelay
+	cursor := &backoff.Backoff{Opts: waitBackoff}
 	for {
 		allDone := true
 		for i := range unique {
@@ -233,7 +209,7 @@ func waitForTaskIDs(ctx context.Context, client *controlClient, ns string, ids [
 			res.Tasks = states
 			return res, nil
 		}
-		if !waitSleep(ctx, &delay) {
+		if err := backoff.SleepCtx(ctx, cursor.Next()); err != nil {
 			res.Tasks = states
 			res.TimedOut = true
 			return res, nil
@@ -243,7 +219,7 @@ func waitForTaskIDs(ctx context.Context, client *controlClient, ns string, ids [
 
 func waitForTrace(ctx context.Context, client *controlClient, ns, traceID string) (waitResult, error) {
 	res := waitResult{TraceID: traceID, Tasks: []waitTaskState{}}
-	delay := waitInitialDelay
+	cursor := &backoff.Backoff{Opts: waitBackoff}
 	for {
 		states, err := waitFetchTraceTasks(ctx, client, ns, traceID)
 		if err != nil {
@@ -264,7 +240,7 @@ func waitForTrace(ctx context.Context, client *controlClient, ns, traceID string
 		if allTerminal {
 			return res, nil
 		}
-		if !waitSleep(ctx, &delay) {
+		if err := backoff.SleepCtx(ctx, cursor.Next()); err != nil {
 			res.TimedOut = true
 			return res, nil
 		}
