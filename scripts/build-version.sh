@@ -7,7 +7,7 @@ usage() {
 	cat <<'USAGE'
 用法:
   scripts/build-version.sh --field <version|git-sha|built-at|label>
-  scripts/build-version.sh --ldflags <server|anode>
+  scripts/build-version.sh --ldflags <server|anode|anotifyctl>
   scripts/build-version.sh --github-output
 
 版本元数据的唯一实现（#960）。Makefile / Dockerfile / Dockerfile.anode /
@@ -98,6 +98,14 @@ anode_ldflags() {
 	printf '%s' "-X main.version=$label -X main.commit=${s:-unknown}"
 }
 
+anotifyctl_ldflags() {
+	s=$(detect_sha)
+	label=$(version_label)
+	no_space "$label" label
+	no_space "$s" git-sha
+	printf '%s' "-X main.version=$label -X main.commit=${s:-unknown}"
+}
+
 field() {
 	case "$1" in
 	version) detect_version ;;
@@ -120,7 +128,8 @@ case "${1:-}" in
 	case "$2" in
 	server) server_ldflags ;;
 	anode) anode_ldflags ;;
-	*) die "未知目标 '$2'（server|anode）" ;;
+	anotifyctl) anotifyctl_ldflags ;;
+	*) die "未知目标 '$2'（server|anode|anotifyctl）" ;;
 	esac
 	echo
 	;;
