@@ -25,8 +25,21 @@ const (
 	argonSaltLen = 16
 )
 
+const ScopeNotifySend = "notify:send"
+
 const (
-	ScopeNotifySend = "notify:send"
+	ScopeConsoleRead  = "console:read"
+	ScopeConsoleWrite = "console:write"
+	ScopeAdmin        = "admin"
+)
+
+type CredentialType string
+
+const (
+	CredentialAPIKey             CredentialType = "api_key"
+	CredentialCLIAuthSession     CredentialType = "cli_auth_session"
+	CredentialNodeServiceAccount CredentialType = "node_service_account"
+	CredentialLocal              CredentialType = "local"
 )
 
 // ErrUnauthorized 表示凭据缺失或无效（API Key / CLI 授权 secret 共用一份，跨包 errors.Is 才判得出来）。
@@ -103,24 +116,42 @@ func scopeLabel(scopes []string) string {
 	return "key"
 }
 
-// validScope 判断是否为已知合法 scope。
-func validScope(s string) bool {
+func IsKnownScope(s string) bool {
 	switch s {
-	case ScopeNotifySend:
+	case ScopeNotifySend, ScopeConsoleRead, ScopeConsoleWrite, ScopeAdmin:
 		return true
 	default:
 		return false
 	}
 }
 
-// validateScopes 校验 scope 列表非空且全部合法，返回错误描述具体问题。
-func validateScopes(scopes []string) error {
+func IssuableScopes(cred CredentialType) []string {
+	switch cred {
+	case CredentialAPIKey, CredentialCLIAuthSession:
+		return []string{ScopeNotifySend}
+	case CredentialNodeServiceAccount:
+		return []string{ScopeConsoleRead, ScopeConsoleWrite}
+	case CredentialLocal:
+		return []string{ScopeConsoleRead, ScopeConsoleWrite, ScopeAdmin}
+	default:
+		return nil
+	}
+}
+
+func ValidateIssuanceScopes(cred CredentialType, scopes []string) error {
+	allowed := IssuableScopes(cred)
+	if allowed == nil {
+		return fmt.Errorf("auth: 未知凭证类型 %q", cred)
+	}
 	if len(scopes) == 0 {
 		return errors.New("auth: 至少需要一个 scope")
 	}
 	for _, s := range scopes {
-		if !validScope(s) {
+		if !IsKnownScope(s) {
 			return fmt.Errorf("auth: 未知 scope %q", s)
+		}
+		if !HasScope(allowed, s) {
+			return fmt.Errorf("auth: scope %q 不允许用于 %s", s, cred)
 		}
 	}
 	return nil
@@ -136,7 +167,7 @@ func (m *KeyManager) CreateKey(userID, name string, scopes []string) (plaintext 
 	if n := utf8.RuneCountInString(name); n > keyNameMaxRunes {
 		return "", nil, fmt.Errorf("Key 名称最多 %d 个字符（当前 %d 个）", keyNameMaxRunes, n)
 	}
-	if err := validateScopes(scopes); err != nil {
+	if err := ValidateIssuanceScopes(CredentialAPIKey, scopes); err != nil {
 		return "", nil, err
 	}
 	raw := make([]byte, keyRandomLen)
