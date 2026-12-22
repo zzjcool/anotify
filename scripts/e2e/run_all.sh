@@ -102,8 +102,8 @@ if ! node scripts/dist-stamp.mjs --check 9>&-; then
 	exit 1
 fi
 
-# 2. 构建三个真实产物（没有 mock）：anotify（cmd/server，带 embeddist）/ devseed（播种身份/Key）
-#    / anode（v4 节点）。v4 已退役 cmd/agent 与旧协议（#331/#332/#333）：节点侧只有 cmd/anode，
+# 2. 构建四个真实产物（没有 mock）：anotify（cmd/server，带 embeddist）/ devseed（播种身份/Key）
+#    / anode（v4 节点）/ anotifyctl（操作 CLI）。v4 已退役 cmd/agent 与旧协议（#331/#332/#333）：节点侧只有 cmd/anode，
 #    帧契约唯一来源是 internal/protocol，旧 AGENT_BIN 随之改名 ANODE_BIN。
 #    构建命令行只有一份（#936）：命令在 Makefile 的 e2e-bins，本文件只给版本串 e2e-<sha>（-dirty 会让「已最新」用例时红时绿）；fd 9 必须在这里关掉，否则 make 的子进程会把锁带到 e2e 之后。
 echo "▶ 构建二进制…"
@@ -111,7 +111,7 @@ mkdir -p .e2e-bin
 E2E_VERSION="e2e-$(git rev-parse --short HEAD 2>/dev/null || echo wip)"
 export E2E_BUILD_VERSION="$(VERSION="$E2E_VERSION" ./scripts/build-version.sh --field label)"
 make e2e-bins VERSION="$E2E_VERSION" 9>&- || { echo "❌ 二进制构建失败"; exit 1; }
-export ANOTIFY_BIN="$ROOT/.e2e-bin/anotify" DEVSEED_BIN="$ROOT/.e2e-bin/devseed" ANODE_BIN="$ROOT/.e2e-bin/anode"
+export ANOTIFY_BIN="$ROOT/.e2e-bin/anotify" DEVSEED_BIN="$ROOT/.e2e-bin/devseed" ANODE_BIN="$ROOT/.e2e-bin/anode" ANOTIFYCTL_BIN="$ROOT/.e2e-bin/anotifyctl"
 echo "  ✅ 二进制就绪（版本 $E2E_BUILD_VERSION）"
 
 # 3. 委托 Node 并行执行器；外层的临时目录守卫（#326）给被包命令私有 TMPDIR 并断言无 anotify-* 残留。

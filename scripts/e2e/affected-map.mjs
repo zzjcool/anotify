@@ -70,12 +70,12 @@ export const FULL_SURFACES = [
 	{ glob: "cmd/devseed/**", why: "每个套件都用 devseed 播种身份/Key" },
 	{ glob: "go.mod", why: "依赖图变了，无法局部判定" },
 	{ glob: "go.sum", why: "依赖图变了，无法局部判定" },
-	{ glob: "scripts/build-version.sh", why: "e2e 三个二进制的版本注入面（#960）：无法局部判定" },
+	{ glob: "scripts/build-version.sh", why: "e2e 四个二进制的版本注入面（#960）：无法局部判定" },
 ];
 
 /** 逐套件映射面。`why` 写的是「为什么是这些面」，不是复述页面名。 */
 export const SUITE_SURFACES = {
-	// ---- HTTP 类（14）----
+	// ---- HTTP 类（20）----
 	api_contract: {
 		why: "v4 资源面 API 契约矩阵（状态码/信封/CAS/camelCase/空列表）+ 静态产物缓存头",
 		// index 页：本套件断言 `/index.html` 的 Cache-Control（静态产物形状的一部分）。
@@ -193,6 +193,17 @@ export const SUITE_SURFACES = {
 			"internal/store/node_cli_service_accounts.go",
 		],
 	},
+	cli_machine_contract: {
+		why: "#1449 anotifyctl 机器契约：本地 socket 与 Node SA 上下文、--json 稳定输出/完整 ID、错误透传与 CAS 409 details.current、非 TTY 不阻塞、dry-run 0 写入、写操作不自动重试、fire/test --wait 与 wait task|trace 的成功/失败/超时退出码、logs --follow SSE 的 afterSequence/snapshot/end、api list|describe|call 逃生口与 skill show|setup 隔离 HOME 幂等",
+		paths: [
+			"cmd/anotifyctl/**",
+			"cmd/anode/internal/clicredential/**",
+			"internal/server/localsocket.go",
+			"internal/server/node_cli_access.go",
+			"internal/server/resource_node.go",
+			"internal/server/resource_task.go",
+		],
+	},
 	local_socket_cli: {
 		why: "本地 Unix socket CLI 端到端验收（真 server + 真 anotifyctl：local principal、读写与管理员端点、无凭证 TCP 401、审计 actor 带 local:<uid>、socket 权限与陈旧回收及退出清理）",
 		paths: [
@@ -217,7 +228,24 @@ export const SUITE_SURFACES = {
 		],
 	},
 
-	// ---- Chrome 类（15）----
+	node_cli_permissions: {
+		why: "#1449 Node CLI ServiceAccount 权限隔离矩阵（V4-D9）：显式 namespaces 白名单、越权 403 与无副作用、只读 console:read 与本地管理员对照",
+		paths: [
+			"internal/auth/nodesa.go",
+			"internal/auth/nodesa_cache.go",
+			"internal/auth/principal.go",
+			"internal/server/authz.go",
+			"internal/server/node_cli_access.go",
+			"internal/server/resource_node.go",
+			"internal/server/resource_namespace.go",
+			"internal/server/resource_credential.go",
+			"internal/server/namespace_scope.go",
+			"internal/server/security.go",
+			"internal/store/node_cli_service_accounts.go",
+		],
+	},
+
+	// ---- Chrome 类（18）----
 	// pages 的来源：f3-cases.mjs 里每个注册 case 各自 goto 的页面。
 	// pages: ALL 的来源：矩阵/批次遍历 PAGES（f3-i18n-cases / f3-ui-helper）。
 	frontend: {
@@ -282,6 +310,11 @@ export const SUITE_SURFACES = {
 		why: "#616 Key 页「新建 Key」的重复提交：双击「生成」只许 1 个 POST /v1/keys、进行中 disabled、失败恢复可点、完成时按服务端重拉列表；#969 复制失败的可见反馈（按钮文案 + 1px 全选节点）与关弹层后一次性明文不入 DOM",
 		pages: ["keys"],
 		paths: ["web-src/locales/zh-CN.yaml"],
+	},
+	outcome_parity: {
+		why: "CLI outcome 与 Web trace/task 同源渲染一致性：真 server + 真 anotifyctl + 真 Chrome 对比全 kind 的 kind/证据/attention/链接/产物与四语言文案",
+		pages: ["task", "trace", "capability", "source-detail"],
+		paths: ["internal/server/outcome.go", "internal/server/resource_task.go", "cmd/anotifyctl/read.go"],
 	},
 	events_paging: {
 		why: "events 游标分页 + 资源分层",
