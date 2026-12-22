@@ -9,7 +9,10 @@ info:
     `/v1` 下的 `/agent-login.sh`。
 
     鉴权方案：`session`（Cookie `anotify_session`）/ `consoleKey`（`Authorization: Bearer ant_...`）/
-    `adminSession`（会话 + 超管，两层中间件）。匿名端点逐个显式写 `security: []`。
+    `nodeToken`（节点身份令牌）/ `taskToken`（任务决策凭据）/ `adminSession`（会话 + 超管，两层中间件）/
+    `nodeServiceAccount`（Node CLI ServiceAccount，`Authorization: Bearer <node-sa token>`，仅 console:read/console:write，
+    受显式 namespaces 白名单约束，永不 admin）/ `localTransport`（本地 Unix socket 连接层对端身份，
+    内置 console:read/console:write/admin）。匿名端点逐个显式写 `security: []`。
 
     错误体形状：本域 4xx/5xx **全部是 `AuthError*`**（`{"error":"..."}`）——会话/超管/API-key
     中间件与 handler（`writeErr`）都发 `application/json; charset=utf-8`，body 同形（#806）。
@@ -345,7 +348,7 @@ paths:
         会话中间件已保证有 Cookie 且有效（否则走不到 handler）；走到 handler 但库里查不到用户
         （删号 / 竞态）时回 `404`，不伪造一个空用户。
       operationId: getMe
-      security: [{session: []}, {localPrincipal: []}]
+      security: [{session: []}, {localTransport: []}]
       responses:
         "200":
           description: 当前用户
@@ -378,7 +381,7 @@ paths:
         `id` 是**可公开**的会话标识（`sess_<不透明随机串>`）：它不是凭据，也不能当 Cookie 用 ——
         令牌原文只在 `Set-Cookie` 里出现过一次，服务端只存它的 sha256（#589）。
       operationId: listAuthSessions
-      security: [{session: []}, {localPrincipal: []}]
+      security: [{session: []}, {localTransport: []}]
       parameters:
         - $ref: "./resource.yaml#/components/parameters/LimitQuery"
         - $ref: "./resource.yaml#/components/parameters/ContinueQuery"
@@ -399,7 +402,7 @@ paths:
         删除当前用户下**除发起本次请求的会话之外**的全部会话（含已过期行）；
         当前会话保留，Cookie 不清除。没有其他会话时也回 `200`。
       operationId: revokeOtherAuthSessions
-      security: [{session: []}, {localPrincipal: []}]
+      security: [{session: []}, {localTransport: []}]
       responses:
         "200":
           description: 已退出其他设备
@@ -421,7 +424,7 @@ paths:
         吊销当前会话等同 logout：会话行删除的同时清掉 `anotify_session` Cookie。
         吊销后目标 Cookie 立刻不可用（会话缓存同步失效），下一次 `/v1/auth/me` → `401`。
       operationId: revokeAuthSession
-      security: [{session: []}, {localPrincipal: []}]
+      security: [{session: []}, {localTransport: []}]
       parameters:
         - name: id
           in: path
@@ -449,7 +452,7 @@ paths:
         分页：`limit` 缺省 50（`<=0` 按 50，`>500` 钳到 500），`continue` 是绑定当前
         用户的不透明游标；末页回 `continue: ""`。坏游标 / 别人的游标 → `400`。
       operationId: listPasskeys
-      security: [{session: []}, {localPrincipal: []}]
+      security: [{session: []}, {localTransport: []}]
       parameters:
         - $ref: "./resource.yaml#/components/parameters/LimitQuery"
         - $ref: "./resource.yaml#/components/parameters/ContinueQuery"
@@ -474,7 +477,7 @@ paths:
 
         同样强制 resident key（免用户名登录依赖它）。
       operationId: passkeyRegisterOptions
-      security: [{session: []}, {localPrincipal: []}]
+      security: [{session: []}, {localTransport: []}]
       responses:
         "200":
           description: WebAuthn creation options
@@ -506,7 +509,7 @@ paths:
         凭据」。代价是它补不了 Passkey、也删不掉最后一个密码（`DELETE /v1/auth/password` 回 `409`）；
         清标记是运维动作（见 `CHANGELOG.md`「升级注意（零因子账户）」），产品内不提供自助入口。
       operationId: passkeyRegister
-      security: [{session: []}, {localPrincipal: []}]
+      security: [{session: []}, {localTransport: []}]
       parameters:
         - name: name
           in: query
@@ -538,7 +541,7 @@ paths:
         `{id}` 是 base64url 的凭证 ID。**越权（改别人的凭证）一律 `404`**，不泄露存在性。
         缺 `name` 或解析失败 `400`；写库失败 `500`。
       operationId: renamePasskey
-      security: [{session: []}, {localPrincipal: []}]
+      security: [{session: []}, {localTransport: []}]
       parameters:
         - name: id
           in: path
@@ -569,7 +572,7 @@ paths:
         （≥1 Passkey **或**已设置密码）——删的是最后一个凭证且账号没有密码时 `409`。
         密码状态读不到时 fail-closed（按「没有密码」处理，宁可拒删不可锁号）。
       operationId: deletePasskey
-      security: [{session: []}, {localPrincipal: []}]
+      security: [{session: []}, {localTransport: []}]
       parameters:
         - name: id
           in: path
@@ -602,7 +605,7 @@ paths:
         标记不会自行清除（重新登录也不清）；清标记属于**运维动作**，见 `CHANGELOG.md` 的
         「升级注意（零因子账户）」。安全页据此提示「重签不可用」，不再建议「先设置密码再重签」。
       operationId: getPasswordStatus
-      security: [{session: []}, {localPrincipal: []}]
+      security: [{session: []}, {localTransport: []}]
       responses:
         "200":
           description: 密码状态
@@ -633,7 +636,7 @@ paths:
         限速先于复核，任一维超限 `429` + `Retry-After`。它们都要跑 argon2 验证当前密码，
         不设闸门时偷到会话 Cookie 的人可以无限次喂 `currentPassword` 猜机主密码（#957）。
       operationId: setPassword
-      security: [{session: []}, {localPrincipal: []}]
+      security: [{session: []}, {localTransport: []}]
       requestBody:
         required: true
         content:
@@ -659,7 +662,7 @@ paths:
         账号没有 Passkey 时拒绝 `409`（否则移除之后它再没有任何登录方式）。当前密码错 / 用户
         不存在统一 `400`。
       operationId: deletePassword
-      security: [{session: []}, {localPrincipal: []}]
+      security: [{session: []}, {localTransport: []}]
       requestBody:
         required: false
         content:
@@ -712,7 +715,7 @@ paths:
 
         复核两维限速 10/min/IP + 10/min/user，限速先于复核，任一维超限 `429` + `Retry-After`（#957）。
       operationId: regenerateRecoveryCodes
-      security: [{session: []}, {localPrincipal: []}]
+      security: [{session: []}, {localTransport: []}]
       requestBody:
         required: false
         content:
@@ -740,7 +743,7 @@ paths:
         但重签恢复码时也可以用这里换得的 `stepUpToken`（#957）。
         断言必须来自**本次登录之前**登记过的 Passkey（本会话里新加的凭证不算复核材料）。
       operationId: beginStepUpPasskey
-      security: [{session: []}, {localPrincipal: []}]
+      security: [{session: []}, {localTransport: []}]
       responses:
         "200":
           description: assertion options
@@ -760,7 +763,7 @@ paths:
         一次性、5 分钟有效、只属于当前用户，交给 `POST /v1/auth/recovery/regenerate`。
         不建新会话；会话还是原来那个。断言无效/过期、或签名凭证是本次登录后新登记的 → `403`。
       operationId: finishStepUpPasskey
-      security: [{session: []}, {localPrincipal: []}]
+      security: [{session: []}, {localTransport: []}]
       responses:
         "200":
           description: 一次性凭证
@@ -779,7 +782,7 @@ paths:
         只回答「还剩几个没用」：`unusedCount` 是未使用的恢复码行数，`hasCodes` 是它的便捷布尔。
         **不返回**任何码的明文或哈希。读库失败 `500`。
       operationId: getRecoveryStatus
-      security: [{session: []}, {localPrincipal: []}]
+      security: [{session: []}, {localTransport: []}]
       responses:
         "200":
           description: 未用码数量
@@ -806,7 +809,7 @@ paths:
         用户的不透明游标；末页回 `continue: ""`。坏游标 / 别人的游标 → `400`。
         `count` 是**本页**条数，不是总数。
       operationId: listAPIKeys
-      security: [{session: []}, {localPrincipal: []}]
+      security: [{session: []}, {localTransport: []}]
       parameters:
         - $ref: "./resource.yaml#/components/parameters/LimitQuery"
         - $ref: "./resource.yaml#/components/parameters/ContinueQuery"
@@ -831,7 +834,7 @@ paths:
         响应的 `key` 是**明文**（`ant_<label>_<随机串>`），**仅此一次**返回，库里只存 argon2id
         哈希；`record` 是安全公开视图（不含哈希）。
       operationId: createAPIKey
-      security: [{session: []}, {localPrincipal: []}]
+      security: [{session: []}, {localTransport: []}]
       requestBody:
         required: true
         content:
@@ -863,7 +866,7 @@ paths:
         对**自己的** Key 幂等：已停用的 Key 再吊销仍是 `200`。写库失败 `500`（错误文本
         只进服务端日志，不把底层 SQL 错误回给客户端）。
       operationId: revokeAPIKey
-      security: [{session: []}, {localPrincipal: []}]
+      security: [{session: []}, {localTransport: []}]
       parameters:
         - name: id
           in: path
@@ -1019,7 +1022,7 @@ paths:
         `requesterIp`（发起会话那一侧的来源 IP，反代后是最近一层代理看到的对端）与
         `requesterUserAgent`（裁剪过的 UA）。批准前请核对它们，不要只凭设备名（#625）。
       operationId: findCLIAuthSessionByCode
-      security: [{session: []}, {localPrincipal: []}]
+      security: [{session: []}, {localTransport: []}]
       parameters:
         - name: code
           in: query
@@ -1045,7 +1048,7 @@ paths:
         浏览器授权页展示「哪个设备在申请哪些 scope」。会话不存在/过期 `404`。
         注意这里**不**回 secret、也不回已签发的明文 Key。
       operationId: getCLIAuthSession
-      security: [{session: []}, {localPrincipal: []}]
+      security: [{session: []}, {localTransport: []}]
       parameters:
         - name: id
           in: path
@@ -1072,7 +1075,7 @@ paths:
         终态冲突（会话已 approved/consumed/denied/expired）回 `409`，body 是
         `{"status":"<当前状态>"}`；会话已不存在时 `404`。其它写库失败 `500`。
       operationId: approveCLIAuthSession
-      security: [{session: []}, {localPrincipal: []}]
+      security: [{session: []}, {localTransport: []}]
       parameters:
         - name: id
           in: path
@@ -1107,7 +1110,7 @@ paths:
         CLI 授权会话是匿名创建的，没有属主可校验，所以拒绝只按登录用户限速
         10/min（#625）；同一用户对任意会话共用这个额度，超限 `429`。
       operationId: denyCLIAuthSession
-      security: [{session: []}, {localPrincipal: []}]
+      security: [{session: []}, {localTransport: []}]
       parameters:
         - name: id
           in: path
@@ -1151,7 +1154,7 @@ paths:
         会话有效期 10 分钟，`pollInterval` 是建议轮询间隔（秒），`kind` 恒为 `passkey`。
         `deviceName` 为空或超过 64 字节 `400`。
       operationId: createPasskeyEnrollSession
-      security: [{session: []}, {localPrincipal: []}]
+      security: [{session: []}, {localTransport: []}]
       requestBody:
         required: true
         content:
@@ -1231,7 +1234,7 @@ paths:
         非发起者、属主为空与 kind guard 失败都是 `404`；删库失败 `500`。
         属主校验先于惰性过期迁移：非发起者不会替发起者的会话推进状态机。
       operationId: cancelPasskeyEnrollment
-      security: [{session: []}, {localPrincipal: []}]
+      security: [{session: []}, {localTransport: []}]
       parameters:
         - name: id
           in: path
@@ -1432,7 +1435,7 @@ paths:
         `requesterIp` / `requesterUserAgent`——服务端看到的敲门来源，供发起者在批准前
         核对；`deviceHint` 只是新设备自报的字符串，别把它当事实（#625）。
       operationId: watchPasskeyEnrollSession
-      security: [{session: []}, {localPrincipal: []}]
+      security: [{session: []}, {localTransport: []}]
       parameters:
         - name: id
           in: path
@@ -1473,7 +1476,7 @@ paths:
         错误：参数不合法 `400`；会话不存在或不是发起者 `404`；需要复核/复核失败 `403`；
         状态不对 `409`（body `{"status":"<当前状态>"}`）；其它 `500`。
       operationId: approvePasskeyEnrollment
-      security: [{session: []}, {localPrincipal: []}]
+      security: [{session: []}, {localTransport: []}]
       parameters:
         - name: id
           in: path
@@ -1511,7 +1514,7 @@ paths:
         错误：参数不合法 `400`；会话不存在或不是发起者 `404`；状态不对 `409`
         （body `{"status":"<当前状态>"}`）；其它 `500`。
       operationId: denyPasskeyEnrollment
-      security: [{session: []}, {localPrincipal: []}]
+      security: [{session: []}, {localTransport: []}]
       parameters:
         - name: id
           in: path
@@ -1547,7 +1550,7 @@ paths:
         实现上 `/v1/admin` 与 `/v1/admin/` 都注册到同一个 handler；非 `GET`/`HEAD` → 405 +
         `Allow: GET, HEAD`，不会再回 200。
       operationId: getAdminIndex
-      security: [{adminSession: []}, {localPrincipal: []}]
+      security: [{adminSession: []}, {localTransport: []}]
       responses:
         "200":
           description: 子端点清单
@@ -1569,7 +1572,7 @@ paths:
 
         实现上非 `GET`/`HEAD` → 405 + `Allow: GET, HEAD`（不会任何方法都回同一份统计）。
       operationId: getAdminStats
-      security: [{adminSession: []}, {localPrincipal: []}]
+      security: [{adminSession: []}, {localTransport: []}]
       responses:
         "200":
           description: 系统级总览统计
@@ -1593,7 +1596,7 @@ paths:
         分页：`limit` 缺省 50（`<=0` 按 50，`>500` 钳到 500），`continue` 是不透明游标；
         末页回 `continue: ""`。`count` 是**本页**条数，不是总数。
       operationId: listAdminUsers
-      security: [{adminSession: []}, {localPrincipal: []}]
+      security: [{adminSession: []}, {localTransport: []}]
       parameters:
         - $ref: "./resource.yaml#/components/parameters/LimitQuery"
         - $ref: "./resource.yaml#/components/parameters/ContinueQuery"
@@ -1616,7 +1619,7 @@ paths:
       description: |
         与列表项同一形状（安全公开视图 + 实体计数）。id 不存在 `404`（「用户不存在」）。
       operationId: getAdminUser
-      security: [{adminSession: []}, {localPrincipal: []}]
+      security: [{adminSession: []}, {localTransport: []}]
       parameters:
         - name: id
           in: path
@@ -1646,7 +1649,7 @@ paths:
         - 目标用户不存在 → `404`
         - 成功后会同步失效目标用户的会话缓存与 Key 缓存（#241 / #254）：「禁用」点了就下
       operationId: patchAdminUser
-      security: [{adminSession: []}, {localPrincipal: []}]
+      security: [{adminSession: []}, {localTransport: []}]
       parameters:
         - name: id
           in: path
@@ -1681,7 +1684,7 @@ paths:
         `role` 非 `admin|member` → `400`；改自己 → `409`；降权最后一个 admin → `409`；
         用户不存在 → `404`。非 `PATCH` 方法落在这个前缀下会被当成未知 admin 端点 → `404`。
       operationId: changeAdminUserRole
-      security: [{adminSession: []}, {localPrincipal: []}]
+      security: [{adminSession: []}, {localTransport: []}]
       parameters:
         - name: id
           in: path
@@ -1714,7 +1717,7 @@ paths:
         禁用后该用户的会话与 API Key 立刻失效（缓存同步失效）。不能禁用自己 → `409`；
         禁用最后一个 admin → `409`；用户不存在 → `404`。
       operationId: disableAdminUser
-      security: [{adminSession: []}, {localPrincipal: []}]
+      security: [{adminSession: []}, {localTransport: []}]
       parameters:
         - name: id
           in: path
@@ -1741,7 +1744,7 @@ paths:
         启用不触发「最后一个 admin」判定，但「不能启用/禁用自己」这条与 disable 共用
         （`409`）。用户不存在 → `404`。
       operationId: enableAdminUser
-      security: [{adminSession: []}, {localPrincipal: []}]
+      security: [{adminSession: []}, {localTransport: []}]
       parameters:
         - name: id
           in: path
@@ -1770,7 +1773,7 @@ paths:
         `limit` 缺省 50；非整数 → `400`；`<= 0` 按 50 处理，`> 500` 钳到 500（不是回落 50）。
         空列表是 `[]`。
       operationId: listAdminEvents
-      security: [{adminSession: []}, {localPrincipal: []}]
+      security: [{adminSession: []}, {localTransport: []}]
       parameters:
         - name: limit
           in: query
@@ -1799,7 +1802,7 @@ paths:
 
         `id` 是公开标识，管理端拿到它也**不能**冒充该用户（#589）：令牌原文既不落库也不出接口。
       operationId: listAdminSessions
-      security: [{adminSession: []}, {localPrincipal: []}]
+      security: [{adminSession: []}, {localTransport: []}]
       responses:
         "200":
           description: 活跃会话列表
@@ -1841,7 +1844,7 @@ paths:
 
 components:
   # 安全方案必须在本文件定义（不能跨文件引用）。五份 spec 里的同名声明的定义逐字一致；
-  # 本文件与其余四份一样定义全部七套（含 nodeToken/nodeServiceAccount/localPrincipal）。
+  # 本文件与其余四份一样定义全部七套（含 nodeToken/nodeServiceAccount/localTransport）。
   # 注：`description` 按四份兄弟文件（resource/events/ingress/agent）的同一份文本照拄——
   # `check_openapi.py` 比对的是整段定义（含 description），任一处多/少描述都会红。
   securitySchemes:
@@ -1873,9 +1876,9 @@ components:
       type: http
       scheme: bearer
       description: "Node CLI ServiceAccount 令牌（`Authorization: Bearer <node-sa token>`；仅 console:read/console:write，受显式 namespaces 白名单约束，永不授予 admin；与用户 API key 不同）"
-    localPrincipal:
+    localTransport:
       type: mutualTLS
-      description: "本地 Unix socket 对端身份（连接层注入，非 HTTP 头；内置 console:read/console:write/admin，按本地 principal 审计）"
+      description: "本地 Unix socket 对端身份（SO_PEERCRED 连接层注入，非 HTTP 头、非 TLS 客户端证书；OpenAPI 无 Unix socket 专用类型，借用连接层认证类型 mutualTLS 建模；内置 console:read/console:write/admin，按 local:<uid> 审计）"
 
   schemas:
     # ---------- 通用 ----------

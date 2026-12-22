@@ -17,7 +17,7 @@
 #   2. 共享组件（ObjectMeta / ListMeta / Status 族 / PruneFact / Task）只在
 #      `resource.yaml` 里定义，这里用**相对 `$ref`** 引用：`./resource.yaml#/components/...`。
 #      securitySchemes 不可跨文件，本文件用到的方案必须自己定义且逐字一致。
-#   3. 每个 operation 显式声明 `security`（受保护 operation 显式列出 session/localPrincipal/nodeServiceAccount），每个 4xx/5xx 都
+#   3. 每个 operation 显式声明 `security`（受保护 operation 显式列出 session/localTransport/nodeServiceAccount），每个 4xx/5xx 都
 #      `$ref` 具名错误组件：会话中间件先于 handler 生效 → 401 是 `AuthError401`
 #      （`{"error": "…"}`），handler 内部产生的错误是 `Status<code>`。
 #
@@ -69,7 +69,7 @@ paths:
     get:
       operationId: getTrace
       tags: [traces]
-      security: [{session: []}, {localPrincipal: []}, {nodeServiceAccount: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: 取一条 trace 的全景（events / tasks / pruned）
       description: |
         `traceId` 是 `Event.spec.traceUID` 与 `Task.spec.traceUID` 共用的事件级标识
@@ -129,7 +129,7 @@ paths:
     post:
       operationId: replayEvent
       tags: [events]
-      security: [{session: []}, {localPrincipal: []}, {nodeServiceAccount: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: "重放一条历史事件（`dryRun: true` 只预览命中与剪枝）"
       description: |
         把一条**已接收**的事件按当前源配置重新走一遍 PlanFromSource → AcceptSourceEvent（#811）。
@@ -166,7 +166,7 @@ paths:
     get:
       operationId: listConsoleEvents
       tags: [console]
-      security: [{session: []}, {localPrincipal: []}, {nodeServiceAccount: []}]
+      security: [{session: []}, {localTransport: []}]
       summary: 控制台事件流（cluster 路径，跨 ns 汇总时 `?namespace=*`）
       description: |
         cluster 级读模型：命名空间**必须显式给**（`?namespace=NAME`，或 `*` 表示跨 ns
@@ -299,7 +299,7 @@ paths:
     get:
       operationId: getStats
       tags: [aggregates]
-      security: [{session: []}, {localPrincipal: []}, {nodeServiceAccount: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: 工作台统计（事件数 / 任务数 / 近 371 天日桶；`?namespace=*` 跨 ns 汇总）
       description: |
         形状沿用 v3（`store.Stats`，§8.4「请求/响应形状本轮不改，只统一错误体」）：
@@ -344,7 +344,7 @@ paths:
     get:
       operationId: listOrphans
       tags: [aggregates]
-      security: [{session: []}, {localPrincipal: []}, {nodeServiceAccount: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: 派不出去的 pending 任务（背压的唯一可观测出口）
       description: |
         列出"pending 且当前没有任何节点能跑"的任务，两类原因：
@@ -432,9 +432,9 @@ components:
       type: http
       scheme: bearer
       description: "Node CLI ServiceAccount 令牌（`Authorization: Bearer <node-sa token>`；仅 console:read/console:write，受显式 namespaces 白名单约束，永不授予 admin；与用户 API key 不同）"
-    localPrincipal:
+    localTransport:
       type: mutualTLS
-      description: "本地 Unix socket 对端身份（连接层注入，非 HTTP 头；内置 console:read/console:write/admin，按本地 principal 审计）"
+      description: "本地 Unix socket 对端身份（SO_PEERCRED 连接层注入，非 HTTP 头、非 TLS 客户端证书；OpenAPI 无 Unix socket 专用类型，借用连接层认证类型 mutualTLS 建模；内置 console:read/console:write/admin，按 local:<uid> 审计）"
 
   parameters:
     # cluster 路径上的命名空间选择器（`in: query`，与 path 版 NamespacePath 不同）。
@@ -460,7 +460,7 @@ components:
       get:
         operationId: listEvents
         tags: [events]
-        security: [{session: []}, {localPrincipal: []}, {nodeServiceAccount: []}]
+        security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
         summary: 列出命名空间内的事件流（最新在前，limit 截断，无游标）
         description: |
           资源列表口径：`EventList` 信封 + `items[]`，**不返回 `continue`**

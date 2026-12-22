@@ -132,9 +132,9 @@ components:
       type: http
       scheme: bearer
       description: "Node CLI ServiceAccount 令牌（`Authorization: Bearer <node-sa token>`；仅 console:read/console:write，受显式 namespaces 白名单约束，永不授予 admin；与用户 API key 不同）"
-    localPrincipal:
+    localTransport:
       type: mutualTLS
-      description: "本地 Unix socket 对端身份（连接层注入，非 HTTP 头；内置 console:read/console:write/admin，按本地 principal 审计）"
+      description: "本地 Unix socket 对端身份（SO_PEERCRED 连接层注入，非 HTTP 头、非 TLS 客户端证书；OpenAPI 无 Unix socket 专用类型，借用连接层认证类型 mutualTLS 建模；内置 console:read/console:write/admin，按 local:<uid> 审计）"
 
   pathItems:
     # ======================================================================

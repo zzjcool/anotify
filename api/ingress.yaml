@@ -173,7 +173,7 @@ paths:
     post:
       operationId: fireSource
       tags: [source-actions]
-      security: [{session: []}, {localPrincipal: []}, {nodeServiceAccount: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: 手动触发一次源（返回与 /events、/hooks 同一份接收回执）
       description: |
         省略 `payload` → 用该源的 `spec.config.payload` 打底、本次输入一层覆盖
@@ -218,7 +218,7 @@ paths:
     post:
       operationId: previewInlineSource
       tags: [source-actions]
-      security: [{session: []}, {localPrincipal: []}, {nodeServiceAccount: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: 用请求体里的**草稿**源试运行（0 持久写入，返回预览文档）
       description: |
         为什么这是主路径：用户改完参数、还没保存时最想试。只支持已保存的源，就等于
@@ -267,7 +267,7 @@ paths:
     post:
       operationId: previewSource
       tags: [source-actions]
-      security: [{session: []}, {localPrincipal: []}, {nodeServiceAccount: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: 用**已保存**的源试运行（0 持久写入，返回预览文档）
       description: |
         拿库里的源行试运行：`spec.config.payload` 打底、本次输入一层覆盖，然后走与真实
@@ -307,7 +307,7 @@ paths:
     post:
       operationId: pollSourceNow
       tags: [source-actions]
-      security: [{session: []}, {localPrincipal: []}, {nodeServiceAccount: []}]
+      security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: 立即拉取一次（kind=poll）→ 本轮计数回执
       description: |
         建完 `kind: poll` 的源**立刻**验一次配置：不必等排期的 cron 边界，也不必只看
@@ -385,9 +385,9 @@ components:
       type: http
       scheme: bearer
       description: "Node CLI ServiceAccount 令牌（`Authorization: Bearer <node-sa token>`；仅 console:read/console:write，受显式 namespaces 白名单约束，永不授予 admin；与用户 API key 不同）"
-    localPrincipal:
+    localTransport:
       type: mutualTLS
-      description: "本地 Unix socket 对端身份（连接层注入，非 HTTP 头；内置 console:read/console:write/admin，按本地 principal 审计）"
+      description: "本地 Unix socket 对端身份（SO_PEERCRED 连接层注入，非 HTTP 头、非 TLS 客户端证书；OpenAPI 无 Unix socket 专用类型，借用连接层认证类型 mutualTLS 建模；内置 console:read/console:write/admin，按 local:<uid> 审计）"
 
   parameters:
     SourceNamePath:
