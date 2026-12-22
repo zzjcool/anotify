@@ -369,7 +369,13 @@ async function main() {
 	mkdirSync(configDir, { recursive: true });
 	writeFileSync(
 		path.join(configDir, "credentials.json"),
-		JSON.stringify({ server: "http://127.0.0.1:1", key: "ant_send_should_never_be_read" }),
+		JSON.stringify({
+			server: "http://127.0.0.1:1",
+			apiKey: "ant_send_should_never_be_read",
+			"notify:send": "ant_send_should_never_be_read",
+			deviceName: "cli-machine-contract",
+			createdAt: 1700000000,
+		}),
 		{ mode: 0o600 },
 	);
 
@@ -1178,6 +1184,7 @@ async function cleanup() {
 main()
 	.then(async () => {
 		await cleanup();
+		H.eq("清理/杀进程无静默错误", ignoredErrors, 0);
 		const allPassed = H.summary(SUITE);
 		process.exitCode = allPassed ? 0 : 1;
 		setTimeout(() => process.exit(process.exitCode), 3000).unref();
@@ -1190,6 +1197,7 @@ main()
 			console.error(String(server.log() || "").slice(-4000));
 		}
 		await cleanup();
+		H.eq("清理/杀进程无静默错误", ignoredErrors, 0);
 		H.bad("套件异常终止", String(err && err.message ? err.message : err).slice(0, 800));
 		H.summary(SUITE);
 		process.exit(1);

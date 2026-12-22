@@ -180,6 +180,18 @@ const COUPLED = [
 		mustNot: [],
 	},
 	{
+		why: "#1449 改 anotifyctl 实现：机器契约、运行时文档/手册与本地 socket 套件都必须重跑（paths 面必须对非页面文件生效）",
+		files: ["cmd/anotifyctl/write.go"],
+		must: ["cli_machine_contract", "runtime_docs", "local_socket_cli"],
+		mustNot: ["api_contract", "passkeys", "node_v4", "frontend", "ui_shift"],
+	},
+	{
+		why: "#1449 改 Node CLI 凭据读取：机器契约套件直接驱动 Node SA 上下文",
+		files: ["cmd/anode/internal/clicredential/clicredential.go"],
+		must: ["cli_machine_contract", "live_agent", "node_v4", "deploy"],
+		mustNot: ["runtime_docs", "local_socket_cli", "api_contract", "frontend", "ui_shift"],
+	},
+	{
 		// api/** 在 FULL_SURFACES 里：OpenAPI 是「HTTP 形状的正本」，无法局部判定，
 		// 所以这里断言的是「全量」而不是某个子集 —— 保守面必须显式写在测试里。
 		why: "改 OpenAPI 真源 ⇒ 全量（fail-closed，而不是挑几个套件）",

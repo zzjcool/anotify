@@ -99,7 +99,7 @@ const CHROME_CLASS_HINT = undefined; // 已废弃：Chrome 类由 chromeSuites()
 export const HTTP_SUITES = [
 	"api_contract", "contract", "ws_protocol", "routing", "persistence", "security",
 	"edge_cases", "passkeys", "capacity", "orphans", "deploy", "live_agent", "node_v4",
-	"playbook_release", "namespace_credentials", "cli_machine_contract", "runtime_docs",
+	"playbook_release", "namespace_credentials", "cli_machine_contract", "local_socket_cli", "runtime_docs",
 ];
 
 /**
@@ -243,7 +243,19 @@ export function selectE2E({ files, suites, table, pages = [] }) {
 			for (const s of chrome) hit(s, `${file} 是页面共用资源（${sh.why}）`);
 			continue;
 		}
-		// ⑦ Go / 其它交给 goPlan，这里只记「不是 e2e 判定的输入」
+		// ⑦ 非页面文件：逐套件 paths 面（Go 源码/配置等）；未命中时 Go 交给 goPlan
+		const pathOwners = [];
+		for (const s of suites) {
+			const row = surfaces[s];
+			if (!row || !Array.isArray(row.paths)) continue;
+			if (row.paths.some((q) => globMatch(q, file))) {
+				pathOwners.push([s, `${file} 落在它登记的路径里`]);
+			}
+		}
+		if (pathOwners.length > 0) {
+			for (const [s, why] of pathOwners) hit(s, why);
+			continue;
+		}
 		if (file.endsWith(".go") || /^(internal|cmd)\//.test(file)) continue;
 		// ⑧ 不认识的路径 ⇒ 不能判定 ⇒ 全量
 		unknown.push({ file, why: "映射表里没有这条路径的分类" });

@@ -1116,7 +1116,8 @@ export const SUITE_PORTS = {
 	namespace_credentials: 7550,
 	keys_create: 7600,
 	runtime_docs: 7650,
-	cli_machine_contract: 7700,
+	local_socket_cli: 7700,
+	cli_machine_contract: 7750,
 };
 
 // findFreePort(base): 用 net.listen 探测端口是否可用，冲突 +1 重试（最多 50 次）。
