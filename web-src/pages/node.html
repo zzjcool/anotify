@@ -19,6 +19,7 @@
   .c2-stack [hidden] { display: none; }
   /* ---------- ND-5：顶部事实条 chip 化 ---------- */
   .nd-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .nd-chips .badge { max-width: 100%; white-space: normal; overflow-wrap: anywhere; line-height: 1.35; text-align: left; }
   .nd-chip {
     display: inline-flex;
     align-items: baseline;
@@ -82,6 +83,13 @@
   .nd-tags-edit { display: grid; gap: var(--sp-1); margin-top: var(--sp-3); min-width: 0; }
   .nd-tags-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); min-width: 0; }
   .nd-tags-input { flex: 1 1 180px; width: auto; min-width: 0; }
+  .nu-cli { display: grid; gap: 12px; min-width: 0; }
+  .nu-cli-field { display: grid; gap: 6px; min-width: 0; }
+  .nu-cli-opts { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+  .nu-cli-opt { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-1); color: var(--text); font-size: 12.5px; line-height: 1.4; overflow-wrap: anywhere; cursor: pointer; }
+  .nu-cli-opt > span { min-width: 0; overflow-wrap: anywhere; }
+  .nu-cli-opt input { flex: none; }
+  .nu-cli-check { display: inline-flex; align-items: center; gap: 8px; color: var(--text); font-size: 13px; }
 </style>
 {{end}}
 {{define "content"}}
@@ -116,6 +124,45 @@
       </div>
       <p id="node-tags-error" class="field-error" role="alert" hidden></p>
       <div id="node-tags-state" class="c2-state" role="status"></div>
+    </section>
+    <section class="card card-pad" id="node-cli-card">
+      <div class="card-title">{{t "nodes.v4.cli_title"}}</div>
+      <p class="c2-note">{{t "nodes.v4.cli_hint"}}</p>
+      <div id="node-cli-load" class="c2-state" role="status">{{t "nodes.v4.cli_loading"}}</div>
+      <div id="node-cli-error" class="c2-state" role="alert" hidden></div>
+      <div id="node-cli-body" class="nu-cli" data-node-cli-body hidden>
+        <div id="node-cli-status" class="nd-kv" data-node-cli-status></div>
+        <div class="nu-cli-field">
+          <label class="nu-cli-check" for="node-cli-enabled"><input id="node-cli-enabled" type="checkbox" data-node-cli-enabled /><span>{{t "nodes.v4.cli_enabled"}}</span></label>
+          <p class="c2-note">{{t "nodes.v4.cli_enabled_hint"}}</p>
+        </div>
+        <div id="node-cli-options" class="nu-cli" data-node-cli-options hidden>
+          <div class="nu-cli-field">
+            <div class="field-label">{{t "nodes.v4.cli_scopes"}}</div>
+            <div class="nu-cli-opts">
+              <label class="nu-cli-opt" for="node-cli-scope-read"><input id="node-cli-scope-read" type="checkbox" data-node-cli-scope="console:read" /><span>{{t "nodes.v4.cli_scope_read"}}</span></label>
+              <label class="nu-cli-opt" for="node-cli-scope-write"><input id="node-cli-scope-write" type="checkbox" data-node-cli-scope="console:write" /><span>{{t "nodes.v4.cli_scope_write"}}</span></label>
+            </div>
+            <p class="c2-note">{{t "nodes.v4.cli_scope_hint"}}</p>
+          </div>
+          <div class="nu-cli-field">
+            <div class="field-label">{{t "nodes.v4.cli_namespaces"}}</div>
+            <div id="node-cli-namespaces" class="nu-cli-opts" data-node-cli-namespaces></div>
+            <p id="node-cli-ns-none" class="c2-note" hidden>{{t "nodes.v4.cli_ns_none"}}</p>
+            <p id="node-cli-ns-empty" class="c2-note" hidden>{{t "nodes.v4.cli_ns_empty"}}</p>
+            <p class="c2-note">{{t "nodes.v4.cli_ns_hint"}}</p>
+            <p id="node-cli-ns-error" class="field-error" role="alert" hidden></p>
+          </div>
+        </div>
+        <p id="node-cli-current" class="nd-drift" role="status" hidden></p>
+        <div class="c2-actions">
+          <button id="node-cli-save" class="btn btn-primary" type="button" disabled>{{t "nodes.v4.cli_save"}}</button>
+          <button id="node-cli-reset" class="btn btn-ghost" type="button" disabled>{{t "nodes.v4.cli_reset"}}</button>
+          <button id="node-cli-reload" class="btn btn-ghost" type="button" data-palette-skip="只在 409 冲突提示出现时显示，用于按服务端当前值回填本区草稿" hidden>{{t "nodes.v4.cli_reload"}}</button>
+          <button id="node-cli-rotate" class="btn btn-ghost" type="button" disabled>{{t "nodes.v4.cli_rotate"}}</button>
+        </div>
+        <p id="node-cli-state" class="c2-state" role="status" aria-live="polite"></p>
+      </div>
     </section>
     <div class="c2-grid nd-grid-top">
       <section id="node-config" class="card card-pad">
@@ -231,7 +278,8 @@
   const varsDraft = () => varsDirty || !!varsEditing;
   const varsPaused = on => { $('node-vars-paused').hidden = !on; };
   let tagsList = [], tagsDirty = false, tagsBusy = false;
-  A.guardUnload(() => varsDraft() || yamlDirty || tagsDirty);
+  let cliSaved = null, cliNamespaces = [], cliNsBoxes = [], cliBusy = false, cliLatest = null;
+  A.guardUnload(() => varsDraft() || yamlDirty || tagsDirty || cliDraftDirty());
   const varsView = {
     host: $('node-vars-table'),
     suggest: $('node-vars-suggest'),
@@ -584,6 +632,293 @@
     syncTags(true);
     tagsSetError('');
     tagsSetState('');
+  };
+
+  const cliPath = path + '/cli-access', CLI_SCOPES = ['console:read', 'console:write'];
+  let cliSeq = 0;
+  function cliEqual(a, b) {
+    return a.enabled === b.enabled
+      && [...a.scopes].sort().join('\u0000') === [...b.scopes].sort().join('\u0000')
+      && [...a.namespaces].sort().join('\u0000') === [...b.namespaces].sort().join('\u0000');
+  }
+  function cliForm() {
+    return {
+      enabled: $('node-cli-enabled').checked === true,
+      scopes: CLI_SCOPES.filter(scope => (scope === 'console:read' ? $('node-cli-scope-read') : $('node-cli-scope-write')).checked === true),
+      namespaces: cliNsBoxes.filter(box => box.checked === true).map(box => box.value),
+    };
+  }
+  function cliServerSpec() {
+    return { enabled: cliSaved?.spec?.enabled === true, scopes: cliSaved?.spec?.scopes || [], namespaces: cliSaved?.spec?.namespaces || [] };
+  }
+  function cliDraftDirty() {
+    if (!cliSaved) return false;
+    return !cliEqual(cliForm(), cliServerSpec());
+  }
+  function cliSetState(text, error = false, reason = '') {
+    const host = $('node-cli-state');
+    host.textContent = text || '';
+    host.classList.toggle('is-error', !!text && !!error);
+    if (reason) host.dataset.reason = String(reason); else delete host.dataset.reason;
+  }
+  function cliSetNsError(text) {
+    const host = $('node-cli-ns-error');
+    host.textContent = text || '';
+    host.hidden = !text;
+  }
+  function cliErrorText(e) {
+    const reason = String((e && e.reason) || '');
+    const code = Number(e && e.code) || 0;
+    const status = Number(e && e.status) || code;
+    const causes = Array.isArray(e && e.details && e.details.causes) ? e.details.causes : [];
+    if (code === 401 || status === 401) return t('cli_err_unauthorized');
+    if (code === 403 || status === 403 || reason === 'Forbidden') return t('cli_err_forbidden');
+    if (code === 404 || status === 404 || reason === 'NotFound') return t('cli_err_not_found');
+    if (reason === 'resource_version_conflict') return t('stale');
+    if (reason === 'cli_access_disabled') return t('cli_err_rotate_disabled');
+    if (reason === 'resource_version_required' || reason === 'resource_version_invalid') return t('cli_err_rv');
+    if (causes.length) {
+      const fields = causes.map(c => String((c && c.field) || ''));
+      const messages = causes.map(c => String((c && c.message) || '')).join(' ');
+      if (fields.some(f => f.startsWith('spec.scopes'))) return /at least one/i.test(messages) ? t('cli_err_scope_empty') : t('cli_err_scope');
+      if (fields.some(f => f.startsWith('spec.namespaces'))) {
+        if (/\*/.test(messages) || /explicit|wildcard/i.test(messages)) return t('cli_err_namespace_wildcard');
+        if (/exist|not found/i.test(messages)) return t('cli_err_namespace_unknown');
+        return t('cli_err_namespace');
+      }
+      if (fields.some(f => f.startsWith('metadata.resourceVersion'))) return t('cli_err_rv');
+    }
+    if (code === 400 || status === 400 || reason === 'value_invalid' || reason === 'BadRequest') return t('cli_err_invalid');
+    return t('cli_err_unknown');
+  }
+  function cliValidateDraft(draft) {
+    if (!draft.enabled) return null;
+    if (!draft.scopes.length) return { field: 'scopes', key: 'cli_err_scope_empty' };
+    if (draft.scopes.some(scope => !CLI_SCOPES.includes(scope))) return { field: 'scopes', key: 'cli_err_scope' };
+    if (!draft.namespaces.length) return { field: 'namespaces', key: 'cli_err_namespace_empty' };
+    if (draft.namespaces.some(ns => !cliNamespaces.includes(ns))) {
+      return { field: 'namespaces', key: draft.namespaces.some(ns => String(ns).includes('*')) ? 'cli_err_namespace_wildcard' : 'cli_err_namespace_unknown' };
+    }
+    return null;
+  }
+  function cliCurrentSummary(latest) {
+    const spec = latest?.spec || {};
+    const scopes = Array.isArray(spec.scopes) && spec.scopes.length ? spec.scopes.join(', ') : t('cli_current_scopes_none');
+    const namespaces = Array.isArray(spec.namespaces) && spec.namespaces.length ? spec.namespaces.join(', ') : t('cli_current_ns_none');
+    return [spec.enabled === true ? t('cli_current_enabled') : t('cli_current_disabled'), scopes, namespaces].join(' · ');
+  }
+  function renderCliCurrent() {
+    const host = $('node-cli-current');
+    if (!cliLatest) {
+      host.hidden = true;
+      host.textContent = '';
+      $('node-cli-reload').hidden = true;
+      return;
+    }
+    host.textContent = t('cli_conflict_hint', { current: cliCurrentSummary(cliLatest) });
+    host.hidden = false;
+    $('node-cli-reload').hidden = false;
+  }
+  function renderCliStatus() {
+    const host = $('node-cli-status');
+    host.replaceChildren();
+    if (!cliSaved) return;
+    const status = cliSaved.status || {};
+    host.append(
+      pair(t('cli_status_issued'), status.credentialIssued === true ? t('cli_status_issued_yes') : t('cli_status_issued_no'), 'credentialIssued'),
+      pair(t('cli_status_version'), String(status.credentialVersion == null ? 0 : status.credentialVersion), 'credentialVersion'),
+      pair(t('cli_status_rotated'), status.rotatedAt ? A.timeAgo(status.rotatedAt) : t('cli_never_rotated'), 'rotatedAt'),
+      pair(t('cli_status_last_used'), status.lastUsedAt ? A.timeAgo(status.lastUsedAt) : t('cli_never_used'), 'lastUsedAt'),
+    );
+  }
+  function renderCliNamespaces(selected) {
+    const host = $('node-cli-namespaces'), pick = new Set((selected || []).filter(n => n && n !== '*'));
+    const names = [...new Set([...cliNamespaces, ...(cliSaved?.spec?.namespaces || []), ...pick])].filter(Boolean).sort();
+    host.replaceChildren();
+    cliNsBoxes = [];
+    for (const value of names) {
+      const label = make('label', 'nu-cli-opt');
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.value = value;
+      box.setAttribute('data-node-cli-ns', value);
+      box.checked = pick.has(value);
+      box.addEventListener('change', () => cliOnChange());
+      cliNsBoxes.push(box);
+      label.append(box, make('span', null, value));
+      host.append(label);
+    }
+    $('node-cli-ns-none').hidden = cliNamespaces.length > 0;
+  }
+  function cliApply(spec) {
+    const enabled = spec?.enabled === true, scopes = new Set(spec?.scopes || []);
+    $('node-cli-enabled').checked = enabled;
+    $('node-cli-scope-read').checked = scopes.has('console:read');
+    $('node-cli-scope-write').checked = scopes.has('console:write');
+    renderCliNamespaces(spec?.namespaces || []);
+    syncCliForm();
+  }
+  function syncCliControls() {
+    const dirty = cliDraftDirty(), enabled = cliSaved?.spec?.enabled === true, issued = cliSaved?.status?.credentialIssued === true;
+    $('node-cli-save').disabled = !cliSaved || !dirty || cliBusy;
+    $('node-cli-reset').disabled = !cliSaved || !dirty || cliBusy;
+    $('node-cli-reload').disabled = cliBusy;
+    $('node-cli-rotate').disabled = cliBusy || !enabled || !issued;
+    $('node-cli-enabled').disabled = cliBusy;
+    $('node-cli-scope-read').disabled = cliBusy;
+    $('node-cli-scope-write').disabled = cliBusy;
+    for (const box of cliNsBoxes) box.disabled = cliBusy;
+  }
+  function syncCliForm() {
+    const enabled = $('node-cli-enabled').checked === true, form = cliForm();
+    $('node-cli-options').hidden = !enabled;
+    $('node-cli-ns-empty').hidden = !(enabled && form.namespaces.length === 0);
+    syncCliControls();
+  }
+  function cliOnChange() {
+    if (cliBusy) return;
+    cliSetNsError('');
+    cliSetState(cliDraftDirty() ? t('cli_dirty') : '');
+    syncCliForm();
+  }
+  async function loadCliAccess() {
+    const seq = ++cliSeq;
+    cliBusy = true;
+    cliLatest = null;
+    $('node-cli-load').hidden = false;
+    $('node-cli-error').hidden = true;
+    $('node-cli-body').hidden = true;
+    syncCliControls();
+    try {
+      const [access, list] = await Promise.all([A.api(cliPath), A.apiList('/v1/namespaces')]);
+      if (seq !== cliSeq) return;
+      cliSaved = access;
+      cliNamespaces = (list.items || []).map(item => String(item?.metadata?.name || '')).filter(item => item && item !== '*');
+      $('node-cli-load').hidden = true;
+      $('node-cli-error').hidden = true;
+      $('node-cli-error').classList.remove('is-error');
+      $('node-cli-body').hidden = false;
+      cliSetState('');
+      cliSetNsError('');
+      renderCliStatus();
+      renderCliCurrent();
+      cliApply(cliSaved.spec || {});
+    } catch (e) {
+      if (seq !== cliSeq) return;
+      $('node-cli-load').hidden = true;
+      $('node-cli-body').hidden = true;
+      const host = $('node-cli-error'), retry = make('button', 'btn btn-ghost btn-sm', t('retry'));
+      retry.type = 'button';
+      retry.onclick = () => loadCliAccess();
+      host.replaceChildren(make('span', null, t('cli_load_failed') + ' ' + cliErrorText(e)), retry);
+      host.classList.add('is-error');
+      host.hidden = false;
+    } finally {
+      if (seq === cliSeq) {
+        cliBusy = false;
+        syncCliControls();
+      }
+    }
+  }
+  async function saveCliAccess() {
+    if (cliBusy || !cliSaved) return;
+    const draft = cliForm(), invalid = cliValidateDraft(draft);
+    if (invalid) {
+      cliSetNsError(invalid.field === 'namespaces' ? t(invalid.key) : '');
+      cliSetState(t(invalid.key), true, 'value_invalid');
+      syncCliForm();
+      return;
+    }
+    if (cliSaved.spec?.enabled === true && !draft.enabled) {
+      const ok = await A.confirmDanger({ title: t('cli_disable_title'), body: t('cli_disable_confirm'), confirmLabel: t('cli_disable') });
+      if (!ok) return;
+    }
+    cliBusy = true;
+    cliSetState(t('loading'));
+    cliSetNsError('');
+    syncCliControls();
+    try {
+      const rv = (cliLatest || cliSaved).metadata?.resourceVersion;
+      const body = {
+        apiVersion: 'anotify/v1',
+        kind: 'NodeCLIAccess',
+        metadata: { name, resourceVersion: rv },
+        spec: { enabled: draft.enabled, scopes: draft.scopes, namespaces: draft.namespaces },
+      };
+      const saved = await write(cliPath, body, 'PUT');
+      if (!saved || saved.kind !== 'NodeCLIAccess') throw new Error('Invalid NodeCLIAccess');
+      cliSaved = saved;
+      cliLatest = null;
+      cliSetNsError('');
+      renderCliStatus();
+      renderCliCurrent();
+      cliApply(cliSaved.spec || {});
+      cliSetState(t('cli_saved'));
+    } catch (e) {
+      if (e && e.status === 409 && e.reason === 'resource_version_conflict') {
+        try {
+          const latest = await A.api(cliPath);
+          cliLatest = latest && latest.kind === 'NodeCLIAccess' ? latest : null;
+        } catch (e2) {
+          cliLatest = null;
+        }
+        renderCliCurrent();
+        cliSetState(cliErrorText(e), true, 'resource_version_conflict');
+      } else {
+        const causes = Array.isArray(e && e.details && e.details.causes) ? e.details.causes : [];
+        const nsCause = causes.some(c => String((c && c.field) || '').startsWith('spec.namespaces'));
+        cliSetNsError(nsCause ? cliErrorText(e) : '');
+        cliSetState(t('cli_save_failed', { error: cliErrorText(e) }), true, (e && e.reason) || 'save_failed');
+      }
+    } finally {
+      cliBusy = false;
+      syncCliForm();
+    }
+  }
+  async function rotateCliAccess() {
+    if (cliBusy || !cliSaved) return;
+    const ok = await A.confirmDanger({ title: t('cli_rotate_title', { name }), body: t('cli_rotate_confirm'), confirmLabel: t('cli_rotate') });
+    if (!ok) return;
+    cliBusy = true;
+    cliSetState(t('loading'));
+    cliSetNsError('');
+    syncCliControls();
+    try {
+      const saved = await write(cliPath + '/rotate', {}, 'POST');
+      if (!saved || saved.kind !== 'NodeCLIAccess') throw new Error('Invalid NodeCLIAccess');
+      cliSaved = saved;
+      cliLatest = null;
+      renderCliStatus();
+      renderCliCurrent();
+      syncCliForm();
+      cliSetState(t('cli_rotate_done', { version: String(saved.status?.credentialVersion ?? 0) }));
+    } catch (e) {
+      cliSetState(t('cli_rotate_failed', { error: cliErrorText(e) }), true, (e && e.reason) || 'rotate_failed');
+    } finally {
+      cliBusy = false;
+      syncCliForm();
+    }
+  }
+  function cliAdopt(latest) {
+    if (!latest) return;
+    cliSaved = latest;
+    cliLatest = null;
+    cliSetNsError('');
+    cliSetState('');
+    renderCliStatus();
+    renderCliCurrent();
+    cliApply(cliSaved.spec || {});
+  }
+  $('node-cli-enabled').addEventListener('change', () => cliOnChange());
+  $('node-cli-scope-read').addEventListener('change', () => cliOnChange());
+  $('node-cli-scope-write').addEventListener('change', () => cliOnChange());
+  $('node-cli-save').onclick = () => saveCliAccess();
+  $('node-cli-rotate').onclick = () => rotateCliAccess();
+  $('node-cli-reload').onclick = () => cliAdopt(cliLatest);
+  $('node-cli-reset').onclick = async () => {
+    if (cliBusy || !cliSaved) return;
+    if (cliDraftDirty() && !(await A.confirmDanger({ body: t('cli_reset_confirm') }))) return;
+    cliAdopt(cliLatest || cliSaved);
   };
 
   const table = (id, values, source, valueText = v => String(v)) => {
@@ -1062,6 +1397,7 @@
       await refreshVars(force);
       /* 刷新不覆盖正在编辑的草稿：loadYAML 只在 yamlDirty 为假时才回填输入框。 */
       await loadConfig(); await loadYAML();
+      await loadCliAccess();
     } catch (e) {
       $('node-body').hidden = true;
       /* 404 就是「节点不在了」（#576）：统一「找不到」组件。其它错误仍是分级错误态 ——
@@ -1075,7 +1411,7 @@
     finally { $('node-load-state').removeAttribute('aria-busy'); }
   }
   $('node-refresh').onclick = async () => {
-    const draft = varsDraft() || yamlDirty || tagsDirty;
+    const draft = varsDraft() || yamlDirty || tagsDirty || cliDraftDirty();
     if (draft && !(await A.confirmDanger({ body: t('vars_refresh_confirm') }))) return;
     if (yamlDirty) { yamlDirty = false; clearYAMLErrors(); msg('node-yaml-state', ''); }
     if (tagsDirty) { tagsDirty = false; tagsSetError(''); tagsSetState(''); }

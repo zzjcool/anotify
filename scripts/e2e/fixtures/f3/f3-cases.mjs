@@ -22,6 +22,7 @@ import { editorDirtyGuard } from './f3-dirty-guard.mjs';
 import { playbook } from './f3-playbook.mjs';
 import { nodeRetained } from './f3-node-retained.mjs';
 import { nodeTags } from './f3-node-tags.mjs';
+import { nodeCliAccess } from './f3-node-cli.mjs';
 import { placementCard } from './f3-placement-card.mjs';
 import { nsScopeTopbar } from './f3-ns-scope.mjs';
 import { bootstrap, aba, matrix, historyMask } from './f3-extra.mjs';
@@ -455,6 +456,9 @@ add('graph-prod-node-click',async d=>{
   d.check('F3-GRAPH real physical node click -> exact original-namespace Task GET and displayed Task.name');
 });
 add('node-tags',nodeTags,{lang:'en'});
+add('node-cli-access',nodeCliAccess,{lang:'en',expectHttpStatus:[
+  {status:409,path:'/v1/nodes/anode-1/cli-access',exact:true,note:'resource_version_conflict：并发更新后旧 rv 保存必须 409 且保留本地草稿'},
+]});
 add('capability-placement-card',placementCard,{lang:'en',expectHttpStatus:[
   {status:409,path:'/v1/namespaces/default/capabilities/f3-place-ui/placement',exact:true,note:'resource_version_conflict：并发修改后旧 rv 保存必须 409 且保留本地草稿'},
 ]});
