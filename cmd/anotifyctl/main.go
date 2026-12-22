@@ -622,6 +622,9 @@ func resolveRuntimeContext(st *cliState) (string, string) {
 	}
 	if server == "" {
 		server = os.Getenv("ANOTIFY_LOCAL_SOCKET")
+		if strings.HasPrefix(server, "/") {
+			server = "unix://" + server
+		}
 	}
 	if server == "" {
 		server = os.Getenv("ANOTIFY_CLI_URL")
@@ -633,13 +636,16 @@ func resolveRuntimeContext(st *cliState) (string, string) {
 	return server, credentialFile
 }
 
-var errServerUnreachable = errors.New("server unreachable")
+var (
+	errServerUnreachable = errors.New("server unreachable")
+	errInvalidServerURL  = errors.New("invalid server URL")
+)
 
 func metaEndpoint(server string) (string, *http.Transport, error) {
 	if strings.HasPrefix(server, "unix://") {
 		socket := strings.TrimPrefix(server, "unix://")
 		if !strings.HasPrefix(socket, "/") {
-			return "", nil, fmt.Errorf("invalid unix socket address %q", server)
+			return "", nil, fmt.Errorf("%w: invalid unix socket address %q", errInvalidServerURL, server)
 		}
 		tr := &http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -651,7 +657,7 @@ func metaEndpoint(server string) (string, *http.Transport, error) {
 	}
 	trimmed := strings.TrimRight(server, "/")
 	if !strings.HasPrefix(trimmed, "http://") && !strings.HasPrefix(trimmed, "https://") {
-		return "", nil, fmt.Errorf("unsupported server URL %q", server)
+		return "", nil, fmt.Errorf("%w: unsupported server URL %q", errInvalidServerURL, server)
 	}
 	return trimmed + "/v1/meta", nil, nil
 }
@@ -669,15 +675,18 @@ func fetchServerMeta(server string) (serverMeta, error) {
 	}
 	req, err := http.NewRequest(http.MethodGet, endpoint, nil)
 	if err != nil {
-		return meta, fmt.Errorf("invalid server URL %q: %w", server, err)
+		return meta, fmt.Errorf("%w: %q: %v", errInvalidServerURL, server, err)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return meta, fmt.Errorf("%w: %v", errServerUnreachable, err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode == http.StatusNotFound {
 		return meta, fmt.Errorf("server /v1/meta returned HTTP %d", resp.StatusCode)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return meta, fmt.Errorf("%w: server /v1/meta returned HTTP %d", errServerUnreachable, resp.StatusCode)
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
@@ -757,10 +766,14 @@ func runVersionCheck(st *cliState, out, errOut io.Writer) int {
 	}
 	meta, err := fetchServerMeta(server)
 	if err != nil {
-		if errors.Is(err, errServerUnreachable) {
+		switch {
+		case errors.Is(err, errServerUnreachable):
 			return emitCommandError(out, errOut, asJSON, "anotifyctl version --check", exitUnreachable, "server_unreachable", err.Error(), nil)
+		case errors.Is(err, errInvalidServerURL):
+			return emitCommandError(out, errOut, asJSON, "anotifyctl version --check", exitUsage, "usage", err.Error(), nil)
+		default:
+			return emitCommandError(out, errOut, asJSON, "anotifyctl version --check", exitCommandFailed, "server_incompatible", err.Error(), nil)
 		}
-		return emitCommandError(out, errOut, asJSON, "anotifyctl version --check", exitCommandFailed, "server_incompatible", err.Error(), nil)
 	}
 	if err := compareServerMeta(meta); err != nil {
 		return emitCommandError(out, errOut, asJSON, "anotifyctl version --check", exitCommandFailed, "server_incompatible", err.Error(), incompatibleDetails(meta))
@@ -803,6 +816,9 @@ func runRuntime(st *cliState, out, errOut io.Writer) int {
 	asJSON := boolFlag(st, "json")
 	meta, err := fetchServerMeta(server)
 	if err != nil {
+		if errors.Is(err, errInvalidServerURL) {
+			return emitCommandError(out, errOut, asJSON, "anotifyctl", exitUsage, "usage", err.Error(), nil)
+		}
 		if !errors.Is(err, errServerUnreachable) {
 			return emitCommandError(out, errOut, asJSON, "anotifyctl", exitCommandFailed, "server_incompatible", err.Error(), nil)
 		}

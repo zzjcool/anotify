@@ -2,7 +2,7 @@ name: release
 
 # 发版：把 **节点二进制 anode 与操作 CLI anotifyctl** 挂到 GitHub Release 上，供 `scripts/install-anode.sh` 下载。
 #
-# 为什么只发节点（#334，v4）：
+# 为什么只发节点与 anotifyctl（#334，v4）：
 #   · 中枢（server）用户要么用 GHCR 镜像，要么自己 `go build`，没有"一条命令装上"
 #     的需求；而节点是要贴到别人机器上的，必须有个能下的二进制。
 #   · 资产名必须**完全**是 `anode_<os>_<arch>` 与 `anotifyctl_<os>_<arch>` —— install-anode.sh 默认拼

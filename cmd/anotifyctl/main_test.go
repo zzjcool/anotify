@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -575,15 +576,27 @@ func TestVersionCheckIncompatible(t *testing.T) {
 	version, commit = "1.2.3+abc", "abc"
 	t.Cleanup(func() { version, commit = oldVersion, oldCommit })
 
+	details := func(service, serverVersion, serverCommit, apiRevision string) map[string]string {
+		return map[string]string{
+			"cliVersion":        "1.2.3+abc",
+			"cliCommit":         "abc",
+			"cliApiRevision":    expectedAPIRevision,
+			"serverService":     service,
+			"serverVersion":     serverVersion,
+			"serverCommit":      serverCommit,
+			"serverApiRevision": apiRevision,
+		}
+	}
 	cases := []struct {
-		name   string
-		status int
-		body   string
+		name        string
+		status      int
+		body        string
+		wantDetails map[string]string
 	}{
-		{name: "api revision", status: http.StatusOK, body: `{"service":"anotify","version":"1.2.3+abc","commit":"abc","apiRevision":"v3-old"}`},
-		{name: "service", status: http.StatusOK, body: `{"service":"other","version":"1.2.3+abc","commit":"abc","apiRevision":"` + expectedAPIRevision + `"}`},
-		{name: "major", status: http.StatusOK, body: `{"service":"anotify","version":"2.0.0+abc","commit":"abc","apiRevision":"` + expectedAPIRevision + `"}`},
-		{name: "missing revision", status: http.StatusOK, body: `{"service":"anotify","version":"1.2.3+abc","commit":"abc"}`},
+		{name: "api revision", status: http.StatusOK, body: `{"service":"anotify","version":"1.2.3+abc","commit":"abc","apiRevision":"v3-old"}`, wantDetails: details("anotify", "1.2.3+abc", "abc", "v3-old")},
+		{name: "service", status: http.StatusOK, body: `{"service":"other","version":"1.2.3+abc","commit":"abc","apiRevision":"` + expectedAPIRevision + `"}`, wantDetails: details("other", "1.2.3+abc", "abc", expectedAPIRevision)},
+		{name: "major", status: http.StatusOK, body: `{"service":"anotify","version":"2.0.0+abc","commit":"abc","apiRevision":"` + expectedAPIRevision + `"}`, wantDetails: details("anotify", "2.0.0+abc", "abc", expectedAPIRevision)},
+		{name: "missing revision", status: http.StatusOK, body: `{"service":"anotify","version":"1.2.3+abc","commit":"abc"}`, wantDetails: details("anotify", "1.2.3+abc", "abc", "")},
 		{name: "invalid json", status: http.StatusOK, body: `not-json`},
 		{name: "meta missing", status: http.StatusNotFound, body: `{"reason":"NotFound"}`},
 	}
@@ -600,9 +613,9 @@ func TestVersionCheckIncompatible(t *testing.T) {
 				t.Fatalf("exit = %d, want %d (stderr=%q)", code, exitCommandFailed, errOut.String())
 			}
 			var payload struct {
-				Reason  string         `json:"reason"`
-				Message string         `json:"message"`
-				Details map[string]any `json:"details,omitempty"`
+				Reason  string            `json:"reason"`
+				Message string            `json:"message"`
+				Details map[string]string `json:"details,omitempty"`
 			}
 			if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &payload); err != nil {
 				t.Fatalf("error JSON decode: %v (%q)", err, out.String())
@@ -612,6 +625,21 @@ func TestVersionCheckIncompatible(t *testing.T) {
 			}
 			if payload.Message == "" || !strings.Contains(errOut.String(), payload.Message) {
 				t.Fatalf("error message = %q stderr = %q", payload.Message, errOut.String())
+			}
+			if len(tc.wantDetails) == 0 {
+				if payload.Details != nil {
+					t.Fatalf("details = %v, want absent", payload.Details)
+				}
+				return
+			}
+			if len(payload.Details) != len(tc.wantDetails) {
+				t.Fatalf("details = %v, want %v", payload.Details, tc.wantDetails)
+			}
+			for key, want := range tc.wantDetails {
+				got, ok := payload.Details[key]
+				if !ok || got != want {
+					t.Fatalf("details[%q] = %q (present=%v), want %q", key, got, ok, want)
+				}
 			}
 		})
 	}
@@ -699,5 +727,188 @@ func TestRuntimeCheckRejectsIncompatibleServer(t *testing.T) {
 	}
 	if payload["reason"] != "server_incompatible" {
 		t.Fatalf("whoami incompatible reason = %v", payload["reason"])
+	}
+}
+
+func TestVersionCheckLocalSocketEnv(t *testing.T) {
+	oldVersion, oldCommit := version, commit
+	version, commit = "1.2.3+abc", "abc"
+	t.Cleanup(func() { version, commit = oldVersion, oldCommit })
+
+	socket := filepath.Join(t.TempDir(), "anotify.sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatalf("listen unix: %v", err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/meta" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(metaPayload("anotify", "1.2.3+abc", expectedAPIRevision))
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	t.Setenv("ANOTIFY_SERVER", "")
+	t.Setenv("ANOTIFY_CLI_URL", "")
+	t.Setenv("ANOTIFY_LOCAL_SOCKET", socket)
+
+	st, err := parseArgs([]string{"version", "--check"})
+	if err != nil {
+		t.Fatalf("parseArgs: %v", err)
+	}
+	server, _ := resolveRuntimeContext(st)
+	if server != "unix://"+socket {
+		t.Fatalf("bare local socket context = %q, want %q", server, "unix://"+socket)
+	}
+
+	var out, errOut bytes.Buffer
+	code := run([]string{"version", "--check", "--json"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("env local socket version --check exit = %d, want %d (stderr=%q)", code, exitOK, errOut.String())
+	}
+	var info versionCheckInfo
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &info); err != nil {
+		t.Fatalf("env local socket version --check decode: %v", err)
+	}
+	if info.Server == nil || !info.Server.Compatible {
+		t.Fatalf("env local socket version --check server = %+v", info.Server)
+	}
+
+	missing := filepath.Join(t.TempDir(), "missing.sock")
+	t.Setenv("ANOTIFY_LOCAL_SOCKET", missing)
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"version", "--check", "--json"}, &out, &errOut)
+	if code != exitUnreachable {
+		t.Fatalf("missing bare local socket exit = %d, want %d (stderr=%q)", code, exitUnreachable, errOut.String())
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &payload); err != nil {
+		t.Fatalf("missing bare local socket JSON decode: %v", err)
+	}
+	if payload["reason"] != "server_unreachable" {
+		t.Fatalf("missing bare local socket reason = %v", payload["reason"])
+	}
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"whoami", "--json"}, &out, &errOut)
+	if code != exitUnreachable {
+		t.Fatalf("missing bare local socket runtime exit = %d, want %d (stderr=%q)", code, exitUnreachable, errOut.String())
+	}
+	payload = nil
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &payload); err != nil {
+		t.Fatalf("missing bare local socket runtime JSON decode: %v", err)
+	}
+	if payload["reason"] != "server_unreachable" {
+		t.Fatalf("missing bare local socket runtime reason = %v", payload["reason"])
+	}
+}
+
+func TestVersionCheckRetryableMetaStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+	}{
+		{name: "rate limited", status: http.StatusTooManyRequests},
+		{name: "service unavailable", status: http.StatusServiceUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.status == http.StatusTooManyRequests {
+					w.Header().Set("Retry-After", "7")
+				}
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(`{"reason":"transient"}`))
+			}))
+			defer srv.Close()
+
+			var out, errOut bytes.Buffer
+			code := run([]string{"version", "--check", "--server", srv.URL, "--json"}, &out, &errOut)
+			if code != exitUnreachable {
+				t.Fatalf("version --check HTTP %d exit = %d, want %d (stderr=%q)", tc.status, code, exitUnreachable, errOut.String())
+			}
+			var payload map[string]any
+			if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &payload); err != nil {
+				t.Fatalf("version --check HTTP %d JSON decode: %v", tc.status, err)
+			}
+			if payload["reason"] != "server_unreachable" {
+				t.Fatalf("version --check HTTP %d reason = %v", tc.status, payload["reason"])
+			}
+			if msg, _ := payload["message"].(string); !strings.Contains(msg, fmt.Sprintf("HTTP %d", tc.status)) {
+				t.Fatalf("version --check HTTP %d message = %q", tc.status, msg)
+			}
+
+			out.Reset()
+			errOut.Reset()
+			code = run([]string{"whoami", "--server", srv.URL, "--json"}, &out, &errOut)
+			if code != exitUnreachable {
+				t.Fatalf("whoami HTTP %d exit = %d, want %d (stderr=%q)", tc.status, code, exitUnreachable, errOut.String())
+			}
+			payload = nil
+			if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &payload); err != nil {
+				t.Fatalf("whoami HTTP %d JSON decode: %v", tc.status, err)
+			}
+			if payload["reason"] != "server_unreachable" {
+				t.Fatalf("whoami HTTP %d reason = %v", tc.status, payload["reason"])
+			}
+		})
+	}
+}
+
+func TestRuntimeCheckAcceptsCompatibleServer(t *testing.T) {
+	oldVersion, oldCommit := version, commit
+	version, commit = "1.2.3+abc", "abc"
+	t.Cleanup(func() { version, commit = oldVersion, oldCommit })
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/meta" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(metaPayload("anotify", "1.2.3+abc", expectedAPIRevision))
+	}))
+	defer srv.Close()
+
+	var out, errOut bytes.Buffer
+	code := run([]string{"whoami", "--server", srv.URL, "--json"}, &out, &errOut)
+	if code != exitUnreachable {
+		t.Fatalf("whoami compatible exit = %d, want %d (stderr=%q)", code, exitUnreachable, errOut.String())
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &payload); err != nil {
+		t.Fatalf("whoami compatible JSON decode: %v", err)
+	}
+	if payload["reason"] != "server_unreachable" {
+		t.Fatalf("whoami compatible reason = %v", payload["reason"])
+	}
+	if strings.Contains(errOut.String(), "server_incompatible") {
+		t.Fatalf("whoami compatible stderr = %q", errOut.String())
+	}
+}
+
+func TestInvalidServerURLNotIncompatible(t *testing.T) {
+	t.Setenv("ANOTIFY_SERVER", "")
+	t.Setenv("ANOTIFY_LOCAL_SOCKET", "")
+	t.Setenv("ANOTIFY_CLI_URL", "")
+	for _, server := range []string{"ftp://example.invalid", "unix://relative/socket"} {
+		for _, argv := range [][]string{
+			{"version", "--check", "--server", server, "--json"},
+			{"whoami", "--server", server, "--json"},
+		} {
+			var out, errOut bytes.Buffer
+			code := run(argv, &out, &errOut)
+			if code != exitUsage {
+				t.Fatalf("%v exit = %d, want %d (stderr=%q)", argv, code, exitUsage, errOut.String())
+			}
+			var payload map[string]any
+			if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &payload); err != nil {
+				t.Fatalf("%v JSON decode: %v", argv, err)
+			}
+			if payload["reason"] != "usage" {
+				t.Fatalf("%v reason = %v", argv, payload["reason"])
+			}
+		}
 	}
 }

@@ -33,7 +33,7 @@ COPY scripts/lib/direct-run.mjs ./scripts/lib/direct-run.mjs
 COPY --from=sitegen /app/web ./web
 RUN node scripts/hash.mjs web internal/server/dist
 
-# ---- Go 构建（server + anode + devseed，CGO 关闭，纯 Go sqlite）----
+# ---- Go 构建（server + anode + anotifyctl + devseed，CGO 关闭，纯 Go sqlite）----
 FROM golang:1.25-alpine AS build
 WORKDIR /app
 # 容器内用官方模块代理（proxy.golang.org，非第三方镜像）：
