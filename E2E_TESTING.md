@@ -243,7 +243,7 @@ GitHub runner 比开发机慢，f3 的浏览器矩阵套件会偶发**环境性*
 
 ## 测试矩阵（全 case 清单）
 
-见各 suite 文件顶部注释。当前注册 **33 套件**（real 29 + explicit-mock 4），断言总数以执行器 @count node scripts/e2e/parallel_runner.mjs --authority-plan
+见各 suite 文件顶部注释。当前注册 **34 套件**（real 30 + explicit-mock 4），断言总数以执行器 @count node scripts/e2e/parallel_runner.mjs --authority-plan
 汇总行为准（每次运行现算；逐套件 kept/migrated/retired 台账在 `scripts/e2e/parallel_runner.mjs`
 的注册表与 AUTHORITY 清单里，增删套件不同步即 exit 2），覆盖：
 

@@ -90,6 +90,7 @@ const HTTP_SUITES = [
 	"node_v4",
 	"playbook_release",
 	"namespace_credentials",
+	"local_socket_cli",
 	"runtime_docs",
 ];
 const CHROME_SUITES = [
@@ -163,7 +164,7 @@ function suiteAuthority(name) {
 // 清单自检：写进常量就是契约。frontend 混进 mock 清单，门禁会对着 mock 判「前端 real 通过」⇒ 直接 exit 2。
 function assertAuthorityContract() {
 	const problems = [];
-	// 注册表冻结（#338）：全量 e2e = 33 个套件（#476 vars_ui，#505 playbook_release，#1449 runtime_docs）；判定在 assertAuthorityContract。
+	// 注册表冻结（#338）：全量 e2e = 34 个套件（#476 vars_ui，#505 playbook_release，#1449 local_socket_cli/runtime_docs）；判定在 assertAuthorityContract。
 	if (ALL_SUITES.length !== SUITE_REGISTRY_SIZE) {
 		problems.push(
 			`注册套件 ${ALL_SUITES.length} 个，冻结值是 ${SUITE_REGISTRY_SIZE}` +
@@ -225,9 +226,9 @@ const SUITE_TIMEOUT_OVERRIDE = {
 	// capacity（#336）：保留期清理挂 30s 租约巡检 tick，三轮 ≈150s；默认 120s 会 SIGKILL。
 	capacity: 300_000,
 };
-// 注册套件数冻结（#338）：一次全量 = 33 个套件（#476 vars_ui，#505 playbook_release，#554 namespace_credentials，#616 keys_create，#1449 runtime_docs）；
+// 注册套件数冻结（#338）：一次全量 = 34 个套件（#476 vars_ui，#505 playbook_release，#554 namespace_credentials，#616 keys_create，#1449 local_socket_cli/runtime_docs）；
 // 增删套件要同步 AUTHORITY 清单（离线核对 --authority-plan），否则启动即 exit 2。
-const SUITE_REGISTRY_SIZE = 33;
+const SUITE_REGISTRY_SIZE = 34;
 const RESULTS_DIR =
 	process.env.E2E_RESULTS_DIR || path.join(ROOT, ".e2e-bin", "results");
 const CONCURRENCY = parseInt(process.env.E2E_CONCURRENCY || "4", 10);
