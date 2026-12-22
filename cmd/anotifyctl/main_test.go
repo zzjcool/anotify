@@ -291,9 +291,140 @@ func TestSkillSetupLifecycle(t *testing.T) {
 	}
 }
 
+func TestSkillProjectAndAgentTargets(t *testing.T) {
+	home := t.TempDir()
+	project := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Chdir(project)
+
+	var out, errOut bytes.Buffer
+	code := run([]string{"skill", "setup", "--project", "--agent", "custom-agent", "--json"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("project setup exit = %d, want %d (stderr=%q)", code, exitOK, errOut.String())
+	}
+	var setup skillResult
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &setup); err != nil {
+		t.Fatalf("project setup decode: %v", err)
+	}
+	wantTargets := []string{
+		filepath.Join(project, ".agents", "skills", "custom-agent", "SKILL.md"),
+		filepath.Join(project, ".claude", "skills", "custom-agent", "SKILL.md"),
+	}
+	if len(setup.Targets) != len(wantTargets) {
+		t.Fatalf("project setup targets = %d, want %d", len(setup.Targets), len(wantTargets))
+	}
+	for i, target := range setup.Targets {
+		if target.Path != wantTargets[i] {
+			t.Fatalf("project setup target[%d] = %q, want %q", i, target.Path, wantTargets[i])
+		}
+		if target.Status != "created" {
+			t.Fatalf("project setup status[%d] = %q, want created", i, target.Status)
+		}
+		content, err := os.ReadFile(target.Path)
+		if err != nil {
+			t.Fatalf("read project skill %s: %v", target.Path, err)
+		}
+		if string(content) != skillShell("custom-agent") {
+			t.Fatalf("project skill content mismatch for %s", target.Path)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(home, ".agents")); !os.IsNotExist(err) {
+		t.Fatalf("project setup touched home: %v", err)
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"skill", "status", "--project", "--agent", "custom-agent", "--json"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("project status exit = %d, want %d (stderr=%q)", code, exitOK, errOut.String())
+	}
+	var status skillResult
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &status); err != nil {
+		t.Fatalf("project status decode: %v", err)
+	}
+	for i, target := range status.Targets {
+		if target.Status != "unchanged" {
+			t.Fatalf("project status[%d] = %q, want unchanged", i, target.Status)
+		}
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"skill", "status", "--project", "--agent", "bad/name"}, &out, &errOut)
+	if code != exitUsage {
+		t.Fatalf("invalid agent exit = %d, want %d", code, exitUsage)
+	}
+}
+
+func TestSkillStatusStates(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	var out, errOut bytes.Buffer
+	code := run([]string{"skill", "setup", "--json"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("setup exit = %d, want %d (stderr=%q)", code, exitOK, errOut.String())
+	}
+	var setup skillResult
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &setup); err != nil {
+		t.Fatalf("setup decode: %v", err)
+	}
+	first := setup.Targets[0].Path
+	second := setup.Targets[1].Path
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"skill", "status", "--json"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("unchanged status exit = %d, want %d", code, exitOK)
+	}
+	var unchanged skillResult
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &unchanged); err != nil {
+		t.Fatalf("unchanged status decode: %v", err)
+	}
+	if unchanged.Targets[0].Status != "unchanged" || unchanged.Targets[1].Status != "unchanged" {
+		t.Fatalf("unchanged statuses = %q/%q, want unchanged/unchanged", unchanged.Targets[0].Status, unchanged.Targets[1].Status)
+	}
+
+	if err := os.WriteFile(second, []byte(skillShellMarker+"\nstale guide\n"), 0o644); err != nil {
+		t.Fatalf("write stale fixture: %v", err)
+	}
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"skill", "status", "--json"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("stale status exit = %d, want %d", code, exitOK)
+	}
+	var stale skillResult
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &stale); err != nil {
+		t.Fatalf("stale status decode: %v", err)
+	}
+	if stale.Targets[0].Status != "unchanged" || stale.Targets[1].Status != "stale" {
+		t.Fatalf("stale statuses = %q/%q, want unchanged/stale", stale.Targets[0].Status, stale.Targets[1].Status)
+	}
+
+	if err := os.WriteFile(first, []byte("custom skill"), 0o644); err != nil {
+		t.Fatalf("write conflict fixture: %v", err)
+	}
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"skill", "status", "--json"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("conflict status exit = %d, want %d", code, exitOK)
+	}
+	var conflict skillResult
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &conflict); err != nil {
+		t.Fatalf("conflict status decode: %v", err)
+	}
+	if conflict.Targets[0].Status != "conflict" || conflict.Targets[1].Status != "stale" {
+		t.Fatalf("conflict statuses = %q/%q, want conflict/stale", conflict.Targets[0].Status, conflict.Targets[1].Status)
+	}
+}
+
 func TestRuntimeContextRequired(t *testing.T) {
 	t.Setenv("ANOTIFY_SERVER", "")
 	t.Setenv("ANOTIFY_LOCAL_SOCKET", "")
+	t.Setenv("ANOTIFY_CLI_URL", "")
+	t.Setenv("ANOTIFY_CLI_CREDENTIAL_FILE", "")
 	var out, errOut bytes.Buffer
 	code := run([]string{"whoami"}, &out, &errOut)
 	if code != exitUsage {
@@ -314,5 +445,58 @@ func TestRuntimeContextRequired(t *testing.T) {
 	}
 	if payload["reason"] != "server_unreachable" {
 		t.Fatalf("runtime json reason = %q", payload["reason"])
+	}
+}
+
+func TestRuntimeContextNodeSA(t *testing.T) {
+	credential := filepath.Join(t.TempDir(), "node-credential")
+	t.Setenv("ANOTIFY_SERVER", "")
+	t.Setenv("ANOTIFY_LOCAL_SOCKET", "")
+	t.Setenv("ANOTIFY_CLI_URL", "http://127.0.0.1:41237")
+	t.Setenv("ANOTIFY_CLI_CREDENTIAL_FILE", credential)
+
+	st, err := parseArgs([]string{"whoami"})
+	if err != nil {
+		t.Fatalf("parseArgs: %v", err)
+	}
+	server, file := resolveRuntimeContext(st)
+	if server != "http://127.0.0.1:41237" || file != credential {
+		t.Fatalf("env context = (%q, %q), want (%q, %q)", server, file, "http://127.0.0.1:41237", credential)
+	}
+
+	var out, errOut bytes.Buffer
+	code := run([]string{"whoami", "--json"}, &out, &errOut)
+	if code != exitUnreachable {
+		t.Fatalf("node sa whoami exit = %d, want %d (stderr=%q)", code, exitUnreachable, errOut.String())
+	}
+	if strings.Contains(errOut.String(), "server context is required") {
+		t.Fatalf("node sa context misclassified as missing: %q", errOut.String())
+	}
+	var payload map[string]string
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &payload); err != nil {
+		t.Fatalf("node sa json decode: %v", err)
+	}
+	if payload["reason"] != "server_unreachable" {
+		t.Fatalf("node sa json reason = %q", payload["reason"])
+	}
+
+	st, err = parseArgs([]string{"whoami", "--server", "unix:///tmp/missing.sock", "--credential-file", "/tmp/explicit-credential"})
+	if err != nil {
+		t.Fatalf("parseArgs explicit: %v", err)
+	}
+	server, file = resolveRuntimeContext(st)
+	if server != "unix:///tmp/missing.sock" || file != "/tmp/explicit-credential" {
+		t.Fatalf("explicit context = (%q, %q), want explicit values", server, file)
+	}
+
+	t.Setenv("ANOTIFY_CLI_URL", "")
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"whoami"}, &out, &errOut)
+	if code != exitUsage {
+		t.Fatalf("credential-only whoami exit = %d, want %d", code, exitUsage)
+	}
+	if !strings.Contains(errOut.String(), "server context is required") {
+		t.Fatalf("credential-only context message: %q", errOut.String())
 	}
 }

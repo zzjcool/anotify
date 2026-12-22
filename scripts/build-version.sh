@@ -90,15 +90,7 @@ server_ldflags() {
 	printf '%s' "-X $VERSION_PKG.Version=$v -X $VERSION_PKG.Commit=$s -X $VERSION_PKG.BuiltAt=$t"
 }
 
-anode_ldflags() {
-	s=$(detect_sha)
-	label=$(version_label)
-	no_space "$label" label
-	no_space "$s" git-sha
-	printf '%s' "-X main.version=$label -X main.commit=${s:-unknown}"
-}
-
-anotifyctl_ldflags() {
+main_ldflags() {
 	s=$(detect_sha)
 	label=$(version_label)
 	no_space "$label" label
@@ -127,8 +119,7 @@ case "${1:-}" in
 	[ $# -eq 2 ] || die "--ldflags 需要且只需要一个参数"
 	case "$2" in
 	server) server_ldflags ;;
-	anode) anode_ldflags ;;
-	anotifyctl) anotifyctl_ldflags ;;
+	anode | anotifyctl) main_ldflags ;;
 	*) die "未知目标 '$2'（server|anode|anotifyctl）" ;;
 	esac
 	echo

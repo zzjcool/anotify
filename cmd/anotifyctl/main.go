@@ -582,7 +582,7 @@ func runSkillSetup(st *cliState, out, errOut io.Writer) int {
 	return exitOK
 }
 
-func runRuntime(st *cliState, out, errOut io.Writer) int {
+func resolveRuntimeContext(st *cliState) (string, string) {
 	server := st.flags["server"]
 	if server == "" {
 		server = os.Getenv("ANOTIFY_SERVER")
@@ -591,7 +591,23 @@ func runRuntime(st *cliState, out, errOut io.Writer) int {
 		server = os.Getenv("ANOTIFY_LOCAL_SOCKET")
 	}
 	if server == "" {
-		fmt.Fprintln(errOut, "anotifyctl: server context is required (--server, ANOTIFY_SERVER or ANOTIFY_LOCAL_SOCKET)")
+		server = os.Getenv("ANOTIFY_CLI_URL")
+	}
+	credentialFile := st.flags["credential-file"]
+	if credentialFile == "" {
+		credentialFile = os.Getenv("ANOTIFY_CLI_CREDENTIAL_FILE")
+	}
+	return server, credentialFile
+}
+
+func runRuntime(st *cliState, out, errOut io.Writer) int {
+	server, credentialFile := resolveRuntimeContext(st)
+	if server == "" {
+		if credentialFile != "" {
+			fmt.Fprintln(errOut, "anotifyctl: server context is required (--server, ANOTIFY_SERVER, ANOTIFY_LOCAL_SOCKET or ANOTIFY_CLI_URL); credential file does not supply a server URL")
+		} else {
+			fmt.Fprintln(errOut, "anotifyctl: server context is required (--server, ANOTIFY_SERVER, ANOTIFY_LOCAL_SOCKET or ANOTIFY_CLI_URL)")
+		}
 		return exitUsage
 	}
 	if boolFlag(st, "json") {

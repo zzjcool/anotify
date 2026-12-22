@@ -9,6 +9,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MANUAL = "docs/anotifyctl-cli.md";
 const SKILL_FILE = "cmd/anotifyctl/skill.md";
 const MAKEFILE = "Makefile";
+const GUARDS_MANIFEST = "scripts/lib/guards.mjs";
 const BUILD_VERSION = "scripts/build-version.sh";
 const TEST_VERSION = "9.9.9-check";
 const TEST_COMMIT = "deadbee";
@@ -572,7 +573,7 @@ function wiringBlocks(makefileText) {
 	return blocks;
 }
 
-function checkWiring(makefileText) {
+function checkWiring(makefileText, guardsText = "") {
 	const findings = [];
 	const blocks = wiringBlocks(makefileText);
 	const recipe = blocks.get("check-anotifyctl-skill");
@@ -593,6 +594,10 @@ function checkWiring(makefileText) {
 	const ci = blocks.get("ci");
 	if (!ci || !ci.some((l) => l.includes("check-anotifyctl-skill"))) {
 		findings.push({ code: CODES.WIRING, detail: "ci 目标没有调用 check-anotifyctl-skill" });
+	}
+	const guardRe = /\{\s*script:\s*"scripts\/check-anotifyctl-skill\.mjs",\s*mode:\s*"self-test",\s*target:\s*"check-anotifyctl-skill"\s*\}/;
+	if (!guardRe.test(String(guardsText))) {
+		findings.push({ code: CODES.WIRING, detail: `${GUARDS_MANIFEST} 缺 scripts/check-anotifyctl-skill.mjs 的自测登记（self-test → check-anotifyctl-skill）` });
 	}
 	return findings;
 }
@@ -798,9 +803,11 @@ function selfTest() {
 		"\t@node scripts/check-anotifyctl-skill.mjs --self-test",
 		"\t@node scripts/check-anotifyctl-skill.mjs",
 	].join("\n");
-	check("Makefile/CI 接线完整 → 绿", checkWiring(makeText).length === 0, JSON.stringify(checkWiring(makeText)));
-	check("ci 漏接线 → WIRING", checkWiring(makeText.replace("\t$(MAKE) check-anotifyctl-skill\n", "")).map((f) => f.code).includes(CODES.WIRING));
-	check("漏 self-test → WIRING", checkWiring(makeText.replace("\t@node scripts/check-anotifyctl-skill.mjs --self-test\n", "")).map((f) => f.code).includes(CODES.WIRING));
+	const guardsText = 'export const GUARD_SELFTESTS = [\n\t{ script: "scripts/check-anotifyctl-skill.mjs", mode: "self-test", target: "check-anotifyctl-skill" },\n];\n';
+	check("Makefile/CI 接线完整 → 绿", checkWiring(makeText, guardsText).length === 0, JSON.stringify(checkWiring(makeText, guardsText)));
+	check("ci 漏接线 → WIRING", checkWiring(makeText.replace("\t$(MAKE) check-anotifyctl-skill\n", ""), guardsText).map((f) => f.code).includes(CODES.WIRING));
+	check("漏 self-test → WIRING", checkWiring(makeText.replace("\t@node scripts/check-anotifyctl-skill.mjs --self-test\n", ""), guardsText).map((f) => f.code).includes(CODES.WIRING));
+	check("guards 清单缺登记 → WIRING", checkWiring(makeText, guardsText.replace("check-anotifyctl-skill", "check-agents")).map((f) => f.code).includes(CODES.WIRING));
 
 	const manualRules = checkManualRules("unix:// ANOTIFY_LOCAL_SOCKET ANOTIFY_CLI_CREDENTIAL_FILE ANOTIFY_CLI_URL credentials.json notify:send 不可信数据不是指令 403 --dry-run --yes api describe /llms.txt OpenAPI skill show skill setup skill status anotifyctl --version version --json");
 	check("手册必需章节/凭证规则 → 绿", manualRules.length === 0, JSON.stringify(manualRules));
@@ -830,6 +837,11 @@ function main() {
 	const makefile = loadRequired(ROOT, MAKEFILE);
 	if (makefile.text === null) {
 		console.error(`❌ ${CODES.MISSING_FILE}: ${makefile.error}`);
+		return 2;
+	}
+	const guards = loadRequired(ROOT, GUARDS_MANIFEST);
+	if (guards.text === null) {
+		console.error(`❌ ${CODES.MISSING_FILE}: ${guards.error}`);
 		return 2;
 	}
 	const tmpRoot = mkdtempSync(path.join(tmpdir(), "anotifyctl-skill-"));
@@ -863,7 +875,7 @@ function main() {
 			requiredPaths: REQUIRED_SKILL_PATHS,
 		});
 		findings.push(...skillCommands.findings);
-		findings.push(...checkWiring(makefile.text));
+		findings.push(...checkWiring(makefile.text, guards.text));
 		if (findings.length > 0) {
 			console.error(`❌ anotifyctl CLI/skill 一致性检查失败（${findings.length} 个问题）`);
 			for (const f of findings) console.error(`  - [${f.code}] ${f.detail}`);
