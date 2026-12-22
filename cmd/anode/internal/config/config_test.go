@@ -64,6 +64,22 @@ func TestParseValidConfig(t *testing.T) {
 	}
 }
 
+func TestCLICredentialFileConfigValidation(t *testing.T) {
+	cfg := mustParse(t, "name: a\nserver: wss://h\ntoken: t\ncliCredentialFile: /var/lib/anode/custom-cli.json\n")
+	if cfg.CLICredentialFile != "/var/lib/anode/custom-cli.json" {
+		t.Fatalf("cliCredentialFile = %q", cfg.CLICredentialFile)
+	}
+	if cfg := mustParse(t, "name: a\nserver: wss://h\ntoken: t\n"); cfg.CLICredentialFile != "" {
+		t.Fatalf("absent cliCredentialFile = %q", cfg.CLICredentialFile)
+	}
+	for _, bad := range []string{"relative.json", "/var/lib/../anode/c.json", "/", "/var/lib/anode/"} {
+		yaml := "name: a\nserver: wss://h\ntoken: t\ncliCredentialFile: " + bad + "\n"
+		if _, err := Parse([]byte(yaml)); err == nil || !strings.Contains(err.Error(), "cliCredentialFile") {
+			t.Fatalf("cliCredentialFile=%q err=%v", bad, err)
+		}
+	}
+}
+
 func TestIdleTimeoutBounds(t *testing.T) {
 	for _, sec := range []string{"-1", "86401"} {
 		_, err := Parse([]byte("name: a\nserver: wss://h\ntoken: t\nidleTimeoutSec: " + sec + "\n"))

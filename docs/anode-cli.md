@@ -102,6 +102,7 @@ anode serve --check --config /etc/anode/anode.yaml --data /var/lib/anode
   键清单与语义（含 `idleTimeoutSec` 这个无进展默认）见 `anode-install.md` §10 的完整样例：
   写错键名不会静默忽略，而是启动失败。
 - `--data` 是私有数据目录（缓存的能力产物、执行档案、emit 端点信息）。
+- `cliCredentialFile` 是可选的严格配置键（绝对规范非根路径）：Node CLI 凭据文件位置，缺省为 `<--data>/cli-credential.json`（0600，由中枢 `cli.credential` 帧写入、轮换与吊销，不写入 `anode.yaml`/hello/日志）。
 - 启动是**全有或全无**：身份被拒 / 配置不合法就退出（exit 2），不存在「半在线」。
   **exit 2 的语义是「配置或身份」**：这两种错重试没用，需要人改配置/换 token；中枢
   自己的暂时性故障**不走这条路**（见下一条）。

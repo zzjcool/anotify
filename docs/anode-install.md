@@ -336,6 +336,7 @@ limits:
     review: 1
 envPassthrough:
   - API_KEY
+cliCredentialFile: /var/lib/anode/cli-credential.json  # 可选；默认 <数据目录>/cli-credential.json
 ```
 
 `idleTimeoutSec` 是**节点级**的无进展默认：能力可以在自己的 `spec.lifecycle.idleTimeoutSec`
@@ -345,6 +346,8 @@ envPassthrough:
 长时间静默（等外部依赖、等人工），默认开启仍会误杀；真要防「挂死占槽」就显式给一个（如 `600`）。
 配置是 strict YAML：键名写错/类型不对是**启动失败**，不是静默忽略——这台机器上只有这一处能配它。
 代价说清楚：「忙等的死循环」在 CPU 面看和真在干活一样，这种只有 `timeoutSec` 能兜住。
+
+`cliCredentialFile` 可选，指定 Node CLI 凭据文件位置：必须是绝对规范的非根路径（不允许相对路径、`..` 或 `/`），未写时默认 `<数据目录>/cli-credential.json`；节点收到中枢 `cli.credential` 帧后以 0600 原子写、轮换覆盖、吊销删除，文件不进 `anode.yaml`、hello 或日志。
 
 namespaces 是申报，与中枢授权取交集。机器值 local > node，下游 ns defaults 只在任务内存中合并，不落 applied。修改本机 YAML 需重启。能力部署默认由管理员 **manual deploy** 请求；能力放置规则为 `auto` 时由中枢的受控放置同步器写入部署意图行（V4-D8），节点侧协议不变。Node Bearer GET `/v1/node/capabilities/{digest}` 返回直接 Artifact JSON（无 wrapper），验证 refs/spec/digest 后原子缓存；install 与重连都不是自动部署。
 

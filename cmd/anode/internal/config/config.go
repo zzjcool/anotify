@@ -15,6 +15,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -65,8 +66,9 @@ type Config struct {
 	// Limits 是本机并发预算（total 未写与显式 0 是两件事）。
 	Limits Limits `yaml:"limits"`
 	// EnvPassthrough 是凭证变量**名字**白名单（值留在本机，不上报）。
-	EnvPassthrough []string `yaml:"envPassthrough"`
-	IdleTimeoutSec int      `yaml:"idleTimeoutSec"` // 节点默认；0 = 关闭（能力可用 lifecycle.idleTimeoutSec 覆盖）。
+	EnvPassthrough    []string `yaml:"envPassthrough"`
+	IdleTimeoutSec    int      `yaml:"idleTimeoutSec"` // 节点默认；0 = 关闭（能力可用 lifecycle.idleTimeoutSec 覆盖）。
+	CLICredentialFile string   `yaml:"cliCredentialFile"`
 }
 
 // Limits 是 anode.yaml 里的 limits。
@@ -188,6 +190,10 @@ func (c *Config) normalizeAndValidate() error {
 		p = append(p, fmt.Sprintf("idleTimeoutSec 必须在 0..86400 之间（0 = 关闭），实际 %d", c.IdleTimeoutSec))
 	}
 
+	if c.CLICredentialFile != "" {
+		p = append(p, validateCredentialPath(c.CLICredentialFile)...)
+	}
+
 	if len(p) > 0 {
 		return &Error{Problems: p}
 	}
@@ -256,6 +262,13 @@ func validatePassthrough(names []string) []string {
 		}
 	}
 	return p
+}
+
+func validateCredentialPath(path string) []string {
+	if strings.ContainsAny(path, "\x00\r\n") || !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" {
+		return []string{fmt.Sprintf("cliCredentialFile %q 必须是绝对规范的非根路径", path)}
+	}
+	return nil
 }
 
 // ValidateNodeDefaults 校验中枢下发的节点默认值（welcome.nodeVars / nodeLimits）。
