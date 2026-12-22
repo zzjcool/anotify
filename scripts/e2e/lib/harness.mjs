@@ -1120,6 +1120,7 @@ export const SUITE_PORTS = {
 	cli_machine_contract: 7750,
 	local_socket_cli: 7800,
 	outcome_parity: 7850,
+	node_cli_sa: 7900,
 };
 
 // findFreePort(base): 用 net.listen 探测端口是否可用，冲突 +1 重试（最多 50 次）。

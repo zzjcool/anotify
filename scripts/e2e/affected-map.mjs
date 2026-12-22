@@ -75,7 +75,7 @@ export const FULL_SURFACES = [
 
 /** 逐套件映射面。`why` 写的是「为什么是这些面」，不是复述页面名。 */
 export const SUITE_SURFACES = {
-	// ---- HTTP 类（19）----
+	// ---- HTTP 类（20）----
 	api_contract: {
 		why: "v4 资源面 API 契约矩阵（状态码/信封/CAS/camelCase/空列表）+ 静态产物缓存头",
 		// index 页：本套件断言 `/index.html` 的 Cache-Control（静态产物形状的一部分）。
@@ -177,6 +177,20 @@ export const SUITE_SURFACES = {
 			"internal/server/resource_credential.go",
 			"internal/store/namespace_credential.go",
 			"internal/sourcespec/**",
+		],
+	},
+	node_cli_sa: {
+		why: "Node CLI ServiceAccount 持久凭证生命周期（真实 hub + 真实 anode + anotifyctl：自动下发、0600、任务内 whoami/写资源、离线重连、升级、轮换、停用/删除立即失效与凭证隔离）",
+		paths: [
+			"cmd/anotifyctl/**",
+			"cmd/anode/**",
+			"internal/auth/**",
+			"internal/protocol/**",
+			"internal/ws/**",
+			"internal/server/node_cli_access.go",
+			"internal/server/resource_node.go",
+			"internal/server/authz.go",
+			"internal/store/node_cli_service_accounts.go",
 		],
 	},
 	cli_machine_contract: {
