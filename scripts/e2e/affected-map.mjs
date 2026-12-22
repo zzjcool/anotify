@@ -193,6 +193,20 @@ export const SUITE_SURFACES = {
 			"internal/store/node_cli_service_accounts.go",
 		],
 	},
+	local_socket_cli: {
+		why: "本地 Unix socket CLI 端到端验收（真 server + 真 anotifyctl：local principal、读写与管理员端点、无凭证 TCP 401、审计 actor 带 local:<uid>、socket 权限与陈旧回收及退出清理）",
+		paths: [
+			"cmd/anotifyctl/**",
+			"cmd/server/main.go",
+			"internal/auth/local*.go",
+			"internal/server/localsocket.go",
+			"internal/server/config.go",
+			"internal/server/security.go",
+			"internal/server/authz.go",
+			"internal/server/middleware.go",
+			"internal/server/httpserver.go",
+		],
+	},
 	runtime_docs: {
 		why: "#1449 运行时文档与版本端点（/llms.txt、/openapi*、/meta.json、/v1/meta 的 200/缓存/与 api/ 同源）+ anotifyctl 手册/skill 守卫对真二进制",
 		paths: [
