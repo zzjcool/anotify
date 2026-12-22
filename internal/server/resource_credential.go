@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/zzjcool/anotify/internal/auth"
 	"github.com/zzjcool/anotify/internal/sourcespec"
 	"github.com/zzjcool/anotify/internal/store"
 	"github.com/zzjcool/anotify/internal/timefmt"
@@ -195,7 +194,7 @@ func (a *secretAPI) put(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
-	if _, err := a.d.DB.PutNamespaceSecret(r.Context(), nsID, name, value, hosts, auth.UserIDFromContext(r.Context())); err != nil {
+	if _, err := a.d.DB.PutNamespaceSecret(r.Context(), nsID, name, value, hosts, requestActor(r.Context())); err != nil {
 		writeAPIError(w, err)
 		return
 	}
@@ -223,7 +222,7 @@ func (a *secretAPI) remove(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
-	if err := a.d.DB.DeleteNamespaceSecret(r.Context(), nsID, name, auth.UserIDFromContext(r.Context())); err != nil {
+	if err := a.d.DB.DeleteNamespaceSecret(r.Context(), nsID, name, requestActor(r.Context())); err != nil {
 		writeAPIError(w, err)
 		return
 	}

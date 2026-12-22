@@ -156,7 +156,7 @@ func toKeyPublic(k *store.APIKey) keyPublic {
 }
 
 func (h *keysHandler) list(w http.ResponseWriter, r *http.Request) {
-	uid := auth.UserIDFromContext(r.Context())
+	uid := requestUserID(r.Context())
 	if uid == "" {
 		writeErr(w, 401, "未登录")
 		return
@@ -193,7 +193,15 @@ func (h *keysHandler) list(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *keysHandler) create(w http.ResponseWriter, r *http.Request) {
-	uid := auth.UserIDFromContext(r.Context())
+	uid := requestUserID(r.Context())
+	if p := principalFromContext(r.Context()); p != nil && p.Kind == PrincipalLocal {
+		var uerr error
+		uid, uerr = ensureLocalPrincipalUser(r.Context(), h.db, p)
+		if uerr != nil {
+			writeInternal(w, uerr)
+			return
+		}
+	}
 	var req keyCreateReq
 	if err := readJSON(r, &req); err != nil {
 		writeReadJSONErr(w, err, "请求体解析失败")
@@ -219,7 +227,7 @@ func (h *keysHandler) create(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *keysHandler) revoke(w http.ResponseWriter, r *http.Request, id string) {
-	uid := auth.UserIDFromContext(r.Context())
+	uid := requestUserID(r.Context())
 	ok, err := h.keys.RevokeKey(uid, id)
 	if err != nil {
 		writeInternal(w, err)

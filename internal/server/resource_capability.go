@@ -29,7 +29,6 @@ import (
 	"sync/atomic"
 
 	"github.com/zzjcool/anotify/internal/artifact"
-	"github.com/zzjcool/anotify/internal/auth"
 	"github.com/zzjcool/anotify/internal/protocol"
 	"github.com/zzjcool/anotify/internal/route"
 	"github.com/zzjcool/anotify/internal/store"
@@ -851,7 +850,7 @@ func (a *capabilityAPI) setEnabled(w http.ResponseWriter, r *http.Request, enabl
 		Name:        row.Name,
 		Enabled:     enabled,
 		Reason:      body.Reason,
-		ActorID:     auth.UserIDFromContext(r.Context()),
+		ActorID:     requestActor(r.Context()),
 		Now:         taskNowSeconds(a.d),
 	}); err != nil {
 		writeAPIError(w, err)
@@ -928,7 +927,7 @@ func (a *capabilityAPI) testRun(w http.ResponseWriter, r *http.Request) {
 		Version:     row.Version,
 		Payload:     params,
 		Tasks:       []*store.Task{task},
-		ActorID:     auth.UserIDFromContext(r.Context()),
+		ActorID:     requestActor(r.Context()),
 		Now:         taskNowSeconds(a.d),
 	})
 	if err != nil {

@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/zzjcool/anotify/internal/auth"
 	"github.com/zzjcool/anotify/internal/store"
 )
 
@@ -37,7 +36,7 @@ func (a *playbookAPI) restore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	receipt, err := a.d.DB.RestorePlaybookRelease(r.Context(), ns, slug, release, digest,
-		auth.UserIDFromContext(r.Context()))
+		requestActor(r.Context()))
 	if err != nil {
 		writePlaybookRestoreError(w, err)
 		return

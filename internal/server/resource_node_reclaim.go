@@ -5,7 +5,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/zzjcool/anotify/internal/auth"
 	"github.com/zzjcool/anotify/internal/store"
 )
 
@@ -66,7 +65,7 @@ func (a *nodeAPI) reclaimSlot(w http.ResponseWriter, r *http.Request) {
 		"node", n.Name, "node_id", n.ID, "slot", slot,
 		"task_id", res.TaskID, "attempt", res.Attempt,
 		"reaped", res.Reaped, "released", res.Released,
-		"operator_reason", reason, "actor", auth.UserIDFromContext(r.Context()))
+		"operator_reason", reason, "actor", requestActor(r.Context()))
 	status := "reclaimed"
 	if !res.Released {
 		status = "already_idle"

@@ -335,8 +335,9 @@ func NewApp(ctx context.Context, cfg Config) *App {
 		"note", "0 = 不启用；超阈时 POST /v1/namespaces/{ns}/events · POST /v1/hooks/{token} · POST …/sources/{name}/fire 返回 503+Retry-After，读端点不受影响",
 	)
 
-	sessMW := authSvc.Sessions().Middleware
-	adminMW := sessMW(authSvc.AdminMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	credChain := newCredentialChain(db, authSvc.Sessions().Middleware, keys)
+	sessMW := credChain.Require
+	adminMW := sessMW(credChain.AdminMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		adminH := &adminHandler{db: db, svc: authSvc}
 		adminH.ServeHTTP(w, r)
 	})))

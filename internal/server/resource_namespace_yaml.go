@@ -262,6 +262,17 @@ func (a *namespaceAPI) getSystemYAML(w http.ResponseWriter, r *http.Request) {
 }
 
 func requireAdminRole(ctx context.Context, db *store.DB, reason, message string) error {
+	if p := principalFromContext(ctx); p != nil && !p.isSessionCookie() {
+		code, _ := authorizeAdmin(ctx, db)
+		switch code {
+		case 0:
+			return nil
+		case http.StatusForbidden:
+			return errStatus(http.StatusForbidden, reason, message)
+		default:
+			return store.ErrAuthRequired
+		}
+	}
 	code, _ := auth.RequireAdmin(ctx, db)
 	switch code {
 	case 0:

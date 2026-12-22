@@ -12,7 +12,6 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/zzjcool/anotify/internal/auth"
 	"github.com/zzjcool/anotify/internal/jsonutil"
 	"github.com/zzjcool/anotify/internal/route"
 	"github.com/zzjcool/anotify/internal/source"
@@ -469,7 +468,7 @@ func (a *sourceAPI) auditSourcePolled(r *http.Request, ns string, src *store.Sou
 	}
 	if _, err := a.d.DB.AppendSourceAudit(r.Context(), store.SourceAuditInput{
 		NamespaceID: ns, SourceID: src.ID, Action: store.SourceAuditPolledManually,
-		ActorID: auth.UserIDFromContext(r.Context()), Detail: detail,
+		ActorID: requestActor(r.Context()), Detail: detail,
 	}); err != nil {
 		a.d.logger().Warn("source poll audit write failed", "source", src.Name, "err", err)
 	}

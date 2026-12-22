@@ -15,7 +15,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/zzjcool/anotify/internal/auth"
 	"github.com/zzjcool/anotify/internal/pkgspec"
 	"github.com/zzjcool/anotify/internal/protocol"
 	"github.com/zzjcool/anotify/internal/store"
@@ -280,7 +279,7 @@ func (a *playbookAPI) create(w http.ResponseWriter, r *http.Request) {
 		writePlaybookAPIError(w, err)
 		return
 	}
-	row, err := a.d.DB.CreatePlaybookAs(r.Context(), ns, slug, files, source, auth.UserIDFromContext(r.Context()))
+	row, err := a.d.DB.CreatePlaybookAs(r.Context(), ns, slug, files, source, requestActor(r.Context()))
 	if err != nil {
 		writePlaybookAPIError(w, err)
 		return
@@ -334,7 +333,7 @@ func (a *playbookAPI) replace(w http.ResponseWriter, r *http.Request) {
 		writePlaybookAPIError(w, err)
 		return
 	}
-	row, err := a.d.DB.ReplacePlaybookAs(r.Context(), ns, slug, rv, files, source, auth.UserIDFromContext(r.Context()))
+	row, err := a.d.DB.ReplacePlaybookAs(r.Context(), ns, slug, rv, files, source, requestActor(r.Context()))
 	if err != nil {
 		writePlaybookAPIError(w, err)
 		return
