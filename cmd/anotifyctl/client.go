@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zzjcool/anotify/internal/jsonutil"
 	"gopkg.in/yaml.v3"
 )
 
@@ -107,8 +108,15 @@ func emitCLIError(out, errOut io.Writer, jsonMode bool, e *cliError) int {
 	return e.Exit
 }
 
+func jsonErrorOutput(st *cliState) bool {
+	if boolFlag(st, "json") {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(st.flags["output"]), "json")
+}
+
 func emitError(out, errOut io.Writer, st *cliState, e *cliError) int {
-	return emitCLIError(out, errOut, boolFlag(st, "json"), e)
+	return emitCLIError(out, errOut, jsonErrorOutput(st), e)
 }
 
 type nodeSACredentialAccount struct {
@@ -126,11 +134,16 @@ type nodeSACredential struct {
 }
 
 func loadNodeSACredential(path string) (*nodeSACredential, error) {
-	info, err := os.Lstat(path)
+	file, err := os.Open(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, errors.New("file not found")
 		}
+		return nil, errors.New("file cannot be inspected")
+	}
+	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil {
 		return nil, errors.New("file cannot be inspected")
 	}
 	if !info.Mode().IsRegular() {
@@ -142,9 +155,12 @@ func loadNodeSACredential(path string) (*nodeSACredential, error) {
 	if info.Size() > maxCredentialBytes {
 		return nil, errors.New("file is too large")
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := io.ReadAll(io.LimitReader(file, maxCredentialBytes+1))
 	if err != nil {
 		return nil, errors.New("file cannot be read")
+	}
+	if len(raw) > maxCredentialBytes {
+		return nil, errors.New("file is too large")
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	var cred nodeSACredential
@@ -484,26 +500,8 @@ func decodeAPIError(resp *http.Response, body []byte) *cliError {
 	return e
 }
 
-func writerIsTerminal(w io.Writer) bool {
-	f, ok := w.(*os.File)
-	if !ok {
-		return false
-	}
-	info, err := f.Stat()
-	if err != nil {
-		return false
-	}
-	return info.Mode()&os.ModeCharDevice != 0
-}
-
 func decodeJSONAny(raw []byte) (any, error) {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	var v any
-	if err := dec.Decode(&v); err != nil {
-		return nil, err
-	}
-	return v, nil
+	return jsonutil.Value(raw)
 }
 
 func writeJSONValue(out io.Writer, v any) *cliError {
@@ -538,13 +536,11 @@ func normalizeForYAML(v any) any {
 		}
 		return out
 	case json.Number:
-		if n, err := t.Int64(); err == nil {
-			return n
+		tag := "!!int"
+		if strings.ContainsAny(t.String(), ".eE") {
+			tag = "!!float"
 		}
-		if f, err := t.Float64(); err == nil {
-			return f
-		}
-		return t.String()
+		return &yaml.Node{Kind: yaml.ScalarNode, Tag: tag, Value: t.String()}
 	default:
 		return v
 	}

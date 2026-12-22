@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -1573,6 +1574,22 @@ func TestErrorPassthroughAndExitCodes(t *testing.T) {
 
 	out.Reset()
 	errOut.Reset()
+	code = run([]string{"tasks", "get", "tsk_missing", "-n", "demo", "--output", "json", "--server", server}, &out, &errOut)
+	if code != exitNotFound {
+		t.Fatalf("404 output json exit = %d, want %d (stderr=%q)", code, exitNotFound, errOut.String())
+	}
+	var outputJSONErr struct {
+		Reason string `json:"reason"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &outputJSONErr); err != nil {
+		t.Fatalf("404 output json decode: %v (out=%q)", err, out.String())
+	}
+	if outputJSONErr.Reason != "NotFound" {
+		t.Fatalf("404 output json reason = %q", outputJSONErr.Reason)
+	}
+
+	out.Reset()
+	errOut.Reset()
 	code = run([]string{"tasks", "get", "tsk_conflict", "-n", "demo", "--server", server, "--json"}, &out, &errOut)
 	if code != exitNotFound {
 		t.Fatalf("409 exit = %d, want %d", code, exitNotFound)
@@ -1754,5 +1771,328 @@ func TestLogsStreamErrors(t *testing.T) {
 	}
 	if denied.Reason != "TooManyRequests" {
 		t.Fatalf("429 reason = %q", denied.Reason)
+	}
+}
+
+func TestEventsTypeFilterWindowAndLimit(t *testing.T) {
+	clearAnotifyEnv(t)
+	var mu sync.Mutex
+	var lastQuery string
+	validEvents := `{"apiVersion":"anotify/v1","kind":"EventList","metadata":{},"items":[` +
+		`{"metadata":{"name":"evt_1","creationTimestamp":"2026-01-01T00:00:00Z"},"spec":{"eventType":"source.ingested","traceUID":"trc_1","origin":"source"}},` +
+		`{"metadata":{"name":"evt_2","creationTimestamp":"2026-01-01T00:00:01Z"},"spec":{"eventType":"task.failed","traceUID":"trc_1","origin":"source"}},` +
+		`{"metadata":{"name":"evt_3","creationTimestamp":"2026-01-01T00:00:02Z"},"spec":{"eventType":"task.failed","traceUID":"trc_2","origin":"source"}},` +
+		`{"metadata":{"name":"evt_4","creationTimestamp":"2026-01-01T00:00:03Z"},"spec":{"eventType":"task.failed","traceUID":"trc_3","origin":"source"}}` +
+		`]}`
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		lastQuery = r.URL.RawQuery
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path != "/v1/namespaces/demo/events" || r.URL.Query().Get("limit") != "500" {
+			w.WriteHeader(400)
+			_, _ = w.Write([]byte(`{"kind":"Status","code":400,"reason":"bad_request","message":"type filter must scan limit 500"}`))
+			return
+		}
+		_, _ = w.Write([]byte(validEvents))
+	})
+	sock := startUnixAPI(t, handler)
+	server := "unix://" + sock
+
+	var out, errOut bytes.Buffer
+	code := run([]string{"events", "ls", "-n", "demo", "--type", "task.failed", "--limit", "2", "--server", server, "--json"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("events type+limit exit=%d stderr=%q", code, errOut.String())
+	}
+	var doc struct {
+		Items []struct {
+			Metadata struct {
+				Name string `json:"name"`
+			} `json:"metadata"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &doc); err != nil {
+		t.Fatalf("events type+limit decode: %v", err)
+	}
+	if len(doc.Items) != 2 || doc.Items[0].Metadata.Name != "evt_2" || doc.Items[1].Metadata.Name != "evt_3" {
+		t.Fatalf("events type+limit items = %+v", doc.Items)
+	}
+	mu.Lock()
+	gotQuery := lastQuery
+	mu.Unlock()
+	if gotQuery != "limit=500" {
+		t.Fatalf("events type+limit query = %q, want limit=500", gotQuery)
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"events", "ls", "-n", "demo", "--type", "task.failed", "--server", server, "--json"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("events type exit=%d stderr=%q", code, errOut.String())
+	}
+	doc.Items = nil
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &doc); err != nil {
+		t.Fatalf("events type decode: %v", err)
+	}
+	if len(doc.Items) != 3 {
+		t.Fatalf("events type items = %d, want 3", len(doc.Items))
+	}
+}
+
+func TestGetYAMLProjections(t *testing.T) {
+	clearAnotifyEnv(t)
+	var mu sync.Mutex
+	var requested []string
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		requested = append(requested, r.URL.Path)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/namespaces/demo/yaml":
+			_, _ = w.Write([]byte(`{"yaml":"apiVersion: anotify/v1\nkind: Namespace\nmetadata:\n  name: demo\n"}`))
+		case "/v1/nodes/node-a/yaml":
+			_, _ = w.Write([]byte(`{"yaml":"apiVersion: anotify/v1\nkind: Node\nmetadata:\n  name: node-a\n"}`))
+		case "/v1/namespaces/demo/sources/src_main/yaml":
+			_, _ = w.Write([]byte(`{"yaml":"apiVersion: anotify/v1\nkind: Source\nmetadata:\n  name: src_main\n"}`))
+		default:
+			w.WriteHeader(404)
+			_, _ = w.Write([]byte(`{"kind":"Status","code":404,"reason":"NotFound","message":"no route"}`))
+		}
+	})
+	sock := startUnixAPI(t, handler)
+	server := "unix://" + sock
+
+	cases := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"get", "namespace/demo", "--output", "yaml", "--server", server}, "kind: Namespace"},
+		{[]string{"get", "node/node-a", "--output", "yaml", "--server", server}, "kind: Node"},
+		{[]string{"get", "source/src_main", "-n", "demo", "--output", "yaml", "--server", server}, "kind: Source"},
+	}
+	for _, tc := range cases {
+		var out, errOut bytes.Buffer
+		code := run(tc.args, &out, &errOut)
+		if code != exitOK || !strings.Contains(out.String(), tc.want) {
+			t.Fatalf("%v exit=%d out=%q err=%q", tc.args, code, out.String(), errOut.String())
+		}
+	}
+	mu.Lock()
+	got := append([]string{}, requested...)
+	mu.Unlock()
+	want := []string{"/v1/namespaces/demo/yaml", "/v1/nodes/node-a/yaml", "/v1/namespaces/demo/sources/src_main/yaml"}
+	if len(got) != len(want) {
+		t.Fatalf("get yaml requested = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("get yaml requested[%d] = %q, want %q", i, got[i], want[i])
+		}
+	}
+}
+
+func TestStatusTruncated(t *testing.T) {
+	clearAnotifyEnv(t)
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path != "/v1/namespaces/demo/tasks" {
+			w.WriteHeader(404)
+			_, _ = w.Write([]byte(`{"kind":"Status","code":404,"reason":"NotFound","message":"no route"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"apiVersion":"anotify/v1","kind":"TaskList","metadata":{"continue":"cursor_next"},"items":[]}`))
+	})
+	sock := startUnixAPI(t, handler)
+	server := "unix://" + sock
+
+	var out, errOut bytes.Buffer
+	code := run([]string{"status", "-n", "demo", "--server", server, "--json"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("status truncated exit=%d stderr=%q", code, errOut.String())
+	}
+	var summary statusSummary
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &summary); err != nil {
+		t.Fatalf("status truncated decode: %v", err)
+	}
+	if !summary.Truncated {
+		t.Fatalf("status truncated = false, want true")
+	}
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"status", "-n", "demo", "--server", server}, &out, &errOut)
+	if code != exitOK || !strings.Contains(out.String(), "truncated: true") {
+		t.Fatalf("status truncated human exit=%d out=%q err=%q", code, out.String(), errOut.String())
+	}
+}
+
+func TestNumericFidelityJSONAndYAML(t *testing.T) {
+	clearAnotifyEnv(t)
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path != "/v1/namespaces/demo/tasks/tsk_num" {
+			w.WriteHeader(404)
+			_, _ = w.Write([]byte(`{"kind":"Status","code":404,"reason":"NotFound","message":"no route"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"apiVersion":"anotify/v1","kind":"Task","metadata":{"name":"tsk_num"},"spec":{},"status":{"phase":"failed"},"big":9007199254740993,"dec":1.234567890123456789}`))
+	})
+	sock := startUnixAPI(t, handler)
+	server := "unix://" + sock
+
+	var out, errOut bytes.Buffer
+	code := run([]string{"tasks", "get", "tsk_num", "-n", "demo", "--server", server, "--json"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("numeric json exit=%d stderr=%q", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), `"big":9007199254740993`) || !strings.Contains(out.String(), `"dec":1.234567890123456789`) {
+		t.Fatalf("numeric json lost precision: %q", out.String())
+	}
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"tasks", "get", "tsk_num", "-n", "demo", "--output", "yaml", "--server", server}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("numeric yaml exit=%d stderr=%q", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "big: 9007199254740993") || !strings.Contains(out.String(), "dec: 1.234567890123456789") {
+		t.Fatalf("numeric yaml lost precision: %q", out.String())
+	}
+}
+
+func TestWriterIsTerminalDoesNotTreatDevNullAsTTY(t *testing.T) {
+	f, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatalf("open dev null: %v", err)
+	}
+	defer func() { _ = f.Close() }()
+	if writerIsTerminal(f) {
+		t.Fatalf("writerIsTerminal(%s) = true, want false", os.DevNull)
+	}
+	var buf bytes.Buffer
+	if writerIsTerminal(&buf) {
+		t.Fatalf("writerIsTerminal(buffer) = true, want false")
+	}
+}
+
+func TestNodeSACredentialFileValidation(t *testing.T) {
+	clearAnotifyEnv(t)
+	dir := t.TempDir()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"apiVersion":"anotify/v1","kind":"NodeCLIAccess","metadata":{"name":"node-a"},"spec":{"enabled":true,"scopes":["console:read"],"namespaces":[]},"status":{"credentialIssued":true,"credentialVersion":1}}`))
+	}))
+	defer srv.Close()
+	t.Setenv("ANOTIFY_CLI_URL", srv.URL)
+
+	check := func(name, path, want string) {
+		t.Helper()
+		t.Setenv("ANOTIFY_CLI_CREDENTIAL_FILE", path)
+		var out, errOut bytes.Buffer
+		code := run([]string{"whoami", "--json"}, &out, &errOut)
+		if code != exitUsage || !strings.Contains(errOut.String(), want) {
+			t.Fatalf("%s exit=%d stderr=%q, want %q", name, code, errOut.String(), want)
+		}
+	}
+
+	dirCred := filepath.Join(dir, "as-directory")
+	if err := os.Mkdir(dirCred, 0o700); err != nil {
+		t.Fatalf("mkdir credential fixture: %v", err)
+	}
+	check("directory", dirCred, "not a regular file")
+
+	valid := []byte(`{"version":1,"apiBaseUrl":"` + srv.URL + `","credential":"cred-valid","account":{"id":"acct_1","name":"default","nodeId":"node_1","nodeName":"node-a"}}`)
+	big := filepath.Join(dir, "big.json")
+	if err := os.WriteFile(big, append(append([]byte{}, valid...), bytes.Repeat([]byte(" "), maxCredentialBytes)...), 0o600); err != nil {
+		t.Fatalf("write big credential: %v", err)
+	}
+	check("too large", big, "file is too large")
+
+	oldVersion := filepath.Join(dir, "old-version.json")
+	if err := os.WriteFile(oldVersion, []byte(`{"version":0,"apiBaseUrl":"`+srv.URL+`","credential":"cred-v0","account":{"id":"acct_1","name":"default","nodeId":"node_1","nodeName":"node-a"}}`), 0o600); err != nil {
+		t.Fatalf("write old-version credential: %v", err)
+	}
+	check("version", oldVersion, "missing or invalid version")
+
+	emptyCred := filepath.Join(dir, "empty-credential.json")
+	if err := os.WriteFile(emptyCred, []byte(`{"version":1,"apiBaseUrl":"`+srv.URL+`","credential":"   ","account":{"id":"acct_1","name":"default","nodeId":"node_1","nodeName":"node-a"}}`), 0o600); err != nil {
+		t.Fatalf("write empty-credential fixture: %v", err)
+	}
+	check("empty credential", emptyCred, "missing credential")
+
+	trailing := filepath.Join(dir, "trailing.json")
+	if err := os.WriteFile(trailing, append(append([]byte{}, valid...), []byte(` {"extra":true}`)...), 0o600); err != nil {
+		t.Fatalf("write trailing credential: %v", err)
+	}
+	check("trailing json", trailing, "invalid JSON")
+}
+
+func TestLogsFollowInterruptAndSyncGone(t *testing.T) {
+	clearAnotifyEnv(t)
+	started := make(chan struct{})
+	var once sync.Once
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/namespaces/demo/tasks/tsk_wait/logs/stream":
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte("event: logs\ndata: {\"taskId\":\"tsk_wait\",\"attempt\":1,\"lines\":[{\"sequence\":1,\"stream\":\"stdout\",\"text\":\"waiting\",\"at\":\"2026-01-01T00:00:00Z\"}],\"truncated\":false}\n\n"))
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush()
+			}
+			once.Do(func() { close(started) })
+			<-r.Context().Done()
+		case "/v1/namespaces/demo/tasks/tsk_gone/logs":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusGone)
+			_, _ = w.Write([]byte(`{"apiVersion":"anotify/v1","kind":"Status","status":"Failure","code":410,"reason":"no_local_archive","message":"no archive on node"}`))
+		default:
+			w.WriteHeader(404)
+			_, _ = w.Write([]byte(`{"kind":"Status","code":404,"reason":"NotFound","message":"no route"}`))
+		}
+	})
+	sock := startUnixAPI(t, handler)
+	server := "unix://" + sock
+
+	var out, errOut bytes.Buffer
+	code := run([]string{"logs", "tsk_gone", "-n", "demo", "--json", "--server", server}, &out, &errOut)
+	if code != exitNotFound {
+		t.Fatalf("sync gone exit=%d, want %d (stderr=%q)", code, exitNotFound, errOut.String())
+	}
+	var gone struct {
+		Reason string `json:"reason"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &gone); err != nil {
+		t.Fatalf("sync gone json decode: %v (out=%q)", err, out.String())
+	}
+	if gone.Reason != "no_local_archive" {
+		t.Fatalf("sync gone reason = %q", gone.Reason)
+	}
+
+	var followOut, followErr bytes.Buffer
+	result := make(chan int, 1)
+	go func() {
+		result <- run([]string{"logs", "tsk_wait", "-n", "demo", "--follow", "--server", server}, &followOut, &followErr)
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("stream did not start")
+	}
+	proc, err := os.FindProcess(os.Getpid())
+	if err != nil {
+		t.Fatalf("find self process: %v", err)
+	}
+	if err := proc.Signal(os.Interrupt); err != nil {
+		t.Fatalf("signal interrupt: %v", err)
+	}
+	select {
+	case rc := <-result:
+		if rc != exitInterrupted {
+			t.Fatalf("follow SIGINT exit=%d, want %d (err=%q)", rc, exitInterrupted, followErr.String())
+		}
+		if !strings.Contains(followErr.String(), "interrupted") {
+			t.Fatalf("follow SIGINT stderr=%q", followErr.String())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("follow did not exit after SIGINT")
 	}
 }

@@ -125,7 +125,7 @@ func commands() []commandSpec {
 		}},
 		{Name: "events", Summary: "List and replay events", Children: []commandSpec{
 			{Name: "ls", Summary: "List events", Flags: []flagSpec{
-				{Long: "type", Value: "string", Usage: "filter by event type"},
+				{Long: "type", Value: "string", Usage: "filter by event type (scans the latest 500 events)"},
 				{Long: "limit", Value: "int", Usage: "maximum rows"},
 			}},
 			{Name: "replay", Summary: "Replay one event", Flags: []flagSpec{

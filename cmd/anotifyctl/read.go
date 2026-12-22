@@ -868,7 +868,7 @@ func runArtifacts(st *cliState, out, errOut io.Writer) int {
 	return exitOK
 }
 
-func filterEventType(raw json.RawMessage, want string) (json.RawMessage, *cliError) {
+func filterEventType(raw json.RawMessage, want string, maxItems int) (json.RawMessage, *cliError) {
 	var doc struct {
 		APIVersion string            `json:"apiVersion"`
 		Kind       string            `json:"kind"`
@@ -891,6 +891,9 @@ func filterEventType(raw json.RawMessage, want string) (json.RawMessage, *cliErr
 		if probe.Spec.EventType == want {
 			kept = append(kept, item)
 		}
+	}
+	if maxItems > 0 && len(kept) > maxItems {
+		kept = kept[:maxItems]
 	}
 	meta := doc.Metadata
 	if len(meta) == 0 {
@@ -943,15 +946,23 @@ func runEventsLS(st *cliState, out, errOut io.Writer) int {
 	if cerr != nil {
 		return emitError(out, errOut, st, cerr)
 	}
-	query := url.Values{}
+	userLimit := 0
+	hasLimit := false
 	if v, ok := st.flags["limit"]; ok {
 		limit, err := parseLimit(v)
 		if err != nil {
 			return emitError(out, errOut, st, contextError("usage", "invalid --limit %q: %v", v, err))
 		}
-		query.Set("limit", strconv.Itoa(limit))
+		userLimit = limit
+		hasLimit = true
 	}
 	typeFilter := strings.TrimSpace(st.flags["type"])
+	query := url.Values{}
+	if typeFilter != "" {
+		query.Set("limit", "500")
+	} else if hasLimit {
+		query.Set("limit", strconv.Itoa(userLimit))
+	}
 	cctx, cerr := resolveClientContext(st)
 	if cerr != nil {
 		return emitError(out, errOut, st, cerr)
@@ -966,7 +977,7 @@ func runEventsLS(st *cliState, out, errOut io.Writer) int {
 		return emitError(out, errOut, st, cerr)
 	}
 	if typeFilter != "" {
-		raw, cerr = filterEventType(raw, typeFilter)
+		raw, cerr = filterEventType(raw, typeFilter, userLimit)
 		if cerr != nil {
 			return emitError(out, errOut, st, cerr)
 		}
@@ -1024,7 +1035,7 @@ func exitForLogStreamReason(reason string) int {
 	return exitCommandFailed
 }
 
-func readLogStream(ctx context.Context, resp *http.Response, st *cliState, out, errOut io.Writer, jsonMode bool) int {
+func readLogStream(ctx context.Context, resp *http.Response, out, errOut io.Writer, jsonMode bool) int {
 	reader := bufio.NewReader(resp.Body)
 	eventName := ""
 	var dataLines []string
@@ -1176,7 +1187,7 @@ func runLogs(st *cliState, out, errOut io.Writer) int {
 			}
 			return emitCLIError(out, errOut, format == "json", decodeAPIError(resp, body))
 		}
-		return readLogStream(ctx, resp, st, out, errOut, format == "json")
+		return readLogStream(ctx, resp, out, errOut, format == "json")
 	}
 	raw, cerr := client.doJSON(context.Background(), http.MethodGet, resourcePath("v1", "namespaces", ns, "tasks", taskID, "logs"), nil)
 	if cerr != nil {
