@@ -353,6 +353,8 @@ export const INJECTED = [
 	{ name: "ANOTIFY_ARTIFACT_DIR", why: "节点执行期注入的本任务产物目录" },
 	{ name: "ANOTIFY_DECISION_URL", why: "本任务有决策表时由节点注入的中枢根地址" },
 	{ name: "ANOTIFY_DECISION_TOKEN", why: "本任务有决策表时由节点注入的一次性短 TTL 令牌" },
+	{ name: "ANOTIFY_CLI_URL", why: "节点有已启用 CLI 凭据时注入的独立 API base URL（#1444）" },
+	{ name: "ANOTIFY_CLI_CREDENTIAL_FILE", why: "节点有已启用 CLI 凭据时注入的凭据文件路径（#1444，不注入明文令牌）" },
 ];
 
 export function defCell(row) {
