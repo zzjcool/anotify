@@ -532,8 +532,13 @@ func (h *runtimeDocsHandler) ensure() {
 			h.loadErr = err
 			return
 		}
+		entries, err := h.buildEntries(set)
+		if err != nil {
+			h.loadErr = err
+			return
+		}
 		h.set = set
-		h.entries = h.buildEntries(set)
+		h.entries = entries
 	})
 }
 
@@ -563,10 +568,13 @@ func (h *runtimeDocsHandler) metaDocument(set *runtimeSpecSet) runtimeMetaDoc {
 	}
 }
 
-func (h *runtimeDocsHandler) buildEntries(set *runtimeSpecSet) map[string]*staticEntry {
-	metaJSON, _ := json.Marshal(h.metaDocument(set))
+func (h *runtimeDocsHandler) buildEntries(set *runtimeSpecSet) (map[string]*staticEntry, error) {
+	metaJSON, err := json.Marshal(h.metaDocument(set))
+	if err != nil {
+		return nil, fmt.Errorf("runtime docs meta marshal: %w", err)
+	}
 	metaJSON = append(metaJSON, '\n')
-	indexJSON, _ := json.Marshal(runtimeOpenAPIIndex{
+	indexJSON, err := json.Marshal(runtimeOpenAPIIndex{
 		Service:        "anotify",
 		APIRevision:    set.apiRevision,
 		APIDigest:      set.apiDigest,
@@ -574,6 +582,9 @@ func (h *runtimeDocsHandler) buildEntries(set *runtimeSpecSet) map[string]*stati
 		Files:          append([]string(nil), set.specFiles...),
 		URLs:           openapiFileURLs(),
 	})
+	if err != nil {
+		return nil, fmt.Errorf("runtime docs index marshal: %w", err)
+	}
 	indexJSON = append(indexJSON, '\n')
 	entries := map[string]*staticEntry{
 		"/llms.txt":       newRuntimeEntry("/llms.txt", "text/markdown; charset=utf-8", []byte(h.llmsText(set))),
@@ -585,7 +596,7 @@ func (h *runtimeDocsHandler) buildEntries(set *runtimeSpecSet) map[string]*stati
 	for _, name := range set.specFiles {
 		entries["/openapi/"+name] = newRuntimeEntry("/openapi/"+name, "application/yaml; charset=utf-8", set.raw[name])
 	}
-	return entries
+	return entries, nil
 }
 
 func openapiFileURLs() []string {
