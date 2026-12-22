@@ -44,7 +44,7 @@ anotifyctl artifacts --namespace demo --task tsk_0123456789abcdef --output json
 - `status` 汇总需关注摘要：失败、卡住、等待任务按闭集 `waitingReason` 归类并给下一步提示。
 - `tasks`：`ls` / `get` 读任务；`rerun` / `cancel` / `abandon` 是写动作（见下）。
 - `trace` / `outcome` 读 trace 与服务端同源运行结论；`logs` 封装同步/SSE/snapshot 语义，`--follow` 对应 SSE，`--after-sequence` 续传。
-- `events`：`ls` 列事件；`replay` 重放事件（见写动作与预览）。
+- `events`：`ls` 列事件；`replay` 重放事件（见写动作与预览）。`ls --type` 在服务端单页窗口内过滤，`--limit` 在该窗口内截断。
 - `artifacts` 列任务产物元数据；下载遵循服务端产物授权与 TTL。
 
 ### 2.2 写与动作
