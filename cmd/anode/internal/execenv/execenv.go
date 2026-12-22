@@ -83,10 +83,12 @@ type Input struct {
 	NodeName string
 	// Params 是 dispatch 下发的参数对象。
 	Params json.RawMessage
-	// Endpoint / TaskToken / TaskID 是三个契约变量（ANOTIFY_PARAM_* 由参数生成）。
-	Endpoint  string
-	TaskToken string
-	TaskID    string
+	// Endpoint / TaskToken / TaskID / CLIURL / CLICredentialFile 是契约变量（ANOTIFY_PARAM_* 由参数生成）。
+	Endpoint          string
+	TaskToken         string
+	TaskID            string
+	CLIURL            string
+	CLICredentialFile string
 	// ArtifactDir 是本 attempt 的系统导出目录（A2；空 = 尚未创建，不注入）。
 	ArtifactDir string
 	// DecisionToken / DecisionURL 是 router 任务的决策通道（#522，空 = 不注入）。
@@ -213,7 +215,7 @@ func Resolve(in Input) (*Resolved, error) {
 		set(k, value, source)
 	}
 
-	// 4) 契约变量（三个恒有 + 按需注入的 ANOTIFY_PARAM_* / 导出目录 / 决策通道）。
+	// 4) 契约变量（三个恒有 + 按需注入的 ANOTIFY_PARAM_* / 导出目录 / 决策通道 / CLI）。
 	if in.Endpoint == "" || in.TaskToken == "" || in.TaskID == "" {
 		return nil, &Error{Reason: protocol.ReasonMissingRequirement,
 			Message: "缺少 ANOTIFY_ 契约变量（emit 端点 / 任务令牌 / 任务 id）"}
@@ -228,6 +230,10 @@ func Resolve(in Input) (*Resolved, error) {
 	if in.DecisionToken != "" && in.DecisionURL != "" {
 		set(protocol.EnvDecisionToken, in.DecisionToken, SourceBuiltin)
 		set(protocol.EnvDecisionURL, in.DecisionURL, SourceBuiltin)
+	}
+	if in.CLIURL != "" && in.CLICredentialFile != "" {
+		set(protocol.EnvCLIURL, in.CLIURL, SourceBuiltin)
+		set(protocol.EnvCLICredentialFile, in.CLICredentialFile, SourceBuiltin)
 	}
 
 	// 5) 参数（只有 spec.params 声明过的顶层字段；非 string 用原 JSON 文本）。
@@ -246,13 +252,13 @@ func Resolve(in Input) (*Resolved, error) {
 
 	// 6) envPassthrough：只按名字白名单；run.env 同名优先；值取自启动快照。
 	for _, name := range in.Passthrough {
-		if _, ok := values[name]; ok {
-			continue
-		}
 		switch {
 		case name == "PATH" || name == "HOME" || strings.HasPrefix(name, "ANOTIFY_"):
 			return nil, &Error{Reason: protocol.ReasonMissingRequirement,
 				Message: fmt.Sprintf("envPassthrough 不允许 %s（应与配置校验一致）", name)}
+		}
+		if _, ok := values[name]; ok {
+			continue
 		}
 		value, ok := in.Baseline.Passthrough(name)
 		if !ok {
