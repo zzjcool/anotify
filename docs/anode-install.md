@@ -337,7 +337,7 @@ namespaces 是申报，与中枢授权取交集。机器值 local > node，下�
 
 ### 环境和宿主权限（不是 sandbox）
 
-任务只拿基础 ANOTIFY_ 变量、params、明确 run.env 和宿主 **名字白名单**。PATH 固定为节点进程启动基线，命令探测同源；禁止 run.env/passthrough 覆盖 PATH。HOME 来自节点基线/明确 run.env，必须是存在的绝对目录。白名单 ≤32 名，拒绝重复/非法/PATH/HOME/ANOTIFY_；run.env 优先于同名白名单值。凭证值不进入 hello/applied/hash/诊断；诊断只报告实际名字与来源。
+任务只拿基础 ANOTIFY_ 变量、params、明确 run.env 和宿主 **名字白名单**。PATH 固定为节点进程启动基线，命令探测同源；禁止 run.env/passthrough 覆盖 PATH。HOME 来自节点基线/明确 run.env，必须是存在的绝对目录。白名单 ≤32 名，拒绝重复/非法/PATH/HOME/ANOTIFY_；run.env 优先于同名白名单值。凭证值不进入 hello/applied/hash/诊断；诊断只报告实际名字与来源。启用 Node CLI 凭据时成对注入 `ANOTIFY_CLI_URL` 与 `ANOTIFY_CLI_CREDENTIAL_FILE`（独立于任务令牌/决策通道，同样不可被 run.env/passthrough 覆盖；未启用时不注入）。
 
 凭证不是沙箱：脚本以 service 用户的宿主权限执行，仍可访问该用户可读的文件、网络、工具和挂载。选择最小权限服务用户，并确保它对指定二进制目录具有升级所需权限；程序不会运行 sudo 或创建新的权限隔离产品。
 
