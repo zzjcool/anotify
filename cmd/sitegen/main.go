@@ -36,6 +36,7 @@ func main() {
 	// 默认 api/ 下读 resource/events/agent/ingress/auth.yaml，**不**回退旧单文件 api/openapi.yaml。
 	// 传空字符串则不加载（只有测试 / 非常规打包需要）。
 	openapiPath := flag.String("openapi", "api", "exact-five spec 目录（resource/events/agent/ingress/auth.yaml；空值跳过）")
+	specBundle := flag.String("specbundle", "internal/server/runtime_specs_gen.go", "runtime OpenAPI bundle output path (empty skips)")
 	flag.Parse()
 
 	langs := strings.Split(*langsFlag, ",")
@@ -77,6 +78,10 @@ func main() {
 		present := len(set.Files) - len(set.Missing())
 		fmt.Printf("sitegen: api docs %d operations from %d/%d specs in %s\n",
 			set.OperationCount(), present, len(set.Files), *openapiPath)
+	}
+
+	if err := writeSpecBundle(*openapiPath, *specBundle); err != nil {
+		log.Fatalf("spec bundle failed: %v", err)
 	}
 
 	if err := gen.Generate(); err != nil {

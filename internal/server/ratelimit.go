@@ -82,8 +82,9 @@ type rateLimiters struct {
 	denyByUser *fixedWindow
 	qr         *fixedWindow
 
-	readyz  *fixedWindow
-	metrics *fixedWindow
+	readyz      *fixedWindow
+	metrics     *fixedWindow
+	runtimeDocs *fixedWindow
 }
 
 func newRateLimiters(cfg Config) *rateLimiters {
@@ -116,8 +117,9 @@ func newRateLimiters(cfg Config) *rateLimiters {
 		denyByUser: newFixedWindow(rlDenyPerUserPerMin, time.Minute),
 		qr:         newFixedWindow(rlQRPerMin, time.Minute),
 
-		readyz:  newFixedWindow(rlReadyzPerMin, time.Minute),
-		metrics: newFixedWindow(rlMetricsPerMin, time.Minute),
+		readyz:      newFixedWindow(rlReadyzPerMin, time.Minute),
+		metrics:     newFixedWindow(rlMetricsPerMin, time.Minute),
+		runtimeDocs: newFixedWindow(rlRuntimeDocsPerMin, time.Minute),
 
 		trustProxy: cfg.TrustProxy,
 	}
@@ -173,6 +175,8 @@ const (
 
 	rlReadyzPerMin  = 600
 	rlMetricsPerMin = 600
+
+	rlRuntimeDocsPerMin = 600
 )
 
 // poll 的流程维度：CLI 授权与 Passkey 注册各一张节流表（#947）。

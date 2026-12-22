@@ -587,6 +587,13 @@ func NewApp(ctx context.Context, cfg Config) *App {
 	mux.Handle("GET /v1/keys/self", noStore(http.HandlerFunc(cliAuthH.keysSelf)))
 	// 登录脚本分发（匿名）
 	mux.Handle("GET /agent-login.sh", http.HandlerFunc(cliAuthH.agentLoginScript))
+	runtimeDocsH := newRuntimeDocsHandler(cfg, lims)
+	mux.Handle("/llms.txt", runtimeDocsH)
+	mux.Handle("/openapi.yaml", runtimeDocsH)
+	mux.Handle("/openapi/", runtimeDocsH)
+	mux.Handle("/meta.json", runtimeDocsH)
+	mux.Handle("/agent-skill.md", runtimeDocsH)
+	mux.Handle("GET /v1/meta", noStore(http.HandlerFunc(runtimeDocsH.metaAPI)))
 
 	// --- Passkey 设备授权（/v1/passkey-enroll/sessions/*） ---
 	// 旧设备发起（需登录 Cookie）

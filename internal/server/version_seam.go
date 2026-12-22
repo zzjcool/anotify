@@ -13,3 +13,7 @@ import "github.com/zzjcool/anotify/internal/version"
 // 两个消费方：GET /v1/node/binary 的 X-Agent-Version、GET /v1/nodes 的
 // targetAgentVersion（后者读 agentBinary.version，来源是同一个）。
 func serverVersion() string { return version.String() }
+
+func serverCommit() string { return version.Commit }
+
+func serverBuiltAt() string { return version.BuiltAt }

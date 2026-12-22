@@ -185,11 +185,16 @@ paths:
         可重放的前提：原事件是一次真实投递（`reason=Ingested`、`source != route`），它所属的源
         仍存在且启用。否则 `409 event_not_replayable` / `409 source_missing` / `409 source_disabled`
         ——不静默降级成「什么都不做」。
+      x-anotify-validation-notes:
+        - code: replay_source_missing
+          rule: "Replay requires the original event to belong to a source that still exists and is enabled; otherwise 409 source_missing or source_disabled."
       requestBody:
         required: false
         content:
           application/json:
             schema: {$ref: '#/components/schemas/EventReplayRequest'}
+            example:
+              dryRun: true
       responses:
         '200':
           description: "重放回执（`dryRun: true` 时 eventId/traceId 为空、targets 有值）"
@@ -342,6 +347,9 @@ paths:
       tags: [aggregates]
       security: [{session: []}, {localTransport: []}, {nodeServiceAccount: []}]
       summary: 工作台统计（事件数 / 任务数 / 近 371 天日桶；`?namespace=*` 跨 ns 汇总）
+      x-anotify-validation-notes:
+        - code: namespace_required
+          rule: "The namespace query parameter is mandatory; omitting it returns 400 instead of implicitly aggregating all namespaces."
       description: |
         形状沿用 v3（`store.Stats`，§8.4「请求/响应形状本轮不改，只统一错误体」）：
         `total` / `today` / `succeededTasks` / `finishedTasks` / `daily[]`。
@@ -372,6 +380,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Stats'
+              example:
+                total: 42
+                today: 3
+                succeededTasks: 40
+                finishedTasks: 41
+                daily:
+                  - day: "2026-01-15"
+                    count: 3
         '400':
           $ref: './resource.yaml#/components/responses/Status400'
         '401':

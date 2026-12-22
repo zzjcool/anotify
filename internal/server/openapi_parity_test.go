@@ -126,7 +126,7 @@ const (
 	// bareMountFloor 是 bareMountSpec() 的条目数。
 	bareMountFloor = 27
 	// muxPatternCount 是静态收集到的真实 mux pattern 总数（含裸挂载与兜底），历史见提交信息。
-	muxPatternCount = 157
+	muxPatternCount = 163
 	// bareOpFloor 是裸挂载表登记的 spec operation 总数。
 	bareOpFloor = 34
 	// specSchemaFloor 是五份 spec 的 components.schemas 总数（历史区间见 git log）。
@@ -163,8 +163,8 @@ func TestOpenAPIParitySpecLoadAndRefs(t *testing.T) {
 
 	ops, _ := collectSpecOps(docs)
 	// 快照逐次只增（历次增量见 git log）：#554 的凭据 CRUD 四条 + #555 的立即拉取 + #561 的按快照重装。
-	if len(ops) != 164 {
-		t.Errorf("五份 spec 的 operation 总数 = %d，本门禁冻结的是 164（159 + #1443 Node CLI access GET/PUT/rotate + #1446 task/trace outcome）", len(ops))
+	if len(ops) != 165 {
+		t.Errorf("五份 spec 的 operation 总数 = %d，本门禁冻结的是 165（164 + #1447 /v1/meta）", len(ops))
 	}
 	// 至少一条来自 components.pathItems（agent.yaml 四条 + events/ingress 的共享 pathItem）。
 	fromPathItems := 0
@@ -2615,6 +2615,26 @@ func bareMountSpec() []bareMountEntry {
 		{Pattern: "/debug/pprof/profile", Reason: "显式排除（g3c §5.5 / #624）：pprof 独立监听，不在业务 mux 上"},
 		{Pattern: "/debug/pprof/symbol", Reason: "显式排除（g3c §5.5 / #624）：pprof 独立监听，不在业务 mux 上"},
 		{Pattern: "/debug/pprof/trace", Reason: "显式排除（g3c §5.5 / #624）：pprof 独立监听，不在业务 mux 上"},
+		{
+			Pattern: "/llms.txt",
+			Reason:  "运行时文档入口（#1447）：匿名只读的 agent 索引，不在五份 API spec 内；静态入口缓存分级 + 600/min/IP 限流",
+		},
+		{
+			Pattern: "/openapi.yaml",
+			Reason:  "运行时 OpenAPI 合并文档（#1447）：由五份 canonical spec 生成，不是第六份真源；静态入口缓存分级 + 600/min/IP 限流",
+		},
+		{
+			Pattern: "/openapi/",
+			Reason:  "运行时 OpenAPI 索引与五份原文分发（#1447）：不是新 API 契约，按文件字节返回 canonical spec；静态入口缓存分级 + 600/min/IP 限流",
+		},
+		{
+			Pattern: "/meta.json",
+			Reason:  "运行时元信息镜像（#1447）：/v1/meta 的静态缓存版本，不在五份 API spec 内；静态入口缓存分级 + 600/min/IP 限流",
+		},
+		{
+			Pattern: "/agent-skill.md",
+			Reason:  "运行时 agent skill 指南（#1447）：动态内容随二进制版本与 API revision 变化，不在五份 API spec 内；静态入口缓存分级 + 600/min/IP 限流",
+		},
 		{
 			Pattern: "/",
 			Reason:  "显式排除（g3c §5.5）：静态资源兜底（SPA/内嵌资产），不是 API；它接住一切未注册路径，所以不参与前缀覆盖判定",

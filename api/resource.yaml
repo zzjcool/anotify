@@ -352,17 +352,32 @@ paths:
         后再人工部署，避免绕过规则批量铺开。
         响应逐节点给 `deployed` 结论；节点离线是 `state=offline`，不是 5xx。
         动作 POST 不套 CAS（api-conventions §4.5）。
+      x-anotify-validation-notes:
+        - code: node_not_authorized
+          rule: "Explicit nodes must be authorized for the namespace; otherwise the request fails with 403 and deploys nothing."
+        - code: placement_auto
+          rule: "When placement mode is auto, manual deploy requests are rejected with 409 placement_auto."
       requestBody:
         required: false
         content:
           application/json:
             schema: {$ref: '#/components/schemas/CapabilityDeployRequest'}
+            example:
+              version: 1
+              nodes: ["node-a"]
       responses:
         '200':
           description: "部署结论"
           content:
             application/json:
               schema: {$ref: '#/components/schemas/CapabilityDeployResponse'}
+              example:
+                deployed:
+                  - node: node-a
+                    state: deployed
+                    sent: true
+                    requestId: req-1
+                version: 1
         '400': {$ref: '#/components/responses/Status400'}
         '401': {$ref: '#/components/responses/AuthError401'}
         '404': {$ref: '#/components/responses/Status404'}

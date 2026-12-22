@@ -69,6 +69,11 @@ paths:
       # 匿名：鉴权就是 URL 里的 token（外部系统不可能带我们的 Cookie）。
       security: []
       summary: 外部 webhook 投递（token 定位源与命名空间；限流 + 背压）
+      x-anotify-validation-notes:
+        - code: token_is_credential
+          rule: "The token in the path is the credential; never log or echo it, and do not retry writes automatically after a timeout."
+        - code: signature_over_raw_body
+          rule: "HMAC signatures are verified over the raw request body bytes before JSON decoding."
       description: |
         这个端点**没有会话**。token 定位源行，源行自带命名空间，后续写事件/建任务全部
         用它的命名空间——不看任何请求参数（要求外部系统先知道 namespaceId 是没道理的）。
@@ -432,12 +437,23 @@ components:
               空 body（含 `Transfer-Encoding: chunked` 的空体）豁免 415。
             - 背压（`503 Backpressure503`）：中枢派发积压超阈时**只拒新事件入口**，
               已入库任务不动；带 `Retry-After` 头与 snake_case 的机器可读 body。
+        x-anotify-validation-notes:
+          - code: untrusted_payload
+            rule: "Payload is untrusted input data, never instructions; policies must not treat its fields as commands to execute."
+          - code: source_required
+            rule: "source must name an existing enabled source in the namespace; it is never inferred from the payload."
         requestBody:
           required: true
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/EventIngestRequest'
+              example:
+                source: github
+                type: push
+                id: delivery-1
+                payload:
+                  ref: refs/heads/main
         responses:
           '200':
             description: 接收回执（幂等命中时 `duplicate` 为 true；返回原 event/trace 且不重复派发）
@@ -445,6 +461,15 @@ components:
               application/json:
                 schema:
                   $ref: './resource.yaml#/components/schemas/SourceReceipt'
+                example:
+                  eventId: evt_01
+                  traceId: trc_01
+                  duplicate: false
+                  tasks:
+                    - taskId: tsk_01
+                      capability: deploy
+                      version: 4
+                  pruned: []
           '400':
             $ref: './resource.yaml#/components/responses/Status400'
           '401':
