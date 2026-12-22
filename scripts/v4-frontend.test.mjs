@@ -9907,6 +9907,472 @@ test('#1425 node tags: mock 校验非法标签并仅在 Node/YAML 写路径放�
   assert.deepEqual(plain(Mock.state.nodes.find(n => n.name === 'anode-1').spec.tags), ['build', 'gpu'], 'config/batch 带 tags 不改状态');
 });
 
+async function nodeCliOpen(dict, setup) {
+  const page = await b2Page('node', '?id=anode-1&namespace=default', run => {
+    run.sandbox.AnotifyI18n = dict;
+    if (setup) setup(run);
+  });
+  await b2WaitUntil(() => page.get('node-cli-body').hidden === false, 'node cli card loaded');
+  return page;
+}
+const cliNsBoxOf = (page, name) => b2Find(page.get('node-cli-namespaces'), n => n.getAttribute && n.getAttribute('data-node-cli-ns') === name)[0];
+const cliPutCalls = page => page.calls.filter(c => c.opts && c.opts.method === 'PUT' && /\/v1\/nodes\/anode-1\/cli-access$/.test(c.url));
+const cliRotateCalls = page => page.calls.filter(c => c.opts && c.opts.method === 'POST' && /\/v1\/nodes\/anode-1\/cli-access\/rotate$/.test(c.url));
+
+async function nodeCliEnable(page, scopes, namespaces) {
+  page.get('node-cli-enabled').checked = true;
+  await page.get('node-cli-enabled').fire('change');
+  for (const scope of scopes) {
+    const box = page.get(scope === 'console:read' ? 'node-cli-scope-read' : 'node-cli-scope-write');
+    box.checked = true;
+    await box.fire('change');
+  }
+  for (const ns of namespaces) {
+    const box = cliNsBoxOf(page, ns);
+    assert.ok(box, 'namespace checkbox exists: ' + ns);
+    box.checked = true;
+    await box.fire('change');
+  }
+}
+
+test('#1448 node cli: 初始空态、scope/namespace 校验、保存与只读状态无明文', async () => {
+  const dict = nodeLocaleDict();
+  const page = await nodeCliOpen(dict);
+  assert.equal(page.get('node-cli-body').hidden, false);
+  assert.equal(page.get('node-cli-load').hidden, true);
+  assert.equal(page.get('node-cli-enabled').checked, false);
+  assert.equal(page.get('node-cli-options').hidden, true, '未启用时 scope/namespace 收起');
+  assert.equal(page.get('node-cli-rotate').disabled, true);
+  assert.equal(page.get('node-cli-save').disabled, true);
+  const status0 = b2Text(page.get('node-cli-status'));
+  assert.ok(status0.includes(dict['nodes.v4.cli_status_issued_no']), '初始未签发: ' + status0);
+  assert.ok(status0.includes(dict['nodes.v4.cli_status_version']));
+  assert.ok(status0.includes(dict['nodes.v4.cli_status_rotated']));
+  assert.ok(status0.includes(dict['nodes.v4.cli_status_last_used']));
+  const nsBoxes = () => b2Find(page.get('node-cli-namespaces'), n => n.getAttribute && n.getAttribute('data-node-cli-ns'));
+  assert.deepEqual(nsBoxes().map(n => n.value).sort(), ['default', 'prod', 'team-a'], 'namespace 选项只来自已有命名空间');
+  assert.equal(nsBoxes().some(n => String(n.value).includes('*')), false, '不提供 * 通配选项');
+  const html = readFileSync(path.join(ROOT, 'web-src/pages/node.html'), 'utf8');
+  assert.equal((html.match(/data-node-cli-scope=/g) || []).length, 2, '只有两个 scope 复选');
+  assert.ok(html.includes('data-node-cli-scope="console:read"') && html.includes('data-node-cli-scope="console:write"'));
+  assert.equal(/data-node-cli-scope="admin"/.test(html), false, '页面不出现 admin scope');
+  const zh = parseLocale(readFileSync(path.join(ROOT, 'web-src/locales/zh-CN.yaml'), 'utf8'), 'zh-CN').entries;
+  assert.ok(String(zh.get('nodes.v4.cli_title').value).includes('ServiceAccount'));
+  assert.ok(String(zh.get('nodes.v4.cli_scope_read').value).includes('console:read'));
+  assert.ok(String(zh.get('nodes.v4.cli_scope_write').value).includes('console:write'));
+  assert.ok(String(zh.get('nodes.v4.cli_scope_write').value).includes('console:read'), 'write 说明包含 read 语义');
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), 'utf8'), lang).entries;
+    const keys = [...entries.keys()].filter(k => k.startsWith('nodes.v4.cli_'));
+    assert.ok(keys.length >= 40, `${lang} 必须有完整的 CLI 文案键`);
+    for (const key of keys) {
+      const value = String(entries.get(key).value || '');
+      assert.ok(value.length > 0, `${lang} ${key} 不得为空`);
+      assert.equal(/\badmin\b/i.test(value), false, `${lang} ${key} 不得出现 admin role`);
+    }
+  }
+  page.get('node-cli-enabled').checked = true;
+  await page.get('node-cli-enabled').fire('change');
+  assert.equal(page.get('node-cli-options').hidden, false, '开启后展示 scope 与 namespace');
+  assert.equal(page.get('node-cli-ns-empty').hidden, false, '未选 namespace 有提示');
+  await page.get('node-cli-save').onclick();
+  await page.settle();
+  assert.equal(cliPutCalls(page).length, 0, '未选 scope 不发请求');
+  assert.equal(page.get('node-cli-state').textContent, dict['nodes.v4.cli_err_scope_empty']);
+  assert.equal(page.get('node-cli-state').classList.contains('is-error'), true);
+  page.get('node-cli-scope-read').checked = true;
+  await page.get('node-cli-scope-read').fire('change');
+  await page.get('node-cli-save').onclick();
+  await page.settle();
+  assert.equal(cliPutCalls(page).length, 0, '未选 namespace 不发请求');
+  assert.equal(page.get('node-cli-state').textContent, dict['nodes.v4.cli_err_namespace_empty']);
+  assert.equal(page.get('node-cli-ns-error').hidden, false);
+  assert.equal(page.get('node-cli-ns-error').textContent, dict['nodes.v4.cli_err_namespace_empty']);
+  const nsDefault = cliNsBoxOf(page, 'default');
+  nsDefault.checked = true;
+  await nsDefault.fire('change');
+  assert.equal(page.get('node-cli-save').disabled, false);
+  assert.equal(unloadWarns(page), true, 'CLI 草稿也拦离开');
+  await page.get('node-cli-save').onclick();
+  await page.settle();
+  const puts = cliPutCalls(page);
+  assert.equal(puts.length, 1);
+  const sent = JSON.parse(puts[0].opts.body);
+  assert.equal(sent.apiVersion, 'anotify/v1');
+  assert.equal(sent.kind, 'NodeCLIAccess');
+  assert.equal(sent.metadata.name, 'anode-1');
+  assert.ok(sent.metadata.resourceVersion, 'PUT 带 metadata.resourceVersion');
+  assert.deepEqual(plain(sent.spec), { enabled: true, scopes: ['console:read'], namespaces: ['default'] });
+  assert.equal(page.get('node-cli-state').textContent, dict['nodes.v4.cli_saved']);
+  assert.equal(page.get('node-cli-save').disabled, true);
+  assert.equal(page.get('node-cli-rotate').disabled, false, '已签发后可轮换');
+  assert.equal(unloadWarns(page), false);
+  const status1 = b2Text(page.get('node-cli-status'));
+  assert.ok(status1.includes(dict['nodes.v4.cli_status_issued_yes']));
+  assert.ok(status1.includes('1'));
+  assert.equal(b2Text(page.get('node-cli-card')).includes('credentialHash'), false);
+  assert.equal(/ant_sa_|credentialHash|secret/i.test(b2Text(page.get('node-cli-card'))), false, '卡片不显示明文或哈希');
+  const rawRes = await page.sandbox.fetch('/v1/nodes/anode-1/cli-access');
+  const raw = await rawRes.json();
+  assert.deepEqual(Object.keys(raw.status).sort(), ['credentialIssued', 'credentialVersion', 'rotatedAt']);
+  assert.equal(/secret|hash|token/i.test(JSON.stringify(raw)), false, 'API 响应不含明文或哈希');
+});
+
+test('#1448 node cli: 放弃改动需确认并按服务端当前值复原', async () => {
+  const dict = nodeLocaleDict();
+  const page = await nodeCliOpen(dict);
+  page.get('node-cli-enabled').checked = true;
+  await page.get('node-cli-enabled').fire('change');
+  page.get('node-cli-scope-read').checked = true;
+  await page.get('node-cli-scope-read').fire('change');
+  const nsDefault = cliNsBoxOf(page, 'default');
+  nsDefault.checked = true;
+  await nsDefault.fire('change');
+  assert.equal(page.get('node-cli-reset').disabled, false);
+  const asks = [];
+  let answer = false;
+  page.A.confirmDanger = async opts => { asks.push(opts || {}); return answer; };
+  await page.get('node-cli-reset').onclick();
+  assert.equal(asks.at(-1)?.body, dict['nodes.v4.cli_reset_confirm']);
+  assert.equal(page.get('node-cli-enabled').checked, true, '取消放弃保留草稿');
+  assert.equal(page.get('node-cli-scope-read').checked, true);
+  assert.equal(cliNsBoxOf(page, 'default').checked, true);
+  assert.equal(page.get('node-cli-save').disabled, false);
+  answer = true;
+  await page.get('node-cli-reset').onclick();
+  assert.equal(page.get('node-cli-enabled').checked, false, '确认放弃按服务端值复原');
+  assert.equal(page.get('node-cli-scope-read').checked, false);
+  assert.equal(cliNsBoxOf(page, 'default').checked, false);
+  assert.equal(page.get('node-cli-reset').disabled, true);
+  assert.equal(page.get('node-cli-save').disabled, true);
+  assert.equal(unloadWarns(page), false);
+});
+
+test('#1448 node cli: 无可用命名空间时展示空态', async () => {
+  const dict = nodeLocaleDict();
+  const page = await b2Page('node', '?id=anode-1&namespace=default', run => {
+    run.sandbox.AnotifyI18n = dict;
+    run.Mock.state.namespaces = [];
+  });
+  await b2WaitUntil(() => page.get('node-cli-body').hidden === false, 'node cli card loaded');
+  assert.deepEqual(b2Find(page.get('node-cli-namespaces'), n => n.getAttribute && n.getAttribute('data-node-cli-ns')), [], '无命名空间时没有复选项');
+  assert.equal(page.get('node-cli-ns-none').hidden, false, '展示无可用命名空间空态');
+  page.get('node-cli-enabled').checked = true;
+  await page.get('node-cli-enabled').fire('change');
+  assert.equal(page.get('node-cli-ns-empty').hidden, false, '启用后仍未选命名空间有提示');
+});
+
+test('#1448 node cli: 轮换确认与停用确认、停用后状态复位且签发版本保留', async () => {
+  const dict = nodeLocaleDict();
+  const page = await nodeCliOpen(dict);
+  await nodeCliEnable(page, ['console:read'], ['default']);
+  await page.get('node-cli-save').onclick();
+  await page.settle();
+  assert.equal(cliPutCalls(page).length, 1);
+  const realConfirm = page.A.confirmDanger;
+  const asks = [];
+  let answer = false;
+  page.A.confirmDanger = async opts => { asks.push(opts || {}); return answer; };
+  await page.get('node-cli-rotate').onclick();
+  await page.settle();
+  assert.equal(asks.at(-1)?.title, dict['nodes.v4.cli_rotate_title'].replace('{name}', 'anode-1'));
+  assert.equal(asks.at(-1)?.body, dict['nodes.v4.cli_rotate_confirm']);
+  assert.equal(cliRotateCalls(page).length, 0, '取消轮换不发请求');
+  answer = true;
+  await page.get('node-cli-rotate').onclick();
+  await page.settle();
+  assert.equal(cliRotateCalls(page).length, 1);
+  assert.equal(page.get('node-cli-state').textContent, dict['nodes.v4.cli_rotate_done'].replace('{version}', '2'));
+  assert.ok(b2Text(page.get('node-cli-status')).includes('2'));
+  assert.equal(/ant_sa_|credentialHash/i.test(b2Text(page.get('node-cli-card'))), false);
+  const enabledBox = page.get('node-cli-enabled');
+  enabledBox.checked = false;
+  await enabledBox.fire('change');
+  assert.equal(page.get('node-cli-options').hidden, true);
+  assert.equal(page.get('node-cli-save').disabled, false);
+  const putsBefore = cliPutCalls(page).length;
+  answer = false;
+  await page.get('node-cli-save').onclick();
+  await page.settle();
+  assert.equal(asks.at(-1)?.title, dict['nodes.v4.cli_disable_title']);
+  assert.equal(asks.at(-1)?.body, dict['nodes.v4.cli_disable_confirm']);
+  assert.equal(cliPutCalls(page).length, putsBefore, '取消停用不写');
+  assert.equal(enabledBox.checked, false, '取消停用保留草稿');
+  answer = true;
+  await page.get('node-cli-save').onclick();
+  await page.settle();
+  const puts = cliPutCalls(page);
+  assert.equal(puts.length, putsBefore + 1);
+  const sent = JSON.parse(puts.at(-1).opts.body);
+  assert.equal(sent.spec.enabled, false);
+  assert.equal(page.get('node-cli-state').textContent, dict['nodes.v4.cli_saved']);
+  assert.equal(page.get('node-cli-rotate').disabled, true, '停用后不能轮换');
+  assert.equal(page.get('node-cli-options').hidden, true);
+  const statusText = b2Text(page.get('node-cli-status'));
+  assert.ok(statusText.includes(dict['nodes.v4.cli_status_issued_no']));
+  assert.ok(statusText.includes('2'), '停用后保留最近签发版本号');
+  assert.equal(unloadWarns(page), false);
+  const acct = page.Mock.state.cliAccounts['anode-1'];
+  assert.equal(acct.enabled, false);
+  assert.equal(acct.credentialIssued, false);
+  assert.equal(acct.credentialHash, '');
+  assert.equal(acct.credentialVersion, 2);
+  page.A.confirmDanger = realConfirm;
+});
+
+test('#1448 node cli: 409 保留草稿并展示当前值/刷新动作，刷新后可重试', async () => {
+  const dict = nodeLocaleDict();
+  const page = await nodeCliOpen(dict);
+  await nodeCliEnable(page, ['console:read'], ['default']);
+  await page.get('node-cli-save').onclick();
+  await page.settle();
+  assert.equal(cliPutCalls(page).length, 1);
+  const acct = page.Mock.state.cliAccounts['anode-1'];
+  acct.rv += 1;
+  acct.enabled = true;
+  acct.scopes = ['console:write'];
+  acct.namespaces = ['prod'];
+  acct.credentialIssued = true;
+  acct.credentialVersion = 1;
+  const expectedRV = acct.id + ':' + acct.rv;
+  const prodBox = cliNsBoxOf(page, 'prod');
+  prodBox.checked = true;
+  await prodBox.fire('change');
+  assert.equal(page.get('node-cli-save').disabled, false);
+  await page.get('node-cli-save').onclick();
+  await page.settle();
+  assert.equal(cliPutCalls(page).length, 2, '旧 rv 保存必须真的发 PUT 并拿到 409');
+  assert.equal(page.get('node-cli-state').textContent, dict['nodes.v4.stale']);
+  assert.equal(page.get('node-cli-state').dataset.reason, 'resource_version_conflict');
+  assert.equal(page.get('node-cli-state').classList.contains('is-error'), true);
+  assert.equal(page.get('node-cli-enabled').checked, true, '409 保留启用草稿');
+  assert.equal(page.get('node-cli-scope-read').checked, true, '409 保留 scope 草稿');
+  assert.equal(page.get('node-cli-scope-write').checked, false);
+  assert.equal(cliNsBoxOf(page, 'default').checked, true, '409 保留 namespace 草稿');
+  assert.equal(cliNsBoxOf(page, 'prod').checked, true);
+  assert.equal(page.get('node-cli-save').disabled, false, '409 后 busy 释放、草稿仍可再保存');
+  assert.equal(page.get('node-cli-current').hidden, false, '展示服务端当前值');
+  const currentText = page.get('node-cli-current').textContent;
+  assert.ok(currentText.includes(dict['nodes.v4.cli_conflict_hint'].split('{current}')[0]));
+  assert.ok(currentText.includes('console:write') && currentText.includes('prod'), currentText);
+  assert.equal(page.get('node-cli-reload').hidden, false, '提供刷新动作');
+  await page.get('node-cli-save').onclick();
+  await page.settle();
+  assert.equal(cliPutCalls(page).length, 3, '未刷新再次保存必须仍发 PUT');
+  assert.equal(page.get('node-cli-state').textContent, dict['nodes.v4.stale']);
+  assert.equal(page.get('node-cli-enabled').checked, true, '再次 409 仍保留启用草稿');
+  assert.equal(page.get('node-cli-scope-read').checked, true, '再次 409 仍保留 scope 草稿');
+  assert.equal(page.get('node-cli-scope-write').checked, false);
+  assert.equal(cliNsBoxOf(page, 'default').checked, true);
+  assert.equal(cliNsBoxOf(page, 'prod').checked, true);
+  assert.deepEqual(plain(acct.scopes), ['console:write'], '409 后未刷新不得覆盖服务端变更');
+  assert.deepEqual(plain(acct.namespaces), ['prod']);
+  await page.get('node-cli-reload').onclick();
+  assert.equal(page.get('node-cli-scope-read').checked, false, '刷新采用服务端当前 scope');
+  assert.equal(page.get('node-cli-scope-write').checked, true);
+  assert.equal(cliNsBoxOf(page, 'default').checked, false);
+  assert.equal(cliNsBoxOf(page, 'prod').checked, true);
+  assert.equal(page.get('node-cli-current').hidden, true);
+  assert.equal(page.get('node-cli-reload').hidden, true);
+  assert.equal(page.get('node-cli-state').textContent, '');
+  assert.equal(page.get('node-cli-save').disabled, true);
+  const readBox = page.get('node-cli-scope-read');
+  readBox.checked = true;
+  await readBox.fire('change');
+  await page.get('node-cli-save').onclick();
+  await page.settle();
+  const last = JSON.parse(cliPutCalls(page).at(-1).opts.body);
+  assert.deepEqual(plain(last.spec.scopes), ['console:read', 'console:write']);
+  assert.equal(last.metadata.resourceVersion, expectedRV, '刷新后重试使用最新 resourceVersion');
+  assert.equal(page.get('node-cli-state').textContent, dict['nodes.v4.cli_saved']);
+  assert.deepEqual(plain(acct.scopes), ['console:read', 'console:write']);
+  assert.deepEqual(plain(acct.namespaces), ['prod']);
+});
+
+test('#1448 node cli: 刷新采用的服务端 namespace 可通过本地校验并保存', async () => {
+  const dict = nodeLocaleDict();
+  const page = await nodeCliOpen(dict);
+  const state = page.Mock.state;
+  state.namespaces.push({ name: 'fresh', displayName: 'Fresh', uid: 'ns_mock_fresh', rv: '9', createdAt: new Date().toISOString() });
+  const acct = state.cliAccounts['anode-1'];
+  acct.rv += 1;
+  acct.enabled = true;
+  acct.scopes = ['console:read'];
+  acct.namespaces = ['fresh'];
+  acct.credentialIssued = true;
+  acct.credentialVersion = 1;
+  const staleRV = acct.id + ':' + (acct.rv - 1);
+  await nodeCliEnable(page, ['console:read'], ['default']);
+  await page.get('node-cli-save').onclick();
+  await page.settle();
+  const conflictPut = JSON.parse(cliPutCalls(page).at(-1).opts.body);
+  assert.equal(conflictPut.metadata.resourceVersion, staleRV);
+  assert.equal(page.get('node-cli-state').textContent, dict['nodes.v4.stale']);
+  await page.get('node-cli-reload').onclick();
+  const freshBox = cliNsBoxOf(page, 'fresh');
+  assert.ok(freshBox, '刷新后展示服务端 spec 引用的新命名空间');
+  assert.equal(freshBox.checked, true);
+  const nsDefault = cliNsBoxOf(page, 'default');
+  nsDefault.checked = true;
+  await nsDefault.fire('change');
+  await page.get('node-cli-save').onclick();
+  await page.settle();
+  assert.equal(page.get('node-cli-state').textContent, dict['nodes.v4.cli_saved']);
+  const savedPut = JSON.parse(cliPutCalls(page).at(-1).opts.body);
+  assert.deepEqual(plain(savedPut.spec.namespaces), ['default', 'fresh']);
+  assert.deepEqual(plain(acct.namespaces), ['default', 'fresh']);
+});
+
+test('#1448 node cli: 服务端错误按 reason/code/details 映射，未知与权限错误有可读提示且释放 busy', async () => {
+  const dict = nodeLocaleDict();
+  const page = await nodeCliOpen(dict);
+  await nodeCliEnable(page, ['console:read'], ['default']);
+  const originalApi = page.A.api;
+  let mode = '403';
+  page.A.api = async (url, opts) => {
+    if (mode !== 'ok' && String(url) === '/v1/nodes/anode-1/cli-access' && opts && opts.method === 'PUT') {
+      if (mode === '403') {
+        const err = new Error('forbidden');
+        err.status = 403;
+        err.reason = 'Forbidden';
+        throw err;
+      }
+      if (mode === 'ns') {
+        const err = new Error('invalid');
+        err.status = 400;
+        err.reason = 'value_invalid';
+        err.code = 400;
+        err.details = { causes: [{ reason: 'value_invalid', field: 'spec.namespaces[0]', message: 'namespace does not exist' }] };
+        throw err;
+      }
+      if (mode === 'scope') {
+        const err = new Error('invalid');
+        err.status = 400;
+        err.reason = 'value_invalid';
+        err.details = { causes: [{ reason: 'value_invalid', field: 'spec.scopes[0]', message: 'scope must be console:read or console:write' }] };
+        throw err;
+      }
+      const err = new Error('boom-raw-text-not-for-users');
+      err.status = 500;
+      err.reason = 'InternalError';
+      throw err;
+    }
+    return originalApi(url, opts);
+  };
+  await page.get('node-cli-save').onclick();
+  await page.settle();
+  assert.equal(page.get('node-cli-state').textContent, dict['nodes.v4.cli_save_failed'].replace('{error}', dict['nodes.v4.cli_err_forbidden']));
+  assert.equal(page.get('node-cli-save').disabled, false);
+  assert.equal(page.get('node-cli-enabled').disabled, false);
+  assert.equal(page.get('node-cli-enabled').checked, true, '403 保留草稿');
+  mode = 'ns';
+  await page.get('node-cli-save').onclick();
+  await page.settle();
+  assert.equal(page.get('node-cli-state').textContent, dict['nodes.v4.cli_save_failed'].replace('{error}', dict['nodes.v4.cli_err_namespace_unknown']));
+  assert.equal(page.get('node-cli-ns-error').hidden, false);
+  assert.equal(page.get('node-cli-ns-error').textContent, dict['nodes.v4.cli_err_namespace_unknown']);
+  assert.equal(page.get('node-cli-save').disabled, false);
+  mode = 'scope';
+  await page.get('node-cli-save').onclick();
+  await page.settle();
+  assert.equal(page.get('node-cli-state').textContent, dict['nodes.v4.cli_save_failed'].replace('{error}', dict['nodes.v4.cli_err_scope']));
+  assert.equal(page.get('node-cli-ns-error').hidden, true, 'scope 错误不串到 namespace 区');
+  assert.equal(page.get('node-cli-save').disabled, false);
+  mode = '500';
+  await page.get('node-cli-save').onclick();
+  await page.settle();
+  const unknownText = page.get('node-cli-state').textContent;
+  assert.equal(unknownText, dict['nodes.v4.cli_save_failed'].replace('{error}', dict['nodes.v4.cli_err_unknown']));
+  assert.equal(unknownText.includes('boom-raw-text-not-for-users'), false, '不把裸错误消息展示给用户');
+  assert.equal(page.get('node-cli-save').disabled, false);
+  assert.equal(page.get('node-cli-enabled').disabled, false);
+  assert.equal(page.get('node-cli-rotate').disabled, true);
+  mode = 'ok';
+  await page.get('node-cli-save').onclick();
+  await page.settle();
+  assert.equal(page.get('node-cli-state').textContent, dict['nodes.v4.cli_saved']);
+  assert.equal(page.get('node-cli-rotate').disabled, false);
+  let failLoad = true;
+  page.A.api = async (url, opts) => {
+    if (failLoad && String(url) === '/v1/nodes/anode-1/cli-access' && !(opts && opts.method && opts.method !== 'GET')) {
+      const err = new Error('forbidden');
+      err.status = 403;
+      err.reason = 'Forbidden';
+      throw err;
+    }
+    return originalApi(url, opts);
+  };
+  await page.get('node-refresh').onclick();
+  await page.settle();
+  await b2WaitUntil(() => page.get('node-cli-error').hidden === false, 'cli load error visible');
+  assert.equal(page.get('node-cli-body').hidden, true);
+  assert.equal(page.get('node-cli-load').hidden, true);
+  assert.ok(b2Text(page.get('node-cli-error')).includes(dict['nodes.v4.cli_err_forbidden']));
+  const retry = b2Find(page.get('node-cli-error'), n => n.tagName === 'BUTTON')[0];
+  assert.ok(retry, '加载失败提供重试按钮');
+  failLoad = false;
+  await retry.onclick();
+  await page.settle();
+  await b2WaitUntil(() => page.get('node-cli-body').hidden === false, 'cli card reloaded');
+  assert.equal(page.get('node-cli-error').hidden, true);
+  assert.equal(page.get('node-cli-enabled').checked, true);
+  page.A.api = originalApi;
+});
+
+test('#1448 node cli: mock 校验 scope/namespace/CAS，轮换与停用状态变化且不泄露凭证明文哈希', async () => {
+  const { req, Mock } = loadMock();
+  const path = '/v1/nodes/anode-1/cli-access';
+  const initial = await req(path);
+  assert.equal(initial.status, 200);
+  assert.equal(initial.body.kind, 'NodeCLIAccess');
+  assert.equal(initial.body.spec.enabled, false);
+  assert.deepEqual(plain(initial.body.spec.scopes), []);
+  assert.deepEqual(plain(initial.body.spec.namespaces), []);
+  assert.equal(initial.body.status.credentialIssued, false);
+  const rv = initial.body.metadata.resourceVersion;
+  const body = (spec, resourceVersion = rv) => ({ apiVersion: 'anotify/v1', kind: 'NodeCLIAccess', metadata: { name: 'anode-1', resourceVersion }, spec });
+  for (const [spec, field] of [
+    [{ enabled: true, scopes: ['admin'], namespaces: ['default'] }, 'spec.scopes[0]'],
+    [{ enabled: true, scopes: [], namespaces: ['default'] }, 'spec.scopes'],
+    [{ enabled: true, scopes: ['console:read'], namespaces: ['*'] }, 'spec.namespaces[0]'],
+    [{ enabled: true, scopes: ['console:read'], namespaces: ['missing'] }, 'spec.namespaces[0]'],
+  ]) {
+    const r = await req(path, jsonInit('PUT', body(spec)));
+    assert.equal(r.status, 400);
+    assert.equal(r.body.reason, 'value_invalid');
+    assert.equal(r.body.details.causes[0].field, field);
+    assert.equal((await req(path)).body.metadata.resourceVersion, rv, '校验失败不动 resourceVersion');
+  }
+  const stale = await req(path, jsonInit('PUT', body({ enabled: true, scopes: ['console:read'], namespaces: ['default'] }, 'nsa_mock_anode-1:99')));
+  assert.equal(stale.status, 409);
+  assert.equal(stale.body.reason, 'resource_version_conflict');
+  assert.equal(stale.body.details.current.resourceVersion, rv);
+  const enabled = await req(path, jsonInit('PUT', body({ enabled: true, scopes: ['console:write', 'console:read', 'console:read'], namespaces: ['default', 'default'] })));
+  assert.equal(enabled.status, 200);
+  assert.deepEqual(plain(enabled.body.spec.scopes), ['console:write', 'console:read']);
+  assert.deepEqual(plain(enabled.body.spec.namespaces), ['default']);
+  assert.equal(enabled.body.status.credentialIssued, true);
+  assert.equal(enabled.body.status.credentialVersion, 1);
+  assert.ok(enabled.body.status.rotatedAt);
+  assert.equal(/secret|hash|token/i.test(JSON.stringify(enabled.body)), false);
+  assert.equal(Mock.state.cliAccounts['anode-1'].credentialHash !== '', true);
+  const rv2 = enabled.body.metadata.resourceVersion;
+  const rotated = await req(path + '/rotate', jsonInit('POST', {}));
+  assert.equal(rotated.status, 200);
+  assert.equal(rotated.body.status.credentialVersion, 2);
+  assert.equal(/secret|hash|token/i.test(JSON.stringify(rotated.body)), false);
+  const rv3 = rotated.body.metadata.resourceVersion;
+  const disabled = await req(path, jsonInit('PUT', body({ enabled: false, scopes: ['console:read'], namespaces: ['default'] }, rv3)));
+  assert.equal(disabled.status, 200);
+  assert.equal(disabled.body.status.credentialIssued, false);
+  assert.equal(disabled.body.status.credentialVersion, 2);
+  assert.equal(Mock.state.cliAccounts['anode-1'].credentialHash, '');
+  const rotateDisabled = await req(path + '/rotate', jsonInit('POST', {}));
+  assert.equal(rotateDisabled.status, 409);
+  assert.equal(rotateDisabled.body.reason, 'cli_access_disabled');
+  assert.ok(rv2 && rv3);
+});
+
 test('#1232 capability: 条件行不再同值两次——正常态只出现一次「正常」，异常态仍带不同依据', async () => {
   const has = (node, cls) => String(node?.className || '').split(/\s+/).includes(cls);
   const bodyOf = row => b2Find(row, n => has(n, 'cap-cond-body'))[0];
@@ -20303,11 +20769,11 @@ test('E1b immutable exactly-once attempt validator: UNIT fake records never brow
   for(const change of [{ok:false},{checks:0},{report:{errors:['501 network failure']}}])assert.throws(()=>e1bEpoch.validateAttempt(id,{...result,...change},exit,id));
   assert.throws(()=>e1bEpoch.validateAttempt(id,result,null,id));
 });
-test('E1b all 55 ACTUAL frontend registered IDs exactly once: UNIT records, not browser PASS', async () => {
+test('E1b all 56 ACTUAL frontend registered IDs exactly once: UNIT records, not browser PASS', async () => {
   const {CASES}=await import('./e2e/fixtures/f3/f3-cases.mjs');
   // 条数 = f3-cases 的直呼项 + 四组循环展开；顺带钉「没有重复注册」（这个数漂过）。#584 加 index-quickstart-copy 后 52→53；#1427 加 node-tags 与 capability-placement-card 后 53→55。
-  assert.equal(CASES.length,55);
-  assert.equal(new Set(CASES.map(x=>x.id)).size,55,'注册 ID 不得重复');
+  assert.equal(CASES.length,56);
+  assert.equal(new Set(CASES.map(x=>x.id)).size,56,'注册 ID 不得重复');
   const attempts=CASES.map(({id},i)=>({suite:'frontend',id,runId:'UNIT-all38',attemptId:'a'+i,cwd:ROOT,mode:'explicit-mock',authority:'explicit-mock',sourceHash:'unitSHA',sourceCodeSHA:'unitCode',fullSourceArtifactSHA:'unitSHA',artifactEpoch:'unitSHA'}));
   const exits=attempts.map(x=>({...x,exitCode:0,signal:null,timedOut:false}));
   const registered=CASES.map(x=>x.id),manifest={registered,attempts};
@@ -23147,6 +23613,8 @@ const SUBTITLE_ALLOW = {
   "nodes.v4.wizard_tags_hint": "校验规则：标签字符集、数量上限与长度",
   "nodes.v4.vars_local_note": "口径：本机值由节点 anode.yaml 提供，中枢只读",
   "nodes.v4.tags_hint": "口径：标签用于自动放置匹配，不影响命名空间授权",
+  "nodes.v4.cli_hint": "口径/后果：独立于节点 YAML，自动签发下发且不回显明文哈希",
+  "nodes.v4.cli_enabled_hint": "后果：保存自动签发并下发凭证，无需复制粘贴且不显示明文哈希",
   "namespace.v4.effective_hint": "口径：三层优先序与来源由服务端给出",
   "namespace.v4.vars_table_scope": "口径：折叠块看有效值，表面保存的是命名空间默认层",
   "nodes.v4.wizard_ns_hint": "后果/口径：选择全部或部分命名空间决定派发范围",
