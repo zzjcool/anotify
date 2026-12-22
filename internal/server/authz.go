@@ -39,6 +39,7 @@ type Principal struct {
 	ServiceAccountID   string
 	ServiceAccountName string
 	LocalUID           string
+	LocalGID           string
 	Scopes             []string
 	AllowedNamespaces  []string
 	Credential         string
@@ -96,6 +97,10 @@ func serverPrincipalFromAuth(p *auth.Principal) *Principal {
 	case auth.PrincipalSession:
 		cred = principalCredentialSession
 	}
+	localGID := ""
+	if p.Kind == auth.PrincipalLocal {
+		localGID = strconv.FormatUint(uint64(p.LocalGID), 10)
+	}
 	return &Principal{
 		Kind:               PrincipalKind(p.Kind),
 		UserID:             p.UserID,
@@ -104,6 +109,7 @@ func serverPrincipalFromAuth(p *auth.Principal) *Principal {
 		ServiceAccountID:   p.ServiceAccountID,
 		ServiceAccountName: p.ServiceAccountName,
 		LocalUID:           strconv.FormatUint(uint64(p.LocalUID), 10),
+		LocalGID:           localGID,
 		Scopes:             append([]string(nil), p.Scopes...),
 		AllowedNamespaces:  append([]string(nil), p.AllowedNamespaces...),
 		Credential:         cred,
@@ -132,9 +138,16 @@ func ensureAuthIdentity(ctx context.Context, p *Principal) context.Context {
 	switch np.Kind {
 	case PrincipalLocal:
 		if uid, err := strconv.ParseUint(np.LocalUID, 10, 32); err == nil {
+			var gid uint64
+			if np.LocalGID != "" {
+				if parsed, gerr := strconv.ParseUint(np.LocalGID, 10, 32); gerr == nil {
+					gid = parsed
+				}
+			}
 			return auth.WithPrincipal(ctx, &auth.Principal{
 				Kind:     auth.PrincipalLocal,
 				LocalUID: uint32(uid),
+				LocalGID: uint32(gid),
 				Scopes:   append([]string(nil), np.Scopes...),
 			})
 		}
@@ -160,6 +173,16 @@ func ensureAuthIdentity(ctx context.Context, p *Principal) context.Context {
 		}
 	}
 	return ctx
+}
+
+func localPrincipalFromPeer(peer auth.LocalPeer) *Principal {
+	return &Principal{
+		Kind:       PrincipalLocal,
+		LocalUID:   strconv.FormatUint(uint64(peer.UID), 10),
+		LocalGID:   strconv.FormatUint(uint64(peer.GID), 10),
+		Scopes:     scopesForRole(store.RoleAdmin),
+		Credential: principalCredentialLocal,
+	}
 }
 
 func principalActorFrom(p *Principal) string {
