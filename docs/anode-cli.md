@@ -203,6 +203,27 @@ anode --version   # 单行 JSON：{"version":"<label>","commit":"<sha>"}
 - 命令里**不写 `sudo`**：脚本自己探测提权（root 直跑 / `sudo -n` / 从 `/dev/tty` 读一次密码）；
   `curl|sh` 下 stdin 是管道，`sudo` 只能从终端读密码，所以把 `sudo` 写在管道前面反而会卡住。
 - 下发的 `install-anode.sh` 就是 `scripts/install-anode.sh` 的逐字节副本（`make check-anode-skill` 有 `cmp` 守卫）。
-- 重跑同一条命令 = **升级**（沿用现有 `anode.yaml`，只换二进制并 restart）；
+- 重跑同一条命令 = **升级**（沿用现有 `anode.yaml`，只换 `anode` 与 `anotifyctl` 两个二进制并 restart）；
   `--uninstall` 卸载（默认删配置，`--keep-config` 保留，`--purge` 连数据目录）。
 - 完整走查（下载优先级、服务模式与提权、预检诊断、卸载/升级、安全）见 `docs/anode-install.md`。
+
+## 8. 节点上的 `anotifyctl`（随节点同步安装）
+
+`anotifyctl` 是与 `anode` **同版本**发布的独立二进制，安装/升级脚本会同步下载、校验 sha256、核对版本并安装到 `anode` 同目录：
+
+| 安装布局 | `anotifyctl` 路径 |
+| --- | --- |
+| 系统服务 / 默认 | `/usr/local/bin/anotifyctl` |
+| `--prefix DIR` | `<DIR>/usr/local/bin/anotifyctl` |
+| 用户服务 | `$HOME/.anode/bin/anotifyctl` |
+
+- 默认与 `anode` 同源同版本：加 `--version` 时取 Release 资产 `anotifyctl_linux_<arch>`；用 `--download-url URL` 时按同目录的 `anotifyctl*` 推导。离线/镜像/自定义文件名用 `--anotifyctl-download-url URL` 与 `--anotifyctl-checksum-url URL`（或环境变量 `ANOTIFYCTL_DOWNLOAD_URL` / `ANOTIFYCTL_CHECKSUM_URL`）。
+- 重跑同一条安装命令会把 `anode` 与 `anotifyctl` 一起升级（不会只升 `anode` 留下陈旧 CLI）；`--uninstall` 一并删除 `anotifyctl`。
+- 节点收到中枢下发的 `cli.credential` 后原子写入数据目录下的 `/var/lib/anode/cli-credential.json`（`0600`；数据目录随 `--data` 变化），轮换/吊销自动生效；凭证不进 `anode.yaml`、hello、日志或进程参数，不需要用户在节点上登录或复制 token。
+- **任务内**：启用 Node CLI 凭据时，节点作为 builtin 成对注入 `ANOTIFY_CLI_URL` 与 `ANOTIFY_CLI_CREDENTIAL_FILE`（独立于 `ANOTIFY_TASK_TOKEN` / emit / decision；`run.env` 与 `envPassthrough` 不可覆盖，未启用时不注入）。脚本直接调用 `anotifyctl` 即可；每次调用重新读凭证文件，长任务期间轮换仍有效。
+- **节点宿主**（同一服务用户）：用 `--credential-file` 指向同一份 `/var/lib/anode/cli-credential.json`，或使用环境变量 `ANOTIFY_CLI_URL` / `ANOTIFY_CLI_CREDENTIAL_FILE`；`anotifyctl` 不回退到用户 `notify:send` 凭证。
+
+```bash
+anotifyctl whoami --json
+anotifyctl --credential-file /var/lib/anode/cli-credential.json --server https://hub.example.com whoami --json
+```
