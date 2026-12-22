@@ -2024,6 +2024,16 @@ func TestNodeSACredentialFileValidation(t *testing.T) {
 		t.Fatalf("write trailing credential: %v", err)
 	}
 	check("trailing json", trailing, "invalid JSON")
+
+	symlinkTarget := filepath.Join(dir, "symlink-target.json")
+	if err := os.WriteFile(symlinkTarget, valid, 0o600); err != nil {
+		t.Fatalf("write symlink target credential: %v", err)
+	}
+	symlinkCred := filepath.Join(dir, "symlink.json")
+	if err := os.Symlink(symlinkTarget, symlinkCred); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	check("symlink", symlinkCred, "not a regular file")
 }
 
 func TestLogsFollowInterruptAndSyncGone(t *testing.T) {

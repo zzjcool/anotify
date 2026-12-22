@@ -134,6 +134,16 @@ type nodeSACredential struct {
 }
 
 func loadNodeSACredential(path string) (*nodeSACredential, error) {
+	pathInfo, err := os.Lstat(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, errors.New("file not found")
+		}
+		return nil, errors.New("file cannot be inspected")
+	}
+	if !pathInfo.Mode().IsRegular() {
+		return nil, errors.New("not a regular file")
+	}
 	file, err := os.Open(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -146,7 +156,7 @@ func loadNodeSACredential(path string) (*nodeSACredential, error) {
 	if err != nil {
 		return nil, errors.New("file cannot be inspected")
 	}
-	if !info.Mode().IsRegular() {
+	if !info.Mode().IsRegular() || !os.SameFile(pathInfo, info) {
 		return nil, errors.New("not a regular file")
 	}
 	if perm := info.Mode().Perm(); perm != 0o600 {
