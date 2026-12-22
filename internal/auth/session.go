@@ -55,8 +55,11 @@ const ctxClientIP ctxKey = "anotify.clientIP"
 
 // UserIDFromContext 从 context 取 userID（未登录返回空串）。
 func UserIDFromContext(ctx context.Context) string {
-	if v, ok := ctx.Value(ctxUserID).(string); ok {
+	if v, ok := ctx.Value(ctxUserID).(string); ok && v != "" {
 		return v
+	}
+	if p, ok := ctx.Value(ctxPrincipal).(*Principal); ok && p != nil && p.Kind == PrincipalSession {
+		return p.UserID
 	}
 	return ""
 }
@@ -90,11 +93,16 @@ func SessionStartFromContext(ctx context.Context) int64 {
 	if v, ok := ctx.Value(ctxSessionStart).(int64); ok {
 		return v
 	}
+	if p, ok := ctx.Value(ctxPrincipal).(*Principal); ok && p != nil && p.Kind == PrincipalSession {
+		return p.SessionStart
+	}
 	return 0
 }
 
-func withSession(ctx context.Context, userID string, sessionStart int64) context.Context {
-	return context.WithValue(withUserID(ctx, userID), ctxSessionStart, sessionStart)
+func withSession(ctx context.Context, p *Principal) context.Context {
+	ctx = WithPrincipal(ctx, p)
+	ctx = context.WithValue(ctx, ctxUserID, p.UserID)
+	return context.WithValue(ctx, ctxSessionStart, p.SessionStart)
 }
 
 // 会话鉴权链的三种失败（文案与改造前逐字一致，e2e 可能锁着它们）。
@@ -314,12 +322,12 @@ func (m *SessionManager) Middleware(next http.Handler) http.Handler {
 		}
 		// 会话校验走缓存热路径：命中时 0 次 DB 往返，未命中才 GetSession+GetUserByID。
 		// 用户禁用判定在 authSession 里（DB 读错误必须 fail-closed，不再静默放行）。
-		userID, sessionStart, entry, err := m.authSession(r.Context(), c.Value)
+		id, entry, err := m.authSession(r.Context(), c.Value)
 		if err != nil {
 			if errors.Is(err, errSessionDisabled) {
 				slog.Warn("session user disabled",
 					"event", "auth.session.disabled",
-					"user_id", userID,
+					"user_id", id.userID,
 					"path", r.URL.Path,
 				)
 				m.ClearCookie(w)
@@ -337,7 +345,14 @@ func (m *SessionManager) Middleware(next http.Handler) http.Handler {
 		// 刷新活跃时间：touchInterval 内（默认 60s 窗口）最多落库一次，
 		// 不再让每个请求都背一个同步 UPDATE 写事务。条件键是令牌的哈希（见 touchSession）。
 		m.touchSession(HashSessionToken(c.Value), entry)
-		next.ServeHTTP(w, r.WithContext(withSession(r.Context(), userID, sessionStart)))
+		p := &Principal{
+			Kind:         PrincipalSession,
+			UserID:       id.userID,
+			Username:     id.username,
+			SessionStart: id.sessionStart,
+			Scopes:       ScopesForUserRole(id.role),
+		}
+		next.ServeHTTP(w, r.WithContext(withSession(r.Context(), p)))
 	})
 }
 
