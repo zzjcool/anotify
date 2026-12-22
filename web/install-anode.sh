@@ -111,6 +111,10 @@ CAPTURED_PATH=""
 DL_CTL=""
 CTL_URL_RESOLVED=""
 CTL_CHECKSUM_URL_RESOLVED=""
+CTL_OPTIONAL_MISSING="no"
+CLI_SKIPPED="no"
+DOWNLOAD_MISSING="no"
+VERSION_FROM_HUB="no"
 ANODE_VERSION_ACTUAL=""
 CTL_STAGE_TMP=""
 TOKFILE=""
@@ -137,10 +141,15 @@ need() { # need <命令> <装什么/干什么的说明>
 	command -v "$1" >/dev/null 2>&1 || die "缺少 $1（$2）"
 }
 
-cleanup() {
+cleanup_cli_stage() {
 	if [ -n "$CTL_STAGE_TMP" ] && [ -e "$CTL_STAGE_TMP" ]; then
-		rm -f "$CTL_STAGE_TMP" 2>/dev/null || true
+		rm -f "$CTL_STAGE_TMP" 2>/dev/null || try_root rm -f "$CTL_STAGE_TMP" 2>/dev/null || true
 	fi
+	CTL_STAGE_TMP=""
+}
+
+cleanup() {
+	cleanup_cli_stage
 	if [ -n "$TMP" ] && [ -d "$TMP" ]; then
 		rm -rf "$TMP"
 	fi
@@ -170,7 +179,7 @@ usage() {
   --version V              指定 GitHub Release 版本（资产 anode_linux_<arch> 与 anotifyctl_linux_<arch>）
   （都不给）               从中枢 GET <server>/v1/node/binary 下载（Bearer 令牌鉴权）
   --anotifyctl-download-url URL
-                           覆盖 anotifyctl 下载地址（默认与 anode 同源同版本）
+                           指定 anotifyctl 下载地址（--version 取 Release 资产；--download-url 按同目录推导；中枢默认路径不给则跳过 CLI）
   --anotifyctl-checksum-url URL
                            覆盖 anotifyctl 校验和地址（默认 <anotifyctl URL>.sha256）
 
@@ -963,20 +972,35 @@ download_file_verified() {
 	_u=$2
 	_c=$3
 	_dest=$4
+	_allow_missing=${5:-no}
+	DOWNLOAD_MISSING="no"
 	if [ "$DRY_RUN" = "yes" ]; then
 		printf '  [dry-run] 将下载 %s 与 %s\n' "$_u" "$_c"
 		return 0
 	fi
+	if [ "$_lbl" = "anotifyctl" ]; then
+		_dl_hint='内网/镜像请用 --anotifyctl-download-url + --anotifyctl-checksum-url'
+		_sum_hint='用 --anotifyctl-checksum-url 指定摘要地址'
+	else
+		_dl_hint='内网/镜像请用 --download-url + --checksum-url'
+		_sum_hint='用 --checksum-url 指定摘要地址'
+	fi
 	printf '下载 %s …\n' "$_u"
-	curl --fail --location --connect-timeout 10 --max-time 300 --output "$_dest" "$_u" ||
+	_code=""
+	if ! _code=$(curl --fail --location --connect-timeout 10 --max-time 300 --write-out '%{http_code}' --output "$_dest" "$_u"); then
+		if [ "$_allow_missing" = "yes" ] && { [ "$_code" = "404" ] || [ "$_code" = "410" ]; }; then
+			DOWNLOAD_MISSING="yes"
+			return 0
+		fi
 		die "下载失败：$_u
-  · 核对 URL 是否可达（内网/镜像请用 --download-url + --checksum-url）
+  · 核对 URL 是否可达（$_dl_hint）
   · 想钉版本：--version <tag>（走 GitHub Release）
   · 走代理：export https_proxy=…"
+	fi
 	_sum="$TMP/checksum${_lbl:+-$_lbl}"
 	curl --fail --location --connect-timeout 10 --max-time 300 --output "$_sum" "$_c" ||
 		die "校验和下载失败：$_c（D4：拿不到 sha256 就不装）
-  · 用 --checksum-url 指定摘要地址；摘要必须是 <sha256sum 两空格格式> 的单行"
+  · $_sum_hint；摘要必须是 <sha256sum 两空格格式> 的单行"
 	_digest=$(read_digest "$_sum")
 	verify_checksum "$_digest" "$_dest"
 	chmod 0700 "$_dest"
@@ -1041,7 +1065,10 @@ download_via_hub() {
 	[ "${#_digest}" -eq 64 ] || die "中枢给的 X-Agent-Sha256 长度不是 64"
 	verify_checksum "$_digest" "$DL_BIN"
 	chmod 0700 "$DL_BIN"
-	[ -z "$_ver" ] || [ -n "$VERSION" ] || VERSION=$_ver
+	if [ -n "$_ver" ] && [ -z "$VERSION" ]; then
+		VERSION=$_ver
+		VERSION_FROM_HUB="yes"
+	fi
 	info "校验和 OK（sha256 ${_digest}${_ver:+，中枢版本 $_ver}）"
 }
 
@@ -1078,6 +1105,8 @@ json_version_field() {
 resolve_cli_download() {
 	CTL_URL_RESOLVED=""
 	CTL_CHECKSUM_URL_RESOLVED=""
+	CTL_OPTIONAL_MISSING="no"
+	CLI_SKIPPED="no"
 	if [ -n "$CTL_URL" ]; then
 		CTL_URL_RESOLVED=$CTL_URL
 		CTL_CHECKSUM_URL_RESOLVED=${CTL_CHECKSUM_URL:-$CTL_URL.sha256}
@@ -1092,20 +1121,6 @@ resolve_cli_download() {
 		anode_*) _base="anotifyctl_${_base#anode_}" ;;
 		anode-*) _base="anotifyctl-${_base#anode-}" ;;
 		*)
-			if [ -n "$VERSION" ]; then
-				_tag=${VERSION%%+*}
-				case "$_tag" in
-				'' | *[!A-Za-z0-9._-]*) die "anotifyctl 发布版本含非法字符：$_tag" ;;
-				esac
-				CTL_URL_RESOLVED="${BASE%/}/${_tag}/anotifyctl_linux_${ARCH}"
-				CTL_CHECKSUM_URL_RESOLVED=${CTL_CHECKSUM_URL:-$CTL_URL_RESOLVED.sha256}
-				return 0
-			fi
-			if [ "$DRY_RUN" = "yes" ]; then
-				CTL_URL_RESOLVED="<anotifyctl-url>"
-				CTL_CHECKSUM_URL_RESOLVED="<anotifyctl-url>.sha256"
-				return 0
-			fi
 			die "--download-url 的文件名不是 anode*，猜不出 anotifyctl 地址：加 --anotifyctl-download-url URL（或 ANOTIFYCTL_DOWNLOAD_URL）"
 			;;
 		esac
@@ -1117,32 +1132,39 @@ resolve_cli_download() {
 		CTL_CHECKSUM_URL_RESOLVED=${CTL_CHECKSUM_URL:-$CTL_URL_RESOLVED.sha256}
 		return 0
 	fi
-	_tag=${VERSION:-${ANODE_VERSION_ACTUAL:-}}
-	_tag=${_tag%%+*}
-	if [ -z "$_tag" ]; then
-		if [ "$DRY_RUN" = "yes" ]; then
-			CTL_URL_RESOLVED="${BASE%/}/<release>/anotifyctl_linux_${ARCH}"
-			CTL_CHECKSUM_URL_RESOLVED="$CTL_URL_RESOLVED.sha256"
-			return 0
-		fi
-		die "拿不到发布版本，无法下载同版本 anotifyctl：用 --version / --download-url，或 --anotifyctl-download-url URL（ANOTIFYCTL_DOWNLOAD_URL）"
+	if [ -n "$VERSION" ] && [ "$VERSION_FROM_HUB" != "yes" ]; then
+		_tag=${VERSION%%+*}
+		case "$_tag" in
+		'' | *[!A-Za-z0-9._-]*) die "anotifyctl 发布版本含非法字符：$_tag" ;;
+		esac
+		CTL_URL_RESOLVED="${BASE%/}/${_tag}/anotifyctl_linux_${ARCH}"
+		CTL_CHECKSUM_URL_RESOLVED=${CTL_CHECKSUM_URL:-$CTL_URL_RESOLVED.sha256}
+		CTL_OPTIONAL_MISSING="yes"
+		return 0
 	fi
-	case "$_tag" in
-	'' | *[!A-Za-z0-9._-]*) die "anotifyctl 发布版本含非法字符：$_tag" ;;
-	esac
-	CTL_URL_RESOLVED="${BASE%/}/${_tag}/anotifyctl_linux_${ARCH}"
-	CTL_CHECKSUM_URL_RESOLVED=${CTL_CHECKSUM_URL:-$CTL_URL_RESOLVED.sha256}
+	CLI_SKIPPED="yes"
 }
 
 download_cli_binary() {
 	resolve_cli_download
+	if [ "$CLI_SKIPPED" = "yes" ]; then
+		warn "未提供 anotifyctl 下载源（中枢 /v1/node/binary 只下发 anode，不再按中枢版本猜 GitHub 资产）：本次跳过 anotifyctl
+  · 需要节点 CLI：加 --anotifyctl-download-url URL（或 ANOTIFYCTL_DOWNLOAD_URL），或用 --version / --download-url"
+		return 0
+	fi
 	if [ "$DRY_RUN" = "yes" ]; then
 		printf '  [dry-run] 将下载 %s 与 %s\n' "$CTL_URL_RESOLVED" "$CTL_CHECKSUM_URL_RESOLVED"
 		return 0
 	fi
 	ensure_tmp
 	DL_CTL="$TMP/anotifyctl"
-	download_file_verified "anotifyctl" "$CTL_URL_RESOLVED" "$CTL_CHECKSUM_URL_RESOLVED" "$DL_CTL"
+	download_file_verified "anotifyctl" "$CTL_URL_RESOLVED" "$CTL_CHECKSUM_URL_RESOLVED" "$DL_CTL" "$CTL_OPTIONAL_MISSING"
+	if [ "$DOWNLOAD_MISSING" = "yes" ]; then
+		CLI_SKIPPED="yes"
+		warn "anotifyctl 发布资产不存在（HTTP 404/410）：本次跳过 anotifyctl（anode 照常安装）
+  · 该版本还没有 anotifyctl 资产？用 --anotifyctl-download-url URL（或 ANOTIFYCTL_DOWNLOAD_URL）指定来源"
+		return 0
+	fi
 	check_cli_version
 }
 
@@ -1164,6 +1186,9 @@ check_cli_version() {
 }
 
 install_cli_binary() {
+	if [ "$CLI_SKIPPED" = "yes" ]; then
+		return 0
+	fi
 	if [ "$DRY_RUN" = "yes" ]; then
 		printf '  [dry-run] 将安装 anotifyctl → %s\n' "$BIN_CTL"
 		return 0
@@ -1172,15 +1197,15 @@ install_cli_binary() {
 	_stage="$BIN_CTL.tmp.$$"
 	CTL_STAGE_TMP=$_stage
 	if install_needs_root; then
-		run_maybe_root mkdir -p "$_dir" || return 1
-		run_maybe_root cp "$DL_CTL" "$_stage" || return 1
-		run_maybe_root chmod 0755 "$_stage" || return 1
-		run_maybe_root mv -f "$_stage" "$BIN_CTL" || return 1
+		run_maybe_root mkdir -p "$_dir" || { cleanup_cli_stage; return 1; }
+		run_maybe_root cp "$DL_CTL" "$_stage" || { cleanup_cli_stage; return 1; }
+		run_maybe_root chmod 0755 "$_stage" || { cleanup_cli_stage; return 1; }
+		run_maybe_root mv -f "$_stage" "$BIN_CTL" || { cleanup_cli_stage; return 1; }
 	else
-		mkdir -p "$_dir" || return 1
-		cp "$DL_CTL" "$_stage" || return 1
-		chmod 0755 "$_stage" || return 1
-		mv -f "$_stage" "$BIN_CTL" || return 1
+		mkdir -p "$_dir" || { cleanup_cli_stage; return 1; }
+		cp "$DL_CTL" "$_stage" || { cleanup_cli_stage; return 1; }
+		chmod 0755 "$_stage" || { cleanup_cli_stage; return 1; }
+		mv -f "$_stage" "$BIN_CTL" || { cleanup_cli_stage; return 1; }
 	fi
 	CTL_STAGE_TMP=""
 	return 0
@@ -1494,6 +1519,8 @@ report() {
 		info "            ③ 容器里用 --no-systemd（容器内 root 就是该服务的身份）"
 		return
 	fi
+	_cli_line="  CLI       $BIN_CTL（与 anode 同版本）"
+	[ "$CLI_SKIPPED" != "yes" ] || _cli_line="  CLI       $BIN_CTL（本次未更新：未提供 anotifyctl 下载源）"
 	case "$SERVICE" in
 	system | user)
 		if [ "$UPGRADE" = "yes" ]; then
@@ -1505,7 +1532,7 @@ report() {
 		info "  中枢      $SERVER_WS"
 		info "  运行身份  $RUN_USER（能力的权限 = 这个用户）"
 		info "  二进制    $BINP"
-		info "  CLI       $BIN_CTL（与 anode 同版本）"
+		info "$_cli_line"
 		info "  配置      $CONFIG（0600：里面有令牌）"
 		info "  数据      $DATA"
 		info "  服务      $UNIT_BASENAME（$SERVICE）"
@@ -1521,7 +1548,7 @@ report() {
 		info "  节点      $NAME"
 		info "  中枢      $SERVER_WS"
 		info "  二进制    $BINP"
-		info "  CLI       $BIN_CTL（与 anode 同版本）"
+		info "$_cli_line"
 		info "  配置      $CONFIG（0600：里面有令牌）"
 		info "  数据      $DATA"
 		info "  跑起来    $BINP serve --config $CONFIG --data $DATA"
@@ -1813,7 +1840,9 @@ fi
 
 if ! install_cli_binary; then
 	restore_old_service
-	die "anotifyctl 安装失败（→ $BIN_CTL）：无法确认节点 CLI 与 anode 同版本"
+	die "anotifyctl 安装失败（→ $BIN_CTL）：无法确认节点 CLI 与 anode 同版本
+  · anode 已被本次替换时两边会暂时不一致：修好目标目录权限/下载源后重跑同一条命令即可对齐
+  · 旧服务已按升级前状态尽力恢复（见上面的提示）"
 fi
 
 if [ "$DRY_RUN" = "yes" ]; then

@@ -217,7 +217,7 @@ anode --version   # 单行 JSON：{"version":"<label>","commit":"<sha>"}
 | `--prefix DIR` | `<DIR>/usr/local/bin/anotifyctl` |
 | 用户服务 | `$HOME/.anode/bin/anotifyctl` |
 
-- 默认与 `anode` 同源同版本：加 `--version` 时取 Release 资产 `anotifyctl_linux_<arch>`；用 `--download-url URL` 时按同目录的 `anotifyctl*` 推导。离线/镜像/自定义文件名用 `--anotifyctl-download-url URL` 与 `--anotifyctl-checksum-url URL`（或环境变量 `ANOTIFYCTL_DOWNLOAD_URL` / `ANOTIFYCTL_CHECKSUM_URL`）。
+- 取法与 `anode` 同步：`--anotifyctl-download-url URL`（或 `ANOTIFYCTL_DOWNLOAD_URL`）优先，摘要默认 `<URL>.sha256`、可用 `--anotifyctl-checksum-url`（`ANOTIFYCTL_CHECKSUM_URL`）覆盖；否则加 `--version` 时取 Release 资产 `anotifyctl_linux_<arch>`（该版本缺资产 404/410 时告警跳过 CLI，`anode` 照常安装）；用 `--download-url URL` 时按同目录的 `anotifyctl*` 推导（文件名不以 `anode` 开头会直接报错并提示 `--anotifyctl-download-url`）。中枢默认路径（不给 `--download-url`/`--version`）只下发 `anode`，不会按 `X-Agent-Version` 去 GitHub 拉 `anotifyctl`：未显式给 CLI 来源时告警并跳过 CLI。
 - 重跑同一条安装命令会把 `anode` 与 `anotifyctl` 一起升级（不会只升 `anode` 留下陈旧 CLI）；`--uninstall` 一并删除 `anotifyctl`。
 - 节点收到中枢下发的 `cli.credential` 后原子写入数据目录下的 `/var/lib/anode/cli-credential.json`（`0600`；数据目录随 `--data` 变化），轮换/吊销自动生效；凭证不进 `anode.yaml`、hello、日志或进程参数，不需要用户在节点上登录或复制 token。
 - **任务内**：启用 Node CLI 凭据时，节点作为 builtin 成对注入 `ANOTIFY_CLI_URL` 与 `ANOTIFY_CLI_CREDENTIAL_FILE`（独立于 `ANOTIFY_TASK_TOKEN` / emit / decision；`run.env` 与 `envPassthrough` 不可覆盖，未启用时不注入）。脚本直接调用 `anotifyctl` 即可；每次调用重新读凭证文件，长任务期间轮换仍有效。

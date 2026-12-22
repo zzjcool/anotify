@@ -68,7 +68,7 @@ anode 已装好并已启动
 | # | 步骤 | 关键行为 | 失败时 |
 |---|---|---|---|
 | 1 | 解析身份 | `--name`（缺省用主机名，规范成小写 `[a-z0-9._-]`）、`--server` 归一化（`http(s)://` ↔ `ws(s)://`）、校验令牌形状 | 非 0，指出缺哪个参数 |
-| 2 | 取二进制 | 三优先级下载（§4） | 非 0 + 下一步建议（`--version` / `--download-url`） |
+| 2 | 取二进制 | 三优先级下载（§4）；同版本 `anotifyctl` 按 §4.2 同步取 | 非 0 + 下一步建议（`--version` / `--download-url`） |
 | 3 | 校 sha256 | 摘要必须恰好 64 位十六进制；`sha256sum --check` 必须成功；再核对下载二进制的 `--version` | **一律中止**，不落盘、不做"未校验放行"降级 |
 | 4 | 停旧实例 | 同一个令牌不能有两条连接：先停旧服务（含从 user 服务迁到 system 服务时的旧 user unit） | 警告并继续 |
 | 5 | 预检 | 用**临时**配置（0600，只含 name/server/token）跑 `anode serve --check`，正式配置一个字没动（§6） | 非 0，打印三分诊断；正式配置未改动，升级前停掉的旧实例会被重新启动（原本没在跑就不动，§6） |
@@ -100,12 +100,25 @@ anode 已装好并已启动
 - `501`：**这台中枢没带二进制**（`ANOTIFY_AGENT_BIN` 未配置）——改用 `--version vX.Y.Z`；
 - `401`：令牌无效（节点被删了、或令牌属于另一台中枢/命名空间）——回控制台重新注册。
 
+安装器还会同步取同版本 `anotifyctl`（装到 `anode` 同目录、校验 sha256 且版本必须与 `anode` 精确一致），来源规则见 §4.2。
+
 ### 4.1 版本发现：v4 未发版 vs 发版后
 
 - **v4 还没发版**（当前状态）：用中枢下载（优先级 3）——中枢自己就是二进制的权威来源，节点二进制随中枢一起构建。这也是控制台一条命令默认走的路。
 - **发版后**：钉版本更可复现，`--version v4.1.0` 走 GitHub Release 的 `anode_linux_amd64` / `anode_linux_arm64` + 同名 `.sha256`（`.github/workflows/release.yml` 的资产名，脚本严格按它拼 URL）。
 - 版本核对是**前缀**匹配：构建标签形状是 `<release>+<commit>`，所以 `--version v4.1.0` 接受 `"version":"v4.1.0"` 与 `"version":"v4.1.0+<sha>"`，不相关的版本仍然拒装。
 - 离线/内网：`--download-url` + `--checksum-url` 兜底；Release 基础地址可用环境变量 `ANODE_DOWNLOAD_BASE` 替换。下载有 10s 连接 / 300s 总超时。
+
+### 4.2 同步安装 `anotifyctl`
+
+| 场景 | `anotifyctl` 来源 | 约束 / 失败行为 |
+| --- | --- | --- |
+| 给了 `--anotifyctl-download-url URL`（或 `ANOTIFYCTL_DOWNLOAD_URL`） | 显式 URL；摘要默认 `<URL>.sha256`，可用 `--anotifyctl-checksum-url`（`ANOTIFYCTL_CHECKSUM_URL`）覆盖 | 失败即中止 |
+| 给了 `--download-url URL` 且文件名以 `anode` 开头 | 同目录按 `anode*` → `anotifyctl*` 推导 | 失败即中止；文件名不以 `anode` 开头直接报错并要求 `--anotifyctl-download-url`，不会静默改走 GitHub |
+| 给了 `--version V` | GitHub Release 资产 `anotifyctl_linux_<arch>` | 该版本没有该资产（404/410）时告警并跳过 CLI，`anode` 照常安装；sha256/版本不符仍中止 |
+| 都不给（中枢默认路径） | 中枢 `GET /v1/node/binary` 只下发 `anode`；**不会**按 `X-Agent-Version` 去 GitHub 猜版本 | 未显式给 CLI 来源时告警并跳过 CLI，`anode` 安装/升级照常成功（需要 CLI 时加 `--anotifyctl-download-url`） |
+
+`anotifyctl` 安装失败时恢复升级前停掉的旧服务并退 2；修好目标目录权限/下载源后重跑同一条命令即可把 `anode` 与 `anotifyctl` 对齐。
 
 ## 5. 服务模式与提权
 
