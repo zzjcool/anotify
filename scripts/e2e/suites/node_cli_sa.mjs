@@ -21,7 +21,6 @@ import * as V from "../lib/v4.mjs";
 const SUITE = "node_cli_sa";
 const NS = V.DEFAULT_NS;
 const OTHER_NS = "other";
-const PORT = 7650;
 const SUITE_BUDGET_MS = 280_000;
 const NODE_NAME = "node-cli-sa-real";
 const CLI_PATH = `/v1/nodes/${encodeURIComponent(NODE_NAME)}/cli-access`;
@@ -393,7 +392,6 @@ async function main() {
 
 		server = await H.startServer({
 			suiteName: SUITE,
-			port: PORT,
 			rpId: "localhost",
 			extraEnv: { ANOTIFY_AGENT_BIN: H.ANODE_BIN },
 		});
@@ -732,19 +730,10 @@ async function main() {
 		H.eq("轮换后 apiBaseUrl 仍匹配", rotatedWhoami.server, server.base);
 		assertNoSecrets("轮换后任务日志", rotatedRead.logs, [["凭据1", secret1], ["凭据2", secret2]]);
 
-		const oldAfter = await waitFor(
-			"轮换后旧凭证失效 401（允许协议重叠窗口）",
-			async () => {
-				const r = await H.req(server.base, CLI_PATH, { key: secret1 });
-				if (r.status === 401) return r;
-				if (r.status !== 200) throw new Error(`旧凭证轮换等待期间出现意外状态 ${r.status}: ${String(r.text).slice(0, 200)}`);
-				return null;
-			},
-			{ timeoutMs: 75000, intervalMs: 1000 },
-		);
-		H.eq("旧凭证最终被拒 401", oldAfter.status, 401);
+		const oldAfter = await H.req(server.base, CLI_PATH, { key: secret1 });
+		H.eq("轮换后旧凭证立即被拒 401", oldAfter.status, 401);
 		const newAfter = await H.req(server.base, CLI_PATH, { key: secret2 });
-		H.eq("新凭证在旧凭证失效后继续可用", newAfter.status, 200);
+		H.eq("轮换后新凭证继续可用", newAfter.status, 200);
 		const oldCliAfter = runCtl(ctlBin, [
 			"whoami",
 			"--server",
@@ -861,10 +850,10 @@ async function main() {
 		anode = null;
 		server.stop();
 		server = null;
-		H.removeTmpDir(tmpRoot);
 	} finally {
 		if (anode) await anode.stop();
 		if (server) server.stop();
+		H.removeTmpDir(tmpRoot);
 	}
 }
 
