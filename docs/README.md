@@ -31,7 +31,7 @@ git show <sha>:<path>                                          # 具体某一份
 ```
 
 决策号（`V4-D1`～`V4-D7`）没有随之消失：索引的**代码侧落点**是 `internal/decisions/decisions.go`
-（编号 → 执行者；确实没有代码落点的决策登记在 `NoCodeLanding` 并写明理由，两侧与 §0 双向对账由该包的测试判红），
+（编号 → 执行者；无代码落点的决策登记在 `NoCodeLanding` 并写明理由，§0 双向对账由测试判红），
 [`contracts/v4/CONTRACT.md`](contracts/v4/CONTRACT.md) 的 §0 是同一份索引的契约副本。
 
 **历史别名**：代码与 `api/` 的描述里仍有 `api-conventions §4.1`、`capability.md §2` 这类
@@ -45,6 +45,7 @@ git show <sha>:<path>                                          # 具体某一份
 | [`../README.md`](../README.md) | 使用者 | 产品定位、3 分钟跑起来（`docker run` 一条命令） |
 | [`agent-install.md`](agent-install.md) · [`anode-install.md`](anode-install.md) | 运维 | 节点/agent 的安装、自升级、退出码与排查 |
 | [`anode-cli.md`](anode-cli.md) | 运维 · 排障者 | `anode` 子命令与 flag 的手册（`make check-anode-skill` 机检它与真二进制的差） |
+| [`anotifyctl-cli.md`](anotifyctl-cli.md) | 运维 · Agent | `anotifyctl` CLI 手册（`make check-anotifyctl-skill` 机检） |
 | [`dev-docker.md`](dev-docker.md) | 开发者 | 用容器起一套本地服务 |
 | [`backup-restore.md`](backup-restore.md) | 运维 | 备份/恢复/缩容与孤儿字节：停服拷贝、快照、自检、`db compact` |
 | [`lint-guards.md`](lint-guards.md) | 贡献者 | 静态检查总账：哪条纪律由哪个检查负责 |
@@ -60,7 +61,7 @@ git show <sha>:<path>                                          # 具体某一份
 `reports/` 与 `history/` 里出现的数字、路径、行号都是**当时的定格**，不要当现行契约读。
 它们的价值是回答「当时为什么会这么做」，不是回答「现在是什么」。
 
-表的完整性有执行者：`scripts/check-doc-index.mjs`（`make check-doc-index`，接在 `make ci` 里）。
+表的完整性有执行者：`scripts/check-doc-index.mjs`（`make check-doc-index`）。
 顶层 `docs/*.md` 与 `CHANGELOG.md` 的每一份都必须在上面这张表里；归档目录（`reports/`、`history/`、
 `contracts/`）按脚本里的 `unlisted: <理由>` 登记，条目过期（一份都没豁免）同样判红。
 @count node scripts/check-doc-index.mjs
@@ -71,7 +72,7 @@ git show <sha>:<path>                                          # 具体某一份
 2. **再同步契约**：把行为写进 `docs/contracts/` 的对应条目（不变量、wire 字段、决策号）。
    `@decision` 锚点解析到决策索引：`internal/decisions/decisions.go` 与 `docs/contracts/`
    （探测顺序见 `scripts/check-annotations.mjs`）。
-3. **不要写「愿景文档」**：没有执行者的计划不入库。要做的事进 issue/PR；已经定的事进契约并挂锚点 —— 落笔前先问「这段话有没有执行者？」，没有就不要写。
+3. **不要写「愿景文档」**：没有执行者的计划不入库。要做的事进 issue/PR；已经定的事进契约并挂锚点。
 4. **文档里的路径 / 命令 / 端点都必须是可解析的外键**：`make ci` 会跑
    `check-annotations`（引用与锚点）、`check-doc-endpoints`（端点）、`check-doc-links`
    （协调者工作区引用）、`check-doc-index`（§3 入口表必须是 docs 目录的机器投影），写错的路径当场红。
