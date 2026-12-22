@@ -152,6 +152,9 @@ type Hub struct {
 	connsMu   sync.Mutex
 	liveConns map[*websocket.Conn]struct{}
 
+	cliCredMu sync.Mutex
+	cliCreds  map[string]*cliCredentialRecord
+
 	placementSyncEvery time.Duration
 }
 
@@ -167,6 +170,7 @@ func NewHub(db *store.DB, router *route.Router, opts ...Option) *Hub {
 		sessions:           map[string]*Session{},
 		gate:               sessionGate{done: make(chan struct{})},
 		liveConns:          map[*websocket.Conn]struct{}{},
+		cliCreds:           map[string]*cliCredentialRecord{},
 	}
 	for _, opt := range opts {
 		opt(h)
@@ -349,6 +353,9 @@ func (h *Hub) handshake(ctx context.Context, sess *Session) error {
 		h.log.Debug("placement sync after hello failed", "err", err)
 	}
 	if err := h.sendWelcome(ctx, sess); err != nil {
+		return err
+	}
+	if err := h.syncCLICredentialOnHello(ctx, sess, true); err != nil {
 		return err
 	}
 	// 重放在 welcome 之后：节点先完成配置对齐，再收到「中枢希望它持有的部署」。

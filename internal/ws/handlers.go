@@ -532,6 +532,45 @@ func (h *Hub) handleUpgradeStatus(ctx context.Context, sess *Session, f *protoco
 	return nil
 }
 
+func (h *Hub) handleCLICredentialAck(ctx context.Context, sess *Session, f *protocol.CLICredentialAckFrame) error {
+	if err := protocol.ValidateCLICredentialAck(f); err != nil {
+		return fmt.Errorf("%w: %v", errProtocolViolation, err)
+	}
+	h.cliCredMu.Lock()
+	rec := h.cliCreds[sess.nodeID]
+	if rec == nil {
+		h.cliCredMu.Unlock()
+		h.log.Debug("cli credential ack ignored (no credential issued)", "node_id", sess.nodeID,
+			"version", f.Version, "state", f.State)
+		return nil
+	}
+	if f.Version != rec.frame.Version || f.State != rec.frame.State {
+		desired := rec.frame
+		h.cliCredMu.Unlock()
+		h.log.Warn("cli credential ack mismatch; resending current", "node_id", sess.nodeID,
+			"ack_version", f.Version, "ack_state", f.State,
+			"current_version", desired.Version, "current_state", desired.State)
+		return h.pushCLICredentialToSession(ctx, sess, &desired)
+	}
+	if !f.Accepted {
+		h.cliCredMu.Unlock()
+		h.log.Warn("cli credential rejected by node", "node_id", sess.nodeID,
+			"version", f.Version, "state", f.State, "reason", f.Error)
+		return nil
+	}
+	rec.acked = true
+	rec.ackedVersion = f.Version
+	rec.ackedState = f.State
+	if rec.frame.State == protocol.CLICredentialStateActive && rec.previousVersion != 0 {
+		rec.previousVersion = 0
+		rec.previousValid = false
+	}
+	h.cliCredMu.Unlock()
+	h.log.Info("cli credential acknowledged", "node_id", sess.nodeID,
+		"version", f.Version, "state", f.State)
+	return nil
+}
+
 // RequestUpgrade 向在线节点下发一次二进制升级（帧里不带二进制，节点自己 HTTP 下载）。
 //
 // 先落 sent 事实再发帧：帧发失败时状态仍是「已尝试」，不会把一次已发生的下发

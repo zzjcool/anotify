@@ -3915,7 +3915,7 @@ func parityPairs() []parityPair {
 		{GoLabel: "capabilityAPI.edges", File: "resource.yaml", Schema: "EdgeList",
 			Wire: &goWire{File: "resource_capability.go", Func: "capabilityAPI.edges", Kind: "response", Select: -1}},
 
-		// ---- agent.yaml：37 个协议帧全部对上 internal/protocol（F1 第 4 条）----
+		// ---- agent.yaml：39 个协议帧全部对上 internal/protocol（F1 第 4 条）----
 		{GoLabel: "protocol.Limits", File: "agent.yaml", Schema: "Limits", Sample: protocol.Limits{}},
 		{GoLabel: "protocol.NodeFacts", File: "agent.yaml", Schema: "NodeFacts", Sample: protocol.NodeFacts{}},
 		{GoLabel: "protocol.HelloCommand", File: "agent.yaml", Schema: "HelloCommand", Sample: protocol.HelloCommand{}},
@@ -3940,6 +3940,9 @@ func parityPairs() []parityPair {
 		{GoLabel: "protocol.CancelAckFrame", File: "agent.yaml", Schema: "CancelAckFrame", Sample: protocol.CancelAckFrame{}},
 		{GoLabel: "protocol.TaskEmitFrame", File: "agent.yaml", Schema: "TaskEmitFrame", Sample: protocol.TaskEmitFrame{}},
 		{GoLabel: "protocol.TaskEmitAckFrame", File: "agent.yaml", Schema: "TaskEmitAckFrame", Sample: protocol.TaskEmitAckFrame{}},
+		{GoLabel: "protocol.CLICredentialAccount", File: "agent.yaml", Schema: "CLICredentialAccount", Sample: protocol.CLICredentialAccount{}},
+		{GoLabel: "protocol.CLICredentialFrame", File: "agent.yaml", Schema: "CLICredentialFrame", Sample: protocol.CLICredentialFrame{}},
+		{GoLabel: "protocol.CLICredentialAckFrame", File: "agent.yaml", Schema: "CLICredentialAckFrame", Sample: protocol.CLICredentialAckFrame{}},
 		{GoLabel: "protocol.EmitPruned", File: "agent.yaml", Schema: "EmitPruned", Sample: protocol.EmitPruned{}},
 		{GoLabel: "protocol.EmitResponse", File: "agent.yaml", Schema: "EmitResponse", Sample: protocol.EmitResponse{}},
 		{GoLabel: "protocol.EmitError", File: "agent.yaml", Schema: "EmitError", Sample: protocol.EmitError{}},

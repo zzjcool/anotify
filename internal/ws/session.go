@@ -49,6 +49,10 @@ func (s *Session) supportsResumePreCheck() bool {
 	return protocol.HasProtocolFeature(s.protocolFeatures, protocol.FeatureResumePreCheck)
 }
 
+func (s *Session) supportsCLICredential() bool {
+	return protocol.HasProtocolFeature(s.protocolFeatures, protocol.FeatureCLICredential)
+}
+
 // Send 编码并写出一帧（写串行化 + 有界写超时）。
 //
 // 写超时上下文**不继承调用方的可取消性**（context.WithoutCancel）。
@@ -193,6 +197,9 @@ func (h *Hub) dispatchFrame(ctx context.Context, sess *Session, frame any) error
 		if err := h.sendWelcome(ctx, sess); err != nil {
 			return err
 		}
+		if err := h.syncCLICredentialOnHello(ctx, sess, false); err != nil {
+			return err
+		}
 		if err := h.syncPlacementScope(ctx, "", "", "node_hello", false, sess.nodeID, true); err != nil {
 			h.log.Debug("placement sync after rehello failed", "err", err)
 		}
@@ -222,6 +229,8 @@ func (h *Hub) dispatchFrame(ctx context.Context, sess *Session, frame any) error
 		return h.handleUpgradeAck(ctx, sess, f)
 	case *protocol.UpgradeStatusFrame:
 		return h.handleUpgradeStatus(ctx, sess, f)
+	case *protocol.CLICredentialAckFrame:
+		return h.handleCLICredentialAck(ctx, sess, f)
 	default:
 		return nil
 	}

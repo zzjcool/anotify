@@ -40,6 +40,8 @@ func TestFrameNamesAreWireValues(t *testing.T) {
 		"capability.deployed": FrameCapabilityDeployed,
 		"task.emit":           FrameTaskEmit,
 		"task.emit.ack":       FrameTaskEmitAck,
+		"cli.credential":      FrameCLICredential,
+		"cli.credential.ack":  FrameCLICredentialAck,
 	}
 	for wire, got := range want {
 		if got != wire {
@@ -295,6 +297,20 @@ func frameFixtures() []frameFixture {
 				Response: &EmitResponse{TaskID: testStr("tsk_2"), EventID: "evt_1", To: "fixer", Version: 2},
 			},
 			wantKeys: []string{"attempt", "httpStatus", "requestId", "response", "taskId", "type"},
+		},
+		{
+			name: "cli.credential",
+			frame: &CLICredentialFrame{
+				Type: FrameCLICredential, State: CLICredentialStateActive, Version: 3,
+				Credential: "ansa_secret", APIBaseURL: "https://hub.example",
+				Account: CLICredentialAccount{ID: "sa_1", Name: "default", NodeID: "node_1", NodeName: "node-a"},
+			},
+			wantKeys: []string{"account", "apiBaseUrl", "credential", "state", "type", "version"},
+		},
+		{
+			name:     "cli.credential.ack",
+			frame:    &CLICredentialAckFrame{Type: FrameCLICredentialAck, Version: 3, State: CLICredentialStateActive, Accepted: true},
+			wantKeys: []string{"accepted", "state", "type", "version"},
 		},
 	}
 }

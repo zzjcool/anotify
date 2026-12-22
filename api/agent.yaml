@@ -93,6 +93,8 @@ x-protocol-frames:
   upgrade_status: UpgradeStatusFrame
   logs_request: LogsRequestFrame
   logs_response: LogsResponseFrame
+  cli.credential: CLICredentialFrame
+  cli.credential.ack: CLICredentialAckFrame
 paths:
   /v1/node/stream:
     $ref: '#/components/pathItems/NodeStream'
@@ -178,6 +180,7 @@ components:
           | `task.result` | 终态上报（退出码、summary、托管产物、失败原因） |
           | `cancel.ack` | 取消回收回执（`processGroupReaped` 才等于槽位真的释放） |
           | `task.emit` | 把本机 `POST /emit` 的请求原样转给中枢（权威判定在中枢） |
+          | `cli.credential.ack` | 节点确认已落盘 / 已撤销当前 `cli.credential` 版本（携带 version + state + accepted） |
           | `capability.deployed` | 人工部署回执（`applied` / `failed`） |
           | `upgrade_ack` | 旧节点的升级终态回执（`need_root` / `bad_sha` / `download_failed` / `not_supported` / `drain_unconfirmed`）；新节点改发 `upgrade_status`，成功由重连的 `hello` 确认（#863） |
           | `upgrade_status` | 升级阶段进度（`downloaded` → `verified` → `drained` → `replaced` → `restarting`）+ 失败原因；`reconnected` 由中枢按 `hello` 判定，节点不得自称（#863） |
@@ -198,6 +201,7 @@ components:
           | `upgrade` | 去升级（`targetVersion` / `sha256` / `urlPath`；二进制走 HTTP 下载） |
           | `logs_request` | 要一次历史日志（中枢发起，按 `requestId` 配对，默认 15s 超时） |
           | `task.emit.ack` | emit 结论（`response` 与 `error` 严格互斥，无 Status 信封） |
+          | `cli.credential` | 节点 CLI ServiceAccount 凭证下发 / 轮换（active）或撤销（revoked）；凭证只经已认证节点 WS 传输 |
 
           ### 连接级边界
 
@@ -727,6 +731,7 @@ components:
             | --- | --- |
             | `lease.ack.reject` | 节点理解 `lease.ack{accepted=false}`：立刻收敛执行，不再续租/重发（#791） |
             | `resume.precheck` | 节点理解 `task.dispatch.resume`：执行前跑能力 `lifecycle.resume.preCheck`（#862） |
+            | `cli.credential` | 节点理解 `cli.credential` / `cli.credential.ack`：接受节点 CLI ServiceAccount 凭证自动下发、轮换与撤销 |
 
             没声明 `lease.ack.reject` 的节点收不到续租否定回执（旧契约：静默）。
             没声明 `resume.precheck` 的节点收不到 `resume=true` 的派发：旧解码器会忽略该字段
@@ -1391,6 +1396,81 @@ components:
         message:
           type: string
           description: 人话（可以变，不参与任何判断）
+    CLICredentialAccount:
+      type: object
+      description: 节点 CLI ServiceAccount 账号信息（不含任何明文凭证或哈希）。
+      required: [id, name, nodeId, nodeName]
+      properties:
+        id:
+          type: string
+          description: ServiceAccount 行 id
+        name:
+          type: string
+          description: ServiceAccount 名字（默认账号为 `default`）
+        nodeId:
+          type: string
+          description: 所属节点 id
+        nodeName:
+          type: string
+          description: 所属节点名
+    CLICredentialFrame:
+      type: object
+      description: |
+        **下行** · 节点 CLI ServiceAccount 凭证下发 / 轮换（`state=active`）或撤销（`state=revoked`）。
+        凭证只经已认证节点 WS 传输；`state=revoked` 时 `credential` 键不出现，`reason` 给封闭撤销原因。
+        中枢仅在 hello.protocolFeatures 声明 `cli.credential` 的节点上发送本帧；节点离线时凭证状态保留，
+        重连后再按当前状态补发。
+      required: [type, state, version, account]
+      properties:
+        type:
+          type: string
+          enum: [cli.credential]
+        state:
+          type: string
+          enum: [active, revoked]
+          description: '`active` = 当前可用凭证；`revoked` = 立即失效并清理本地文件'
+        version:
+          type: integer
+          minimum: 1
+          description: 凭证版本；轮换必须严格递增，同版本载荷必须完全一致
+        credential:
+          type: string
+          writeOnly: true
+          description: 明文 Node CLI ServiceAccount 凭证（仅 `active` 时出现；日志与 API 响应不得出现）
+        apiBaseUrl:
+          type: string
+          description: 节点 CLI 使用的 API base URL（`active` 时必填）
+        account:
+          $ref: '#/components/schemas/CLICredentialAccount'
+        reason:
+          type: string
+          enum: [disabled, deleted, rotated, revoked]
+          description: 撤销原因（仅 `state=revoked` 时出现且必填）
+    CLICredentialAckFrame:
+      type: object
+      description: |
+        **上行** · 节点对 `cli.credential` 的确认。必须回带相同的 version 与 state；
+        `accepted=false` 时带封闭错误码，中枢不会因一次拒绝就退休旧凭证。
+      required: [type, version, state, accepted]
+      properties:
+        type:
+          type: string
+          enum: [cli.credential.ack]
+        version:
+          type: integer
+          minimum: 1
+          description: 对应 `cli.credential.version`
+        state:
+          type: string
+          enum: [active, revoked]
+          description: 对应 `cli.credential.state`
+        accepted:
+          type: boolean
+          description: 是否已成功落盘 / 清理
+        error:
+          type: string
+          enum: [persist_failed, version_mismatch, unsupported]
+          description: 拒绝时的封闭错误码（`accepted=true` 时必须缺省）
     # ==================================================================
     # 部署接缝（internal/protocol/deploy_frames.go）
     # ==================================================================

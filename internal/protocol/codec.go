@@ -104,6 +104,10 @@ func Decode(data []byte) (any, error) {
 		target = &TaskEmitFrame{}
 	case FrameTaskEmitAck:
 		target = &TaskEmitAckFrame{}
+	case FrameCLICredential:
+		target = &CLICredentialFrame{}
+	case FrameCLICredentialAck:
+		target = &CLICredentialAckFrame{}
 	default:
 		return &UnknownFrame{Type: frameType}, nil
 	}
@@ -186,6 +190,7 @@ var upstreamFrames = []string{
 	FrameLogsResponse,
 	FrameCapabilityDeployed,
 	FrameTaskEmit,
+	FrameCLICredentialAck,
 }
 
 // downstreamFrames 是中枢 → 节点的帧。
@@ -201,6 +206,7 @@ var downstreamFrames = []string{
 	FrameLogsRequest,
 	FrameCapabilityDeploy,
 	FrameTaskEmitAck,
+	FrameCLICredential,
 }
 
 // IsUpstream 判定帧类型是否是节点 → 中枢方向。
