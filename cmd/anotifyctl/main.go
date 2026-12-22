@@ -355,7 +355,7 @@ func parseArgs(args []string) (*cliState, error) {
 			}
 			if fs.Value != "" {
 				if !hasVal {
-					if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+					if i+1 >= len(args) || (strings.HasPrefix(args[i+1], "-") && args[i+1] != "-") {
 						return nil, fmt.Errorf("flag %s requires a value", name)
 					}
 					i++
@@ -645,6 +645,12 @@ func run(args []string, out, errOut io.Writer) int {
 	switch key {
 	case "version":
 		return printVersion(out, errOut, boolFlag(st, "json"))
+	case "api list":
+		return runAPIList(st, out, errOut)
+	case "api describe":
+		return runAPIDescribe(st, out, errOut)
+	case "api call":
+		return runAPICall(st, os.Stdin, out, errOut)
 	case "skill show":
 		return runSkillShow(out, errOut, boolFlag(st, "json"))
 	case "skill setup":
