@@ -162,9 +162,14 @@ func TestStoreRowsNeverMarshalCredentialMaterial(t *testing.T) {
 			ReapedInputs{TaskID: "t1", Attempt: 1, NodeID: "n1", NodeTokenHash: nodeTokenHash, LeaseID: "l1", Slot: 0},
 			[]string{`"TaskID":"t1"`, `"NodeID":"n1"`},
 		},
+		{
+			"NodeCLIServiceAccount",
+			NodeCLIServiceAccount{ID: "nsa_1", NodeID: "n1", Name: "default", CredentialHash: nodeTokenHash, PreviousCredentialHash: nodeTokenHash, CredentialIssued: true},
+			[]string{`"id":"nsa_1"`, `"name":"default"`, `"credentialIssued":true`},
+		},
 	}
-	if len(cases) != 7 {
-		t.Fatalf("只覆盖了 %d 个结构体 —— 加了 json:\"-\" 的 7 个都要有 marshal 断言", len(cases))
+	if len(cases) != 8 {
+		t.Fatalf("只覆盖了 %d 个结构体 —— 加了 json:\"-\" 的 8 个都要有 marshal 断言", len(cases))
 	}
 	for _, c := range cases {
 		raw, err := json.Marshal(c.row)

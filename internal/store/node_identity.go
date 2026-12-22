@@ -164,20 +164,25 @@ func (d *DB) CreateNode(ctx context.Context, n *Node) (token string, err error) 
 	if err != nil {
 		return "", fmt.Errorf("marshal node agent upgrade: %w", err)
 	}
-	if _, err := d.ExecContext(ctx,
-		`INSERT INTO nodes
-		   (id, name, tags, status, draining, drained_at, drained_by, token_hash,
-		    max_instances, max_concurrency, last_seen_at, created_at, agent_version, agent_commit, agent_upgrade,
-		    supervisor, facts, declared_capabilities, declared_namespaces, resource_version)
-		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		n.ID, n.Name, string(tagsJSON), n.Status, boolToInt(n.Draining), n.DrainedAt, n.DrainedBy, n.TokenHash,
-		n.MaxInstances, n.MaxConcurrency, n.LastSeenAt, n.CreatedAt,
-		n.AgentVersion, n.AgentCommit, string(upgradeJSON), n.Supervisor,
-		string(factsJSON), string(capsJSON), namespacesJSON, n.ResourceVersion); err != nil {
-		if isUniqueViolation(err) {
-			return "", fmt.Errorf("%w: %q", ErrNodeExists, n.Name)
+	if err := d.writeTx(ctx, "create node", func(ex txExec) error {
+		if _, err := ex.execContext(ctx,
+			`INSERT INTO nodes
+			   (id, name, tags, status, draining, drained_at, drained_by, token_hash,
+			    max_instances, max_concurrency, last_seen_at, created_at, agent_version, agent_commit, agent_upgrade,
+			    supervisor, facts, declared_capabilities, declared_namespaces, resource_version)
+			 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			n.ID, n.Name, string(tagsJSON), n.Status, boolToInt(n.Draining), n.DrainedAt, n.DrainedBy, n.TokenHash,
+			n.MaxInstances, n.MaxConcurrency, n.LastSeenAt, n.CreatedAt,
+			n.AgentVersion, n.AgentCommit, string(upgradeJSON), n.Supervisor,
+			string(factsJSON), string(capsJSON), namespacesJSON, n.ResourceVersion); err != nil {
+			if isUniqueViolation(err) {
+				return fmt.Errorf("%w: %q", ErrNodeExists, n.Name)
+			}
+			return fmt.Errorf("insert node: %w", err)
 		}
-		return "", fmt.Errorf("insert node: %w", err)
+		return insertDefaultNodeCLIServiceAccountOn(ctx, ex, n.ID, n.CreatedAt)
+	}); err != nil {
+		return "", err
 	}
 	return token, nil
 }
@@ -414,7 +419,7 @@ func (d *DB) DeleteNode(ctx context.Context, nodeID string, expectedRV int64) er
 	if expectedRV <= 0 {
 		return ErrResourceVersionRequired
 	}
-	return d.writeTx(ctx, "delete node", func(ex txExec) error {
+	if err := d.writeTx(ctx, "delete node", func(ex txExec) error {
 		n, err := getNodeOn(ctx, ex, "id", nodeID)
 		if err != nil {
 			return err
@@ -426,5 +431,9 @@ func (d *DB) DeleteNode(ctx context.Context, nodeID string, expectedRV int64) er
 			return err
 		}
 		return ex.commit()
-	})
+	}); err != nil {
+		return err
+	}
+	d.notifyNodeCLIServiceAccountChanged(nodeID)
+	return nil
 }
