@@ -203,6 +203,23 @@ export const SUITE_SURFACES = {
 		],
 	},
 
+	node_cli_permissions: {
+		why: "#1449 Node CLI ServiceAccount 权限隔离矩阵（V4-D9）：显式 namespaces 白名单、越权 403 与无副作用、只读 console:read 与本地管理员对照",
+		paths: [
+			"internal/auth/nodesa.go",
+			"internal/auth/nodesa_cache.go",
+			"internal/auth/principal.go",
+			"internal/server/authz.go",
+			"internal/server/node_cli_access.go",
+			"internal/server/resource_node.go",
+			"internal/server/resource_namespace.go",
+			"internal/server/resource_credential.go",
+			"internal/server/namespace_scope.go",
+			"internal/server/security.go",
+			"internal/store/node_cli_service_accounts.go",
+		],
+	},
+
 	// ---- Chrome 类（15）----
 	// pages 的来源：f3-cases.mjs 里每个注册 case 各自 goto 的页面。
 	// pages: ALL 的来源：矩阵/批次遍历 PAGES（f3-i18n-cases / f3-ui-helper）。
