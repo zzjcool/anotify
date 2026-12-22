@@ -174,6 +174,12 @@ const COUPLED = [
 		mustNot: [],
 	},
 	{
+		why: "#1448 节点 CLI 权限卡的真服务链路在 /v1/nodes/{name}/cli-access；改该处理器或 ServiceAccount 存储时，node-cli-access 浏览器用例必须重跑",
+		files: ["internal/server/resource_node.go", "internal/store/node_cli_service_accounts.go"],
+		must: ["frontend"],
+		mustNot: [],
+	},
+	{
 		// api/** 在 FULL_SURFACES 里：OpenAPI 是「HTTP 形状的正本」，无法局部判定，
 		// 所以这里断言的是「全量」而不是某个子集 —— 保守面必须显式写在测试里。
 		why: "改 OpenAPI 真源 ⇒ 全量（fail-closed，而不是挑几个套件）",
