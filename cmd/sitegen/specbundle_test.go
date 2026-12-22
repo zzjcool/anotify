@@ -87,6 +87,35 @@ func TestWriteSpecBundleDeterministic(t *testing.T) {
 	}
 }
 
+func TestWriteNamedSpecBundleAnotifyctl(t *testing.T) {
+	src := t.TempDir()
+	for _, name := range specBundleNames {
+		content := []byte("openapi: 3.1.0\ninfo:\n  title: " + name + "\n")
+		if err := os.WriteFile(filepath.Join(src, name), content, 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+	out := filepath.Join(t.TempDir(), "api_specs_gen.go")
+	if err := writeNamedSpecBundle(src, out, "main", "embeddedAPISpecBundle"); err != nil {
+		t.Fatalf("writeNamedSpecBundle: %v", err)
+	}
+	raw, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatalf("read generated bundle: %v", err)
+	}
+	if !bytes.Contains(raw, []byte("package main")) || !bytes.Contains(raw, []byte("var embeddedAPISpecBundle = map[string]string{")) {
+		t.Fatalf("generated anotifyctl bundle header mismatch: %s", raw)
+	}
+	if _, err := parser.ParseFile(token.NewFileSet(), out, raw, 0); err != nil {
+		t.Fatalf("generated anotifyctl bundle is not valid Go: %v", err)
+	}
+	for _, name := range specBundleNames {
+		if !bytes.Contains(raw, []byte(`"`+name+`":`)) {
+			t.Fatalf("generated anotifyctl bundle missing %s", name)
+		}
+	}
+}
+
 func TestWriteSpecBundleMissingSpecFile(t *testing.T) {
 	src := t.TempDir()
 	for _, name := range specBundleNames {

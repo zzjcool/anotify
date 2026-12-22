@@ -388,7 +388,7 @@ func parseArgs(args []string) (*cliState, error) {
 			}
 			if fs.Value != "" {
 				if !hasVal {
-					if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+					if i+1 >= len(args) || (strings.HasPrefix(args[i+1], "-") && args[i+1] != "-") {
 						return nil, fmt.Errorf("flag %s requires a value", name)
 					}
 					i++
@@ -654,10 +654,7 @@ func resolveRuntimeContext(st *cliState) (string, string) {
 		server = os.Getenv("ANOTIFY_SERVER")
 	}
 	if server == "" {
-		server = os.Getenv("ANOTIFY_LOCAL_SOCKET")
-		if strings.HasPrefix(server, "/") {
-			server = "unix://" + server
-		}
+		server = normalizeLocalSocketServer(os.Getenv("ANOTIFY_LOCAL_SOCKET"))
 	}
 	if server == "" {
 		server = os.Getenv("ANOTIFY_CLI_URL")
@@ -667,6 +664,17 @@ func resolveRuntimeContext(st *cliState) (string, string) {
 		credentialFile = os.Getenv("ANOTIFY_CLI_CREDENTIAL_FILE")
 	}
 	return server, credentialFile
+}
+
+func normalizeLocalSocketServer(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed == "-" {
+		return ""
+	}
+	if strings.HasPrefix(trimmed, "/") {
+		return "unix://" + trimmed
+	}
+	return trimmed
 }
 
 var (
@@ -864,6 +872,12 @@ func run(args []string, out, errOut io.Writer) int {
 			return runVersionCheck(st, out, errOut)
 		}
 		return printVersion(out, errOut, boolFlag(st, "json"))
+	case "api list":
+		return runAPIList(st, out, errOut)
+	case "api describe":
+		return runAPIDescribe(st, out, errOut)
+	case "api call":
+		return runAPICall(st, os.Stdin, out, errOut)
 	case "skill show":
 		return runSkillShow(out, errOut, boolFlag(st, "json"))
 	case "skill setup":
