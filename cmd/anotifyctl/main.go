@@ -582,42 +582,11 @@ func runSkillSetup(st *cliState, out, errOut io.Writer) int {
 	return exitOK
 }
 
-func resolveRuntimeContext(st *cliState) (string, string) {
-	server := st.flags["server"]
-	if server == "" {
-		server = os.Getenv("ANOTIFY_SERVER")
+func runUnimplemented(st *cliState, out, errOut io.Writer) int {
+	if _, cerr := resolveClientContext(st); cerr != nil {
+		return emitError(out, errOut, st, cerr)
 	}
-	if server == "" {
-		server = os.Getenv("ANOTIFY_LOCAL_SOCKET")
-	}
-	if server == "" {
-		server = os.Getenv("ANOTIFY_CLI_URL")
-	}
-	credentialFile := st.flags["credential-file"]
-	if credentialFile == "" {
-		credentialFile = os.Getenv("ANOTIFY_CLI_CREDENTIAL_FILE")
-	}
-	return server, credentialFile
-}
-
-func runRuntime(st *cliState, out, errOut io.Writer) int {
-	server, credentialFile := resolveRuntimeContext(st)
-	if server == "" {
-		if credentialFile != "" {
-			fmt.Fprintln(errOut, "anotifyctl: server context is required (--server, ANOTIFY_SERVER, ANOTIFY_LOCAL_SOCKET or ANOTIFY_CLI_URL); credential file does not supply a server URL")
-		} else {
-			fmt.Fprintln(errOut, "anotifyctl: server context is required (--server, ANOTIFY_SERVER, ANOTIFY_LOCAL_SOCKET or ANOTIFY_CLI_URL)")
-		}
-		return exitUsage
-	}
-	if boolFlag(st, "json") {
-		raw, err := json.Marshal(map[string]string{"reason": "server_unreachable", "message": "runtime client unavailable"})
-		if err == nil {
-			fmt.Fprintln(out, string(raw))
-		}
-	}
-	fmt.Fprintf(errOut, "anotifyctl %s: runtime client is unavailable\n", strings.Join(st.pathNames, " "))
-	return exitUnreachable
+	return emitError(out, errOut, st, newCLIError(exitCommandFailed, "not_implemented", "anotifyctl %s is not available in this build", strings.Join(st.pathNames, " ")))
 }
 
 func run(args []string, out, errOut io.Writer) int {
@@ -651,8 +620,30 @@ func run(args []string, out, errOut io.Writer) int {
 		return runSkillSetup(st, out, errOut)
 	case "skill status":
 		return runSkillStatus(st, out, errOut)
+	case "whoami":
+		return runWhoami(st, out, errOut)
+	case "context":
+		return runContext(st, out, errOut)
+	case "get":
+		return runGet(st, out, errOut)
+	case "status":
+		return runStatus(st, out, errOut)
+	case "tasks ls":
+		return runTasksLS(st, out, errOut)
+	case "tasks get":
+		return runTasksGet(st, out, errOut)
+	case "trace":
+		return runTrace(st, out, errOut)
+	case "outcome":
+		return runOutcome(st, out, errOut)
+	case "logs":
+		return runLogs(st, out, errOut)
+	case "events ls":
+		return runEventsLS(st, out, errOut)
+	case "artifacts":
+		return runArtifacts(st, out, errOut)
 	default:
-		return runRuntime(st, out, errOut)
+		return runUnimplemented(st, out, errOut)
 	}
 }
 

@@ -3,10 +3,16 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 func TestVersionOutput(t *testing.T) {
@@ -448,10 +454,54 @@ func TestRuntimeContextRequired(t *testing.T) {
 	}
 }
 
-func TestRuntimeContextNodeSA(t *testing.T) {
-	credential := filepath.Join(t.TempDir(), "node-credential")
+func clearAnotifyEnv(t *testing.T) {
 	t.Setenv("ANOTIFY_SERVER", "")
+	t.Setenv("ANOTIFY_NAMESPACE", "")
 	t.Setenv("ANOTIFY_LOCAL_SOCKET", "")
+	t.Setenv("ANOTIFY_CLI_URL", "")
+	t.Setenv("ANOTIFY_CLI_CREDENTIAL_FILE", "")
+	t.Setenv("ANOTIFY_TASK_TOKEN", "")
+	t.Setenv("ANOTIFY_EMIT_ENDPOINT", "")
+}
+
+func startUnixAPI(t *testing.T, handler http.Handler) string {
+	sock := filepath.Join(t.TempDir(), "anotify.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatalf("listen unix socket: %v", err)
+	}
+	srv := &http.Server{Handler: handler}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() {
+		_ = srv.Close()
+		_ = ln.Close()
+	})
+	return sock
+}
+
+func writeCredentialFile(t *testing.T, path, apiBaseURL, credential string) {
+	raw, err := json.Marshal(map[string]any{
+		"version":    1,
+		"apiBaseUrl": apiBaseURL,
+		"credential": credential,
+		"account": map[string]string{
+			"id":       "acct_1",
+			"name":     "default",
+			"nodeId":   "node_1",
+			"nodeName": "node-a",
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal credential: %v", err)
+	}
+	if err := os.WriteFile(path, append(raw, '\n'), 0o600); err != nil {
+		t.Fatalf("write credential file: %v", err)
+	}
+}
+
+func TestRuntimeContextNodeSA(t *testing.T) {
+	clearAnotifyEnv(t)
+	credential := filepath.Join(t.TempDir(), "node-credential")
 	t.Setenv("ANOTIFY_CLI_URL", "http://127.0.0.1:41237")
 	t.Setenv("ANOTIFY_CLI_CREDENTIAL_FILE", credential)
 
@@ -459,37 +509,61 @@ func TestRuntimeContextNodeSA(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parseArgs: %v", err)
 	}
-	server, file := resolveRuntimeContext(st)
-	if server != "http://127.0.0.1:41237" || file != credential {
-		t.Fatalf("env context = (%q, %q), want (%q, %q)", server, file, "http://127.0.0.1:41237", credential)
+	cctx, cerr := resolveClientContext(st)
+	if cerr == nil || cerr.Reason != "invalid_credential" {
+		t.Fatalf("missing credential context = (%+v, %v), want invalid_credential", cctx, cerr)
+	}
+
+	writeCredentialFile(t, credential, "http://127.0.0.1:41237", "cred-x")
+	cctx, cerr = resolveClientContext(st)
+	if cerr != nil {
+		t.Fatalf("resolveClientContext valid credential: %v", cerr)
+	}
+	if cctx.Server != "http://127.0.0.1:41237" || cctx.CredentialFile != credential || cctx.CredentialSource != credentialSourceNodeSA {
+		t.Fatalf("env context = %+v", cctx)
+	}
+	if cctx.NodeName != "node-a" || cctx.AccountName != "default" {
+		t.Fatalf("resolved node/account = (%q, %q)", cctx.NodeName, cctx.AccountName)
 	}
 
 	var out, errOut bytes.Buffer
-	code := run([]string{"whoami", "--json"}, &out, &errOut)
-	if code != exitUnreachable {
-		t.Fatalf("node sa whoami exit = %d, want %d (stderr=%q)", code, exitUnreachable, errOut.String())
+	code := run([]string{"context", "--json"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("context with valid credential exit = %d, want %d (stderr=%q)", code, exitOK, errOut.String())
 	}
-	if strings.Contains(errOut.String(), "server context is required") {
-		t.Fatalf("node sa context misclassified as missing: %q", errOut.String())
+	var ci contextInfo
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &ci); err != nil {
+		t.Fatalf("context json decode: %v", err)
 	}
-	var payload map[string]string
-	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &payload); err != nil {
-		t.Fatalf("node sa json decode: %v", err)
+	if ci.Server != "http://127.0.0.1:41237" || ci.CredentialFile != credential || ci.Node != "node-a" || ci.Account != "default" || ci.PrincipalKind != principalKindNodeSA {
+		t.Fatalf("context info = %+v", ci)
 	}
-	if payload["reason"] != "server_unreachable" {
-		t.Fatalf("node sa json reason = %q", payload["reason"])
+	if strings.Contains(out.String(), "cred-x") {
+		t.Fatalf("context leaked credential: %q", out.String())
 	}
 
 	st, err = parseArgs([]string{"whoami", "--server", "unix:///tmp/missing.sock", "--credential-file", "/tmp/explicit-credential"})
 	if err != nil {
 		t.Fatalf("parseArgs explicit: %v", err)
 	}
-	server, file = resolveRuntimeContext(st)
-	if server != "unix:///tmp/missing.sock" || file != "/tmp/explicit-credential" {
-		t.Fatalf("explicit context = (%q, %q), want explicit values", server, file)
+	if cctx, cerr = resolveClientContext(st); cerr == nil || cerr.Reason != "invalid_context" {
+		t.Fatalf("explicit unix+credential context = (%+v, %v), want invalid_context", cctx, cerr)
+	}
+
+	st, err = parseArgs([]string{"whoami", "--server", "unix:///tmp/missing.sock"})
+	if err != nil {
+		t.Fatalf("parseArgs explicit unix: %v", err)
+	}
+	cctx, cerr = resolveClientContext(st)
+	if cerr != nil {
+		t.Fatalf("resolveClientContext explicit unix: %v", cerr)
+	}
+	if cctx.Server != "unix:///tmp/missing.sock" || cctx.CredentialSource != credentialSourceLocal || cctx.CredentialFile != "" {
+		t.Fatalf("explicit context = %+v", cctx)
 	}
 
 	t.Setenv("ANOTIFY_CLI_URL", "")
+	t.Setenv("ANOTIFY_CLI_CREDENTIAL_FILE", credential)
 	out.Reset()
 	errOut.Reset()
 	code = run([]string{"whoami"}, &out, &errOut)
@@ -498,5 +572,1187 @@ func TestRuntimeContextNodeSA(t *testing.T) {
 	}
 	if !strings.Contains(errOut.String(), "server context is required") {
 		t.Fatalf("credential-only context message: %q", errOut.String())
+	}
+}
+
+func TestLocalSocketWhoamiAndContext(t *testing.T) {
+	clearAnotifyEnv(t)
+	var mu sync.Mutex
+	var requested []string
+	var authHeaders []string
+	var cookieHeaders []string
+	mux := http.NewServeMux()
+	record := func(r *http.Request) {
+		mu.Lock()
+		requested = append(requested, r.URL.Path)
+		authHeaders = append(authHeaders, r.Header.Get("Authorization"))
+		cookieHeaders = append(cookieHeaders, r.Header.Get("Cookie"))
+		mu.Unlock()
+	}
+	mux.HandleFunc("/v1/auth/me", func(w http.ResponseWriter, r *http.Request) {
+		record(r)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"local:1000","username":"local:1000","displayName":"local:1000","role":"admin","disabled":false,"createdAt":0}`))
+	})
+	mux.HandleFunc("/v1/namespaces", func(w http.ResponseWriter, r *http.Request) {
+		record(r)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"apiVersion":"anotify/v1","kind":"NamespaceList","metadata":{},"items":[{"metadata":{"name":"demo"}},{"metadata":{"name":"prod"}}]}`))
+	})
+	sock := startUnixAPI(t, mux)
+
+	var out, errOut bytes.Buffer
+	code := run([]string{"whoami", "--server", "unix://" + sock, "--json"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("whoami exit = %d, want %d (stderr=%q)", code, exitOK, errOut.String())
+	}
+	var info whoamiInfo
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &info); err != nil {
+		t.Fatalf("whoami json decode: %v", err)
+	}
+	if info.Server != "unix://"+sock || info.CredentialSource != credentialSourceLocal || info.PrincipalKind != principalKindLocal {
+		t.Fatalf("whoami identity fields = %+v", info)
+	}
+	if info.User != "local:1000" {
+		t.Fatalf("whoami user = %q, want local:1000", info.User)
+	}
+	if len(info.Scopes) != 3 || info.Scopes[0] != scopeConsoleRead || info.Scopes[1] != scopeConsoleWrite || info.Scopes[2] != scopeAdmin {
+		t.Fatalf("whoami scopes = %v", info.Scopes)
+	}
+	if len(info.AvailableScopes) != 3 {
+		t.Fatalf("whoami availableScopes = %v", info.AvailableScopes)
+	}
+	if len(info.Namespaces) != 2 || info.Namespaces[0] != "demo" || info.Namespaces[1] != "prod" {
+		t.Fatalf("whoami namespaces = %v", info.Namespaces)
+	}
+	mu.Lock()
+	gotPaths := append([]string{}, requested...)
+	gotAuth := append([]string{}, authHeaders...)
+	gotCookies := append([]string{}, cookieHeaders...)
+	mu.Unlock()
+	if len(gotPaths) != 2 || gotPaths[0] != "/v1/auth/me" || gotPaths[1] != "/v1/namespaces" {
+		t.Fatalf("whoami requested %v", gotPaths)
+	}
+	for i := range gotAuth {
+		if gotAuth[i] != "" || gotCookies[i] != "" {
+			t.Fatalf("local socket request carried auth=%q cookie=%q", gotAuth[i], gotCookies[i])
+		}
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"context", "--server", "unix://" + sock, "-n", "demo", "--json"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("context exit = %d, want %d (stderr=%q)", code, exitOK, errOut.String())
+	}
+	var ci contextInfo
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &ci); err != nil {
+		t.Fatalf("context json decode: %v", err)
+	}
+	if ci.Namespace != "demo" || ci.NamespaceSource != "flag" || ci.Server != "unix://"+sock || ci.ServerKind != serverKindUnix || ci.CredentialFile != "" {
+		t.Fatalf("context info = %+v", ci)
+	}
+
+	t.Setenv("ANOTIFY_LOCAL_SOCKET", sock)
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"context", "--json"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("context via env exit = %d, want %d (stderr=%q)", code, exitOK, errOut.String())
+	}
+	var envCtx contextInfo
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &envCtx); err != nil {
+		t.Fatalf("context env json decode: %v", err)
+	}
+	if envCtx.Server != "unix://"+sock || envCtx.CredentialSource != credentialSourceLocal {
+		t.Fatalf("context env = %+v", envCtx)
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"context", "--server", "unix://" + sock, "-n", "demo"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("context human exit = %d, want %d", code, exitOK)
+	}
+	if !strings.Contains(out.String(), "namespace: demo") || !strings.Contains(out.String(), "principalKind: local") {
+		t.Fatalf("context human output = %q", out.String())
+	}
+}
+
+func TestNodeSAWhoamiAndCredentialRotation(t *testing.T) {
+	clearAnotifyEnv(t)
+	dir := t.TempDir()
+	credPath := filepath.Join(dir, "cli-credential.json")
+	var mu sync.Mutex
+	var auths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		auths = append(auths, r.Header.Get("Authorization"))
+		mu.Unlock()
+		if r.URL.Path != "/v1/nodes/node-a/cli-access" {
+			w.WriteHeader(404)
+			_, _ = w.Write([]byte(`{"kind":"Status","code":404,"reason":"NotFound","message":"no route"}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"apiVersion":"anotify/v1","kind":"NodeCLIAccess","metadata":{"name":"node-a","uid":"acct_1"},"spec":{"enabled":true,"scopes":["console:read"],"namespaces":["demo"]},"status":{"credentialIssued":true,"credentialVersion":1}}`))
+	}))
+	defer srv.Close()
+	writeCredentialFile(t, credPath, srv.URL, "cred-v1")
+	t.Setenv("ANOTIFY_CLI_URL", srv.URL)
+	t.Setenv("ANOTIFY_CLI_CREDENTIAL_FILE", credPath)
+
+	var out, errOut bytes.Buffer
+	code := run([]string{"whoami", "--json"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("node sa whoami exit = %d, want %d (stderr=%q)", code, exitOK, errOut.String())
+	}
+	var info whoamiInfo
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &info); err != nil {
+		t.Fatalf("node sa whoami decode: %v", err)
+	}
+	if info.PrincipalKind != principalKindNodeSA || info.Node != "node-a" || info.Account != "default" {
+		t.Fatalf("node sa identity = %+v", info)
+	}
+	if info.Server != srv.URL || info.CredentialSource != credentialSourceNodeSA || info.CredentialFile != credPath {
+		t.Fatalf("node sa context fields = %+v", info)
+	}
+	if len(info.Scopes) != 1 || info.Scopes[0] != scopeConsoleRead {
+		t.Fatalf("node sa scopes = %v", info.Scopes)
+	}
+	if len(info.AvailableScopes) != 2 || info.AvailableScopes[0] != scopeConsoleRead || info.AvailableScopes[1] != scopeConsoleWrite {
+		t.Fatalf("node sa availableScopes = %v", info.AvailableScopes)
+	}
+	if len(info.Namespaces) != 1 || info.Namespaces[0] != "demo" {
+		t.Fatalf("node sa namespaces = %v", info.Namespaces)
+	}
+	if strings.Contains(out.String(), "cred-v1") {
+		t.Fatalf("whoami leaked credential: %q", out.String())
+	}
+
+	writeCredentialFile(t, credPath, srv.URL, "cred-v2")
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"whoami", "--json"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("rotated whoami exit = %d, want %d (stderr=%q)", code, exitOK, errOut.String())
+	}
+	mu.Lock()
+	gotAuth := append([]string{}, auths...)
+	mu.Unlock()
+	if len(gotAuth) != 2 || gotAuth[0] != "Bearer cred-v1" || gotAuth[1] != "Bearer cred-v2" {
+		t.Fatalf("rotation auth headers = %v, want [Bearer cred-v1, Bearer cred-v2]", gotAuth)
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"context", "--json"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("node sa context exit = %d, want %d (stderr=%q)", code, exitOK, errOut.String())
+	}
+	var ci contextInfo
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &ci); err != nil {
+		t.Fatalf("node sa context decode: %v", err)
+	}
+	if ci.Node != "node-a" || ci.Account != "default" || ci.CredentialFile != credPath || ci.PrincipalKind != principalKindNodeSA || ci.Namespace != "" {
+		t.Fatalf("node sa context info = %+v", ci)
+	}
+	if strings.Contains(out.String(), "cred-v2") {
+		t.Fatalf("context leaked credential: %q", out.String())
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"context"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("node sa context human exit = %d, want %d", code, exitOK)
+	}
+	if !strings.Contains(out.String(), "node: node-a") || !strings.Contains(out.String(), "account: default") {
+		t.Fatalf("node sa context human = %q", out.String())
+	}
+}
+
+func TestNodeSACredentialFailClosed(t *testing.T) {
+	clearAnotifyEnv(t)
+	dir := t.TempDir()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"apiVersion":"anotify/v1","kind":"NodeCLIAccess","metadata":{"name":"node-a"},"spec":{"enabled":true,"scopes":["console:read"],"namespaces":[]},"status":{"credentialIssued":true,"credentialVersion":1}}`))
+	}))
+	defer srv.Close()
+
+	missing := filepath.Join(dir, "missing.json")
+	t.Setenv("ANOTIFY_CLI_URL", srv.URL)
+	t.Setenv("ANOTIFY_CLI_CREDENTIAL_FILE", missing)
+	var out, errOut bytes.Buffer
+	code := run([]string{"whoami", "--json"}, &out, &errOut)
+	if code != exitUsage {
+		t.Fatalf("missing credential exit = %d, want %d (stderr=%q)", code, exitUsage, errOut.String())
+	}
+	if strings.Contains(errOut.String(), "server context is required") {
+		t.Fatalf("missing credential misclassified as missing server: %q", errOut.String())
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &payload); err != nil {
+		t.Fatalf("missing credential json decode: %v", err)
+	}
+	if payload["reason"] != "invalid_credential" {
+		t.Fatalf("missing credential reason = %v, want invalid_credential", payload["reason"])
+	}
+	if !strings.Contains(errOut.String(), missing) {
+		t.Fatalf("missing credential message does not name path: %q", errOut.String())
+	}
+
+	badPerm := filepath.Join(dir, "badperm.json")
+	writeCredentialFile(t, badPerm, srv.URL, "cred-secret-value")
+	if err := os.Chmod(badPerm, 0o644); err != nil {
+		t.Fatalf("chmod credential: %v", err)
+	}
+	t.Setenv("ANOTIFY_CLI_CREDENTIAL_FILE", badPerm)
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"whoami", "--json"}, &out, &errOut)
+	if code != exitUsage {
+		t.Fatalf("bad permission exit = %d, want %d (stderr=%q)", code, exitUsage, errOut.String())
+	}
+	if !strings.Contains(errOut.String(), "0600") {
+		t.Fatalf("bad permission message = %q, want 0600 hint", errOut.String())
+	}
+	if strings.Contains(out.String(), "cred-secret-value") || strings.Contains(errOut.String(), "cred-secret-value") {
+		t.Fatalf("bad permission output leaked credential")
+	}
+
+	corrupt := filepath.Join(dir, "corrupt.json")
+	if err := os.WriteFile(corrupt, []byte("{not json"), 0o600); err != nil {
+		t.Fatalf("write corrupt credential: %v", err)
+	}
+	t.Setenv("ANOTIFY_CLI_CREDENTIAL_FILE", corrupt)
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"whoami", "--json"}, &out, &errOut)
+	if code != exitUsage || !strings.Contains(errOut.String(), "invalid JSON") {
+		t.Fatalf("corrupt credential exit=%d stderr=%q", code, errOut.String())
+	}
+
+	noNodeName := filepath.Join(dir, "nonodename.json")
+	rawNoNode := []byte(`{"version":1,"apiBaseUrl":"` + srv.URL + `","credential":"cred-n","account":{"id":"acct_1","name":"default","nodeId":"node_1","nodeName":""}}`)
+	if err := os.WriteFile(noNodeName, rawNoNode, 0o600); err != nil {
+		t.Fatalf("write no-node credential: %v", err)
+	}
+	t.Setenv("ANOTIFY_CLI_CREDENTIAL_FILE", noNodeName)
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"whoami"}, &out, &errOut)
+	if code != exitUsage || !strings.Contains(errOut.String(), "nodeName") {
+		t.Fatalf("incomplete account exit=%d stderr=%q", code, errOut.String())
+	}
+
+	mismatch := filepath.Join(dir, "mismatch.json")
+	writeCredentialFile(t, mismatch, "https://hub.example.com", "cred-m")
+	t.Setenv("ANOTIFY_CLI_CREDENTIAL_FILE", mismatch)
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"whoami", "--json"}, &out, &errOut)
+	if code != exitUsage || !strings.Contains(errOut.String(), "apiBaseUrl does not match") {
+		t.Fatalf("apiBaseUrl mismatch exit=%d stderr=%q", code, errOut.String())
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"whoami", "--server", srv.URL, "--credential-file", mismatch, "--json"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("explicit --server should override credential apiBaseUrl: exit=%d stderr=%q", code, errOut.String())
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"whoami", "--server", "unix:///tmp/x.sock", "--credential-file", mismatch}, &out, &errOut)
+	if code != exitUsage || !strings.Contains(errOut.String(), "cannot be combined") {
+		t.Fatalf("unix+credential file exit=%d stderr=%q", code, errOut.String())
+	}
+
+	t.Setenv("ANOTIFY_CLI_URL", "")
+	t.Setenv("ANOTIFY_CLI_CREDENTIAL_FILE", "")
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"whoami", "--server", "https://hub.example.com"}, &out, &errOut)
+	if code != exitUsage || !strings.Contains(errOut.String(), "credential file is required") {
+		t.Fatalf("https without credential exit=%d stderr=%q", code, errOut.String())
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"whoami", "--server", "ftp://hub.example.com"}, &out, &errOut)
+	if code != exitUsage || !strings.Contains(errOut.String(), "unsupported server") {
+		t.Fatalf("unsupported scheme exit=%d stderr=%q", code, errOut.String())
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"whoami", "--server", "unix://relative.sock"}, &out, &errOut)
+	if code != exitUsage || !strings.Contains(errOut.String(), "unix:///absolute/path") {
+		t.Fatalf("relative unix socket exit=%d stderr=%q", code, errOut.String())
+	}
+}
+
+func TestNeverUsesNotifySendKeyOrTaskToken(t *testing.T) {
+	clearAnotifyEnv(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	cfgDir := filepath.Join(home, ".config", "anotify")
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+		t.Fatalf("mkdir config dir: %v", err)
+	}
+	notifyKey := "ntf_supersecret_notify_key"
+	if err := os.WriteFile(filepath.Join(cfgDir, "credentials.json"), []byte(`{"notify:send":"`+notifyKey+`","endpoint":"http://127.0.0.1:9/emit"}`), 0o600); err != nil {
+		t.Fatalf("write notify credentials: %v", err)
+	}
+	t.Setenv("ANOTIFY_TASK_TOKEN", "tok_task_secret")
+	t.Setenv("ANOTIFY_EMIT_ENDPOINT", "http://127.0.0.1:9/emit")
+
+	var out, errOut bytes.Buffer
+	code := run([]string{"whoami", "--json"}, &out, &errOut)
+	if code != exitUsage {
+		t.Fatalf("notify-only context exit = %d, want %d (stderr=%q)", code, exitUsage, errOut.String())
+	}
+	if !strings.Contains(errOut.String(), "server context is required") {
+		t.Fatalf("notify-only message = %q", errOut.String())
+	}
+	if strings.Contains(out.String(), notifyKey) || strings.Contains(errOut.String(), notifyKey) || strings.Contains(out.String(), "tok_task_secret") || strings.Contains(errOut.String(), "tok_task_secret") {
+		t.Fatalf("notify key or task token leaked: out=%q err=%q", out.String(), errOut.String())
+	}
+
+	var mu sync.Mutex
+	var authHeader string
+	var sawPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		authHeader = r.Header.Get("Authorization")
+		sawPath = r.URL.Path
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"apiVersion":"anotify/v1","kind":"NodeCLIAccess","metadata":{"name":"node-a"},"spec":{"enabled":true,"scopes":["console:read"],"namespaces":["demo"]},"status":{"credentialIssued":true,"credentialVersion":1}}`))
+	}))
+	defer srv.Close()
+	credPath := filepath.Join(t.TempDir(), "cli-credential.json")
+	writeCredentialFile(t, credPath, srv.URL, "cred-node-only")
+	t.Setenv("ANOTIFY_CLI_URL", srv.URL)
+	t.Setenv("ANOTIFY_CLI_CREDENTIAL_FILE", credPath)
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"whoami", "--json"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("node sa whoami exit = %d, want %d (stderr=%q)", code, exitOK, errOut.String())
+	}
+	mu.Lock()
+	gotAuth := authHeader
+	gotPath := sawPath
+	mu.Unlock()
+	if gotAuth != "Bearer cred-node-only" || gotPath != "/v1/nodes/node-a/cli-access" {
+		t.Fatalf("node sa request auth=%q path=%q", gotAuth, gotPath)
+	}
+	if strings.Contains(gotAuth, notifyKey) || strings.Contains(gotAuth, "tok_task_secret") {
+		t.Fatalf("node sa request carried forbidden credential: %q", gotAuth)
+	}
+}
+
+func TestNamespaceContextFailClosed(t *testing.T) {
+	clearAnotifyEnv(t)
+	var mu sync.Mutex
+	var requested []string
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		requested = append(requested, r.URL.Path)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/namespaces/demo/tasks", "/v1/namespaces/envns/tasks", "/v1/namespaces/flagns/tasks":
+			_, _ = w.Write([]byte(`{"apiVersion":"anotify/v1","kind":"TaskList","metadata":{},"items":[]}`))
+		case "/v1/namespaces/demo":
+			_, _ = w.Write([]byte(`{"apiVersion":"anotify/v1","kind":"Namespace","metadata":{"name":"demo"},"spec":{},"status":{}}`))
+		default:
+			w.WriteHeader(404)
+			_, _ = w.Write([]byte(`{"apiVersion":"anotify/v1","kind":"Status","status":"Failure","code":404,"reason":"NotFound","message":"no route"}`))
+		}
+	})
+	sock := startUnixAPI(t, handler)
+
+	var out, errOut bytes.Buffer
+	code := run([]string{"tasks", "ls", "--server", "unix://" + sock}, &out, &errOut)
+	if code != exitUsage {
+		t.Fatalf("tasks ls without namespace exit = %d, want %d", code, exitUsage)
+	}
+	if !strings.Contains(errOut.String(), "namespace context is required") {
+		t.Fatalf("namespace-required message = %q", errOut.String())
+	}
+	mu.Lock()
+	before := len(requested)
+	mu.Unlock()
+	if before != 0 {
+		t.Fatalf("namespace-scoped command contacted the server before failing closed: %v", requested)
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"tasks", "ls", "--server", "unix://" + sock, "-n", "demo", "--json"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("tasks ls with namespace exit = %d, want %d (stderr=%q)", code, exitOK, errOut.String())
+	}
+
+	t.Setenv("ANOTIFY_NAMESPACE", "envns")
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"tasks", "ls", "--server", "unix://" + sock, "--json"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("tasks ls with env namespace exit = %d, want %d (stderr=%q)", code, exitOK, errOut.String())
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"tasks", "ls", "--server", "unix://" + sock, "-n", "flagns", "--json"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("tasks ls with flag namespace exit = %d, want %d (stderr=%q)", code, exitOK, errOut.String())
+	}
+
+	mu.Lock()
+	got := append([]string{}, requested...)
+	mu.Unlock()
+	want := []string{"/v1/namespaces/demo/tasks", "/v1/namespaces/envns/tasks", "/v1/namespaces/flagns/tasks"}
+	if len(got) != len(want) {
+		t.Fatalf("requested paths = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("requested[%d] = %q, want %q", i, got[i], want[i])
+		}
+	}
+
+	t.Setenv("ANOTIFY_NAMESPACE", "")
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"status", "--server", "unix://" + sock}, &out, &errOut)
+	if code != exitUsage {
+		t.Fatalf("status without namespace exit = %d, want %d", code, exitUsage)
+	}
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"get", "capability/cap_analyze", "--server", "unix://" + sock}, &out, &errOut)
+	if code != exitUsage {
+		t.Fatalf("get capability without namespace exit = %d, want %d", code, exitUsage)
+	}
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"get", "namespace/demo", "--server", "unix://" + sock, "-n", "flagns", "--json"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("cluster-scoped get exit = %d, want %d (stderr=%q)", code, exitOK, errOut.String())
+	}
+	mu.Lock()
+	last := requested[len(requested)-1]
+	mu.Unlock()
+	if last != "/v1/namespaces/demo" {
+		t.Fatalf("cluster-scoped get path = %q, want /v1/namespaces/demo", last)
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"tasks", "ls", "--server", "unix://" + sock, "--namespace", "", "--json"}, &out, &errOut)
+	if code != exitUsage {
+		t.Fatalf("empty --namespace exit = %d, want %d", code, exitUsage)
+	}
+
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+	credPath := filepath.Join(t.TempDir(), "cli-credential.json")
+	writeCredentialFile(t, credPath, srv.URL, "cred-ns")
+	mu.Lock()
+	beforeNode := len(requested)
+	mu.Unlock()
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"tasks", "ls", "--server", srv.URL, "--credential-file", credPath, "--json"}, &out, &errOut)
+	if code != exitUsage {
+		t.Fatalf("node sa without namespace exit = %d, want %d", code, exitUsage)
+	}
+	if !strings.Contains(errOut.String(), "namespace context is required") {
+		t.Fatalf("node sa namespace message = %q", errOut.String())
+	}
+	mu.Lock()
+	afterNode := len(requested)
+	mu.Unlock()
+	if afterNode != beforeNode {
+		t.Fatalf("node sa namespace-scoped command contacted the server before failing closed")
+	}
+}
+
+func TestReadCommandsHappyPath(t *testing.T) {
+	clearAnotifyEnv(t)
+	taskListJSON := `{"apiVersion":"anotify/v1","kind":"TaskList","metadata":{},"items":[` +
+		`{"apiVersion":"anotify/v1","kind":"Task","metadata":{"name":"tsk_failed1","namespace":"demo","creationTimestamp":"2026-01-01T00:00:00Z"},"spec":{"capability":{"name":"cap_analyze"}},"status":{"phase":"failed","waitingReason":null,"nodeName":"node-a","result":{"summary":"boom","artifacts":[],"error":{"reason":"script_failed"}}}},` +
+		`{"apiVersion":"anotify/v1","kind":"Task","metadata":{"name":"tsk_stuck1","namespace":"demo"},"spec":{"capability":{"name":"cap_analyze"}},"status":{"phase":"pending","waitingReason":"not_deployed","nodeName":null,"result":{"summary":"","artifacts":[]}}},` +
+		`{"apiVersion":"anotify/v1","kind":"Task","metadata":{"name":"tsk_wait1","namespace":"demo"},"spec":{"capability":{"name":"cap_analyze"}},"status":{"phase":"pending","waitingReason":"waiting_for_slot","nodeName":null,"result":{"summary":"","artifacts":[]}}},` +
+		`{"apiVersion":"anotify/v1","kind":"Task","metadata":{"name":"tsk_run1","namespace":"demo"},"spec":{"capability":{"name":"cap_analyze"}},"status":{"phase":"running","waitingReason":null,"nodeName":"node-a","result":{"summary":"","artifacts":[]}}},` +
+		`{"apiVersion":"anotify/v1","kind":"Task","metadata":{"name":"tsk_ok1","namespace":"demo"},"spec":{"capability":{"name":"cap_analyze"}},"status":{"phase":"succeeded","waitingReason":null,"nodeName":"node-a","result":{"summary":"done","artifacts":[]}}}` +
+		`]}`
+	taskDetailJSON := `{"apiVersion":"anotify/v1","kind":"Task","metadata":{"name":"tsk_failed1","namespace":"demo"},"spec":{"capability":{"name":"cap_analyze"}},"status":{"phase":"failed","waitingReason":null,"nodeName":"node-a","result":{"summary":"boom","artifacts":[{"path":"out/report.md","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}],"error":{"reason":"script_failed","message":"exit 1"}}}}`
+	traceJSON := `{"events":[],"tasks":[],"pruned":[],"relatedTraces":[],"deletedCapabilities":[]}`
+	traceOutcomeJSON := `{"kind":"failed","summary":{"kind":"failed"},"findings":[],"artifacts":[]}`
+	taskOutcomeJSON := `{"kind":"failed","taskId":"tsk_failed1","summary":{"kind":"failed"},"findings":[],"artifacts":[]}`
+	eventsJSON := `{"apiVersion":"anotify/v1","kind":"EventList","metadata":{},"items":[` +
+		`{"metadata":{"name":"evt_1","creationTimestamp":"2026-01-01T00:00:00Z"},"spec":{"eventType":"source.ingested","traceUID":"trc_1","origin":"source"}},` +
+		`{"metadata":{"name":"evt_2","creationTimestamp":"2026-01-01T00:00:01Z"},"spec":{"eventType":"task.failed","traceUID":"trc_1","origin":"source"}}` +
+		`]}`
+	logsJSON := `{"taskId":"tsk_failed1","attempt":1,"lines":[{"sequence":1,"stream":"stdout","text":"hello world","at":"2026-01-01T00:00:00Z"},{"sequence":2,"stream":"stderr","text":"boom","at":"2026-01-01T00:00:01Z"}],"truncated":false}`
+	capabilityJSON := `{"apiVersion":"anotify/v1","kind":"Capability","metadata":{"name":"cap_analyze","resourceVersion":"rv_1"},"spec":{"run":{"command":"./run.sh"}},"status":{}}`
+	capabilityYAMLJSON := `{"yaml":"apiVersion: anotify/v1\nkind: Capability\nmetadata:\n  name: cap_analyze\nspec:\n  run:\n    command: ./run.sh\n"}`
+	capabilityListJSON := `{"apiVersion":"anotify/v1","kind":"CapabilityList","metadata":{},"items":[{"metadata":{"name":"cap_analyze"}}]}`
+	nodesJSON := `{"apiVersion":"anotify/v1","kind":"NodeList","metadata":{},"items":[{"metadata":{"name":"node-a"}}]}`
+
+	var mu sync.Mutex
+	var requested []string
+	var lastQuery string
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		requested = append(requested, r.URL.Path)
+		lastQuery = r.URL.RawQuery
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/namespaces/demo/tasks":
+			if r.URL.Query().Get("status") == "failed" {
+				_, _ = w.Write([]byte(`{"apiVersion":"anotify/v1","kind":"TaskList","metadata":{},"items":[` +
+					`{"apiVersion":"anotify/v1","kind":"Task","metadata":{"name":"tsk_failed1","namespace":"demo"},"spec":{"capability":{"name":"cap_analyze"}},"status":{"phase":"failed","waitingReason":null,"nodeName":"node-a","result":{"summary":"boom","artifacts":[]}}}]}`))
+				return
+			}
+			_, _ = w.Write([]byte(taskListJSON))
+		case "/v1/namespaces/demo/tasks/tsk_failed1":
+			_, _ = w.Write([]byte(taskDetailJSON))
+		case "/v1/namespaces/demo/tasks/tsk_failed1/outcome":
+			_, _ = w.Write([]byte(taskOutcomeJSON))
+		case "/v1/namespaces/demo/tasks/tsk_failed1/logs":
+			_, _ = w.Write([]byte(logsJSON))
+		case "/v1/namespaces/demo/tasks/tsk_failed1/logs/stream":
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte(": ping\n\n" +
+				"event: logs\ndata: {\"taskId\":\"tsk_failed1\",\"attempt\":1,\"lines\":[{\"sequence\":1,\"stream\":\"stdout\",\"text\":\"live line\",\"at\":\"2026-01-01T00:00:00Z\"}],\"truncated\":false}\n\n" +
+				"event: end\ndata: {\"taskId\":\"tsk_failed1\",\"attempt\":1,\"phase\":\"failed\"}\n\n"))
+		case "/v1/namespaces/demo/traces/trc_1":
+			_, _ = w.Write([]byte(traceJSON))
+		case "/v1/namespaces/demo/traces/trc_1/outcome":
+			_, _ = w.Write([]byte(traceOutcomeJSON))
+		case "/v1/namespaces/demo/events":
+			_, _ = w.Write([]byte(eventsJSON))
+		case "/v1/namespaces/demo/capabilities/cap_analyze":
+			_, _ = w.Write([]byte(capabilityJSON))
+		case "/v1/namespaces/demo/capabilities/cap_analyze/yaml":
+			_, _ = w.Write([]byte(capabilityYAMLJSON))
+		case "/v1/namespaces/demo/capabilities":
+			_, _ = w.Write([]byte(capabilityListJSON))
+		case "/v1/nodes":
+			_, _ = w.Write([]byte(nodesJSON))
+		default:
+			w.WriteHeader(404)
+			_, _ = w.Write([]byte(`{"apiVersion":"anotify/v1","kind":"Status","status":"Failure","code":404,"reason":"NotFound","message":"no route"}`))
+		}
+	})
+	sock := startUnixAPI(t, handler)
+	server := "unix://" + sock
+
+	var out, errOut bytes.Buffer
+	code := run([]string{"tasks", "ls", "-n", "demo", "--server", server, "--json"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("tasks ls exit = %d, want %d (stderr=%q)", code, exitOK, errOut.String())
+	}
+	var listDoc taskListDoc
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &listDoc); err != nil {
+		t.Fatalf("tasks ls decode: %v", err)
+	}
+	if len(listDoc.Items) != 5 || listDoc.Items[0].Metadata.Name != "tsk_failed1" {
+		t.Fatalf("tasks ls items = %d first=%q", len(listDoc.Items), listDoc.Items[0].Metadata.Name)
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"tasks", "ls", "-n", "demo", "--phase", "failed", "--limit", "10", "--server", server, "--json"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("tasks ls filtered exit = %d, want %d (stderr=%q)", code, exitOK, errOut.String())
+	}
+	var filtered taskListDoc
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &filtered); err != nil {
+		t.Fatalf("tasks ls filtered decode: %v", err)
+	}
+	if len(filtered.Items) != 1 || filtered.Items[0].Metadata.Name != "tsk_failed1" {
+		t.Fatalf("filtered items = %+v", filtered.Items)
+	}
+	mu.Lock()
+	gotQuery := lastQuery
+	mu.Unlock()
+	if !strings.Contains(gotQuery, "status=failed") || !strings.Contains(gotQuery, "limit=10") {
+		t.Fatalf("tasks ls query = %q", gotQuery)
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"tasks", "ls", "-n", "demo", "--phase", "bogus", "--server", server}, &out, &errOut)
+	if code != exitUsage || !strings.Contains(errOut.String(), "invalid --phase") {
+		t.Fatalf("invalid phase exit=%d stderr=%q", code, errOut.String())
+	}
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"tasks", "ls", "-n", "demo", "--limit", "0", "--server", server}, &out, &errOut)
+	if code != exitUsage || !strings.Contains(errOut.String(), "invalid --limit") {
+		t.Fatalf("invalid limit exit=%d stderr=%q", code, errOut.String())
+	}
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"tasks", "ls", "-n", "demo", "--server", server}, &out, &errOut)
+	if code != exitOK || !strings.Contains(out.String(), "tsk_failed1\tfailed\tcap_analyze") {
+		t.Fatalf("tasks ls human exit=%d out=%q", code, out.String())
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"tasks", "get", "tsk_failed1", "-n", "demo", "--server", server, "--json"}, &out, &errOut)
+	if code != exitOK || !strings.Contains(out.String(), `"name":"tsk_failed1"`) {
+		t.Fatalf("tasks get exit=%d out=%q err=%q", code, out.String(), errOut.String())
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"tasks", "get", "tsk_failed1", "-n", "demo", "--output", "yaml", "--server", server}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("tasks get yaml exit=%d stderr=%q", code, errOut.String())
+	}
+	var yamlDoc map[string]any
+	if err := yaml.Unmarshal(out.Bytes(), &yamlDoc); err != nil {
+		t.Fatalf("tasks get yaml decode: %v (out=%q)", err, out.String())
+	}
+	meta, _ := yamlDoc["metadata"].(map[string]any)
+	if meta["name"] != "tsk_failed1" {
+		t.Fatalf("tasks get yaml metadata = %v", yamlDoc["metadata"])
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"tasks", "get", "badid", "-n", "demo", "--server", server}, &out, &errOut)
+	if code != exitUsage || !strings.Contains(errOut.String(), "tsk_") {
+		t.Fatalf("tasks get bad id exit=%d stderr=%q", code, errOut.String())
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"trace", "trc_1", "-n", "demo", "--server", server, "--json"}, &out, &errOut)
+	if code != exitOK || !strings.Contains(out.String(), `"pruned":[]`) {
+		t.Fatalf("trace exit=%d out=%q err=%q", code, out.String(), errOut.String())
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"outcome", "trc_1", "-n", "demo", "--server", server, "--json"}, &out, &errOut)
+	if code != exitOK || !strings.Contains(out.String(), `"kind":"failed"`) {
+		t.Fatalf("trace outcome exit=%d out=%q err=%q", code, out.String(), errOut.String())
+	}
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"outcome", "tsk_failed1", "-n", "demo", "--server", server, "--json"}, &out, &errOut)
+	if code != exitOK || !strings.Contains(out.String(), `"taskId":"tsk_failed1"`) {
+		t.Fatalf("task outcome exit=%d out=%q err=%q", code, out.String(), errOut.String())
+	}
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"outcome", "evt_1", "-n", "demo", "--server", server}, &out, &errOut)
+	if code != exitUsage {
+		t.Fatalf("outcome bad prefix exit=%d want=%d", code, exitUsage)
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"status", "-n", "demo", "--server", server, "--json"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("status exit=%d stderr=%q", code, errOut.String())
+	}
+	var summary statusSummary
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &summary); err != nil {
+		t.Fatalf("status decode: %v", err)
+	}
+	if summary.Counts.Failed != 1 || summary.Counts.Stuck != 1 || summary.Counts.Waiting != 1 {
+		t.Fatalf("status counts = %+v", summary.Counts)
+	}
+	if len(summary.WaitingReasons) != 6 || summary.WaitingReasons["not_deployed"] != 1 || summary.WaitingReasons["waiting_for_slot"] != 1 || summary.WaitingReasons["retry_backoff"] != 0 {
+		t.Fatalf("status waitingReasons = %v", summary.WaitingReasons)
+	}
+	if len(summary.Attention) != 3 {
+		t.Fatalf("status attention = %+v", summary.Attention)
+	}
+	foundFailed, foundStuck, foundWaiting := false, false, false
+	for _, item := range summary.Attention {
+		switch item.Category {
+		case "failed":
+			foundFailed = item.TaskID == "tsk_failed1" && strings.Contains(item.NextStep, "anotifyctl logs tsk_failed1")
+		case "stuck":
+			foundStuck = item.TaskID == "tsk_stuck1" && item.WaitingReason == "not_deployed" && strings.Contains(item.NextStep, "capabilities deploy") && strings.Contains(item.NextStep, "cap_analyze")
+		case "waiting":
+			foundWaiting = item.TaskID == "tsk_wait1" && item.WaitingReason == "waiting_for_slot"
+		}
+	}
+	if !foundFailed || !foundStuck || !foundWaiting {
+		t.Fatalf("status attention missing categories: %+v", summary.Attention)
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"status", "-n", "demo", "--server", server}, &out, &errOut)
+	if code != exitOK || !strings.Contains(out.String(), "failed: 1  stuck: 1  waiting: 1") || !strings.Contains(out.String(), "[failed] tsk_failed1") {
+		t.Fatalf("status human exit=%d out=%q", code, out.String())
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"logs", "tsk_failed1", "-n", "demo", "--server", server, "--json"}, &out, &errOut)
+	if code != exitOK || !strings.Contains(out.String(), `"text":"hello world"`) {
+		t.Fatalf("logs json exit=%d out=%q err=%q", code, out.String(), errOut.String())
+	}
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"logs", "tsk_failed1", "-n", "demo", "--server", server}, &out, &errOut)
+	if code != exitOK || out.String() != "hello world\nboom\n" {
+		t.Fatalf("logs human exit=%d out=%q err=%q", code, out.String(), errOut.String())
+	}
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"logs", "tsk_failed1", "-n", "demo", "--follow", "--json", "--server", server}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("logs follow json exit=%d stderr=%q", code, errOut.String())
+	}
+	frames := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(frames) != 2 {
+		t.Fatalf("logs follow json frames = %d: %q", len(frames), out.String())
+	}
+	var firstFrame struct {
+		Event string `json:"event"`
+		Data  struct {
+			Lines []logLineDoc `json:"lines"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(frames[0]), &firstFrame); err != nil {
+		t.Fatalf("logs follow frame 0 decode: %v", err)
+	}
+	if firstFrame.Event != "logs" || len(firstFrame.Data.Lines) != 1 || firstFrame.Data.Lines[0].Text != "live line" {
+		t.Fatalf("logs follow frame 0 = %+v", firstFrame)
+	}
+	var secondFrame struct {
+		Event string `json:"event"`
+		Data  struct {
+			Phase string `json:"phase"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(frames[1]), &secondFrame); err != nil {
+		t.Fatalf("logs follow frame 1 decode: %v", err)
+	}
+	if secondFrame.Event != "end" || secondFrame.Data.Phase != "failed" {
+		t.Fatalf("logs follow frame 1 = %+v", secondFrame)
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"logs", "tsk_failed1", "-n", "demo", "--follow", "--server", server}, &out, &errOut)
+	if code != exitOK || !strings.Contains(out.String(), "live line") || !strings.Contains(errOut.String(), "log stream ended") {
+		t.Fatalf("logs follow human exit=%d out=%q err=%q", code, out.String(), errOut.String())
+	}
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"logs", "tsk_failed1", "-n", "demo", "--after-sequence", "0", "--server", server}, &out, &errOut)
+	if code != exitUsage || !strings.Contains(errOut.String(), "requires --follow") {
+		t.Fatalf("after-sequence without follow exit=%d stderr=%q", code, errOut.String())
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"events", "ls", "-n", "demo", "--server", server, "--json"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("events ls exit=%d stderr=%q", code, errOut.String())
+	}
+	var eventDoc struct {
+		Items []struct {
+			Metadata struct {
+				Name string `json:"name"`
+			} `json:"metadata"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &eventDoc); err != nil {
+		t.Fatalf("events ls decode: %v", err)
+	}
+	if len(eventDoc.Items) != 2 || eventDoc.Items[0].Metadata.Name != "evt_1" {
+		t.Fatalf("events ls items = %+v", eventDoc.Items)
+	}
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"events", "ls", "-n", "demo", "--type", "task.failed", "--server", server, "--json"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("events ls filtered exit=%d stderr=%q", code, errOut.String())
+	}
+	var filteredEvents struct {
+		Items []struct {
+			Metadata struct {
+				Name string `json:"name"`
+			} `json:"metadata"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &filteredEvents); err != nil {
+		t.Fatalf("events ls filtered decode: %v", err)
+	}
+	if len(filteredEvents.Items) != 1 || filteredEvents.Items[0].Metadata.Name != "evt_2" {
+		t.Fatalf("events ls filtered items = %+v", filteredEvents.Items)
+	}
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"events", "ls", "-n", "demo", "--limit", "999", "--server", server}, &out, &errOut)
+	if code != exitUsage {
+		t.Fatalf("events ls bad limit exit=%d want=%d", code, exitUsage)
+	}
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"events", "ls", "-n", "demo", "--server", server}, &out, &errOut)
+	if code != exitOK || !strings.Contains(out.String(), "evt_1\tsource.ingested") {
+		t.Fatalf("events ls human exit=%d out=%q", code, out.String())
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"artifacts", "-n", "demo", "--task", "tsk_failed1", "--server", server, "--json"}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("artifacts exit=%d stderr=%q", code, errOut.String())
+	}
+	var artDoc artifactsDoc
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &artDoc); err != nil {
+		t.Fatalf("artifacts decode: %v", err)
+	}
+	if artDoc.TaskID != "tsk_failed1" || artDoc.Namespace != "demo" || len(artDoc.Artifacts) != 1 || artDoc.Artifacts[0].Path != "out/report.md" || !strings.HasPrefix(artDoc.Artifacts[0].SHA256, "aaaa") {
+		t.Fatalf("artifacts doc = %+v", artDoc)
+	}
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"artifacts", "-n", "demo", "--task", "tsk_failed1", "--output", "yaml", "--server", server}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("artifacts yaml exit=%d stderr=%q", code, errOut.String())
+	}
+	var artYAML map[string]any
+	if err := yaml.Unmarshal(out.Bytes(), &artYAML); err != nil {
+		t.Fatalf("artifacts yaml decode: %v", err)
+	}
+	if artYAML["taskId"] != "tsk_failed1" {
+		t.Fatalf("artifacts yaml = %v", artYAML)
+	}
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"artifacts", "-n", "demo", "--server", server}, &out, &errOut)
+	if code != exitUsage {
+		t.Fatalf("artifacts without --task exit=%d want=%d", code, exitUsage)
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"get", "capability/cap_analyze", "-n", "demo", "--output", "yaml", "--server", server}, &out, &errOut)
+	if code != exitOK || !strings.HasPrefix(out.String(), "apiVersion: anotify/v1\nkind: Capability") || !strings.Contains(out.String(), "command: ./run.sh") {
+		t.Fatalf("get capability yaml exit=%d out=%q err=%q", code, out.String(), errOut.String())
+	}
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"get", "capability/cap_analyze", "-n", "demo", "--json", "--server", server}, &out, &errOut)
+	if code != exitOK || !strings.Contains(out.String(), `"kind":"Capability"`) {
+		t.Fatalf("get capability json exit=%d out=%q err=%q", code, out.String(), errOut.String())
+	}
+	mu.Lock()
+	gotPaths := append([]string{}, requested...)
+	mu.Unlock()
+	hasYAMLPath := false
+	for _, p := range gotPaths {
+		if p == "/v1/namespaces/demo/capabilities/cap_analyze/yaml" {
+			hasYAMLPath = true
+		}
+	}
+	if !hasYAMLPath {
+		t.Fatalf("get capability yaml did not use server yaml endpoint: %v", gotPaths)
+	}
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"get", "capabilities", "-n", "demo", "--server", server, "--json"}, &out, &errOut)
+	if code != exitOK || !strings.Contains(out.String(), `"kind":"CapabilityList"`) {
+		t.Fatalf("get capabilities list exit=%d out=%q err=%q", code, out.String(), errOut.String())
+	}
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"get", "nodes", "--server", server, "--json"}, &out, &errOut)
+	if code != exitOK || !strings.Contains(out.String(), "node-a") {
+		t.Fatalf("get nodes exit=%d out=%q err=%q", code, out.String(), errOut.String())
+	}
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"get", "event/evt_1", "-n", "demo", "--server", server}, &out, &errOut)
+	if code != exitUsage || !strings.Contains(errOut.String(), "not supported") {
+		t.Fatalf("get event detail exit=%d stderr=%q", code, errOut.String())
+	}
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"get", "bogus/x", "--server", server}, &out, &errOut)
+	if code != exitUsage || !strings.Contains(errOut.String(), "unknown resource kind") {
+		t.Fatalf("get bogus kind exit=%d stderr=%q", code, errOut.String())
+	}
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"get", "capability/cap_analyze", "-n", "demo", "--output", "xml", "--server", server}, &out, &errOut)
+	if code != exitUsage || !strings.Contains(errOut.String(), "invalid --output") {
+		t.Fatalf("get bad output exit=%d stderr=%q", code, errOut.String())
+	}
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"get", "capability/cap_analyze", "-n", "demo", "--json", "--output", "yaml", "--server", server}, &out, &errOut)
+	if code != exitUsage || !strings.Contains(errOut.String(), "conflicts") {
+		t.Fatalf("get conflicting output exit=%d stderr=%q", code, errOut.String())
+	}
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"get", "--server", server}, &out, &errOut)
+	if code != exitUsage {
+		t.Fatalf("get without target exit=%d want=%d", code, exitUsage)
+	}
+}
+
+func TestErrorPassthroughAndExitCodes(t *testing.T) {
+	clearAnotifyEnv(t)
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/namespaces/demo/tasks/tsk_missing":
+			w.Header().Set("X-Request-Id", "req-404")
+			w.WriteHeader(404)
+			_, _ = w.Write([]byte(`{"apiVersion":"anotify/v1","kind":"Status","status":"Failure","code":404,"reason":"NotFound","message":"task not found","details":{"field":"taskId"}}`))
+		case "/v1/namespaces/demo/tasks/tsk_conflict":
+			w.WriteHeader(409)
+			_, _ = w.Write([]byte(`{"apiVersion":"anotify/v1","kind":"Status","status":"Failure","code":409,"reason":"resource_version_conflict","message":"resourceVersion is stale","details":{"current":{"resourceVersion":"rv_2"}}}`))
+		case "/v1/namespaces/demo/tasks/tsk_forbidden":
+			w.WriteHeader(403)
+			_, _ = w.Write([]byte(`{"error":"权限不足"}`))
+		case "/v1/namespaces/demo/tasks/tsk_bad":
+			w.WriteHeader(400)
+			_, _ = w.Write([]byte(`{"apiVersion":"anotify/v1","kind":"Status","status":"Failure","code":400,"reason":"unknown_field","message":"unknown query parameter"}`))
+		case "/v1/namespaces/demo/tasks/tsk_boom":
+			w.WriteHeader(503)
+			_, _ = w.Write([]byte(`{"apiVersion":"anotify/v1","kind":"Status","status":"Failure","code":503,"reason":"node_offline","message":"node offline"}`))
+		default:
+			w.WriteHeader(404)
+			_, _ = w.Write([]byte(`{"kind":"Status","code":404,"reason":"NotFound","message":"no route"}`))
+		}
+	})
+	sock := startUnixAPI(t, handler)
+	server := "unix://" + sock
+
+	var out, errOut bytes.Buffer
+	code := run([]string{"tasks", "get", "tsk_missing", "-n", "demo", "--server", server, "--json"}, &out, &errOut)
+	if code != exitNotFound {
+		t.Fatalf("404 exit = %d, want %d (stderr=%q)", code, exitNotFound, errOut.String())
+	}
+	var payload struct {
+		Reason  string `json:"reason"`
+		Message string `json:"message"`
+		Code    int    `json:"code"`
+		Details struct {
+			Field string `json:"field"`
+		} `json:"details"`
+		RequestID string `json:"requestId"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &payload); err != nil {
+		t.Fatalf("404 error json decode: %v", err)
+	}
+	if payload.Reason != "NotFound" || payload.Message != "task not found" || payload.Code != 404 || payload.Details.Field != "taskId" || payload.RequestID != "req-404" {
+		t.Fatalf("404 error payload = %+v", payload)
+	}
+	if !strings.Contains(errOut.String(), "reason=NotFound") || !strings.Contains(errOut.String(), "requestId=req-404") {
+		t.Fatalf("404 stderr = %q", errOut.String())
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"tasks", "get", "tsk_conflict", "-n", "demo", "--server", server, "--json"}, &out, &errOut)
+	if code != exitNotFound {
+		t.Fatalf("409 exit = %d, want %d", code, exitNotFound)
+	}
+	var conflict struct {
+		Reason  string `json:"reason"`
+		Details struct {
+			Current struct {
+				ResourceVersion string `json:"resourceVersion"`
+			} `json:"current"`
+		} `json:"details"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &conflict); err != nil {
+		t.Fatalf("409 error json decode: %v", err)
+	}
+	if conflict.Reason != "resource_version_conflict" || conflict.Details.Current.ResourceVersion != "rv_2" {
+		t.Fatalf("409 error payload = %+v", conflict)
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"tasks", "get", "tsk_forbidden", "-n", "demo", "--server", server, "--json"}, &out, &errOut)
+	if code != exitCommandFailed {
+		t.Fatalf("403 exit = %d, want %d", code, exitCommandFailed)
+	}
+	var forbidden struct {
+		Reason  string `json:"reason"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &forbidden); err != nil {
+		t.Fatalf("403 error json decode: %v", err)
+	}
+	if forbidden.Reason != "forbidden" || forbidden.Message != "权限不足" {
+		t.Fatalf("403 error payload = %+v", forbidden)
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"tasks", "get", "tsk_bad", "-n", "demo", "--server", server, "--json"}, &out, &errOut)
+	if code != exitUsage {
+		t.Fatalf("400 exit = %d, want %d", code, exitUsage)
+	}
+	var bad struct {
+		Reason string `json:"reason"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &bad); err != nil {
+		t.Fatalf("400 error json decode: %v", err)
+	}
+	if bad.Reason != "unknown_field" {
+		t.Fatalf("400 reason = %q", bad.Reason)
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"tasks", "get", "tsk_boom", "-n", "demo", "--server", server, "--json"}, &out, &errOut)
+	if code != exitCommandFailed {
+		t.Fatalf("503 exit = %d, want %d", code, exitCommandFailed)
+	}
+	var boom struct {
+		Reason string `json:"reason"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &boom); err != nil {
+		t.Fatalf("503 error json decode: %v", err)
+	}
+	if boom.Reason != "node_offline" {
+		t.Fatalf("503 reason = %q", boom.Reason)
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen closed port: %v", err)
+	}
+	addr := ln.Addr().String()
+	_ = ln.Close()
+	credPath := filepath.Join(t.TempDir(), "cli-credential.json")
+	writeCredentialFile(t, credPath, "http://"+addr, "cred-x")
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"whoami", "--server", "http://" + addr, "--credential-file", credPath, "--json"}, &out, &errOut)
+	if code != exitUnreachable {
+		t.Fatalf("closed port exit = %d, want %d (stderr=%q)", code, exitUnreachable, errOut.String())
+	}
+	var unreachable struct {
+		Reason string `json:"reason"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &unreachable); err != nil {
+		t.Fatalf("closed port json decode: %v", err)
+	}
+	if unreachable.Reason != "server_unreachable" {
+		t.Fatalf("closed port reason = %q", unreachable.Reason)
+	}
+}
+
+func TestLogsStreamErrors(t *testing.T) {
+	clearAnotifyEnv(t)
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/namespaces/demo/tasks/tsk_err/logs/stream":
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte("event: error\ndata: {\"taskId\":\"tsk_err\",\"attempt\":1,\"reason\":\"no_local_archive\",\"message\":\"no archive on node\"}\n\n"))
+		case "/v1/namespaces/demo/tasks/tsk_drop/logs/stream":
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte("event: logs\ndata: {\"taskId\":\"tsk_drop\",\"attempt\":1,\"lines\":[{\"sequence\":1,\"stream\":\"stdout\",\"text\":\"partial\",\"at\":\"2026-01-01T00:00:00Z\"}],\"truncated\":false}\n\n"))
+		case "/v1/namespaces/demo/tasks/tsk_snap/logs/stream":
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte(": ping\n\n" +
+				"event: snapshot\ndata: {\"taskId\":\"tsk_snap\",\"attempt\":1,\"lines\":[{\"sequence\":3,\"stream\":\"stdout\",\"text\":\"from snapshot\",\"at\":\"2026-01-01T00:00:00Z\"}],\"snapshot\":true,\"snapshotAt\":\"2026-01-01T00:00:00Z\"}\n\n" +
+				"event: end\ndata: {\"taskId\":\"tsk_snap\",\"attempt\":1,\"phase\":\"failed\"}\n\n"))
+		case "/v1/namespaces/demo/tasks/tsk_denied/logs/stream":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(429)
+			_, _ = w.Write([]byte(`{"apiVersion":"anotify/v1","kind":"Status","status":"Failure","code":429,"reason":"TooManyRequests","message":"too many log streams"}`))
+		default:
+			w.WriteHeader(404)
+			_, _ = w.Write([]byte(`{"kind":"Status","code":404,"reason":"NotFound","message":"no route"}`))
+		}
+	})
+	sock := startUnixAPI(t, handler)
+	server := "unix://" + sock
+
+	var out, errOut bytes.Buffer
+	code := run([]string{"logs", "tsk_err", "-n", "demo", "--follow", "--json", "--server", server}, &out, &errOut)
+	if code != exitNotFound {
+		t.Fatalf("error frame exit = %d, want %d (stderr=%q)", code, exitNotFound, errOut.String())
+	}
+	var errPayload struct {
+		Reason  string `json:"reason"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &errPayload); err != nil {
+		t.Fatalf("error frame json decode: %v", err)
+	}
+	if errPayload.Reason != "no_local_archive" || errPayload.Message != "no archive on node" {
+		t.Fatalf("error frame payload = %+v", errPayload)
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"logs", "tsk_drop", "-n", "demo", "--follow", "--server", server}, &out, &errOut)
+	if code != exitUnreachable {
+		t.Fatalf("dropped stream exit = %d, want %d (stderr=%q)", code, exitUnreachable, errOut.String())
+	}
+	if !strings.Contains(out.String(), "partial") || !strings.Contains(errOut.String(), "before an end event") {
+		t.Fatalf("dropped stream out=%q err=%q", out.String(), errOut.String())
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"logs", "tsk_snap", "-n", "demo", "--follow", "--server", server}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("snapshot stream exit = %d, want %d (stderr=%q)", code, exitOK, errOut.String())
+	}
+	if out.String() != "from snapshot\n" || !strings.Contains(errOut.String(), "snapshot frame") {
+		t.Fatalf("snapshot stream out=%q err=%q", out.String(), errOut.String())
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"logs", "tsk_snap", "-n", "demo", "--follow", "--json", "--server", server}, &out, &errOut)
+	if code != exitOK {
+		t.Fatalf("snapshot json stream exit = %d, want %d (stderr=%q)", code, exitOK, errOut.String())
+	}
+	snapFrames := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(snapFrames) != 2 || !strings.Contains(snapFrames[0], `"event":"snapshot"`) || !strings.Contains(snapFrames[1], `"event":"end"`) {
+		t.Fatalf("snapshot json frames = %q", snapFrames)
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run([]string{"logs", "tsk_denied", "-n", "demo", "--follow", "--json", "--server", server}, &out, &errOut)
+	if code != exitCommandFailed {
+		t.Fatalf("429 stream exit = %d, want %d (stderr=%q)", code, exitCommandFailed, errOut.String())
+	}
+	var denied struct {
+		Reason string `json:"reason"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &denied); err != nil {
+		t.Fatalf("429 stream json decode: %v", err)
+	}
+	if denied.Reason != "TooManyRequests" {
+		t.Fatalf("429 reason = %q", denied.Reason)
 	}
 }
