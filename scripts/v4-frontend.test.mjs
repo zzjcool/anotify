@@ -24347,6 +24347,68 @@ test("#1288 docs 域名占位四语言统一为 ASCII 示例域名并保留替�
   }
 });
 
+test("#1447 docs 拆分：Agent 上报事件与用 Agent 管理 Anotify（CLI / Skill）两节独立且四语言同步", () => {
+  const src = readFileSync(path.join(ROOT, "web-src/pages/docs.html"), "utf8");
+  const agent = /<section id="agent"[\s\S]*?<\/section>/.exec(src);
+  const manage = /<section id="agent-manage"[\s\S]*?<\/section>/.exec(src);
+  assert.ok(agent, "docs 页面必须有 #agent 段");
+  assert.ok(manage, "docs 页面必须有独立的 #agent-manage 段");
+  assert.ok(src.indexOf('id="agent"') < src.indexOf('id="agent-manage"'), "#agent 上报事件必须排在 #agent-manage 管理之前");
+  assert.doesNotMatch(agent[0], /anotifyctl/, "上报事件小节不得混入 CLI 管理命令");
+  assert.match(agent[0], /\{\{t "docs\.agent\.title"\}\}/);
+  assert.match(agent[0], /\{\{tHTML "docs\.agent\.manage_link"\}\}/);
+  assert.match(agent[0], /curl -fsSL https:\/\/\{\{t "docs\.your_domain"\}\}\/agent-login\.sh/);
+  assert.match(agent[0], /\/v1\/namespaces\/[\s\S]*?\{namespace\}[\s\S]*?\/events/);
+  assert.equal((agent[0].match(/<span class="doc-step-num">(\d+)<\/span>/g) || []).length, 5, "上报事件必须保留五步");
+  assert.match(manage[0], /\{\{t "docs\.agent_manage\.title"\}\}/);
+  assert.match(manage[0], /anotifyctl whoami/);
+  assert.match(manage[0], /anotifyctl context/);
+  assert.match(manage[0], /anotifyctl skill show/);
+  assert.match(manage[0], /anotifyctl skill setup/);
+  assert.match(manage[0], /anotifyctl skill status/);
+  assert.match(manage[0], /anotifyctl api list/);
+  assert.match(manage[0], /anotifyctl api describe --operation ingestEvent/);
+  assert.doesNotMatch(manage[0], /anotifyctl api describe ingestEvent/, "api describe 必须使用 --operation 选项");
+  assert.match(manage[0], /href="https:\/\/github\.com\/zzjcool\/anotify\/blob\/main\/docs\/agent-context\.md"/);
+  assert.doesNotMatch(manage[0], /curl -X POST/, "管理小节不重复上报事件的 curl 示例");
+  assert.equal((src.match(/href="#agent-manage"/g) || []).length, 2, "桌面与窄屏目录都必须有管理 Agent 入口");
+  assert.match(src, /<a\s+class="doc-chip"\s+href="#agent-manage"\s+data-toc="#agent-manage"/);
+  assert.match(src, /<a\s+class="toc-link"\s+href="#agent-manage"\s+data-toc="#agent-manage"/);
+  const agentKeys = [...agent[0].matchAll(/\{\{t(?:HTML)? "([^"]+)"\}\}/g)].map((m) => m[1]);
+  const manageKeys = [...manage[0].matchAll(/\{\{t(?:HTML)? "([^"]+)"\}\}/g)].map((m) => m[1]);
+  assert.ok(agentKeys.includes("docs.agent.manage_link"));
+  assert.ok(manageKeys.includes("docs.agent_manage.title"));
+  assert.ok(manageKeys.length >= 18, `管理小节引用的词条过少：${manageKeys.length}`);
+  for (const lang of LANGS) {
+    const entries = parseLocale(readFileSync(path.join(ROOT, `web-src/locales/${lang}.yaml`), "utf8"), lang).entries;
+    const val = (key) => entries.get(key)?.value ?? "";
+    assert.equal(val("docs.toc.agent"), val("docs.agent.title"), `${lang} 的目录条目与上报事件章节标题必须同名`);
+    assert.equal(val("docs.toc.agent_manage"), val("docs.agent_manage.title"), `${lang} 的目录条目与管理章节标题必须同名`);
+    for (const key of agentKeys) assert.ok(val(key).trim(), `${lang} 缺 ${key}`);
+    for (const key of manageKeys) assert.ok(val(key).trim(), `${lang} 缺 ${key}`);
+    assert.match(val("docs.agent.title"), /上报|report|上報|reporte/i, `${lang} 的 #agent 标题必须点明上报事件`);
+    assert.match(val("docs.agent_manage.title"), /CLI[\s\S]*Skill/i, `${lang} 的管理章节标题必须点明 CLI / Skill`);
+    assert.match(val("docs.agent_manage.concepts.node"), /api\/agent\.yaml/, `${lang} 必须区分节点协议 api/agent.yaml`);
+    assert.match(val("docs.agent_manage.concepts.dev"), /Agent|エージェント|开发/i, `${lang} 必须说明与开发 Agent 约定无关`);
+    assert.match(val("docs.agent_manage.credentials.whoami"), /whoami/, `${lang} 必须说明用 whoami 确认上下文`);
+    assert.match(val("docs.agent_manage.safety.untrusted"), /不可信|untrusted|信頼できない|no confiables/i, `${lang} 必须写明数据不可信`);
+    const prereq = val("docs.events.curl.prereq");
+    assert.ok(prereq.includes(val("docs.agent.title")), `${lang} 的 prereq 必须引用改名后的章节标题`);
+    assert.doesNotMatch(prereq, /「接入 Agent」|Connect Agent|「Agent 連携」|Conectar Agent/, `${lang} 的 prereq 仍在引用旧章节标题`);
+    const forbidden = val("docs.agent_manage.safety.forbidden");
+    assert.match(forbidden, /403/, `${lang} 必须写明 403 的下一步`);
+    assert.match(forbidden, /reason[\s\S]*message/i, `${lang} 的 403 文案必须指向错误体里存在的 reason / message`);
+    assert.match(forbidden, /whoami[\s\S]*context/, `${lang} 的 403 文案必须引导用 whoami / context 查当前凭证权限`);
+    assert.ok(forbidden.indexOf("scopes") > forbidden.indexOf("context"), `${lang} 的 scopes 必须来自 whoami / context 查询而不是错误体`);
+    assert.doesNotMatch(forbidden, /reason\s*(?:与|and|と|y|\/)\s*scopes/i, `${lang} 不得声称错误体返回 scopes`);
+    const skillDesc = val("docs.agent_manage.skill.desc");
+    assert.match(skillDesc, /二进制|binary|バイナリ|binario/i, `${lang} 的 skill 描述必须说明随二进制版本`);
+    assert.doesNotMatch(skillDesc, /服务端版本|server version|サーバーのバージョン|del servidor/i, `${lang} 的 skill 描述不得声称依赖服务端版本`);
+    assert.match(val("docs.agent_manage.discover.desc"), /llms\.txt/, `${lang} 必须给出 /llms.txt 发现入口`);
+    assert.match(val("docs.agent.step5.desc"), /notify:send/, `${lang} 必须保留 notify:send 上报说明`);
+  }
+});
+
 test("ADMIN empty-state copy (#1291): users and sessions state verifiable facts, not nonexistent invite or device-connection mechanisms", () => {
   const expected = {
     "zh-CN": { users: "还没有用户注册", sessions: "没有活跃的登录会话" },
