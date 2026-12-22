@@ -179,6 +179,15 @@ export const SUITE_SURFACES = {
 			"internal/sourcespec/**",
 		],
 	},
+	runtime_docs: {
+		why: "#1449 运行时文档与版本端点（/llms.txt、/openapi*、/meta.json、/v1/meta 的 200/缓存/与 api/ 同源）+ anotifyctl 手册/skill 守卫对真二进制",
+		paths: [
+			"internal/server/runtime_docs.go",
+			"internal/server/runtime_specs_gen.go",
+			"internal/version/**",
+			"cmd/anotifyctl/**",
+		],
+	},
 
 	node_cli_permissions: {
 		why: "#1449 Node CLI ServiceAccount 权限隔离矩阵（V4-D9）：显式 namespaces 白名单、越权 403 与无副作用、只读 console:read 与本地管理员对照",
