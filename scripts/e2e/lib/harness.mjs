@@ -318,6 +318,83 @@ export function eq(name, actual, expected) {
 const liveTmpDirs = new Set();
 let tmpExitHookInstalled = false;
 
+function sleepSync(ms) {
+	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function pidDead(pid) {
+	if (pid === undefined) return true;
+	try {
+		process.kill(pid, 0);
+	} catch {
+		return true;
+	}
+	try {
+		const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+		const close = stat.lastIndexOf(")");
+		if (close < 0) return false;
+		const state = stat.charAt(close + 2);
+		return state === "Z" || state === "X";
+	} catch {
+		return false;
+	}
+}
+
+function waitPidDead(pid, timeoutMs) {
+	const deadline = Date.now() + timeoutMs;
+	for (;;) {
+		if (pidDead(pid)) return true;
+		if (Date.now() >= deadline) return false;
+		sleepSync(10);
+	}
+}
+
+function stopProcSync(proc, termMs = 3000, killMs = 1000) {
+	if (!proc || proc.exitCode !== null || proc.signalCode !== null || pidDead(proc.pid)) return;
+	try {
+		proc.kill();
+	} catch {}
+	if (waitPidDead(proc.pid, termMs)) return;
+	try {
+		proc.kill("SIGKILL");
+	} catch {}
+	waitPidDead(proc.pid, killMs);
+}
+
+function waitProcExit(proc, timeoutMs) {
+	if (proc.exitCode !== null || proc.signalCode !== null || pidDead(proc.pid)) return Promise.resolve(true);
+	return new Promise((resolve) => {
+		let settled = false;
+		let timer = null;
+		const finish = (value) => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			proc.off("exit", onExit);
+			resolve(value);
+		};
+		const onExit = () => finish(true);
+		proc.once("exit", onExit);
+		if (proc.exitCode !== null || proc.signalCode !== null || pidDead(proc.pid)) {
+			finish(true);
+			return;
+		}
+		timer = setTimeout(() => finish(pidDead(proc.pid)), timeoutMs);
+	});
+}
+
+async function stopProc(proc, termMs = 3000, killMs = 1000) {
+	if (!proc || proc.exitCode !== null || proc.signalCode !== null || pidDead(proc.pid)) return;
+	try {
+		proc.kill();
+	} catch {}
+	if (await waitProcExit(proc, termMs)) return;
+	try {
+		proc.kill("SIGKILL");
+	} catch {}
+	await waitProcExit(proc, killMs);
+}
+
 // mkdtempTmp 建临时目录并登记。parentDir 只给「套件自己的根目录下再建子目录」
 // 用（例如 live_agent 的项目目录）；默认就是系统临时目录。
 export function mkdtempTmp(prefix, parentDir) {
@@ -326,13 +403,8 @@ export function mkdtempTmp(prefix, parentDir) {
 	if (!tmpExitHookInstalled) {
 		tmpExitHookInstalled = true;
 		process.on("exit", () => {
-			for (const d of liveTmpDirs) {
-				try {
-					rmSync(d, { recursive: true, force: true });
-				} catch {
-					/* 退出路径上已无计可施：守卫脚本会把它抓出来 */
-				}
-			}
+			killAllLiveServers();
+			for (const d of [...liveTmpDirs]) removeTmpDir(d);
 		});
 	}
 	return dir;
@@ -341,11 +413,14 @@ export function mkdtempTmp(prefix, parentDir) {
 // removeTmpDir 删除并注销一个 mkdtempTmp 目录（幂等，空路径是 no-op）。
 export function removeTmpDir(dir) {
 	if (!dir) return;
-	liveTmpDirs.delete(dir);
-	try {
-		rmSync(dir, { recursive: true, force: true });
-	} catch {
-		/* 清理失败不影响断言结论：残留会被守卫列为本次新增 */
+	for (let attempt = 0; attempt < 3; attempt++) {
+		try {
+			rmSync(dir, { recursive: true, force: true });
+			liveTmpDirs.delete(dir);
+			return;
+		} catch {
+			if (attempt < 2) sleepSync(15);
+		}
 	}
 }
 
@@ -1154,20 +1229,24 @@ export function findFreePort(base) {
 // LIVE_SERVERS 记录本进程启动过的 server 子进程：并行运行器超时用 SIGKILL，stop() 执行不到，
 // 不兜底就留下孤儿进程占满端口与内存（曾经累积 138 个 / 1.9GB，把 make e2e 逼成随机失败）。
 const LIVE_SERVERS = new Set();
+function killAllLiveServers() {
+	const live = [...LIVE_SERVERS];
+	for (const proc of live) {
+		try { proc.kill("SIGKILL"); } catch { /* ignore */ }
+	}
+	for (const proc of live) {
+		if (proc && proc.pid !== undefined) waitPidDead(proc.pid, 500);
+	}
+	LIVE_SERVERS.clear();
+}
 let exitHookInstalled = false;
 function installExitHook() {
 	if (exitHookInstalled) return;
 	exitHookInstalled = true;
-	const killAll = () => {
-		for (const proc of LIVE_SERVERS) {
-			try { proc.kill("SIGKILL"); } catch { /* ignore */ }
-		}
-		LIVE_SERVERS.clear();
-	};
 	// exit 只能做同步操作，正好 kill 是同步的
-	process.on("exit", killAll);
-	process.on("SIGTERM", () => { crashDiagnosis.noteSignal("SIGTERM"); killAll(); process.exit(1); });
-	process.on("SIGINT", () => { crashDiagnosis.noteSignal("SIGINT"); killAll(); process.exit(1); });
+	process.on("exit", killAllLiveServers);
+	process.on("SIGTERM", () => { crashDiagnosis.noteSignal("SIGTERM"); killAllLiveServers(); process.exit(1); });
+	process.on("SIGINT", () => { crashDiagnosis.noteSignal("SIGINT"); killAllLiveServers(); process.exit(1); });
 }
 
 // ---------- 服务生命周期 ----------
@@ -1284,6 +1363,7 @@ export async function startServer({
 		if (foreign) {
 			// 把自己刚 spawn 的进程收掉（它多半已因 bind 失败退出）
 			try { proc.kill("SIGKILL"); } catch { /* 已退出 */ }
+			await waitProcExit(proc, 1000);
 			lastErr = `${foreign} —— 上一次 e2e 的 server 没退干净，或另一个 worktree 正在跑同一套件`;
 			removeTmpDir(tmp); // 失败尝试也必须零残留（#326）
 			continue;
@@ -1305,39 +1385,15 @@ export async function startServer({
 				tmp,
 				log: () => logBuf,
 				stop: () => {
-					try { proc.kill(); } catch { /* ignore */ }
 					LIVE_SERVERS.delete(proc);
-					// 等进程真的退出再返回。
-					//
-					// 为什么必须等：不等的话下一个套件用相邻端口启动时，
-					// 可能碰上还没退出的旧进程 —— 表现为 ECONNREFUSED 或
-					// bind 失败。这种"随机失败"极难查（曾经被误判成机器慢）。
-					//
-					// 用 process.kill(pid, 0) 探测而不是看 proc.exitCode：
-					// stop() 是同步的，同步忙等会阻塞事件循环，exitCode
-					// 永远不会更新。而 kill(pid,0) 是直接的系统调用，
-					// 进程不在了就抛 ESRCH。
-					const deadline = Date.now() + 3000;
-					for (;;) {
-						try {
-							process.kill(proc.pid, 0);
-						} catch {
-							break; // 已退出
-						}
-						if (Date.now() > deadline) {
-							try { proc.kill("SIGKILL"); } catch { /* ignore */ }
-							break;
-						}
-						const until = Date.now() + 10;
-						while (Date.now() < until) { /* 短忙等 10ms */ }
-					}
+					stopProcSync(proc);
 					removeTmpDir(tmp);
 				},
 			};
 		}
 		// 健康/启动失败：kill 进程，清理，记日志，换端口重试
 		lastErr = logBuf;
-		try { proc.kill(); } catch { /* ignore */ }
+		await stopProc(proc, 2000, 1000);
 		removeTmpDir(tmp);
 	}
 	throw new Error(`服务启动失败（试 ${5} 个端口均不可用）:\n${lastErr}`);
