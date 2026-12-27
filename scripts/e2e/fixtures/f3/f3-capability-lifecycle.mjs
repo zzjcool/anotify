@@ -125,6 +125,14 @@ export async function capabilityLifecycle(d) {
 	await page.locator('#cap-enabled-badge').waitFor({ state: 'visible', timeout: 15000 });
 	assert.ok((await badgeText()).includes('已停用'), `重新进入页面后停用状态必须持久（实际 ${await badgeText()}）`);
 	await page.locator('#cap-actions [data-act="enable"]').click();
+	await page.waitForFunction(
+		(suffix) => (window.__f3Calls || []).some((c) => c.method === 'POST' && c.url.endsWith(suffix) && c.httpStatus === 200 && c.settled === true),
+		`/capabilities/${CAP}/enable`,
+		{ timeout: 15000 },
+	);
+	const enableCall = (await d.calls()).findLast((c) => c.method === 'POST' && c.url.endsWith(`/capabilities/${CAP}/enable`) && c.httpStatus === 200 && c.settled === true);
+	assert.ok(enableCall, '启用必须真的发 POST …/enable 并等回执落定');
+	assert.equal(enableCall.response?.status?.enabled, true, 'POST …/enable 的 200 正文必须是 status.enabled=true 的 Capability');
 	await waitBadge('已启用');
 	assert.equal(await page.locator('#cap-actions [data-act="disable"]').count(), 1, '启用后按钮回到「停用」');
 	check('capability lifecycle: 启用 → 徽标恢复「已启用」，状态来自服务端而不是前端缓存');
