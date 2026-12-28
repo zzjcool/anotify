@@ -73,6 +73,18 @@ func OpenWithDriver(path, driver string) (*DB, error) {
 	return openDB(path, driver, nil, maxConnsFromEnv())
 }
 
+func (d *DB) Close() error {
+	if d == nil || d.DB == nil {
+		return nil
+	}
+	if d.path != "" && d.Stats().OpenConnections == 0 {
+		if _, err := os.Stat(d.path); err == nil {
+			_ = d.PingContext(context.Background())
+		}
+	}
+	return d.DB.Close()
+}
+
 // openWithOptions 建连接池、开库、跑迁移。
 //
 // 两点与 #240 之前的版本不同（都与「单写」有关，与「单读」无关）：
